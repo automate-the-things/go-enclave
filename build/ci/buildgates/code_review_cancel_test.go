@@ -12,6 +12,9 @@ import (
 // requiredReviewContext is the review workflow's required status context.
 const requiredReviewContext = "Code Review (codex)"
 
+// cancelFunc is the GitHub Actions status function true in a canceled run.
+const cancelFunc = "cancelled()" //nolint:misspell // the Actions function's spelling
+
 // squash joins an expression's lines and runs of spaces into single spaces.
 func squash(v any) string {
 	if v == nil {
@@ -20,24 +23,24 @@ func squash(v any) string {
 	return strings.Join(strings.Fields(fmt.Sprint(v)), " ")
 }
 
-// failsOnCancel reports whether a step runs only in a cancelled run and
+// failsOnCancel reports whether a step runs only in a canceled run and
 // fails there.
 func failsOnCancel(step map[string]any) bool {
 	cond := squash(step["if"])
-	if !strings.Contains(strings.ReplaceAll(cond, "!cancelled()", ""), "cancelled()") {
+	if !strings.Contains(strings.ReplaceAll(cond, "!"+cancelFunc, ""), cancelFunc) {
 		return false
 	}
 	run := fmt.Sprint(step["run"])
 	return strings.Contains(run, "exit 1") && step["continue-on-error"] == nil
 }
 
-// cancelledReviewViolations returns what lets a job that carries the required
-// review context end skipped or successful when its run is cancelled. A job
-// whose `if:` has no always() is skipped in a cancelled run, and a skipped
+// canceledReviewViolations returns what lets a job that carries the required
+// review context end skipped or successful when its run is canceled. A job
+// whose `if:` has no always() is skipped in a canceled run, and a skipped
 // required context passes; a job that runs but whose steps all skip succeeds.
 // Each such job needs always() in its `if:` and, first, a step that fails
-// when the run is cancelled.
-func cancelledReviewViolations(src []byte) ([]string, error) {
+// when the run is canceled.
+func canceledReviewViolations(src []byte) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
 		return nil, err
@@ -56,7 +59,7 @@ func cancelledReviewViolations(src []byte) ([]string, error) {
 		}
 		carriers++
 		if !strings.Contains(squash(job["if"]), "always()") {
-			bad = append(bad, fmt.Sprintf("job %s carries %q but its if: has no always(): a cancelled run skips it, and the skipped context passes", id, requiredReviewContext))
+			bad = append(bad, fmt.Sprintf("job %s carries %q but its if: has no always(): a canceled run skips it, and the skipped context passes", id, requiredReviewContext))
 		}
 		steps, _ := job["steps"].([]any)
 		var first map[string]any
@@ -64,7 +67,7 @@ func cancelledReviewViolations(src []byte) ([]string, error) {
 			first, _ = steps[0].(map[string]any)
 		}
 		if first == nil || !failsOnCancel(first) {
-			bad = append(bad, fmt.Sprintf("job %s carries %q but its first step does not fail a cancelled run: its steps skip and the job succeeds unreviewed", id, requiredReviewContext))
+			bad = append(bad, fmt.Sprintf("job %s carries %q but its first step does not fail a canceled run: its steps skip and the job succeeds unreviewed", id, requiredReviewContext))
 		}
 	}
 	if carriers == 0 {
@@ -73,12 +76,12 @@ func cancelledReviewViolations(src []byte) ([]string, error) {
 	return bad, nil
 }
 
-func TestCodeReviewWorkflow_CancelledRunFailsTheRequiredContext(t *testing.T) {
+func TestCodeReviewWorkflow_CanceledRunFailsTheRequiredContext(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), codeReviewWorkflowFile))
 	if err != nil {
 		t.Fatalf("read %s: %v", codeReviewWorkflowFile, err)
 	}
-	bad, err := cancelledReviewViolations(src)
+	bad, err := canceledReviewViolations(src)
 	if err != nil {
 		t.Fatalf("parse %s: %v", codeReviewWorkflowFile, err)
 	}
@@ -87,8 +90,8 @@ func TestCodeReviewWorkflow_CancelledRunFailsTheRequiredContext(t *testing.T) {
 	}
 }
 
-func TestCancelledReviewViolations_RefusesWhatItMustRefuse(t *testing.T) {
-	const failStep = "      - name: Fail a cancelled run\n        if: cancelled()\n        run: exit 1\n"
+func TestCanceledReviewViolations_RefusesWhatItMustRefuse(t *testing.T) {
+	failStep := "      - name: Fail a canceled run\n        if: " + cancelFunc + "\n        run: exit 1\n"
 	const work = "      - name: Review\n        run: echo ok\n"
 	job := func(cond, steps string) string {
 		return "jobs:\n  review:\n    name: Code Review (codex)\n    if: " + cond + "\n    runs-on: x\n    steps:\n" + steps
@@ -99,16 +102,16 @@ func TestCancelledReviewViolations_RefusesWhatItMustRefuse(t *testing.T) {
 	}{
 		{"always and a cancel-fail step", job("always() && github.event_name == 'merge_group'", failStep+work), false},
 		{"implicit success", job("github.event_name == 'merge_group'", failStep+work), true},
-		{"not cancelled", job("'!cancelled() && true'", failStep+work), true},
+		{"not canceled", job("'!"+cancelFunc+" && true'", failStep+work), true},
 		{"no cancel-fail step", job("always()", work), true},
 		{"cancel-fail step not first", job("always()", work+failStep), true},
-		{"step on not cancelled", job("always()", "      - name: x\n        if: '!cancelled()'\n        run: exit 1\n"+work), true},
-		{"step that cannot fail", job("always()", "      - name: x\n        if: cancelled()\n        run: echo cancelled\n"+work), true},
-		{"step that continues on error", job("always()", "      - name: x\n        if: cancelled()\n        continue-on-error: true\n        run: exit 1\n"+work), true},
+		{"step on not canceled", job("always()", "      - name: x\n        if: '!"+cancelFunc+"'\n        run: exit 1\n"+work), true},
+		{"step that cannot fail", job("always()", "      - name: x\n        if: "+cancelFunc+"\n        run: echo canceled\n"+work), true},
+		{"step that continues on error", job("always()", "      - name: x\n        if: "+cancelFunc+"\n        continue-on-error: true\n        run: exit 1\n"+work), true},
 		{"no carrier", "jobs:\n  review:\n    name: Codex review\n    runs-on: x\n    steps:\n" + work, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bad, err := cancelledReviewViolations([]byte(tc.src))
+			bad, err := canceledReviewViolations([]byte(tc.src))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
