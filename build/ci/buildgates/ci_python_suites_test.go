@@ -15,6 +15,9 @@ var ciPythonSuites = []string{
 	// overflow runner): its fork isolation, overflow and lookup failures run
 	// against a stub Actions API.
 	"testdata/runner-select-tests.py",
+	// The merge queue: the gate's merge_group trigger, its always() and the
+	// balanced placement of a queue run.
+	"testdata/merge-queue-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
@@ -82,7 +85,8 @@ func TestLintGatesRunsTheCIPythonSuites_RefusesWhatItMustRefuse(t *testing.T) {
 	good := "\nlint-gates: check-a check-py\n\t@echo ok\n\ncheck-py:\n" +
 		"\t@python3 -I " + ciPythonSuites[0] + "\n" +
 		"\t@python3 -I " + ciPythonSuites[1] + "\n" +
-		"\t@python3 -I " + ciPythonSuites[2] + "\n\ncheck-a:\n\t@true\n"
+		"\t@python3 -I " + ciPythonSuites[2] + "\n" +
+		"\t@python3 -I " + ciPythonSuites[3] + "\n\ncheck-a:\n\t@true\n"
 	if b := ciPythonSuiteViolations(good); len(b) != 0 {
 		t.Fatalf("a good Makefile is refused: %v", b)
 	}
