@@ -15,11 +15,16 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	ciHistoryLine    = "# v1.61 (2026-11-27): each push to main runs in its own concurrency group,"
+	// ciHistoryLine is the start of the v1.65 history entry, the line after
+	// the header.
+	ciHistoryLine = "# v1.65 (2026-12-01, the Tenant Agent's order at 04:54Z, handbook issue "
 
-	// preflightRunsOn: hosted off github.com and for a fork's pull request;
-	// the pool CI_PREFLIGHT_RUNS_ON names otherwise.
-	preflightRunsOn = `${{ github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '["self-hosted","linux","x64","bigdisk"]') || 'ubuntu-latest' }}`
+	// preflightRunsOn: v1.65 runs preflight on ubuntu-latest unless
+	// CI_RUNNER_POOL is balanced; then it takes the v1.63 expression exactly
+	// (the main-only label on a push to main, else bigdisk or
+	// CI_PREFLIGHT_RUNS_ON for a push to main and a same-repository pull
+	// request, ubuntu-latest for a fork, merge_group and every other event).
+	preflightRunsOn = preflightRunner
 	// dockerRunsOn and gateRunsOn read the step's outputs.
 	dockerRunsOn = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
 	gateRunsOn   = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
@@ -30,19 +35,26 @@ const (
 	hostedDefault = `"ubuntu-latest"`
 )
 
-// runnerSelectEnv is the step's env as v1.54 writes it.
+// runnerSelectEnv is the step's env as v1.64 and v1.65 write it: v1.54's, the v1.62
+// overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD) and
+// the v1.64 pool switch (POOL).
 var runnerSelectEnv = map[string]string{
-	"SERVER":    "${{ github.server_url }}",
-	"EVENT":     "${{ github.event_name }}",
-	"HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
-	"REF":       "${{ github.ref }}",
-	"REPO":      "${{ github.repository }}",
-	"API":       "${{ github.api_url }}/repos/${{ github.repository }}/actions",
-	"RUN_ID":    "${{ github.run_id }}",
-	"JOB_TOKEN": "${{ github.token }}",
-	"HS":        "${{ vars.CI_HOSTED_SHARE }}",
-	"C1":        "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
-	"C2":        "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
+	"SERVER":     "${{ github.server_url }}",
+	"EVENT":      "${{ github.event_name }}",
+	"HEAD_REPO":  "${{ github.event.pull_request.head.repo.full_name }}",
+	"REF":        "${{ github.ref }}",
+	"REPO":       "${{ github.repository }}",
+	"API":        "${{ github.api_url }}/repos/${{ github.repository }}/actions",
+	"RUN_ID":     "${{ github.run_id }}",
+	"JOB_TOKEN":  "${{ github.token }}",
+	"HS":         "${{ vars.CI_HOSTED_SHARE }}",
+	"C1":         "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
+	"C2":         "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
+	"PRIVATE":    "${{ github.event.repository.private }}",
+	"WAIT_LIMIT": "600",
+	"POOL":       "${{ vars.CI_RUNNER_POOL }}",
+	"ML":         "${{ vars.CI_MAIN_RUNNER_LABEL }}",
+	"MLD":        "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -84,8 +96,8 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		return "", nil, err
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
-	if len(lines) < 3 || lines[0] != ciTemplateHeader || lines[1] != ciHistoryLine {
-		bad = append(bad, "ci.yml does not open with the v1.61 header and its history block")
+	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
+		bad = append(bad, "ci.yml does not open with the v1.65 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -127,7 +139,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.54 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.65 does not", runnerSelectStep, k))
 			}
 		}
 	}
@@ -173,7 +185,14 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"header back at v1.53", ciTemplateHeader, "# ci-template: v1.53 — canonical CI for all first-party Go repos."},
 		{"step renamed back", "- name: " + runnerSelectStep, "- name: " + runnerSelectOld},
 		{"HS from env again", "HS: ${{ vars.CI_HOSTED_SHARE }}", "LIMIT: ${{ env.HOSTED_JOBS_PER_REPO }}"},
-		{"preflight forgets the fork guard", "((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && ", ""},
+		{"preflight back on a self-hosted runner", preflightRunsOnLine, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
+		{"preflight on CI_PREFLIGHT_RUNS_ON without the pool switch", preflightRunsOnLine, "    runs-on: ${{ fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '\"ubuntu-latest\"') }}"},
+		// v1.65: under CI_RUNNER_POOL=balanced preflight keeps the v1.63 runs-on.
+		{"preflight loses the v1.63 runs-on under balanced", preflightRunsOnLine, "    runs-on: ubuntu-latest   # v1.65"},
+		{"preflight self-hosted with the pool unset", "runs-on: ${{ vars.CI_RUNNER_POOL == 'balanced' && (", "runs-on: ${{ ("},
+		{"preflight loses the fork guard under balanced", " && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON", ")) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON"},
+		{"preflight loses the main-only label under balanced", " && fromJSON(format('[\"self-hosted\",\"linux\",\"x64\",\"{0}\"]', vars.CI_MAIN_RUNNER_LABEL)) || github.server_url", " && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || github.server_url"},
+		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
 	} {
@@ -214,6 +233,8 @@ func runSelect(t *testing.T, script string, env map[string]string) (outputs, log
 		"SERVER": "https://github.com", "EVENT": "pull_request", "HEAD_REPO": "o/r", "REF": "refs/pull/1/merge",
 		"REPO": "o/r", "API": "https://api.github.invalid/repos/o/r/actions",
 		"RUN_ID": "100", "JOB_TOKEN": "t", "HS": "12", "C1": "4", "C2": "4",
+		// This repository sets CI_RUNNER_POOL=balanced; the main-only labels are unset.
+		"PRIVATE": "false", "WAIT_LIMIT": "600", "POOL": "balanced", "ML": "", "MLD": "",
 	}
 	for k, v := range env {
 		base[k] = v
@@ -257,6 +278,11 @@ func TestRunnerSelectionKeepsForksHosted(t *testing.T) {
 		{"workflow_dispatch, which the self-hosted runners refuse", map[string]string{"EVENT": "workflow_dispatch", "REF": "refs/heads/main"}, false, "which the self-hosted runners refuse"},
 		{"push of another branch", map[string]string{"EVENT": "push", "REF": "refs/heads/feature"}, false, "which the self-hosted runners refuse"},
 		{"off github.com", map[string]string{"SERVER": "https://forge.invalid", "HEAD_REPO": "fork/r"}, false, "no selection"},
+		{"merge_group, balanced", map[string]string{"EVENT": "merge_group", "HEAD_REPO": "", "REF": "refs/heads/gh-readonly-queue/main/pr-1-abc"}, false, "which the self-hosted runners refuse"},
+		{"CI_RUNNER_POOL unset", map[string]string{"POOL": ""}, false, "CI_RUNNER_POOL=balanced restores"},
+		{"CI_RUNNER_POOL unset, push to main", map[string]string{"POOL": "", "EVENT": "push", "REF": "refs/heads/main"}, false, "CI_RUNNER_POOL=balanced restores"},
+		{"CI_RUNNER_POOL unset, merge_group", map[string]string{"POOL": "", "EVENT": "merge_group", "HEAD_REPO": ""}, false, "CI_RUNNER_POOL=balanced restores"},
+		{"CI_RUNNER_POOL another value", map[string]string{"POOL": "Balanced"}, false, "CI_RUNNER_POOL=balanced restores"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, log, called := runSelect(t, script, tc.env)

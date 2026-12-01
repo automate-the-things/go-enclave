@@ -16,15 +16,26 @@ import (
 // weaken it with no review.
 var mergeGuardStems = []string{"signatures", "code-review", "automerge", "release"}
 
+// reviewGuardCopies is how many copies of the scope guard code-review.yml
+// holds: since code-review v5.13.0 the scope job's and the codex job's, which
+// must stay equal.
+const reviewGuardCopies = 2
+
 // reviewGuardLists returns PROTECTED and PROTECTED_WORDS from the scope
-// guard's script in code-review.yml.
+// guard's scripts in code-review.yml; it fails unless every copy holds the
+// same list, so a copy that lost an entry cannot pass on the other's.
 func reviewGuardLists(t *testing.T, src string) (protected, words []string) {
 	t.Helper()
 	quoted := regexp.MustCompile(`"([^"]*)"`)
 	read := func(re string) []string {
 		m := regexp.MustCompile(re).FindAllStringSubmatch(src, -1)
-		if len(m) != 1 {
-			t.Fatalf("code-review.yml: %s found %d times, want 1", re, len(m))
+		if len(m) != reviewGuardCopies {
+			t.Fatalf("code-review.yml: %s found %d times, want %d", re, len(m), reviewGuardCopies)
+		}
+		for _, c := range m[1:] {
+			if c[1] != m[0][1] {
+				t.Fatalf("code-review.yml: %s differs between the copies of the scope guard: %q and %q", re, m[0][1], c[1])
+			}
 		}
 		var out []string
 		for _, q := range quoted.FindAllStringSubmatch(m[0][1], -1) {

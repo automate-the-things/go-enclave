@@ -48,8 +48,10 @@ const (
 	// gateIf is the gate's `if:` (v1.29.3): on a schedule run the guard's
 	// `busy` skips it, so a nightly never posts a green gate. v1.53: always()
 	// on a pull request, the not-canceled check on every other event, so a
-	// superseded main run posts a skipped gate, not a failed one.
-	gateIf = "${{ (startsWith(github.event_name, 'pull_request') && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}" //nolint:misspell // GitHub Actions expression function cancelled()
+	// superseded main run posts a skipped gate, not a failed one. v1.64: a
+	// merge_group run takes always() as a pull request does, so a queue run
+	// stopped by cancellation posts a failing gate, never a skip.
+	gateIf = "${{ ((startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}" //nolint:misspell // GitHub Actions expression function cancelled()
 	// gateCheckFunc opens the gate's check() (v1.30), which judges each job's
 	// result against its tier.
 	gateCheckFunc = "check() {"
@@ -854,6 +856,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"releasability test undeclared", "  RELEASABILITY_TEST:", "  RELEASABILITY_TEST_X:"},
 		{"lint-gates pattern undeclared", "  LINT_GATES_PATTERN:", "  LINT_GATES_PATTERN_X:"},
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
+		{"gate not always on merge_group", "(startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always()", "startsWith(github.event_name, 'pull_request') && always()"},
 		{"full job without its if", fullIf, ""},
 		{"full job with a looser if", fullIf, "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n"},
 		{"nightly job without its if", nightlyIf, ""},
