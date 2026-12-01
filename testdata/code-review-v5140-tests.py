@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-SRC = (HERE.parent / "code-review.yml").read_text()
+SRC = (pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml").read_text()
 TOKEN = "<fake-token-0123456789>"
 FAILS = 0
 
@@ -107,7 +107,9 @@ def main():
               "T6 a pull request's head event keeps the PR group")
     check(list(J)[-1] == "queue", "T7 the queue job is the last job")
     q = J.get("queue", "")
-    check(block(q, "if") == "github.event_name == 'merge_group'", "T8 the queue job runs on merge_group alone")
+    # This repository adds always() so a canceled run cannot skip the
+    # required context; the event test is unchanged.
+    check(block(q, "if") == "always() && github.event_name == 'merge_group'", "T8 the queue job runs on merge_group alone")
     check(re.search(r"\n    runs-on: ubuntu-latest\n", q) is not None, "T9 the queue job runs on a hosted runner")
     check("needs:" not in q, "T10 the queue job needs no review job")
     check("\n      pull-requests: read\n" in q and "write" not in q.split("steps:", 1)[0], "T11 the queue job's token reads, never writes")
