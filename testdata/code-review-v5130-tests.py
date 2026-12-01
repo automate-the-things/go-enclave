@@ -317,7 +317,9 @@ def main():
     for j in ("supersede", "scope", "gate"):
         check("github.event.pull_request.head.repo.full_name != github.repository" in job_key(job_text(src, j), "if"),
               f"L8 the hosted {j} runs for a fork head on GitHub")
-    check(job_key(review, "if").startswith("!cancelled() && github.event.pull_request.draft != true "
+    # A cancelled run fails the job on GitHub (its first step), never skips it.
+    check(job_key(review, "if").startswith("(github.server_url == 'https://github.com' && always() || !cancelled()) "
+                                           "&& github.event.pull_request.draft != true "
                                            "&& github.event.pull_request.head.repo.full_name == github.repository "),
           "L9 the codex job's if: never a draft, never a fork head, never in a cancelled run")
     ctx = context("labeled", False, ("code-review", "task:ready", "agent:opencode"), "agent:opencode", GITEA)
@@ -479,9 +481,11 @@ def main():
     check(bool(bad), "N1 a codex job that never carries the required name fails L")
     old = src.replace("      && github.event.pull_request.head.repo.full_name == github.repository\n      && 'Code Review (codex)'",
                       "      && 'Code Review (codex)'", 1)
-    old = old.replace("      !cancelled()\n      && github.event.pull_request.draft != true\n"
+    old = old.replace("      (github.server_url == 'https://github.com' && always() || !cancelled())\n"
+                      "      && github.event.pull_request.draft != true\n"
                       "      && github.event.pull_request.head.repo.full_name == github.repository\n",
-                      "      !cancelled()\n      && github.event.pull_request.draft != true\n", 1)
+                      "      (github.server_url == 'https://github.com' && always() || !cancelled())\n"
+                      "      && github.event.pull_request.draft != true\n", 1)
     bad, _ = layout_problems(ev, old)
     check(any("fork head ran the codex job" in b for b in bad), "N2 a codex job that admits a fork head fails L")
 

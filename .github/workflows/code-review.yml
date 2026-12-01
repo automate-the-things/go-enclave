@@ -1695,8 +1695,12 @@ jobs:
     # guard step's `if:`, so an event that requests no review is a few API
     # calls and the gate step. On Gitea the job's `if:` is v5.12.9's, after
     # the scope job (needs.scope.result).
+    # On GitHub always(), not !cancelled(): a cancelled run would skip this
+    # job, and a skipped `Code Review (codex)` passes the required check; its
+    # first step fails it instead. On Gitea, where this job keeps its name,
+    # a cancelled run still skips it.
     if: >-
-      !cancelled()
+      (github.server_url == 'https://github.com' && always() || !cancelled())
       && github.event.pull_request.draft != true
       && github.event.pull_request.head.repo.full_name == github.repository
       && (github.server_url == 'https://github.com'
@@ -1787,6 +1791,14 @@ jobs:
       # the forge API with the job's own token, no checkout, before codex
       # runs and after every uid 1000 process is killed. Each step's files
       # go in a root-only directory made here (0700), never the workspace.
+      # First, a cancelled run: every step below but the cleanups skips, and
+      # a job whose steps skip succeeds, so `Code Review (codex)` would pass
+      # the head unreviewed.
+      - name: Fail the required review context of a cancelled run
+        if: cancelled()
+        run: |
+          echo "::error::Code Review (codex): this run was cancelled before the review ran; the head cannot merge on it" >&2
+          exit 1
       - name: Start the job's clock and a root-only directory for the API steps
         id: clock
         if: env.FORGE == 'github'
@@ -5200,6 +5212,13 @@ jobs:
       SCOPE_RESULT: ${{ needs.scope.result }}
       REVIEW_RESULT: ${{ needs.review.result }}
     steps:
+      # A cancelled run skips every step below, and a job whose steps all
+      # skip succeeds: the head would pass `Code Review (codex)` unreviewed.
+      - name: Fail the required review context of a cancelled run
+        if: cancelled()
+        run: |
+          echo "::error::Code Review (codex): this run was cancelled before the gate read a verdict; the head cannot merge on it" >&2
+          exit 1
       - name: Require a Codex approval of the head, or a no-review change
         run: |
           set -euo pipefail
@@ -5547,7 +5566,9 @@ jobs:
     name: >-
       ${{ github.event_name == 'merge_group'
       && 'Code Review (codex)' || 'Code Review (merge queue only)' }}
-    if: github.event_name == 'merge_group'
+    # always(): a cancelled run would skip the job, and a skipped `Code
+    # Review (codex)` passes the queue; its first step fails it instead.
+    if: always() && github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -5561,6 +5582,11 @@ jobs:
       QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
       QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
     steps:
+      - name: Fail the required review context of a cancelled run
+        if: cancelled()
+        run: |
+          echo "::error::Code Review (codex): this run was cancelled before the queue read a verdict; the queue entry cannot merge on it" >&2
+          exit 1
       - name: Require a Codex approval of the queued PR's head
         run: |
           set -euo pipefail
