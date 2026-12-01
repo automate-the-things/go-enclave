@@ -15,11 +15,16 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	ciHistoryLine    = "# v1.64 (2026-12-01, owner direction relayed by the Tenant Agent: merge"
+	// ciHistoryLine is the start of the v1.65 history entry, the line after
+	// the header.
+	ciHistoryLine = "# v1.65 (2026-12-01, the Tenant Agent's order at 04:54Z, handbook issue "
 
-	// preflightRunsOn: v1.64 runs preflight hosted on every event, so no
-	// event, fork or variable can bring it to a self-hosted runner.
-	preflightRunsOn = "ubuntu-latest"
+	// preflightRunsOn: v1.65 runs preflight on ubuntu-latest unless
+	// CI_RUNNER_POOL is balanced; then it takes the v1.63 expression exactly
+	// (the main-only label on a push to main, else bigdisk or
+	// CI_PREFLIGHT_RUNS_ON for a push to main and a same-repository pull
+	// request, ubuntu-latest for a fork, merge_group and every other event).
+	preflightRunsOn = preflightRunner
 	// dockerRunsOn and gateRunsOn read the step's outputs.
 	dockerRunsOn = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
 	gateRunsOn   = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
@@ -30,7 +35,7 @@ const (
 	hostedDefault = `"ubuntu-latest"`
 )
 
-// runnerSelectEnv is the step's env as v1.64 writes it: v1.54's, the v1.62
+// runnerSelectEnv is the step's env as v1.64 and v1.65 write it: v1.54's, the v1.62
 // overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD) and
 // the v1.64 pool switch (POOL).
 var runnerSelectEnv = map[string]string{
@@ -91,8 +96,8 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		return "", nil, err
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
-	if len(lines) < 3 || lines[0] != ciTemplateHeader || lines[1] != ciHistoryLine {
-		bad = append(bad, "ci.yml does not open with the v1.64 header and its history block")
+	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
+		bad = append(bad, "ci.yml does not open with the v1.65 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -134,7 +139,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.64 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.65 does not", runnerSelectStep, k))
 			}
 		}
 	}
@@ -180,8 +185,13 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"header back at v1.53", ciTemplateHeader, "# ci-template: v1.53 — canonical CI for all first-party Go repos."},
 		{"step renamed back", "- name: " + runnerSelectStep, "- name: " + runnerSelectOld},
 		{"HS from env again", "HS: ${{ vars.CI_HOSTED_SHARE }}", "LIMIT: ${{ env.HOSTED_JOBS_PER_REPO }}"},
-		{"preflight back on a self-hosted runner", "    runs-on: ubuntu-latest   # v1.64", "    runs-on: [self-hosted, linux, x64, bigdisk]"},
-		{"preflight back on CI_PREFLIGHT_RUNS_ON", "    runs-on: ubuntu-latest   # v1.64", "    runs-on: ${{ fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '\"ubuntu-latest\"') }}"},
+		{"preflight back on a self-hosted runner", preflightRunsOnLine, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
+		{"preflight on CI_PREFLIGHT_RUNS_ON without the pool switch", preflightRunsOnLine, "    runs-on: ${{ fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '\"ubuntu-latest\"') }}"},
+		// v1.65: under CI_RUNNER_POOL=balanced preflight keeps the v1.63 runs-on.
+		{"preflight loses the v1.63 runs-on under balanced", preflightRunsOnLine, "    runs-on: ubuntu-latest   # v1.65"},
+		{"preflight self-hosted with the pool unset", "runs-on: ${{ vars.CI_RUNNER_POOL == 'balanced' && (", "runs-on: ${{ ("},
+		{"preflight loses the fork guard under balanced", " && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON", ")) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON"},
+		{"preflight loses the main-only label under balanced", " && fromJSON(format('[\"self-hosted\",\"linux\",\"x64\",\"{0}\"]', vars.CI_MAIN_RUNNER_LABEL)) || github.server_url", " && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || github.server_url"},
 		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
