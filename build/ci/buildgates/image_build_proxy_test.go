@@ -28,9 +28,11 @@ const hostedRunner = "ubuntu-latest"
 // when the hosted pool is full; off github.com each takes its forge label.
 // A pull request from a fork runs preflight GitHub-hosted, never on the pool.
 const (
-	preflightRunner = `${{ github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '["self-hosted","linux","x64","bigdisk"]') || 'ubuntu-latest' }}`
-	dockerRunner    = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
-	gateRunner      = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
+	preflightRunner = "ubuntu-latest" // v1.64: hosted on every event
+	// preflightRunsOnLine is preflight's runs-on line in ci.yml.
+	preflightRunsOnLine = "    runs-on: " + preflightRunner + "   # v1.64"
+	dockerRunner        = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
+	gateRunner          = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
 	// releaseRunner is publish-images' label list; its if runs it on
 	// github.com only when RELEASE_RUNNER is true (ci_tiers_test.go).
 	releaseRunner = "[self-hosted linux x64 release]"
@@ -142,8 +144,8 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 	}
 	wf := string(src)
 	for _, tc := range []struct{ name, old, new string }{
-		{"preflight on a bare self-hosted label", preflightRunner, "self-hosted"},
-		{"preflight on the docker runner", preflightRunner, dockerRunner},
+		{"preflight on a bare self-hosted label", preflightRunsOnLine, "    runs-on: self-hosted"},
+		{"preflight on the docker runner", preflightRunsOnLine, "    runs-on: " + dockerRunner},
 		{"image jobs on the pool", dockerRunner, poolRunner},
 		{"image jobs on a bare self-hosted label", dockerRunner, "self-hosted"},
 		{"image jobs on the hosted label", dockerRunner, hostedRunner},
