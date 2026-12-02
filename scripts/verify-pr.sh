@@ -140,7 +140,8 @@ left=
 
 # gotest MODULE DIR LOG [FLAG...]: go test -race in MODULE on DIR. Returns 0
 # on a pass, 2 when the tests ran past the timeout (named in $left), 1 on a
-# failure (the log printed).
+# failure (the log printed). Touched packages pass -cpu=1,2,8, as the
+# Makefile's TESTFLAGS do: some races show only with more than one CPU.
 gotest() {
   _m=$1 _d=$2 _log=$3
   shift 3
@@ -205,7 +206,7 @@ for d in $pkgs; do
   esac
   (cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" >/dev/null 2>&1) || continue
   rc=0
-  gotest "$m" "$d" "$tmp/log" || rc=$?
+  gotest "$m" "$d" "$tmp/log" -cpu=1,2,8 || rc=$?
   [ "$rc" -ne 1 ] || fail tests "go test $d"
   [ "$rc" -ne 0 ] || ran="$ran $d"
 done
