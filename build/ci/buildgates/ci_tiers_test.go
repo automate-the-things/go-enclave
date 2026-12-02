@@ -57,8 +57,12 @@ const (
 	// merge_group run takes always() as a pull request does, so a queue run
 	// stopped by cancellation posts a failing gate, never a skip. v1.67: when
 	// the repository variable CI_MERGE_QUEUE is `true` a pull request takes
-	// the not-canceled check; the merge_group run keeps always().
-	gateIf = "${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}" //nolint:misspell // GitHub Actions expression function cancelled()
+	// the not-canceled check; the merge_group run keeps always(). v1.73:
+	// under the merge queue a draft pull request's held run skips the gate.
+	gateIf = "${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && " + gateDraftSkip + " }}"
+	// gateDraftSkip (v1.73) skips CI Gate only on a draft's held
+	// pull_request run under the merge queue.
+	gateDraftSkip = "!(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft'))" //nolint:misspell // GitHub Actions expression function cancelled()
 	// gateCheckFunc opens the gate's check() (v1.30), which judges each job's
 	// result against its tier.
 	gateCheckFunc = "check() {"
@@ -103,8 +107,9 @@ const (
 	// variable RELEASE_RUNNER says a `release` runner serves it (v1.49).
 	publishJob = "publish-images"
 	// publishGuard is the template's term that skips publishJob on github.com
-	// unless RELEASE_RUNNER is true.
-	publishGuard = "github.server_url != 'https://github.com' || vars.RELEASE_RUNNER == 'true'"
+	// (v1.77: always; toolchain-image.yml publishes to ghcr.io there, and
+	// RELEASE_RUNNER no longer brings it back).
+	publishGuard = "github.server_url != 'https://github.com'"
 	// fullTierEnv is the gate's FULL_TIER value.
 	fullTierEnv = "${{ env.CI_FULL_TIER }}"
 	// nightlyTierIf is the gate's NIGHTLY value.
@@ -138,6 +143,11 @@ const (
 	termCode    = "needs.preflight.outputs.docs_only != 'true'"
 	termScoped  = "needs.preflight.outputs.lint_gates != 'false'"
 	termPRFull  = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')"
+	// termIntegration (v1.76): a ci:full pull request runs the integration
+	// job only when a changed file matches INTEGRATION_PATTERN. Only
+	// integrationJob takes it, and it must.
+	termIntegration = "needs.preflight.outputs.integration_paths != 'false'"
+	integrationJob  = "integration"
 )
 
 // tierTerms are the terms each gate tier's job `if:` must hold; termDraft and
@@ -507,6 +517,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			continue // gateCheckViolations reports the missing check line
 		}
 		terms := ifTerms(job.If)
+		if name == integrationJob && !slices.Contains(terms, termIntegration) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.76)", name, job.If, termIntegration))
+		}
 		for _, want := range tierTerms[t] {
 			if !slices.Contains(terms, want) {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if (%v) lacks %q", name, t, job.If, want))
@@ -516,7 +529,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			// v1.67: the template's integration job, full tier again, keeps
 			// the docs-only term it took as a code-tier job in v1.41.
 			codeInFull := term == termCode && t == "full"
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull {
+			// v1.76: the integration job's path scope, and no other job's.
+			integrationScope := term == termIntegration && t == "full" && name == integrationJob
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -889,6 +904,9 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"releasability test undeclared", "  RELEASABILITY_TEST:", "  RELEASABILITY_TEST_X:"},
 		{"lint-gates pattern undeclared", "  LINT_GATES_PATTERN:", "  LINT_GATES_PATTERN_X:"},
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
+		{"gate skips every held draft", " && " + gateDraftSkip + " }}\n", " && !startsWith(needs.preflight.outputs.hold, 'draft') }}\n"},
+		{"integration loses the path scope", " && " + termIntegration + " }}\n", " }}\n"},
+		{"lint-gates takes the integration path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " }}\n", "needs.preflight.outputs.verdict == 'run' && " + termIntegration + " && " + termScoped + " }}\n"},
 		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
 		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},
@@ -910,8 +928,9 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate without its held step", "      - name: " + gateHeldStep + "\n", "      - name: Report a hold\n"},
 		{"gate checks a held run", "        if: " + gateCheckIf + "   # v1.70\n", ""},
 		{"gate uses an action", "      - name: Fail closed on any non-success\n", "      - uses: actions/checkout@abc # v7\n      - name: Fail closed on any non-success\n"},
-		{"publish-images runs", " && (" + publishGuard + ") }}\n", " }}\n"},
-		{"publish-images guard ored away", " && (" + publishGuard + ") }}\n", " || (" + publishGuard + ") }}\n"},
+		{"publish-images runs", " && " + publishGuard + " }}\n", " }}\n"},
+		{"publish-images guard ored away", " && " + publishGuard + " }}\n", " || " + publishGuard + " }}\n"},
+		{"publish-images back on RELEASE_RUNNER", " && " + publishGuard + " }}\n", " && (" + publishGuard + " || vars.RELEASE_RUNNER == 'true') }}\n"},
 		{"publish-images dropped", "  publish-images:\n", "  publish-images-x:\n"},
 		{"timeout off its value", "    timeout-minutes: 56 ", "    timeout-minutes: 90 "},
 		{"job without a timeout", "    timeout-minutes: 5        # v1.30\n", ""},
