@@ -25,16 +25,16 @@ const (
 )
 
 // fakeTEE is a teeDriver that stands in for the Linux TEE driver and, behind
-// it, for a trusted application with GET_INFO, SEAL and UNSEAL. It checks
+// it, for a trusted application with GET_INFO and GET_RANDOM. It checks
 // what the driver checks (the device and shared-memory fds, the buffer
-// sizes, each memref's shared memory and bounds) and what a SEAL-capable TA
-// checks (the parameter types), and reads and writes the memrefs in the
-// shared memory the client allocated or registered, as the kernel does.
+// sizes, each memref's shared memory and bounds) and what the TA checks (the
+// parameter types), and reads and writes the memrefs in the shared memory
+// the client allocated or registered, as the kernel does.
 //
-// SEAL's blob is the TA's own: a 12-byte nonce, then AES-256-GCM of the
-// plaintext under a key only the fake holds, with the associated data as
-// the AAD. UNSEAL answers TEE_ERROR_BAD_FORMAT for a blob too short to be
-// one and TEE_ERROR_MAC_INVALID for one that does not open.
+// GET_INFO answers the interface version and flags in a value output.
+// GET_RANDOM fills its output memref, of 1 to taRandomMax bytes, with the
+// call's count. Either answers TEE_ERROR_BAD_PARAMETERS for other parameter
+// types or sizes, and any other command TEE_ERROR_NOT_SUPPORTED.
 type fakeTEE struct {
 	regMem bool
 
