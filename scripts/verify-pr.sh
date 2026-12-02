@@ -12,7 +12,10 @@
 #               (coverage-gate.sh)
 #   6 tests     go test -race on each touched package (deleted .go files
 #               included); one that runs past the timeout is left to CI and
-#               named. A touched build/ci/buildgates runs its make targets
+#               named. A touched build/ci/buildgates runs its make targets,
+#               and a change under scripts/ or to the Makefile the script
+#               suites that test it (check-project-scripts,
+#               check-in-toolchain-image, check-scripts)
 # Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
 # pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
@@ -197,6 +200,31 @@ for m in $nested; do
   say "tests: ran make $gates ($m)"
   gated=yes
 done
+# A change under scripts/ or to the Makefile runs the make targets that test
+# it: check-project-scripts for the scripts project-scripts_test.sh drives,
+# check-in-toolchain-image for in-toolchain-image*.sh, check-scripts for the
+# rest; the Makefile and lib.sh, which every script reads, run all three.
+# check-scripts is left out when the buildgates targets above ran it.
+suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
+  case $f in
+    Makefile|scripts/lib.sh) printf '%s\n' check-in-toolchain-image check-project-scripts check-scripts ;;
+    scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
+    scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
+    scripts/release-verify.sh|scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
+    scripts/*) echo check-scripts ;;
+  esac
+done | sort -u)
+targets=
+for t in $suites; do
+  [ "$t" != check-scripts ] || [ -z "$gated" ] || continue
+  targets="$targets $t"
+done
+if [ -n "$targets" ]; then
+  # shellcheck disable=SC2086 # a list of targets
+  "$mk" --no-print-directory -s $targets || fail tests "make$targets"
+  say "tests: ran make$targets (scripts/ or the Makefile)"
+  gated=yes
+fi
 for d in $pkgs; do
   case " $new " in *" $d "*) continue ;; esac
   m=$(module_of "$d")
