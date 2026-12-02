@@ -62,6 +62,9 @@ const (
 	// gateCheckFunc opens the gate's check() (v1.30), which judges each job's
 	// result against its tier.
 	gateCheckFunc = "check() {"
+	// gateHeldCheck is the v1.67 test that passes a held pull request run
+	// before any check line; it reads preflight's result but tags no job.
+	gateHeldCheck = `if [ "${SCHEDULE_GUARD}" = held ] && [ "${PULL}" = true ] && [ "${{ needs.preflight.result }}" = success ]; then`
 	// fullTierIf is ci.yml's workflow-level CI_FULL_TIER (v1.30), which the
 	// gate's FULL_TIER reads. v1.67: true on every event but a dispatch off
 	// main and ci/deps-bump, and on a pull request only when it is labeled
@@ -178,9 +181,10 @@ var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasa
 var ciPullRequestTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
 
 var (
-	// gateCheckLine is one tagged result in the gate script:
+	// gateCheckLine is one tagged result in the gate script, with an
+	// optional trailing comment (v1.67 tags integration `full   # ...`):
 	//   check image       "${{ needs.image.result }}" code
-	gateCheckLine = regexp.MustCompile(`^\s*check\s+([A-Za-z0-9_-]+)\s+"\$\{\{ needs\.([A-Za-z0-9_-]+)\.result \}\}"\s+([a-z]+)\s*$`)
+	gateCheckLine = regexp.MustCompile(`^\s*check\s+([A-Za-z0-9_-]+)\s+"\$\{\{ needs\.([A-Za-z0-9_-]+)\.result \}\}"\s+([a-z]+)\s*(#.*)?$`)
 	// needsResult finds every result the gate reads, tagged or not.
 	needsResult = regexp.MustCompile(`needs\.([A-Za-z0-9_-]+)\.result`)
 )
@@ -366,7 +370,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 		}
 		for line := range strings.SplitSeq(st.Run, "\n") {
 			refs := needsResult.FindAllStringSubmatch(line, -1)
-			if len(refs) == 0 {
+			if len(refs) == 0 || strings.TrimSpace(line) == gateHeldCheck {
 				continue
 			}
 			m := gateCheckLine.FindStringSubmatch(line)
