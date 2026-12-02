@@ -64,6 +64,7 @@ skipping tests. It needs:
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates`: action pins, the feature map, changelog assembly and the scripts |
+| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint and tests on what the branch changes against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` | Every gate that does not need Docker |
 | `make ci` | The full local gate. A pull request must pass it |
 | `make help` | Every target and variable |

@@ -23,6 +23,7 @@ rules.
 | `make integration-test` / `make integration-test-<feature>` | The integration suite in the devcontainer (needs Docker); never on the host |
 | `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
+| `make verify-pr` | The checks a branch passes before its PR opens, on what it changes against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` / `make ci` | The full gate without Docker / with Docker |
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
 
