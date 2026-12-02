@@ -10,8 +10,9 @@
 #               diff touches .github/ or testdata/*-tests.*
 #   5 coverage  each package new since the merge base meets the floor
 #               (coverage-gate.sh)
-#   6 tests     go test -race on each touched package; one that runs past
-#               the timeout is left to CI and named
+#   6 tests     go test -race on each touched package (deleted .go files
+#               included); one that runs past the timeout is left to CI and
+#               named. A touched build/ci/buildgates runs its make targets
 # Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
 # pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
@@ -54,20 +55,29 @@ module_of() {
   echo .
 }
 
-# The touched package directories: those of the changed .go files that still
-# exist, testdata/ excluded, each once.
+# has_go DIR: DIR holds a .go file at HEAD.
+has_go() {
+  if [ "$1" = . ]; then _t=$(git ls-tree --name-only HEAD); else _t=$(git ls-tree --name-only HEAD -- "$1/"); fi
+  case $_t in *.go|*.go"$NL"*) return 0 ;; esac
+  return 1
+}
+
+# The touched package directories: those of the changed .go files, added,
+# changed or deleted, whose directory still holds Go files at HEAD, testdata/
+# excluded, each once.
 pkgs=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   case $f in *.go) ;; *) continue ;; esac
   case /$f in */testdata/*) continue ;; esac
-  [ -f "$f" ] || continue
-  case $f in */*) printf '%s\n' "${f%/*}" ;; *) echo . ;; esac
+  case $f in */*) d=${f%/*} ;; *) d=. ;; esac
+  [ -f "$f" ] || has_go "$d" || continue
+  printf '%s\n' "$d"
 done | sort -u)
 
-# The nested modules the diff touches (any changed file, not only .go).
+# The nested modules the diff touches (any changed file, not only .go, and
+# deleted ones too).
 nested=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   [ -n "$f" ] || continue
   case $f in */*) d=${f%/*} ;; *) d=. ;; esac
-  [ -d "$d" ] || continue
   m=$(module_of "$d")
   [ "$m" = . ] || printf '%s\n' "$m"
 done | sort -u)
@@ -170,13 +180,26 @@ else
   say "coverage: skipped (no new package since $base_ref)"
 fi
 
-# 6. Touched-package tests.
+# 6. Touched-package tests. The build/ci/buildgates module runs under the make
+# targets that, together, run every one of its tests (check-buildgates once
+# only: step 4 may have run it).
 ran=
+gated=
+for m in $nested; do
+  [ "$m" = build/ci/buildgates ] || continue
+  gates="check-releasability check-changelog-assembly check-scripts"
+  [ -n "$wf" ] || gates="check-buildgates $gates"
+  # shellcheck disable=SC2086 # a list of targets
+  "$mk" --no-print-directory -s $gates || fail tests "make $gates"
+  say "tests: ran make $gates ($m)"
+  gated=yes
+done
 for d in $pkgs; do
   case " $new " in *" $d "*) continue ;; esac
   m=$(module_of "$d")
   case $m in
     .|backends/*) ;;
+    build/ci/buildgates) continue ;;
     *) say "tests: $d skipped (module $m runs under its own make target)"; continue ;;
   esac
   (cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" >/dev/null 2>&1) || continue
@@ -187,7 +210,7 @@ for d in $pkgs; do
 done
 if [ -n "$ran" ]; then
   say "tests: ran go test -race on:$ran"
-elif [ -z "$left" ]; then
+elif [ -z "$left" ] && [ -z "$gated" ]; then
   say "tests: skipped (no touched package${new:+ beyond the new ones})"
 fi
 [ -z "$left" ] || say "tests: left to CI (past $timeout):$left"
