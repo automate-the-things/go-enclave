@@ -40,7 +40,7 @@ import (
 // Every workflow that runs on pull_request also cancels the superseded run of
 // its ref (devops §9b), and three schedules exist: ci.yml's,
 // which runs the full tier and Soak weekly, nightly.yml's daily slot, and
-// automerge.yml's 30-minute sweep (automerge v13.4, the template's); no
+// automerge.yml's 30-minute sweep (automerge v13.6, the template's); no
 // other workflow has a schedule.
 
 const (
@@ -62,9 +62,11 @@ const (
 	// gateCheckFunc opens the gate's check() (v1.30), which judges each job's
 	// result against its tier.
 	gateCheckFunc = "check() {"
-	// gateHeldCheck is the v1.67 test that passes a held pull request run
-	// before any check line; it reads preflight's result but tags no job.
-	gateHeldCheck = `if [ "${SCHEDULE_GUARD}" = held ] && [ "${PULL}" = true ] && [ "${{ needs.preflight.result }}" = success ]; then`
+	// gateHeldStep is CI Gate's first step since v1.70: it reports a held
+	// pull request run, passing only under the merge queue, and the check()
+	// step runs only when it skipped (gateCheckIf).
+	gateHeldStep = "Report a held run (v1.70)"
+	gateCheckIf  = "${{ steps.held.outcome == 'skipped' }}"
 	// fullTierIf is ci.yml's workflow-level CI_FULL_TIER (v1.30), which the
 	// gate's FULL_TIER reads. v1.67: true on every event but a dispatch off
 	// main and ci/deps-bump, and on a pull request only when it is labeled
@@ -202,6 +204,7 @@ type tieredJob struct {
 	Needs   jobNeeds `yaml:"needs"`
 	Timeout int      `yaml:"timeout-minutes"`
 	Steps   []struct {
+		Name string            `yaml:"name"`
 		If   any               `yaml:"if"`
 		Uses string            `yaml:"uses"`
 		Env  map[string]string `yaml:"env"`
@@ -291,6 +294,14 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if st.Uses != "" {
 			bad = append(bad, fmt.Sprintf("job %s step %d: uses %s; the gate runner is too small for actions, run shell only", ciGateJob, i+1, st.Uses))
 		}
+		// v1.70: the held step comes first, and the check() step runs only
+		// when it skipped, so a held run is judged by the held step alone.
+		if i == 0 && st.Name != gateHeldStep {
+			bad = append(bad, fmt.Sprintf("job %s: the first step is %q, want %q", ciGateJob, st.Name, gateHeldStep))
+		}
+		if strings.Contains(st.Run, gateCheckFunc) && st.If != gateCheckIf {
+			bad = append(bad, fmt.Sprintf("job %s: the check() step's if is %v, want %s", ciGateJob, st.If, gateCheckIf))
+		}
 	}
 	var jobs, gated []string
 	for name := range wf.Jobs {
@@ -370,7 +381,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 		}
 		for line := range strings.SplitSeq(st.Run, "\n") {
 			refs := needsResult.FindAllStringSubmatch(line, -1)
-			if len(refs) == 0 || strings.TrimSpace(line) == gateHeldCheck {
+			if len(refs) == 0 {
 				continue
 			}
 			m := gateCheckLine.FindStringSubmatch(line)
@@ -904,6 +915,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"deps-check back in the PR gate", "      - name: make gosec\n", "      - name: make deps-check\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make deps-check\n      - name: make gosec\n"},
 		{"make security back in the image job", "      - name: make build\n", "      - name: make security\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make security\n      - name: make build\n"},
 		{"gosec back on the PR tier only", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.CI_FULL_TIER != 'true' && needs.preflight"}, //nolint:misspell // the Actions function's spelling, not prose
+		{"gate without its held step", "      - name: " + gateHeldStep + "\n", "      - name: Report a hold\n"},
+		{"gate checks a held run", "        if: " + gateCheckIf + "   # v1.70\n", ""},
 		{"gate uses an action", "      - name: Fail closed on any non-success\n", "      - uses: actions/checkout@abc # v7\n      - name: Fail closed on any non-success\n"},
 		{"publish-images runs", " && (" + publishGuard + ") }}\n", " }}\n"},
 		{"publish-images guard ored away", " && (" + publishGuard + ") }}\n", " || (" + publishGuard + ") }}\n"},

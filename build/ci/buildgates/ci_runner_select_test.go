@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.67 history entry, the line after
+	// ciHistoryLine is the start of the v1.70 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.67 (2026-12-01, the Tenant Agent's order at 18:17Z: "
+	ciHistoryLine = "# v1.70 (2026-12-01, the Codex review of "
 
 	// preflightRunsOn: v1.66 runs preflight on ubuntu-latest unless
 	// CI_RUNNER_POOL is balanced; then ubuntu-latest for a push to main with
@@ -35,7 +35,7 @@ const (
 	hostedDefault = `"ubuntu-latest"`
 )
 
-// runnerSelectEnv is the step's env as v1.67 writes it: v1.54's, the v1.62
+// runnerSelectEnv is the step's env as v1.67 to v1.70 write it: v1.54's, the v1.62
 // overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD), the
 // v1.64 pool switch (POOL) and the v1.67 queue runner label (QL).
 var runnerSelectEnv = map[string]string{
@@ -98,7 +98,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.67 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.70 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -140,7 +140,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.67 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.70 does not", runnerSelectStep, k))
 			}
 		}
 	}

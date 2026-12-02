@@ -18,6 +18,11 @@ var ciPythonSuites = []string{
 	// The merge queue: the gate's merge_group trigger, its always() and the
 	// balanced placement of a queue run.
 	"testdata/merge-queue-tests.py",
+	// The held run (v1.70): the hold step, the guard, CI Gate's held step
+	// and automerge's restart, run under bash.
+	"testdata/hold-tests.py",
+	// CI Gate's always() and !cancelled() conditions per event.
+	"testdata/ci-gate-cancel-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
