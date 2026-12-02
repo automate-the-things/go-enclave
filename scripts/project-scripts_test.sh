@@ -468,7 +468,7 @@ topic notgo/a.go par/a.go
 vrun
 what="verify-pr: a first package in a directory that held no Go file at the base is new"
 check all 'rc_is 0' 'says "coverage: ran on the new packages: notgo par"' \
-  'called "go vr : test -race -count=1 -timeout=120s -covermode=atomic -coverprofile=<tmp>/cover.out ./par"'
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./par"'
 
 topic root.go
 vrun
@@ -478,7 +478,7 @@ check all 'rc_is 0' 'says "coverage: skipped (no new package since main)"' '! gr
 topic newpkg/a.go old/old.go
 vrun
 what="verify-pr: a new package is held to the floor, and tested once"
-check all 'rc_is 0' 'called "go vr : test -race -count=1 -timeout=120s -covermode=atomic -coverprofile=<tmp>/cover.out ./newpkg"' \
+check all 'rc_is 0' 'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./newpkg"' \
   'says "example.com/m/newpkg coverage: 100.00%"' 'says "coverage: ran on the new packages: newpkg"' \
   'says "tests: ran go test -race on: old"' '[ "$(grep -c "test -race.*newpkg" "$D/calls")" -eq 1 ]' tmp_empty
 
