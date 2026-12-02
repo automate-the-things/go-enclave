@@ -411,8 +411,12 @@ done
 V="$D/vr"
 git init -q -b main "$V"
 echo 'module example.com/m' > "$V/go.mod"
-mkdir -p "$V/old" "$V/backends/b"
+mkdir -p "$V/old" "$V/gone" "$V/backends/b" "$V/build/ci/buildgates"
 echo 'package old' > "$V/old/old.go"
+echo 'package old' > "$V/old/keep.go"
+echo 'package gone' > "$V/gone/gone.go"
+echo 'module example.com/g' > "$V/build/ci/buildgates/go.mod"
+echo 'package buildgates' > "$V/build/ci/buildgates/gates.go"
 echo 'module example.com/b' > "$V/backends/b/go.mod"
 echo 'package b' > "$V/backends/b/b.go"
 git -C "$V" add -A
@@ -493,6 +497,21 @@ vrun
 what="verify-pr: a nested module under backends/ is linted and tested from its own go.mod"
 check all 'rc_is 0' 'called "$lint_diff"' 'called "golangci-lint b : run --new-from-rev=$vbase ./..."' \
   'called "go b : test -race -count=1 -timeout=120s ."' 'says "tests: ran go test -race on: backends/b"'
+
+topic build/ci/buildgates/gates_test.go
+vrun
+what="verify-pr: a change only in build/ci/buildgates runs that module's make targets"
+check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbase ./..."' \
+  'called "make vr : --no-print-directory -s check-buildgates check-releasability check-changelog-assembly check-scripts"' \
+  'says "tests: ran make check-buildgates check-releasability check-changelog-assembly check-scripts (build/ci/buildgates)"' \
+  '! grep -q "test -race" "$D/calls"'
+
+git -C "$V" checkout -q -B topic main
+git -C "$V" rm -q old/keep.go gone/gone.go
+git -C "$V" commit -q -m topic
+vrun
+what="verify-pr: deleting a Go file tests its package when the package survives, and not when it is gone"
+check all 'rc_is 0' 'called "$gotest_old"' '! grep -q "test.*gone" "$D/calls"' 'says "tests: ran go test -race on: old"'
 
 topic old/old.go
 vrun VERIFY_BASE=nosuch
