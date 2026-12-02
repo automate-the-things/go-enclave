@@ -140,8 +140,9 @@ left=
 
 # gotest MODULE DIR LOG [FLAG...]: go test -race in MODULE on DIR. Returns 0
 # on a pass, 2 when the tests ran past the timeout (named in $left), 1 on a
-# failure (the log printed). Touched packages pass -cpu=1,2,8, as the
-# Makefile's TESTFLAGS do: some races show only with more than one CPU.
+# failure (the log printed). Every caller passes -cpu=1,2,8, as the
+# Makefile's TESTFLAGS do: some races show only with more than one CPU, and
+# a new package's coverage run is its only test run.
 gotest() {
   _m=$1 _d=$2 _log=$3
   shift 3
@@ -168,7 +169,7 @@ for d in $pkgs; do
   }
   prof="$tmp/cover.out"
   rc=0
-  gotest "$m" "$d" "$tmp/log" -covermode=atomic -coverprofile="$prof" || rc=$?
+  gotest "$m" "$d" "$tmp/log" -cpu=1,2,8 -covermode=atomic -coverprofile="$prof" || rc=$?
   case $rc in
     0) sh "${0%/*}/coverage-gate.sh" "$floor" "$prof" "$ip" || fail coverage "$d is below the $floor% floor" ;;
     2) say "coverage: $d left to CI (its tests run past $timeout)" ;;
