@@ -748,6 +748,16 @@ check-ci-python-suites:
 lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites
 	@echo "lint-gates completed successfully"
 
+## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)
+## VERIFY_BASE=<ref>: verify-pr: the branch the diff is taken against, at its merge base with HEAD (default main, then origin/main; neither: a full lint, no tests)
+# Runs on the committed tip; each step prints one line (ran, skipped and why,
+# or FAIL) and the first failure stops the run.
+$(call raw_bind,VERIFY_BASE)
+.PHONY: verify-pr
+verify-pr:
+	@bin=$(call tool,golangci-lint,GOLANGCI) && \
+	GOLANGCI="$$bin" GOLANGCI_FLAGS='$(GOLANGCI_FLAGS)' MAKE='$(MAKE)' sh scripts/verify-pr.sh
+
 # CI AGGREGATES. ci.yml and release.yml each call these, one per job, so a job
 # is one `make` line and the two workflows cannot drift apart. Each target runs
 # once per invocation, however many others depend on it: lint-go carries vet,

@@ -1,0 +1,193 @@
+#!/bin/sh
+# verify-pr.sh: the checks a branch passes before its pull request opens; run
+# from the repository root (make verify-pr). Six steps, in order, stopping at
+# the first failure; each prints one line: ran, skipped (and why) or FAIL.
+#   1 fmt       make fmt-check
+#   2 lint      golangci-lint --new-from-rev=<merge base>, root and every
+#               touched nested module; a full lint when no base ref exists
+#   3 spec      make changelog-check: changelog.d/ against docs/SPEC.md
+#   4 workflows make check-ci-python-suites check-buildgates, only when the
+#               diff touches .github/ or testdata/*-tests.*
+#   5 coverage  each package new since the merge base meets the floor
+#               (coverage-gate.sh)
+#   6 tests     go test -race on each touched package; one that runs past
+#               the timeout is left to CI and named
+# Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
+# pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
+# VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
+set -eu
+# shellcheck source=lib.sh
+. "${0%/*}/lib.sh"
+
+go_cmd=${GOCMD:-go}
+mk=${MAKE:-make}
+floor=${COVERAGE_THRESHOLD:-90}
+timeout=${VERIFY_TEST_TIMEOUT:-120s}
+lint_bin=${GOLANGCI:-golangci-lint}
+lint_flags=${GOLANGCI_FLAGS:-run}
+[ -f go.mod ] || die "no go.mod here (run from the repository root)"
+
+say() { printf 'verify-pr: %s\n' "$*"; }
+fail() { say "$1: FAIL${2:+ ($2)}"; exit 1; }
+
+# The merge base of HEAD and VERIFY_BASE, else origin/main; empty when
+# neither names a commit.
+base=
+for ref in "${VERIFY_BASE:-main}" origin/main; do
+  if git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1; then
+    base=$(git merge-base "$ref" HEAD) || base=
+    [ -z "$base" ] || { base_ref=$ref; break; }
+  fi
+done
+
+changed=
+[ -z "$base" ] || changed=$(git diff --name-only --no-renames "$base" HEAD --)
+
+# module_of DIR: the directory of the nearest go.mod at or above DIR ("." for
+# the root module).
+module_of() {
+  _d=$1
+  while [ "$_d" != . ]; do
+    [ ! -f "$_d/go.mod" ] || { printf '%s\n' "$_d"; return; }
+    case $_d in */*) _d=${_d%/*} ;; *) _d=. ;; esac
+  done
+  echo .
+}
+
+# The touched package directories: those of the changed .go files that still
+# exist, testdata/ excluded, each once.
+pkgs=$(printf '%s\n' "$changed" | while IFS= read -r f; do
+  case $f in *.go) ;; *) continue ;; esac
+  case /$f in */testdata/*) continue ;; esac
+  [ -f "$f" ] || continue
+  case $f in */*) printf '%s\n' "${f%/*}" ;; *) echo . ;; esac
+done | sort -u)
+
+# The nested modules the diff touches (any changed file, not only .go).
+nested=$(printf '%s\n' "$changed" | while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case $f in */*) d=${f%/*} ;; *) d=. ;; esac
+  [ -d "$d" ] || continue
+  m=$(module_of "$d")
+  [ "$m" = . ] || printf '%s\n' "$m"
+done | sort -u)
+
+# rel MODULE DIR: DIR as a ./ path inside MODULE.
+rel() { if [ "$1" = . ]; then echo "./$2"; elif [ "$1" = "$2" ]; then echo .; else echo "./${2#"$1"/}"; fi; }
+
+# 1. Format.
+"$mk" --no-print-directory -s fmt-check || fail fmt "make fmt-check"
+say "fmt: ran make fmt-check"
+
+# 2. Lint, on the diff.
+if [ -n "$base" ]; then
+  # shellcheck disable=SC2086 # GOLANGCI_FLAGS is a word list
+  "$lint_bin" $lint_flags --new-from-rev="$base" ./... || fail lint "golangci-lint, root module"
+  for m in $nested; do
+    # shellcheck disable=SC2086
+    (cd "$m" && "$lint_bin" $lint_flags --new-from-rev="$base" ./...) || fail lint "golangci-lint, $m"
+  done
+  # shellcheck disable=SC2086 # one word per module
+  say "lint: ran golangci-lint on the diff from $base_ref (root${nested:+$(printf ' %s' $nested)})"
+else
+  say "lint: neither ${VERIFY_BASE:-main} nor origin/main names a commit; linting everything"
+  # shellcheck disable=SC2086
+  "$lint_bin" $lint_flags ./... || fail lint "golangci-lint, root module"
+  say "lint: ran golangci-lint on the whole root module (no base)"
+fi
+
+# 3. SPEC agreement.
+"$mk" --no-print-directory -s changelog-check || fail spec "make changelog-check"
+say "spec: ran make changelog-check"
+
+# 4. Workflow pin tests.
+if [ -z "$base" ]; then
+  wf=yes why="no base"
+else
+  wf=$(printf '%s\n' "$changed" | while IFS= read -r f; do
+    case $f in .github/*|testdata/*-tests.*) echo yes; break ;; esac
+  done)
+  why="the diff touches .github/ or testdata/*-tests.*"
+fi
+if [ -n "$wf" ]; then
+  "$mk" --no-print-directory -s check-ci-python-suites check-buildgates || fail workflows "make check-ci-python-suites check-buildgates"
+  say "workflows: ran make check-ci-python-suites check-buildgates ($why)"
+else
+  say "workflows: skipped (the diff touches neither .github/ nor testdata/*-tests.*)"
+fi
+
+# 5 and 6 need the diff.
+if [ -z "$base" ]; then
+  say "coverage: skipped (no base to tell new packages from)"
+  say "tests: skipped (no base to tell touched packages from; run make test)"
+  exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+left=
+
+# gotest MODULE DIR LOG [FLAG...]: go test -race in MODULE on DIR. Returns 0
+# on a pass, 2 when the tests ran past the timeout (named in $left), 1 on a
+# failure (the log printed).
+gotest() {
+  _m=$1 _d=$2 _log=$3
+  shift 3
+  if (cd "$_m" && "$go_cmd" test -race -count=1 -timeout="$timeout" "$@" "$(rel "$_m" "$_d")") > "$_log" 2>&1; then
+    return 0
+  fi
+  if grep -q 'test timed out after' "$_log"; then
+    left="$left $_d"
+    return 2
+  fi
+  cat "$_log"
+  return 1
+}
+
+# 5. Coverage on new packages.
+new=
+for d in $pkgs; do
+  git cat-file -e "$base:$d" 2>/dev/null && continue
+  m=$(module_of "$d")
+  case $m in .|backends/*) ;; *) continue ;; esac
+  ip=$(cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" 2>/dev/null) || {
+    say "coverage: $d skipped (no package without build tags)"
+    continue
+  }
+  prof="$tmp/cover.out"
+  rc=0
+  gotest "$m" "$d" "$tmp/log" -covermode=atomic -coverprofile="$prof" || rc=$?
+  case $rc in
+    0) sh "${0%/*}/coverage-gate.sh" "$floor" "$prof" "$ip" || fail coverage "$d is below the $floor% floor" ;;
+    2) say "coverage: $d left to CI (its tests run past $timeout)" ;;
+    *) fail coverage "go test $d" ;;
+  esac
+  new="$new $d"
+done
+if [ -n "$new" ]; then
+  say "coverage: ran on the new packages:$new"
+else
+  say "coverage: skipped (no new package since $base_ref)"
+fi
+
+# 6. Touched-package tests.
+ran=
+for d in $pkgs; do
+  case " $new " in *" $d "*) continue ;; esac
+  m=$(module_of "$d")
+  case $m in
+    .|backends/*) ;;
+    *) say "tests: $d skipped (module $m runs under its own make target)"; continue ;;
+  esac
+  (cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" >/dev/null 2>&1) || continue
+  rc=0
+  gotest "$m" "$d" "$tmp/log" || rc=$?
+  [ "$rc" -ne 1 ] || fail tests "go test $d"
+  [ "$rc" -ne 0 ] || ran="$ran $d"
+done
+if [ -n "$ran" ]; then
+  say "tests: ran go test -race on:$ran"
+elif [ -z "$left" ]; then
+  say "tests: skipped (no touched package${new:+ beyond the new ones})"
+fi
+[ -z "$left" ] || say "tests: left to CI (past $timeout):$left"
