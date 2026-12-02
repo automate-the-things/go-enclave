@@ -441,7 +441,7 @@ vrun() { run "$V" PATH="$D/vbin:$PATH" MAKE=make GOCMD=go GOLANGCI=golangci-lint
 called() { grep -qxF -- "$1" "$D/calls"; }
 lint_diff="golangci-lint vr : run --new-from-rev=$vbase ./..."
 wf_make='make vr : --no-print-directory -s check-ci-python-suites check-buildgates'
-gotest_old='go vr : test -race -count=1 -timeout=120s ./old'
+gotest_old='go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./old'
 
 topic old/old.go
 vrun
@@ -511,7 +511,7 @@ topic backends/b/b.go
 vrun
 what="verify-pr: a nested module under backends/ is linted and tested from its own go.mod"
 check all 'rc_is 0' 'called "$lint_diff"' 'called "golangci-lint b : run --new-from-rev=$vbase ./..."' \
-  'called "go b : test -race -count=1 -timeout=120s ."' 'says "tests: ran go test -race on: backends/b"'
+  'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ."' 'says "tests: ran go test -race on: backends/b"'
 
 topic build/ci/buildgates/gates_test.go
 vrun
