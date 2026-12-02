@@ -576,11 +576,14 @@ func TestSweepNeedleNeverStartsWithZero(t *testing.T) {
 
 // TestSweepUnderSignalsBoundsAStalledSweep stalls the sweep past its
 // deadline. The sweep must fail within the bound, wherever it is stuck.
+// Under the race detector the elapsed-time bound is not asserted: its
+// instrumentation stretches the child's start and exit by an unknown
+// factor. The deadline's error and the child's progress still are.
 func TestSweepUnderSignalsBoundsAStalledSweep(t *testing.T) {
 	const limit = 2 * time.Second
 	start := time.Now()
 	out, _, _, err := runSweepChild(childStall, 32, limit)
-	if took := time.Since(start); took > limit+5*time.Second {
+	if took := time.Since(start); !raceEnabled && took > limit+5*time.Second {
 		t.Fatalf("a stalled sweep returned after %v; the deadline is %v", took, limit)
 	}
 	if err == nil {
