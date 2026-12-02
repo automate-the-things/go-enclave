@@ -415,6 +415,10 @@ mkdir -p "$V/old" "$V/gone" "$V/backends/b" "$V/build/ci/buildgates"
 echo 'package old' > "$V/old/old.go"
 echo 'package old' > "$V/old/keep.go"
 echo 'package gone' > "$V/gone/gone.go"
+echo 'package m' > "$V/root.go"
+mkdir -p "$V/notgo" "$V/par/child"
+echo notes > "$V/notgo/README.md"
+echo 'package child' > "$V/par/child/c.go"
 echo 'module example.com/g' > "$V/build/ci/buildgates/go.mod"
 echo 'package buildgates' > "$V/build/ci/buildgates/gates.go"
 echo 'module example.com/b' > "$V/backends/b/go.mod"
@@ -426,7 +430,7 @@ vbase=$(git -C "$V" rev-parse HEAD)
 topic() {
   git -C "$V" checkout -q -B topic main
   for _f in "$@"; do
-    mkdir -p "$V/${_f%/*}"
+    case $_f in */*) mkdir -p "$V/${_f%/*}" ;; esac
     case $_f in *.go) _p=${_f%/*}; echo "package ${_p##*/} // $_f" ;; *) echo changed ;; esac >> "$V/$_f"
   done
   git -C "$V" add -A
@@ -459,6 +463,17 @@ topic docs/x.md testdata/other.txt
 vrun
 what="verify-pr: a diff outside .github/ and testdata/*-tests.* skips the workflow suites"
 check all 'rc_is 0' '! called "$wf_make"' 'says "workflows: skipped"'
+
+topic notgo/a.go par/a.go
+vrun
+what="verify-pr: a first package in a directory that held no Go file at the base is new"
+check all 'rc_is 0' 'says "coverage: ran on the new packages: notgo par"' \
+  'called "go vr : test -race -count=1 -timeout=120s -covermode=atomic -coverprofile=<tmp>/cover.out ./par"'
+
+topic root.go
+vrun
+what="verify-pr: the root package, with Go files at the base, is not new"
+check all 'rc_is 0' 'says "coverage: skipped (no new package since main)"' '! grep -q "coverprofile" "$D/calls"'
 
 topic newpkg/a.go old/old.go
 vrun
