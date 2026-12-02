@@ -55,9 +55,10 @@ module_of() {
   echo .
 }
 
-# has_go DIR: DIR holds a .go file at HEAD.
+# has_go REV DIR: DIR (. for the root) holds a .go file directly in it at REV,
+# that is, held a Go package there.
 has_go() {
-  if [ "$1" = . ]; then _t=$(git ls-tree --name-only HEAD); else _t=$(git ls-tree --name-only HEAD -- "$1/"); fi
+  if [ "$2" = . ]; then _t=$(git ls-tree --name-only "$1" 2>/dev/null); else _t=$(git ls-tree --name-only "$1" -- "$2/" 2>/dev/null); fi
   case $_t in *.go|*.go"$NL"*) return 0 ;; esac
   return 1
 }
@@ -69,7 +70,7 @@ pkgs=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   case $f in *.go) ;; *) continue ;; esac
   case /$f in */testdata/*) continue ;; esac
   case $f in */*) d=${f%/*} ;; *) d=. ;; esac
-  [ -f "$f" ] || has_go "$d" || continue
+  [ -f "$f" ] || has_go HEAD "$d" || continue
   printf '%s\n' "$d"
 done | sort -u)
 
@@ -157,7 +158,7 @@ gotest() {
 # 5. Coverage on new packages.
 new=
 for d in $pkgs; do
-  git cat-file -e "$base:$d" 2>/dev/null && continue
+  has_go "$base" "$d" && continue
   m=$(module_of "$d")
   case $m in .|backends/*) ;; *) continue ;; esac
   ip=$(cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" 2>/dev/null) || {
