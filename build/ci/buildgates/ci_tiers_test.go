@@ -124,10 +124,6 @@ const (
 	// owner order of 2026-11-22 that the Nightly workflow run automatically.
 	nightlyWorkflowFile = ".github/workflows/nightly.yml"
 	nightlySchedule     = "25 5 * * *"
-	// mergeSweepWorkflow keeps the automerge template's sweep (v10, every 30
-	// minutes); on github.com every job of a sweep run skips.
-	mergeSweepWorkflow = ".github/workflows/automerge.yml"
-	mergeSweepSchedule = "*/30 * * * *"
 )
 
 // The terms a job's `if:` is built from (v1.30), each without its outer
@@ -708,13 +704,9 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 		if _, ok := events["workflow_dispatch"]; !ok {
 			bad = append(bad, "has no workflow_dispatch: trigger; the Nightly workflow keeps its manual trigger")
 		}
-	case base == filepath.Base(mergeSweepWorkflow) && ok:
-		crons, _ := sched.([]any)
-		if len(crons) != 1 || fmt.Sprint(crons[0]) != fmt.Sprint(map[string]any{"cron": mergeSweepSchedule}) {
-			bad = append(bad, fmt.Sprintf("schedule is %v, want exactly one cron: '%s' (the automerge template's sweep)", sched, mergeSweepSchedule))
-		}
 	case ok:
-		bad = append(bad, fmt.Sprintf("has a schedule: trigger; the schedules are %s's, %s's and %s's", ciWorkflowFile, nightlyWorkflowFile, mergeSweepWorkflow))
+		// automerge v13.7 has no schedule: its sweep went with the merge job.
+		bad = append(bad, fmt.Sprintf("has a schedule: trigger; the schedules are %s's and %s's", ciWorkflowFile, nightlyWorkflowFile))
 	}
 	return bad, nil
 }
@@ -986,8 +978,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"nightly.yml on another cron", "nightly.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n", true},
 		{"nightly.yml dispatch only", "nightly.yml", "on:\n  workflow_dispatch:\njobs: {}\n", true},
 		{"nightly.yml on its slot without dispatch", "nightly.yml", "on:\n  schedule:\n    - cron: '" + nightlySchedule + "'\njobs: {}\n", true},
-		{"automerge.yml on its sweep", "automerge.yml", "on:\n  schedule:\n    - cron: '" + mergeSweepSchedule + "'\njobs: {}\n", false},
-		{"automerge.yml on another cron", "automerge.yml", "on:\n  schedule:\n    - cron: '*/10 * * * *'\njobs: {}\n", true},
+		{"automerge.yml on the retired sweep", "automerge.yml", "on:\n  schedule:\n    - cron: '*/30 * * * *'\njobs: {}\n", true},
+		{"automerge.yml on its events", "automerge.yml", "on:\n  pull_request_target:\n    types: [unlabeled]\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs: {}\n", false},
 		{"ci.yml scheduled", "ci.yml", "on:\n  schedule:\n    - cron: '" + ciSchedule + "'\njobs: {}\n", false},
 		{"ci.yml unscheduled", "ci.yml", "on:\n  push:\njobs: {}\n", true},
 		{"ci.yml scheduled twice", "ci.yml", "on:\n  schedule:\n    - cron: '" + ciSchedule + "'\n    - cron: '0 16 * * *'\njobs: {}\n", true},
