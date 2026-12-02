@@ -1978,8 +1978,13 @@ jobs:
             fi
             return "$rc"
           }
-          docs_only=false lint_gates=true integration_paths=true workflows=true
-          tpm=false
+          tpm=false workflows=true
+          docs_only=false lint_gates=true integration_paths=true
+          if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
+            if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
+              found INTEGRATION_PATTERN || integration_paths=false
+            fi
+          fi
           if [ "$EVENT" = pull_request ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
               if [ -n "$files" ]; then
@@ -1991,9 +1996,6 @@ jobs:
                 fi
                 if found TPM_PATTERN; then
                   tpm=true
-                fi
-                if [ "$CI_FULL_LABEL" = true ] && ! found INTEGRATION_PATTERN; then
-                  integration_paths=false
                 fi
                 if ! grep -q '^\.github/workflows/' <<< "$files"; then
                   workflows=false

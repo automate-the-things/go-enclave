@@ -59,7 +59,7 @@ const (
 	// the repository variable CI_MERGE_QUEUE is `true` a pull request takes
 	// the not-canceled check; the merge_group run keeps always(). v1.73:
 	// under the merge queue a draft pull request's held run skips the gate.
-	gateIf = "${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && " + gateDraftSkip + " }}"
+	gateIf = "${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && " + gateDraftSkip + " }}" //nolint:misspell // cancelled() is the GitHub Actions expression function
 	// gateDraftSkip (v1.73) skips CI Gate only on a draft's held
 	// pull_request run under the merge queue.
 	gateDraftSkip = "!(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft'))" //nolint:misspell // GitHub Actions expression function cancelled()
