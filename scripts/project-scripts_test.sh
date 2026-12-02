@@ -523,10 +523,15 @@ check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbas
 
 suites='check-(project-scripts|in-toolchain-image|scripts|changelog-assembly|ci-python-suites|it-runner)'
 all_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
-for c in 'scripts/verify-pr.sh:check-project-scripts' 'scripts/project-scripts_test.sh:check-project-scripts' \
-  'scripts/in-toolchain-image.sh:check-in-toolchain-image' 'scripts/in-toolchain-image_test.sh:check-in-toolchain-image' \
+# TestScripts reads every script under scripts/, so each of them runs
+# check-scripts beside its own suite.
+for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
+  'scripts/project-scripts_test.sh:check-project-scripts check-scripts' \
+  'scripts/in-toolchain-image.sh:check-in-toolchain-image check-scripts' \
+  'scripts/in-toolchain-image_test.sh:check-in-toolchain-image check-scripts' \
   'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
-  'scripts/changelog-assemble.sh:check-changelog-assembly' 'scripts/ci-mask-lan.sh:check-ci-python-suites' \
+  'scripts/changelog-assemble.sh:check-changelog-assembly check-scripts' \
+  'scripts/ci-mask-lan.sh:check-ci-python-suites check-scripts' \
   'scripts/coverage-gate.sh:check-it-runner check-scripts' \
   "Makefile:$all_suites" "scripts/lib.sh:$all_suites"; do
   topic "${c%%:*}"
