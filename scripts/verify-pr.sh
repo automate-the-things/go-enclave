@@ -203,11 +203,12 @@ for m in $nested; do
 done
 # A change under scripts/ or to the Makefile runs the make targets that test
 # it: check-changelog-assembly for changelog-assemble.sh,
-# check-ci-python-suites for ci-mask-lan.sh, check-it-runner and
-# check-scripts for coverage-gate.sh, check-in-toolchain-image for
+# check-ci-python-suites for ci-mask-lan.sh, check-it-runner for
+# coverage-gate.sh, check-in-toolchain-image for
 # in-toolchain-image*.sh, check-project-scripts for the scripts
-# project-scripts_test.sh drives, check-scripts for the rest; the Makefile and
-# lib.sh, which every script reads, run them all. check-changelog-assembly and
+# project-scripts_test.sh drives; the Makefile and lib.sh, which every script
+# reads, run them all. TestScripts reads every script under scripts/, so any
+# change there runs check-scripts as well. check-changelog-assembly and
 # check-scripts are left out when the buildgates targets above ran them.
 suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   case $f in
@@ -216,12 +217,12 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
         check-it-runner check-project-scripts check-scripts ;;
     scripts/changelog-assemble.sh) echo check-changelog-assembly ;;
     scripts/ci-mask-lan.sh) echo check-ci-python-suites ;;
-    scripts/coverage-gate.sh) printf '%s\n' check-it-runner check-scripts ;;
+    scripts/coverage-gate.sh) echo check-it-runner ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
     scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
     scripts/release-verify.sh|scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
-    scripts/*) echo check-scripts ;;
   esac
+  case $f in scripts/*) echo check-scripts ;; esac
 done | sort -u)
 targets=
 for t in $suites; do
