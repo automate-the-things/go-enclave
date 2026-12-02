@@ -14,8 +14,9 @@
 #               included); one that runs past the timeout is left to CI and
 #               named. A touched build/ci/buildgates runs its make targets,
 #               and a change under scripts/ or to the Makefile the script
-#               suites that test it (check-project-scripts,
-#               check-in-toolchain-image, check-scripts)
+#               suites that test it (check-changelog-assembly,
+#               check-ci-python-suites, check-in-toolchain-image,
+#               check-it-runner, check-project-scripts, check-scripts)
 # Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
 # pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
@@ -201,13 +202,21 @@ for m in $nested; do
   gated=yes
 done
 # A change under scripts/ or to the Makefile runs the make targets that test
-# it: check-project-scripts for the scripts project-scripts_test.sh drives,
-# check-in-toolchain-image for in-toolchain-image*.sh, check-scripts for the
-# rest; the Makefile and lib.sh, which every script reads, run all three.
-# check-scripts is left out when the buildgates targets above ran it.
+# it: check-changelog-assembly for changelog-assemble.sh,
+# check-ci-python-suites for ci-mask-lan.sh, check-it-runner and
+# check-scripts for coverage-gate.sh, check-in-toolchain-image for
+# in-toolchain-image*.sh, check-project-scripts for the scripts
+# project-scripts_test.sh drives, check-scripts for the rest; the Makefile and
+# lib.sh, which every script reads, run them all. check-changelog-assembly and
+# check-scripts are left out when the buildgates targets above ran them.
 suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   case $f in
-    Makefile|scripts/lib.sh) printf '%s\n' check-in-toolchain-image check-project-scripts check-scripts ;;
+    Makefile|scripts/lib.sh)
+      printf '%s\n' check-changelog-assembly check-ci-python-suites check-in-toolchain-image \
+        check-it-runner check-project-scripts check-scripts ;;
+    scripts/changelog-assemble.sh) echo check-changelog-assembly ;;
+    scripts/ci-mask-lan.sh) echo check-ci-python-suites ;;
+    scripts/coverage-gate.sh) printf '%s\n' check-it-runner check-scripts ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
     scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
     scripts/release-verify.sh|scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
@@ -216,7 +225,7 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
 done | sort -u)
 targets=
 for t in $suites; do
-  [ "$t" != check-scripts ] || [ -z "$gated" ] || continue
+  case $t in check-changelog-assembly|check-scripts) [ -z "$gated" ] || continue ;; esac
   targets="$targets $t"
 done
 if [ -n "$targets" ]; then
