@@ -521,12 +521,14 @@ check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbas
   'says "tests: ran make check-buildgates check-releasability check-changelog-assembly check-scripts (build/ci/buildgates)"' \
   '! grep -q "test -race" "$D/calls"'
 
-suites='check-(project-scripts|in-toolchain-image|scripts)'
+suites='check-(project-scripts|in-toolchain-image|scripts|changelog-assembly|ci-python-suites|it-runner)'
+all_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
 for c in 'scripts/verify-pr.sh:check-project-scripts' 'scripts/project-scripts_test.sh:check-project-scripts' \
   'scripts/in-toolchain-image.sh:check-in-toolchain-image' 'scripts/in-toolchain-image_test.sh:check-in-toolchain-image' \
   'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
-  'Makefile:check-in-toolchain-image check-project-scripts check-scripts' \
-  'scripts/lib.sh:check-in-toolchain-image check-project-scripts check-scripts'; do
+  'scripts/changelog-assemble.sh:check-changelog-assembly' 'scripts/ci-mask-lan.sh:check-ci-python-suites' \
+  'scripts/coverage-gate.sh:check-it-runner check-scripts' \
+  "Makefile:$all_suites" "scripts/lib.sh:$all_suites"; do
   topic "${c%%:*}"
   vrun
   what="verify-pr: a diff touching ${c%%:*} runs make ${c#*:}"
@@ -545,6 +547,12 @@ vrun
 what="verify-pr: check-scripts runs once when build/ci/buildgates and scripts/ both change"
 check all 'rc_is 0' '[ "$(grep -c "check-scripts" "$D/calls")" -eq 1 ]' \
   'called "make vr : --no-print-directory -s check-project-scripts"'
+
+topic build/ci/buildgates/gates_test.go scripts/changelog-assemble.sh scripts/coverage-gate.sh
+vrun
+what="verify-pr: check-changelog-assembly runs once when build/ci/buildgates and changelog-assemble.sh both change"
+check all 'rc_is 0' '[ "$(grep -c "check-changelog-assembly" "$D/calls")" -eq 1 ]' \
+  'called "make vr : --no-print-directory -s check-it-runner"'
 
 git -C "$V" checkout -q -B topic main
 git -C "$V" rm -q old/keep.go gone/gone.go
