@@ -521,6 +521,31 @@ check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbas
   'says "tests: ran make check-buildgates check-releasability check-changelog-assembly check-scripts (build/ci/buildgates)"' \
   '! grep -q "test -race" "$D/calls"'
 
+suites='check-(project-scripts|in-toolchain-image|scripts)'
+for c in 'scripts/verify-pr.sh:check-project-scripts' 'scripts/project-scripts_test.sh:check-project-scripts' \
+  'scripts/in-toolchain-image.sh:check-in-toolchain-image' 'scripts/in-toolchain-image_test.sh:check-in-toolchain-image' \
+  'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
+  'Makefile:check-in-toolchain-image check-project-scripts check-scripts' \
+  'scripts/lib.sh:check-in-toolchain-image check-project-scripts check-scripts'; do
+  topic "${c%%:*}"
+  vrun
+  what="verify-pr: a diff touching ${c%%:*} runs make ${c#*:}"
+  check all 'rc_is 0' 'called "make vr : --no-print-directory -s ${c#*:}"' \
+    'says "tests: ran make ${c#*:} (scripts/ or the Makefile)"' '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' \
+    '! says "tests: skipped"' '! grep -q "test -race" "$D/calls"'
+done
+
+topic old/old.go
+vrun
+what="verify-pr: a diff touching only a Go package runs no script suite"
+check all 'rc_is 0' '! grep -qE "$suites" "$D/calls"'
+
+topic build/ci/buildgates/gates_test.go scripts/other.sh scripts/verify-pr.sh
+vrun
+what="verify-pr: check-scripts runs once when build/ci/buildgates and scripts/ both change"
+check all 'rc_is 0' '[ "$(grep -c "check-scripts" "$D/calls")" -eq 1 ]' \
+  'called "make vr : --no-print-directory -s check-project-scripts"'
+
 git -C "$V" checkout -q -B topic main
 git -C "$V" rm -q old/keep.go gone/gone.go
 git -C "$V" commit -q -m topic
