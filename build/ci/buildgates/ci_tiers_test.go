@@ -17,13 +17,17 @@ import (
 // CI runs in three tiers (ci-template v1.30). The PR tier runs on every
 // event; the full tier runs on every event but a pull_request (a
 // workflow_dispatch only on main), and on a PR labeled `ci:full` (from its
-// next push or update-branch: a label event starts no run); the nightly tier
-// runs on the schedule and on workflow_dispatch. A draft pull request runs no
-// job (v1.26): every job but CI Gate skips, and CI Gate fails on a draft, so
-// no skipped gate reads as passed. A PR whose every changed file is docs skips
-// the `code` jobs, and the lint-gates job (v1.27.0), the repository's own
-// gates, is `scoped` to LINT_GATES_PATTERN (v1.30). CI Gate, the one required
-// check, needs every job but publish-images and names each one in a
+// next push or update-branch: a label event starts no run; v1.67 restores
+// this after v1.41 ran it on every PR); the nightly tier runs on the
+// schedule and on workflow_dispatch. A draft pull request runs no job
+// (v1.26): since v1.67 preflight runs and its hold step holds the draft
+// (verdict `held`), every other job skips on the guard's verdict, and CI
+// Gate reports it HELD; a draft that preflight did not hold still fails the
+// gate, so no skipped gate reads as passed. A PR whose every changed file is
+// docs skips the `code` jobs, and the lint-gates job (v1.27.0), the
+// repository's own gates, is `scoped` to LINT_GATES_PATTERN (v1.30). CI
+// Gate, the one required check, needs every job but publish-images and
+// names each one in a
 // `check <job> <result> <tier>` line; its check() lets a skip pass only when
 // the run did not select the job's tier, the PR was docs-only (code), no file
 // matched (scoped), or the schedule guard proved the tree. These tests hold
@@ -34,8 +38,9 @@ import (
 // with a looser `if:` or an untagged gate line would pass quietly.
 //
 // Every workflow that runs on pull_request also cancels the superseded run of
-// its ref (devops §9b), and two schedules exist: ci.yml's,
-// which runs the full tier and Soak weekly, and nightly.yml's daily slot; no
+// its ref (devops §9b), and three schedules exist: ci.yml's,
+// which runs the full tier and Soak weekly, nightly.yml's daily slot, and
+// automerge.yml's 30-minute sweep (automerge v13.6, the template's); no
 // other workflow has a schedule.
 
 const (
@@ -50,22 +55,30 @@ const (
 	// on a pull request, the not-canceled check on every other event, so a
 	// superseded main run posts a skipped gate, not a failed one. v1.64: a
 	// merge_group run takes always() as a pull request does, so a queue run
-	// stopped by cancellation posts a failing gate, never a skip.
-	gateIf = "${{ ((startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}" //nolint:misspell // GitHub Actions expression function cancelled()
+	// stopped by cancellation posts a failing gate, never a skip. v1.67: when
+	// the repository variable CI_MERGE_QUEUE is `true` a pull request takes
+	// the not-canceled check; the merge_group run keeps always().
+	gateIf = "${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}" //nolint:misspell // GitHub Actions expression function cancelled()
 	// gateCheckFunc opens the gate's check() (v1.30), which judges each job's
 	// result against its tier.
 	gateCheckFunc = "check() {"
+	// gateHeldStep is CI Gate's first step since v1.70: it reports a held
+	// pull request run, passing only under the merge queue, and the check()
+	// step runs only when it skipped (gateCheckIf).
+	gateHeldStep = "Report a held run (v1.70)"
+	gateCheckIf  = "${{ steps.held.outcome == 'skipped' }}"
 	// fullTierIf is ci.yml's workflow-level CI_FULL_TIER (v1.30), which the
-	// gate's FULL_TIER reads. Since v1.41 it is true on every event but a
-	// dispatch off main and ci/deps-bump: every pull request runs the full tier.
-	fullTierIf = "${{ " + termFull + " }}"
+	// gate's FULL_TIER reads. v1.67: true on every event but a dispatch off
+	// main and ci/deps-bump, and on a pull request only when it is labeled
+	// ci:full (v1.41 ran the full tier on every pull request).
+	fullTierIf = "${{ (" + termFull + ") && (" + termPRFull + ") }}"
 	// draftIf is the `if:` that skips a job on a draft pull request (v1.26),
 	// which every PR-tier job carries or inherits through `needs:`.
 	draftIf = "${{ !github.event.pull_request.draft }}"
 	// fullTierJobIf is the `if:` a full-tier job carries (v1.26): the full
-	// tier, never on a draft, ci:full or not, and only on the schedule
-	// guard's run verdict (#277).
-	fullTierJobIf = "${{ (" + termFull + ") && " + termDraft + " && " + termRun + " }}"
+	// tier (v1.67: CI_FULL_TIER's two terms), never on a draft, ci:full or
+	// not, and only on the schedule guard's run verdict (#277).
+	fullTierJobIf = "${{ (" + termFull + ") && (" + termPRFull + ") && " + termDraft + " && " + termRun + " }}"
 	// guardedPRJobIf is the `if:` of a PR-tier job that reads nothing from
 	// the changes job: never on a draft, and only on the guard's run verdict.
 	guardedPRJobIf = "${{ " + termDraft + " && " + termRun + " }}"
@@ -115,6 +128,8 @@ const (
 
 // The terms a job's `if:` is built from (v1.30), each without its outer
 // parentheses: a tier's required terms, and the two any job may add.
+// termPRFull (v1.67) is CI_FULL_TIER's second term: a pull request selects
+// the full tier only when it is labeled ci:full.
 const (
 	termDraft   = "!github.event.pull_request.draft"
 	termRun     = "needs.preflight.outputs.verdict == 'run'"
@@ -122,6 +137,7 @@ const (
 	termNightly = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 	termCode    = "needs.preflight.outputs.docs_only != 'true'"
 	termScoped  = "needs.preflight.outputs.lint_gates != 'false'"
+	termPRFull  = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')"
 )
 
 // tierTerms are the terms each gate tier's job `if:` must hold; termDraft and
@@ -130,7 +146,7 @@ var tierTerms = map[string][]string{
 	"pr":      nil,
 	"code":    {termCode},
 	"scoped":  {termScoped},
-	"full":    {termFull, termDraft},
+	"full":    {termFull, termPRFull, termDraft},
 	"nightly": {termNightly},
 }
 
@@ -163,9 +179,10 @@ var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasa
 var ciPullRequestTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
 
 var (
-	// gateCheckLine is one tagged result in the gate script:
+	// gateCheckLine is one tagged result in the gate script, with an
+	// optional trailing comment (v1.67 tags integration `full   # ...`):
 	//   check image       "${{ needs.image.result }}" code
-	gateCheckLine = regexp.MustCompile(`^\s*check\s+([A-Za-z0-9_-]+)\s+"\$\{\{ needs\.([A-Za-z0-9_-]+)\.result \}\}"\s+([a-z]+)\s*$`)
+	gateCheckLine = regexp.MustCompile(`^\s*check\s+([A-Za-z0-9_-]+)\s+"\$\{\{ needs\.([A-Za-z0-9_-]+)\.result \}\}"\s+([a-z]+)\s*(#.*)?$`)
 	// needsResult finds every result the gate reads, tagged or not.
 	needsResult = regexp.MustCompile(`needs\.([A-Za-z0-9_-]+)\.result`)
 )
@@ -183,6 +200,7 @@ type tieredJob struct {
 	Needs   jobNeeds `yaml:"needs"`
 	Timeout int      `yaml:"timeout-minutes"`
 	Steps   []struct {
+		Name string            `yaml:"name"`
 		If   any               `yaml:"if"`
 		Uses string            `yaml:"uses"`
 		Env  map[string]string `yaml:"env"`
@@ -272,6 +290,14 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if st.Uses != "" {
 			bad = append(bad, fmt.Sprintf("job %s step %d: uses %s; the gate runner is too small for actions, run shell only", ciGateJob, i+1, st.Uses))
 		}
+		// v1.70: the held step comes first, and the check() step runs only
+		// when it skipped, so a held run is judged by the held step alone.
+		if i == 0 && st.Name != gateHeldStep {
+			bad = append(bad, fmt.Sprintf("job %s: the first step is %q, want %q", ciGateJob, st.Name, gateHeldStep))
+		}
+		if strings.Contains(st.Run, gateCheckFunc) && st.If != gateCheckIf {
+			bad = append(bad, fmt.Sprintf("job %s: the check() step's if is %v, want %s", ciGateJob, st.If, gateCheckIf))
+		}
 	}
 	var jobs, gated []string
 	for name := range wf.Jobs {
@@ -294,8 +320,11 @@ func ciTierViolations(src []byte) ([]string, error) {
 	if pub, ok := wf.Jobs[publishJob]; !ok || !slices.Contains(ifTerms(pub.If), publishGuard) {
 		bad = append(bad, fmt.Sprintf("job %s: if is %v, want a top-level %s term: no release runner serves this repository on github.com (#277)", publishJob, pub.If, publishGuard))
 	}
-	if _, ok := wf.Jobs[scheduleGuardJob]; !ok {
+	if pre, ok := wf.Jobs[scheduleGuardJob]; !ok {
 		bad = append(bad, fmt.Sprintf("no %s job", scheduleGuardJob))
+	} else if pre.If != nil {
+		// v1.67: a draft's run reaches preflight's hold step, which holds it.
+		bad = append(bad, fmt.Sprintf("job %s: if is %v, want none: a draft must reach the hold step (v1.67)", scheduleGuardJob, pre.If))
 	}
 
 	// #277: go-enclave's lint steps run in the lint job, in order, and in no
@@ -372,10 +401,12 @@ func ciTierViolations(src []byte) ([]string, error) {
 
 	// v1.26: a PR-tier job is skipped on a draft by its own `if:` or by a
 	// needed job that is, so no job of a draft run reaches a docker daemon.
+	// v1.67: the guard's run verdict skips it too, since preflight holds a
+	// draft (verdict `held`); preflight itself runs on a draft to hold it.
 	var skipsOnDraft func(name string, depth int) bool
 	skipsOnDraft = func(name string, depth int) bool {
 		j := wf.Jobs[name]
-		if slices.Contains(ifTerms(j.If), termDraft) {
+		if terms := ifTerms(j.If); slices.Contains(terms, termDraft) || slices.Contains(terms, termRun) {
 			return true
 		}
 		return depth < len(wf.Jobs) && slices.ContainsFunc(j.Needs, func(n string) bool { return skipsOnDraft(n, depth+1) })
@@ -482,17 +513,17 @@ func ciTierViolations(src []byte) ([]string, error) {
 			}
 		}
 		for _, term := range terms {
-			// v1.41: the template's code-tier integration job also holds the
-			// full-tier term; no other tier may.
-			fullInCode := term == termFull && t == "code"
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !fullInCode {
+			// v1.67: the template's integration job, full tier again, keeps
+			// the docs-only term it took as a code-tier job in v1.41.
+			codeInFull := term == termCode && t == "full"
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
 		if t == "full" || t == "nightly" {
 			continue
 		}
-		if !skipsOnDraft(name, 0) {
+		if name != scheduleGuardJob && !skipsOnDraft(name, 0) {
 			bad = append(bad, fmt.Sprintf("job %s is tagged %s and would run on a draft: want %s in its if, or a needed job that has it", name, t, termDraft))
 		}
 		for _, n := range job.Needs {
@@ -674,6 +705,7 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 			bad = append(bad, "has no workflow_dispatch: trigger; the Nightly workflow keeps its manual trigger")
 		}
 	case ok:
+		// automerge v13.7 has no schedule: its sweep went with the merge job.
 		bad = append(bad, fmt.Sprintf("has a schedule: trigger; the schedules are %s's and %s's", ciWorkflowFile, nightlyWorkflowFile))
 	}
 	return bad, nil
@@ -838,10 +870,11 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"the lint job runs a lint-gates gate too", "\"$TOOLCHAIN_IMAGE\" make tidy-check lint-runtimesecret lint-integration\n", "\"$TOOLCHAIN_IMAGE\" make tidy-check lint-runtimesecret lint-integration check-scripts\n"},
 		{"a lint step dropped", "\"$TOOLCHAIN_IMAGE\" make tidy-check lint-runtimesecret lint-integration\n", "\"$TOOLCHAIN_IMAGE\" make tidy-check\n"},
 		{"a lint step back in the image job", "      - name: make build\n", "      - name: make lint\n        run: make lint GO_BUILD_TAGS=x\n      - name: make build\n"},
-		{"preflight job without its draft if", "    if: " + draftIf + "\n    timeout-minutes: 10", "    timeout-minutes: 10"},
+		{"preflight skips a draft again", "    timeout-minutes: 10       # v1.34", "    if: " + draftIf + "\n    timeout-minutes: 10       # v1.34"},
 		{"lint job without its if", lintHead, lintNeeds},
 		{"lint job on a draft's looser if", lintHead, lintNeeds + "    if: always()\n"},
 		{"full job runs on a draft", fullIf, "    if: ${{ (" + termFull + ") && " + termRun + " }}\n"},
+		{"full job runs every pull request again", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " && " + termRun + " }}\n"},
 		{"full job runs a refused dispatch", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " }}\n"},
 		{"full job's run verdict ored away", fullIf, "    if: ${{ ((" + termFull + ") && " + termDraft + ") || " + termRun + " }}\n"},
 		{"fips without the guard in needs", "    name: FIPS\n    needs: preflight   # v1.34\n", "    name: FIPS\n"},
@@ -856,7 +889,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"releasability test undeclared", "  RELEASABILITY_TEST:", "  RELEASABILITY_TEST_X:"},
 		{"lint-gates pattern undeclared", "  LINT_GATES_PATTERN:", "  LINT_GATES_PATTERN_X:"},
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
-		{"gate not always on merge_group", "(startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always()", "startsWith(github.event_name, 'pull_request') && always()"},
+		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
+		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},
 		{"full job with a looser if", fullIf, "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n"},
 		{"nightly job without its if", nightlyIf, ""},
@@ -866,12 +900,15 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate FULL_TIER flag differs", "          FULL_TIER: " + fullTierEnv, "          FULL_TIER: ${{ github.event_name == 'push' }}"},
 		{"gate NIGHTLY flag differs", "          NIGHTLY: " + nightlyTierIf, "          NIGHTLY: ${{ github.event_name == 'schedule' }}"},
 		{"gate drops check()", gateCheckFunc, "chk() {"},
+		{"workflow CI_FULL_TIER back on every pull request", "  CI_FULL_TIER: " + fullTierIf, "  CI_FULL_TIER: ${{ " + termFull + " }}"},
 		{"workflow CI_FULL_TIER differs", "  CI_FULL_TIER: " + fullTierIf, "  CI_FULL_TIER: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}"},
 		{"labeled type added back", "types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened, ready_for_review, labeled]"},
 		{"gate on a self-hosted label", "    name: CI Gate\n    runs-on: " + ciGateRunner, "    name: CI Gate\n    runs-on: ci-gate"},
 		{"deps-check back in the PR gate", "      - name: make gosec\n", "      - name: make deps-check\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make deps-check\n      - name: make gosec\n"},
 		{"make security back in the image job", "      - name: make build\n", "      - name: make security\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make security\n      - name: make build\n"},
 		{"gosec back on the PR tier only", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.CI_FULL_TIER != 'true' && needs.preflight"}, //nolint:misspell // the Actions function's spelling, not prose
+		{"gate without its held step", "      - name: " + gateHeldStep + "\n", "      - name: Report a hold\n"},
+		{"gate checks a held run", "        if: " + gateCheckIf + "   # v1.70\n", ""},
 		{"gate uses an action", "      - name: Fail closed on any non-success\n", "      - uses: actions/checkout@abc # v7\n      - name: Fail closed on any non-success\n"},
 		{"publish-images runs", " && (" + publishGuard + ") }}\n", " }}\n"},
 		{"publish-images guard ored away", " && (" + publishGuard + ") }}\n", " || (" + publishGuard + ") }}\n"},
@@ -941,6 +978,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"nightly.yml on another cron", "nightly.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n", true},
 		{"nightly.yml dispatch only", "nightly.yml", "on:\n  workflow_dispatch:\njobs: {}\n", true},
 		{"nightly.yml on its slot without dispatch", "nightly.yml", "on:\n  schedule:\n    - cron: '" + nightlySchedule + "'\njobs: {}\n", true},
+		{"automerge.yml on the retired sweep", "automerge.yml", "on:\n  schedule:\n    - cron: '*/30 * * * *'\njobs: {}\n", true},
+		{"automerge.yml on its events", "automerge.yml", "on:\n  pull_request_target:\n    types: [unlabeled]\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs: {}\n", false},
 		{"ci.yml scheduled", "ci.yml", "on:\n  schedule:\n    - cron: '" + ciSchedule + "'\njobs: {}\n", false},
 		{"ci.yml unscheduled", "ci.yml", "on:\n  push:\njobs: {}\n", true},
 		{"ci.yml scheduled twice", "ci.yml", "on:\n  schedule:\n    - cron: '" + ciSchedule + "'\n    - cron: '0 16 * * *'\njobs: {}\n", true},
