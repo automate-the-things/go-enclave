@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -71,7 +72,9 @@ func changesStepViolations(src []byte) (script string, bad []string, err error) 
 	if !ok {
 		return "", []string{fmt.Sprintf("no %s job", changesJob)}, nil
 	}
-	for _, name := range changesOutputs {
+	// v1.76: integration_paths is a job output as well; workflows (v1.75) is
+	// read inside the job only.
+	for _, name := range append(changesOutputs[:], "integration_paths") {
 		want := "${{ steps." + changesStep + ".outputs." + name + " }}"
 		if got := job.Outputs[name]; got != want {
 			bad = append(bad, fmt.Sprintf("job %s: output %s is %q, want %q: the answer is the script's, not a constant", changesJob, name, got, want))
@@ -119,6 +122,34 @@ type changesRun struct {
 	unusable string
 }
 
+// changesIntegrationPattern is the INTEGRATION_PATTERN each run takes: narrow,
+// so a ci:full row off these paths must answer integration_paths=false.
+const changesIntegrationPattern = `^(backends/|test/integration/)`
+
+// v1.76Answers are the answers v1.75 and v1.76 added, worked out from the
+// row: integration_paths is false only on a ci:full pull request whose diff
+// was read, is not empty and has no file matching changesIntegrationPattern;
+// workflows is false only on a pull request whose diff was read, is not
+// empty and changes no file under .github/workflows/. Any doubt is true.
+func (r changesRun) v176Answers() map[string]string {
+	integration, workflows := "true", "true"
+	if r.event == "pull_request" && !r.noDiff && len(r.files) > 0 {
+		re := regexp.MustCompile(changesIntegrationPattern)
+		hitIntegration, hitWorkflows := false, false
+		for _, f := range r.files {
+			hitIntegration = hitIntegration || re.MatchString(f)
+			hitWorkflows = hitWorkflows || strings.HasPrefix(f, ".github/workflows/")
+		}
+		if r.fullLabel && !hitIntegration {
+			integration = "false"
+		}
+		if !hitWorkflows {
+			workflows = "false"
+		}
+	}
+	return map[string]string{"integration_paths": integration, "workflows": workflows}
+}
+
 // longChangedList is a diff whose first file decides every search and whose
 // remaining files are many: grep -q stops reading at the first line, and a
 // search that stopped early is not a search that failed.
@@ -144,6 +175,12 @@ var changesRuns = []changesRun{
 	{"a changed file matches the TPM pattern", "pull_request", []string{"backends/tpm/tpm.go"}, false, false,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "false", "true"}, ""},
 	{"a ci:full PR is never docs only and never skips lint-gates", "pull_request", []string{"README.md"}, false, true,
+		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "true", "false"}, ""},
+	// v1.76: a ci:full PR on the integration paths runs Integration.
+	{"a ci:full PR on the integration paths", "pull_request", []string{"README.md", "test/integration/enclave/sealing_test.go"}, false, true,
+		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "true", "false"}, ""},
+	// v1.75: a PR that changes a workflow runs the runner-label lint.
+	{"a ci:full PR that changes a workflow", "pull_request", []string{".github/workflows/ci.yml"}, false, true,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "true", "false"}, ""},
 	{"a diff that cannot be taken skips nothing", "pull_request", nil, true, false,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "true", "true"}, ""},
@@ -204,6 +241,7 @@ func (fx changesFixture) violations(t *testing.T, script string) []string {
 			"BASE=0123456789abcdef0123456789abcdef01234567", "HEAD=89abcdef0123456789abcdef0123456789abcdef",
 			"CI_FULL_TIER=true", "CI_FULL_LABEL=" + strconv.FormatBool(r.fullLabel),
 			"DOCS_ONLY_PATTERN=" + r.docs, "LINT_GATES_PATTERN=" + r.lint, "TPM_PATTERN=" + r.tpm,
+			"INTEGRATION_PATTERN=" + changesIntegrationPattern,
 		}
 		if !r.noDiff {
 			list := filepath.Join(tmp, "changed-files")
@@ -237,6 +275,11 @@ func (fx changesFixture) violations(t *testing.T, script string) []string {
 		for i, name := range changesOutputs {
 			if got := outs[name]; len(got) != 1 || got[0] != r.want[i] {
 				bad = append(bad, fmt.Sprintf("%s: %s written: %q, want one %q; output:\n%s", r.name, name, got, r.want[i], said))
+			}
+		}
+		for name, want := range r.v176Answers() {
+			if got := outs[name]; len(got) != 1 || got[0] != want {
+				bad = append(bad, fmt.Sprintf("%s: %s written: %q, want one %q; output:\n%s", r.name, name, got, want, said))
 			}
 		}
 		switch {
@@ -305,8 +348,13 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 	for _, tc := range []struct{ name, old, new string }{
 		{"the lint-gates answer is a constant", "lint_gates: ${{ steps.diff.outputs.lint_gates }}", "lint_gates: 'false'"},
 		{"the docs-only answer is another step's", "docs_only: ${{ steps.diff.outputs.docs_only }}", "docs_only: ${{ steps.optee.outputs.optee }}"},
-		{"the script writes docs only whatever it found", `echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"`, `echo "docs_only=true" >> "$GITHUB_OUTPUT"`},
-		{"the script skips lint-gates whatever it found", `echo "lint_gates=$lint_gates" >> "$GITHUB_OUTPUT"`, `echo "lint_gates=false" >> "$GITHUB_OUTPUT"`},
+		{"the script writes docs only whatever it found", `echo "docs_only=$docs_only"` + "\n", `echo "docs_only=true"` + "\n"},
+		{"the script skips lint-gates whatever it found", `echo "lint_gates=$lint_gates"` + "\n", `echo "lint_gates=false"` + "\n"},
+		// v1.76 and v1.75: the integration and workflow answers.
+		{"the integration-paths answer is a constant", "integration_paths: ${{ steps.diff.outputs.integration_paths }}", "integration_paths: 'true'"},
+		{"the script skips integration whatever it found", `echo "integration_paths=$integration_paths"` + "\n", `echo "integration_paths=false"` + "\n"},
+		{"the script runs integration whatever it found", `echo "integration_paths=$integration_paths"` + "\n", `echo "integration_paths=true"` + "\n"},
+		{"the script skips the runner-label lint whatever it found", `echo "workflows=$workflows"` + "\n", `echo "workflows=false"` + "\n"},
 		{"the script writes no TPM answer", `echo "tpm=$tpm" >> "$GITHUB_OUTPUT"`, ":"},
 		{"a diff that cannot be taken skips the TPM suite", "tpm=true   # an unknown diff runs", "tpm=false   # an unknown diff runs"},
 	} {

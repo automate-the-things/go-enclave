@@ -15,22 +15,19 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.70 history entry, the line after
+	// ciHistoryLine is the start of the v1.77 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.70 (2026-12-01, the Codex review of "
+	ciHistoryLine = "# v1.77 (2026-12-02, owner order 21:45Z via the Tenant Agent at 21:51Z): the"
 
-	// preflightRunsOn: v1.66 runs preflight on ubuntu-latest unless
-	// CI_RUNNER_POOL is balanced; then ubuntu-latest for a push to main with
-	// both main-only labels set, else bigdisk or CI_PREFLIGHT_RUNS_ON for a
-	// push to main, a same-repository pull request and a merge_group run,
-	// ubuntu-latest for a fork and every other event.
+	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
 	// dockerRunsOn and gateRunsOn read the step's outputs.
 	dockerRunsOn = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
 	gateRunsOn   = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
 	// publishIf: publishJob, the one job off the selection, runs on a push to
-	// main only, never on a pull request.
-	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (github.server_url != 'https://github.com' || vars.RELEASE_RUNNER == 'true') }}`
+	// main only, never on a pull request, and (v1.77) on a Gitea forge only:
+	// on github.com toolchain-image.yml publishes to ghcr.io instead.
+	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.server_url != 'https://github.com' }}`
 	hostedRunsOn  = "ubuntu-latest"
 	hostedDefault = `"ubuntu-latest"`
 )
@@ -98,7 +95,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.70 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.77 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -188,12 +185,15 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"HS from env again", "HS: ${{ vars.CI_HOSTED_SHARE }}", "LIMIT: ${{ env.HOSTED_JOBS_PER_REPO }}"},
 		{"preflight back on a self-hosted runner", preflightRunsOnLine, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"preflight on CI_PREFLIGHT_RUNS_ON without the pool switch", preflightRunsOnLine, "    runs-on: ${{ fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '\"ubuntu-latest\"') }}"},
-		// v1.66: under CI_RUNNER_POOL=balanced preflight keeps its balanced runs-on.
-		{"preflight loses the balanced runs-on", preflightRunsOnLine, "    runs-on: ubuntu-latest   # v1.66"},
-		{"preflight splices the main-only label again", "vars.CI_MAIN_RUNNER_LABEL_DOCKER && 'ubuntu-latest' ||", `vars.CI_MAIN_RUNNER_LABEL_DOCKER && fromJSON(format('["self-hosted","linux","x64","{0}"]', vars.CI_MAIN_RUNNER_LABEL)) ||`},
-		{"preflight drops merge_group under balanced", " || github.event_name == 'merge_group') && fromJSON(", ") && fromJSON("},
-		{"preflight self-hosted with the pool unset", "runs-on: ${{ vars.CI_RUNNER_POOL == 'balanced' && (", "runs-on: ${{ ("},
-		{"preflight loses the fork guard under balanced", " && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'merge_group') && fromJSON(vars.CI_PREFLIGHT_RUNS_ON", ") || github.event_name == 'merge_group') && fromJSON(vars.CI_PREFLIGHT_RUNS_ON"},
+		// v1.76: preflight is on ubuntu-latest on every event; the v1.66
+		// balanced runs-on and each of its parts are withdrawn.
+		{"preflight loses the balanced runs-on", preflightRunsOnLine, preflightBalancedLine},
+		{"preflight splices the main-only label again", preflightRunsOnLine, `    runs-on: ${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER && fromJSON(format('["self-hosted","linux","x64","{0}"]', vars.CI_MAIN_RUNNER_LABEL)) || 'ubuntu-latest' }}`},
+		{"preflight drops merge_group under balanced", preflightRunsOnLine, "    runs-on: ${{ github.event_name == 'merge_group' && 'ubuntu-latest' || fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\"]') }}"},
+		{"preflight self-hosted with the pool unset", preflightRunsOnLine, "    runs-on: ${{ fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') }}"},
+		{"preflight loses the fork guard under balanced", preflightRunsOnLine, "    runs-on: ${{ github.event_name == 'pull_request' && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\"]') || 'ubuntu-latest' }}"},
+		// v1.77: publish-images runs on a Gitea forge only.
+		{"publish-images on github.com again", " && github.server_url != 'https://github.com' }}\n    timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a cold toolchain build's p95)", " && (github.server_url != 'https://github.com' || vars.RELEASE_RUNNER == 'true') }}\n    timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a cold toolchain build's p95)"},
 		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
 		// v1.67: the queue runner label is read from its repository variable.
 		{"queue runner label dropped", "QL: ${{ vars.CI_QUEUE_RUNNER_LABEL }}", "QX: ${{ vars.CI_QUEUE_RUNNER_LABEL }}"},
