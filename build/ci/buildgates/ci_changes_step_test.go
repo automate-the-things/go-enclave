@@ -105,8 +105,9 @@ type changesRun struct {
 	// cannot take: the stub fails.
 	files  []string
 	noDiff bool
-	// fullLabel is a ci:full PR (CI_FULL_LABEL). Since v1.41 the full tier
-	// (CI_FULL_TIER) is true on every event, a pull request included.
+	// fullLabel is a ci:full PR (CI_FULL_LABEL). Since v1.67 the full tier
+	// (CI_FULL_TIER) is true on a pull request only when it is labeled
+	// ci:full; the step reads only CI_FULL_LABEL.
 	fullLabel bool
 	// The patterns: DOCS_ONLY_PATTERN, LINT_GATES_PATTERN, TPM_PATTERN.
 	docs, lint, tpm string

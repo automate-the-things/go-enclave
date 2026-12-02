@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.66 history entry, the line after
+	// ciHistoryLine is the start of the v1.67 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.66 (2026-12-01, the Tenant Agent's order at 13:43Z, handbook issue "
+	ciHistoryLine = "# v1.67 (2026-12-01, the Tenant Agent's order at 18:17Z: "
 
 	// preflightRunsOn: v1.66 runs preflight on ubuntu-latest unless
 	// CI_RUNNER_POOL is balanced; then ubuntu-latest for a push to main with
@@ -35,9 +35,9 @@ const (
 	hostedDefault = `"ubuntu-latest"`
 )
 
-// runnerSelectEnv is the step's env as v1.64 to v1.66 write it: v1.54's, the v1.62
-// overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD) and
-// the v1.64 pool switch (POOL).
+// runnerSelectEnv is the step's env as v1.67 writes it: v1.54's, the v1.62
+// overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD), the
+// v1.64 pool switch (POOL) and the v1.67 queue runner label (QL).
 var runnerSelectEnv = map[string]string{
 	"SERVER":     "${{ github.server_url }}",
 	"EVENT":      "${{ github.event_name }}",
@@ -55,6 +55,7 @@ var runnerSelectEnv = map[string]string{
 	"POOL":       "${{ vars.CI_RUNNER_POOL }}",
 	"ML":         "${{ vars.CI_MAIN_RUNNER_LABEL }}",
 	"MLD":        "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
+	"QL":         "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -97,7 +98,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.66 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.67 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -139,7 +140,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.66 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.67 does not", runnerSelectStep, k))
 			}
 		}
 	}
@@ -194,6 +195,8 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"preflight self-hosted with the pool unset", "runs-on: ${{ vars.CI_RUNNER_POOL == 'balanced' && (", "runs-on: ${{ ("},
 		{"preflight loses the fork guard under balanced", " && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'merge_group') && fromJSON(vars.CI_PREFLIGHT_RUNS_ON", ") || github.event_name == 'merge_group') && fromJSON(vars.CI_PREFLIGHT_RUNS_ON"},
 		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
+		// v1.67: the queue runner label is read from its repository variable.
+		{"queue runner label dropped", "QL: ${{ vars.CI_QUEUE_RUNNER_LABEL }}", "QX: ${{ vars.CI_QUEUE_RUNNER_LABEL }}"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
 	} {
