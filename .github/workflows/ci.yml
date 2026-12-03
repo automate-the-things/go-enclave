@@ -513,7 +513,10 @@
 # never on a pull_request or a push. That workflow opens or updates ONE fix
 # PR on ci/deps-bump with the bumps, and ONE issue for a finding the bump
 # cannot clear. It is not the CI workflow, so a finding never reads as a red
-# main. gosec reads only the tree and
+# main. CUSTOMIZE (go-enclave): the one exception is the lint job's
+# govulncheck step, which runs `make govulncheck` and `make govulncheck-runtimesecret` on every
+# event, so a reachable known vulnerability fails the PR that meets it. gosec
+# reads only the tree and
 # stays on every event: the lint job runs `make gosec` again (v1.41 dropped
 # the step and ran gosec inside `make security`). The lint job drops the
 # deps-check steps and the image job drops `make security` and `trivy image`;
@@ -3063,6 +3066,20 @@ jobs:
       # (ruling 640) reads only the tree but runs inside deps-check, so it
       # runs on the schedule too until depscheck offers it alone (follow-up).
 
+      # CUSTOMIZE (go-enclave): govulncheck on every event, a pull_request and
+      # a merge_group included, a docs-only PR too (a new advisory needs no
+      # change to the tree). It adds to scans.yml's scheduled `make security`
+      # and does not replace it: the PR that brings in or meets a reachable
+      # known vulnerability fails here, not main after the merge. The
+      # developers' targets, the default build and the runtimesecret build,
+      # with a network for the vulnerability database and the module proxy.
+      # The lint job is `pr` in CI Gate, so no needs or results line changes.
+      - name: make govulncheck govulncheck-runtimesecret
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge   # the vulnerability database and the module proxy
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make govulncheck govulncheck-runtimesecret
+
   # v1.21: every stage runs in the project's own devcontainer image and no
   # other (ci-standard.md §2, devcontainer.md §7). One image job (Tenant Agent
   # m601 (a)) builds the images once from build/docker/devcontainer/Dockerfile
@@ -3081,7 +3098,9 @@ jobs:
   # image's module cache; security and deps-check get one (IN_IMAGE_NETWORK=
   # bridge) for the vulnerability databases and the module proxy. v1.42
   # (ruling 742 (1)): security and deps-check run in scans.yml, so no ci.yml
-  # stage needs the network for an advisory or a version lookup.
+  # stage needs the network for an advisory or a version lookup, but for the
+  # lint job's govulncheck step (CUSTOMIZE, go-enclave), which reads the vulnerability
+  # database on every event.
   #
   # v1.23: lint, assert-build-tags, build and coverage are the PR tier and run
   # on every event. security and trivy image are full tier only
@@ -3119,7 +3138,8 @@ jobs:
   # on the full tier, make security and trivy image; it skips on a docs-only
   # PR, which runs none of them, and CI Gate reads that skip as passed.
   # v1.42 (ruling 742 (1)): build and make coverage only; make security and
-  # trivy image run in scans.yml, gosec in the lint job.
+  # trivy image run in scans.yml, gosec in the lint job. CUSTOMIZE
+  # (go-enclave): build only; make coverage runs as the coverage job's shards.
   image:
     name: Devcontainer image [build, test]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -3334,24 +3354,18 @@ jobs:
 
       # CUSTOMIZE (go-enclave): make cross-build and make test-runtimesecret
       # run in their own jobs below (cross-build, runtimesecret), in parallel
-      # with this one, so make coverage alone sets this job's length.
-
-      # The test stage (m601 (c)): make coverage runs the whole unit suite with
-      # -race (make test's flags), the PR tier's unit test and race checks in
-      # one run (v1.23), and fails when total coverage is below
-      # COVERAGE_THRESHOLD (testing-guidelines.md), so the suite runs once.
-      # Tags matter here too: without them tag-gated packages are neither
-      # tested nor counted. The integration stage is its own job below.
-      - name: make coverage (unit tests and the threshold)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight.outputs.docs_only != 'true' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make coverage GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
+      # with this one. The test stage (m601 (c)), make coverage, left this job
+      # too: the coverage job below runs its targets as parallel shards, each
+      # holding its package to COVERAGE_THRESHOLD, so no serial suite sets
+      # this job's length.
 
       # v1.42 (ruling 742 (1)): `make security` (gosec, govulncheck, go mod
       # verify, trivy fs) and `trivy image (integration image)` left this job.
       # Both read an advisory database that changes with no change to the
       # tree. scans.yml runs them on a schedule and on dispatch on main, on
       # the same images, and opens the one fix PR or issue; gosec runs in the
-      # lint job on every event.
+      # lint job on every event. CUSTOMIZE (go-enclave): govulncheck also runs
+      # on every event, a step of the lint job.
 
       - name: Tear down
         if: always()
@@ -3549,6 +3563,118 @@ jobs:
       - name: make test-runtimesecret
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-runtimesecret
+
+  # CUSTOMIZE (go-enclave): make coverage as parallel shards. This job
+  # replaces the image job's `make coverage (unit tests and the threshold)`
+  # step, which ran coverage-enclave, coverage-providertest,
+  # coverage-backendtest, coverage-memscan and test-backends one after
+  # another and set the PR wall. Each shard runs one existing make target in the
+  # toolchain image with make test's flags (-race, -cpu=1,2,8), and each
+  # coverage-<pkg> target holds its package to COVERAGE_THRESHOLD exactly as
+  # make coverage does, on that package's whole profile. `make coverage` is
+  # unchanged for local use. Same `if:` and runner as runtimesecret: a
+  # docs-only PR skips every shard, as it skipped make coverage, and CI Gate
+  # checks the job (every shard: a matrix job's result is a failure when any
+  # shard fails) as `code`. fail-fast is off so every shard reports.
+  coverage:
+    name: Coverage [${{ matrix.shard }}]
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
+    needs: preflight
+    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' }}
+    timeout-minutes: 36       # CUSTOMIZE: on a cold runner the job builds the toolchain image first: ceil(1.5 x (19 + 5)) = 36
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          # One make coverage target per shard: providertest, not the root
+          # package, is the longest, so no two share a runner.
+          - coverage-enclave
+          - coverage-providertest
+          - coverage-backendtest
+          - coverage-memscan
+          - test-backends
+    env:
+      CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      # v1.22: the cache volumes' trust class (as in the image job).
+      CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || 'pr' }}
+    permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7   CUSTOMIZE: newer than the template's v6.1.0; never downgraded
+
+      # v1.21.1: mask the forge credentials before any other step (as above).
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one.
+      - name: Mask the LAN addresses
+        env:
+          # v1.53: the internal registry is the Actions secret CI_IMAGE_REGISTRY (as above).
+          # CUSTOMIZE: one such line per other *_REGISTRY secret this job reads
+          # (testdata/ci-mask-lan-tests.py M1 to M5).
+          CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
+        run: scripts/ci-mask-lan.sh
+
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
+      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
+      - name: Free runner disk
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Reap stale CI stacks
+        run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
+
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+        run: |
+          # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
+          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
+          # build step below does not run; a miss builds, as before.
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
+      - name: Build the toolchain image
+        if: ${{ steps.tcache.outputs.hit != 'true' }}   # v1.77
+        run: |
+          make docker-build-toolchain GO_BUILD_PROXY="${GOPROXY:-}"   # CUSTOMIZE: no forge credential in an image build
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      # Ruling 901: the images the job built or pulled carry no private address in their history or
+      # config, checked after the build and before any use, on a pool runner.
+      - name: Check the images carry no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
+
+      - name: Trim the CI caches
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/trim-ci-caches.sh "$CI_STACK_PREFIX" "$TOOLCHAIN_IMAGE"
+
+      # The test stage (m601 (c)), one shard of make coverage: the unit suite
+      # with -race, and the floor checked per package (testing-guidelines.md).
+      # Tags matter here too: without them tag-gated packages are neither
+      # tested nor counted.
+      - name: make ${{ matrix.shard }}
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
 
   lint-gates:
     name: Lint Gates [toolchain image]
@@ -4407,7 +4533,8 @@ jobs:
     # CUSTOMIZE (go-enclave): the fips job stays here, tagged full, and has its
     # check line. build/ci/buildgates holds every job in needs to exactly one
     # check line and the gate to no checkout and no action.
-    needs: [preflight, lint, image, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee]   # v1.34; v1.35.2 signatures.yml
+    # CUSTOMIZE (go-enclave): coverage is make coverage's shards.
+    needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee]   # v1.34; v1.35.2 signatures.yml
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -4504,6 +4631,7 @@ jobs:
           check preflight   "${{ needs.preflight.result }}" pr
           check lint        "${{ needs.lint.result }}" pr
           check image       "${{ needs.image.result }}" code
+          check coverage    "${{ needs.coverage.result }}" code   # every shard
           check cross-build "${{ needs.cross-build.result }}" code
           check runtimesecret "${{ needs.runtimesecret.result }}" code
           check lint-gates  "${{ needs.lint-gates.result }}" scoped
