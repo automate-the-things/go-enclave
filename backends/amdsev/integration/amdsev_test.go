@@ -85,6 +85,24 @@ func refused(t *testing.T, where string) {
 	if b != nil || !errors.Is(err, amdsev.ErrSNPGuestUnavailable) {
 		t.Fatalf("%s: newBackend = %v, %v; want no backend and an error that is amdsev.ErrSNPGuestUnavailable", where, b, err)
 	}
+	var ge *amdsev.GuestError
+	if !errors.As(err, &ge) {
+		t.Fatalf("%s: refusal %v (%T) is not a *amdsev.GuestError; want the step named", where, err, err)
+	}
+	if ge.Op != "open" {
+		t.Fatalf("%s: GuestError.Op = %q; want %q (the /dev/sev-guest step); error: %v", where, ge.Op, "open", err)
+	}
+	if ge.Path != "/dev/sev-guest" {
+		t.Fatalf("%s: GuestError.Path = %q; want %q; error: %v", where, ge.Path, "/dev/sev-guest", err)
+	}
+	var next *amdsev.GuestError
+	if !errors.As(ge.Next, &next) {
+		t.Fatalf("%s: GuestError.Next = %v (%T); want a *amdsev.GuestError naming the configfs-tsm step", where, ge.Next, ge.Next)
+	}
+	if next.Op == "" {
+		t.Fatalf("%s: GuestError.Next.Op = %q; want the configfs-tsm step named; error: %v", where, next.Op, err)
+	}
+	t.Logf("%s: refused: %v", where, err)
 }
 
 // TestAmdSev_GuestRefusal: in an SEV, SEV-ES or plain KVM guest the backend
