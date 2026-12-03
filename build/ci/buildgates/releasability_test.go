@@ -522,15 +522,61 @@ func TestReleasability_InternalFilesAreRefused(t *testing.T) {
 	}
 }
 
-// The agent-instruction files are reported for stripping, not refused.
-func TestReleasability_AgentInstructionsAreStrippedAtPublish(t *testing.T) {
-	for _, p := range []string{"CLAUDE.md", "providertest/CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/agents/x.md"} {
-		if _, strip := stripAtPublish(p); !strip {
-			t.Errorf("%s is not reported as strip-at-publish", p)
-		}
-		if f, bad := internalFile(p); bad {
-			t.Errorf("%s is refused as internal although the publish step strips it: %v", p, f)
-		}
+// The agent-instruction files ship in the tree, so the gate scans them like
+// any tracked file: a planted value is a finding, and only a waiver with a
+// reason clears it.
+func TestReleasability_AgentInstructionsAreScanned(t *testing.T) {
+	addr := plant("192.168", ".0.50")
+	agentFiles := []string{"CLAUDE.md", "providertest/CLAUDE.md", "AGENTS.md", ".claude/x.md"}
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"planted value", "notes on " + addr + "\n", true},
+		{"waived with a reason", "notes on " + addr + " <!-- " + waiverPrefix + " synthetic fixture -->\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range agentFiles {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("git", "-C", root, "init", "-q")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+			cmd = exec.Command("git", "-C", root, "add", ".")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git add: %v\n%s", err, out)
+			}
+			files, err := trackedFiles(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings, err := scanTree(root, files, siteRules(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			flagged := make(map[string]bool)
+			for _, f := range findings {
+				if f.class != classLabAddress || f.line != 1 || f.match != addr {
+					t.Errorf("unexpected finding %s", f)
+					continue
+				}
+				flagged[f.path] = true
+			}
+			for _, name := range agentFiles {
+				if flagged[name] != tc.want {
+					t.Errorf("%s flagged = %v, want %v (findings %v)", name, flagged[name], tc.want, findings)
+				}
+			}
+		})
 	}
 }
 
