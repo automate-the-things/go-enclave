@@ -1,8 +1,23 @@
-# Scans on main, on dispatch only: deps-check, security and trivy image; a finding opens or updates one issue by fixed title and fails the run.
+# Scans on main, nightly and on dispatch: deps-check, security and trivy image; a finding opens or updates one issue by fixed title and fails the run.
+# scans-template v1.1.0 (ci-template v1.80): every security scan is off the
+# pull request pipeline. ci.yml v1.80 drops `make gosec` and govulncheck, so
+# this workflow is where gosec, govulncheck (each also under
+# runtimesecret), go mod verify and trivy fs (all in `make security`) and
+# trivy image run, nightly on main and on workflow_dispatch on main. It is a
+# reusable workflow: nightly.yml's `scans` job calls it on nightly's
+# schedule, so the repository keeps one nightly schedule and this file has
+# no cron of its own (a called workflow sees the caller's event, `schedule`
+# or `workflow_dispatch`, and ref). Its own workflow_dispatch on main still
+# runs it alone. The caller grants the union of the permissions below.
+# CUSTOMIZE (go-enclave): there is no deps bump here, so the one `scans` job
+# already scans main's own tree; it is the template's `security` job, and
+# its one findings issue is the template's `security-issue`. A second job
+# would run the same scans on the same tree twice.
 
 name: Scans
 
 on:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -19,7 +34,7 @@ env:
 jobs:
   scans:
     name: Scans
-    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # Least privilege: the one write is the issue for a finding.
