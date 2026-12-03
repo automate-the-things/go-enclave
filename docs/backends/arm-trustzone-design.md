@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -240,7 +240,8 @@ Where it runs:
 The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
 figures and say nothing about any hardware. The SPEC's targets (thousands of
 open/use/close operations per second, microseconds per access) are for an
-i.MX 95, and no figure from one is recorded yet.
+i.MX 95, and no figure from one is recorded yet: the board and its operator
+are still to be named ([Decisions](#decisions)).
 
 ## Vault storage
 
@@ -248,8 +249,9 @@ The SPEC plans material held in secure-world RAM by trusted-firmware's vault
 trusted application, reached over OP-TEE. No vault TA interface is
 published at the pinned release or anywhere this repository can cite, and
 go-enclave designs nothing in place of an interface trusted-firmware owns.
-The client is not written until that interface fixes each of these, and
-none has a value here yet:
+The interface comes from trusted-firmware's vault TA release. The client is
+not written until that interface fixes each of these, and none has a value
+here yet:
 
 | Open item | What the interface must fix |
 |---|---|
@@ -264,6 +266,32 @@ none has a value here yet:
 When it is published, its text goes into
 [docs/reference/](../reference/README.md) with an index row, and the client,
 its fake-TEE tests and its benchmark path follow.
+
+### Decisions
+
+These are settled for the vault, ahead of its interface:
+
+1. **The interface comes first, from trusted-firmware.** trusted-firmware
+   publishes the vault TA interface in its vault trusted application work.
+   Every go-enclave slice of the vault (the client commands, the backend
+   handle, conformance and benchmarks) waits for that interface to be
+   released, and the open-items table above stays until then.
+2. **RAM only.** Items are held in secure-world RAM and never in flash: no
+   RPMB and no REE file system. An item does not outlive the secure world
+   that holds it.
+3. **Use is a read.** Using an item reads it out: `ByteAccess.WithBytes`
+   copies the item into a locked normal-world buffer for the callback, and
+   wipes the buffer when the callback returns. No operation on the item runs
+   in the secure world on the caller's behalf.
+4. **A TA without the vault.** When the TA does not announce the vault, the
+   vault calls return a typed error. `Random` stays as it is: its bytes are
+   held in locked normal-world pages, not in the secure world.
+5. **The fixture image comes from trusted-firmware.** trusted-firmware builds
+   and publishes the OP-TEE fixture image in its release, and go-enclave pins
+   that image by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
+6. **The hardware board is not yet named.** The i.MX 95 benchmark board and
+   its operator are still to be named, and the hardware figures
+   ([Benchmark](#benchmark)) wait for them.
 
 ## Design choices
 
@@ -304,9 +332,10 @@ types, `TEEC_UUID`). It does not use cgo over OP-TEE's `libteec`.
 ### The fixture runs in its own image
 
 The `optee` CI job runs in a prebuilt OP-TEE QEMU fixture image, not in
-go-enclave's toolchain image. The fixture's host packages belong to the
-fixture; copying them into the toolchain image would grow every other job's
-image and drift from the pin. A local run without `OPTEE_FIXTURE_IMAGE` builds
+go-enclave's toolchain image. trusted-firmware builds and publishes that
+image in its release, and go-enclave pins it by digest. The fixture's host
+packages belong to the fixture; copying them into the toolchain image would
+grow every other job's image and drift from the pin. A local run without `OPTEE_FIXTURE_IMAGE` builds
 the stack on the host instead, which fetches and builds several GB on its
 first run.
 
@@ -319,7 +348,9 @@ first run.
   `*PlatformError` before any I/O.
 - Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
 - Store material in secure-world RAM: the vault TA interface is not yet
-  published ([Vault storage](#vault-storage)).
+  released by trusted-firmware ([Vault storage](#vault-storage)). When it
+  is, items stay in RAM and are never written to flash, RPMB or the REE file
+  system ([Decisions](#decisions)).
 
 ## References
 
