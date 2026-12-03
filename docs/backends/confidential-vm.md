@@ -1,8 +1,8 @@
 # Confidential VM support — architecture (proposal)
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-03
 > Superseded for AMD SEV-SNP by [amd-sev-snp.md](amd-sev-snp.md), the design of SPEC row `confiner-sev-snp`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
-> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), and the other platforms are row `confiner`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided.
+> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), and the other platforms are row `confiner`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
 
 ## Problem
 
@@ -340,6 +340,41 @@ The TDX path of `Attest` shares all code but the `provider` check and the
 format name. It is proven the same way, inside a TD, before it is documented
 as supported. Unit tests cover only what touches no device: the blob layout,
 the nonce checks, and error texts and unwrapping.
+
+The TDX, CCA and SGX confiners follow the same rule, each on its own
+platform's hardware and never an emulator, and their host scan (step 5) is
+the `integration/hostscan` package of `backends/amdsev`, imported by test
+code ([decisions](#decisions-for-the-tdx-cca-and-sgx-confiners)). Until a
+platform's host exists, its unit tests run and its hardware suite waits.
+
+## Decisions for the TDX, CCA and SGX confiners
+
+The owner has decided how the SPEC row `confiner` (Intel TDX, Arm CCA and
+Intel SGX) proceeds. These decisions hold; the [open questions](#open-questions)
+below are still open.
+
+1. **One SPEC row per platform.** Each platform becomes its own row, as AMD
+   SEV-SNP is row `confiner-sev-snp`, and each is accepted on its own. The
+   order is TDX, then CCA, then SGX. The split of the `confiner` row is a
+   later SPEC change.
+2. **No hardware is bought for this work.** Each platform's hardware suite
+   waits until a host for it exists. The design and the unit work of a
+   platform may go ahead before then; only the hardware acceptance waits.
+3. **SGX runs under the Gramine library OS.** The program is an unmodified
+   static Go binary, built without cgo, which Gramine loads into the enclave.
+   No SGX SDK and no enclave-specific build of the program.
+4. **SGX passes the backend contract unchanged, or SGX is dropped.** If
+   `backendtest.TestBackend` cannot pass unchanged inside a Gramine enclave,
+   the SGX row is dropped. The backend contract is never relaxed, skipped or
+   special-cased for it.
+5. **Arm CCA admits no emulator.** Neither Arm's Fixed Virtual Platform (FVP)
+   nor QEMU's TCG emulation stands in for a Realm. CCA waits for hardware with
+   the Realm Management Extension (RME), as [test strategy](#test-strategy)
+   requires of every platform.
+6. **The host scan is reused, not copied.** Each new module's hardware suite
+   imports the host scan of the released `backends/amdsev` module, its
+   `integration/hostscan` package, from test code only. No module copies it,
+   and no shipped package of a new module imports it.
 
 ## Open questions
 
