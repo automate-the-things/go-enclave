@@ -239,9 +239,8 @@ The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
 plain `vX.Y.Z` for it ([SPEC release criteria](SPEC.md#release-criteria)).
 
 - The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
-  the tag. `make check-releasability` is to scan them like any tracked file,
-  and no file is stripped at publish ([releasability](#releasability) says
-  what the gate does today).
+  the tag. `make check-releasability` scans them like any tracked file, and
+  no file is stripped at publish ([releasability](#releasability)).
 - The published commit is the alpha tag's own commit on `main`; no separate
   publication commit is made.
 - The nested modules `backends/tpm`, `backends/armtrustzone` and
@@ -594,9 +593,8 @@ anything under `.serena/`). A line that must name one carries
 not a waiver, and there is no file-level allow list. The agent
 instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in the release
 tag, and nothing is stripped from the tree at publish
-([the first public release](#the-first-public-release)), so the gate is to
-scan them like any other tracked file. Until the gate itself changes, it still
-skips them and logs each as `strip-at-publish`.
+([the first public release](#the-first-public-release)), so the gate scans
+them like any other tracked file, under the same waiver rule.
 
 The CI `lint` job also has a `Releasability (private patterns)` step, on every
 event the job runs on. It searches the tracked tree for the patterns in the
