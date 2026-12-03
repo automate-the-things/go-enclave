@@ -26,6 +26,9 @@ var ciPythonSuites = []string{
 	// The template-harness job (v1.78): its shape, CI Gate's needs and check
 	// lines, and its step script under bash against stub go and python3.
 	"testdata/template-harness-tests.py",
+	// The merge queue proof (v1.80): preflight's tested-tree step, CI Gate's
+	// mqproven, and the gitleaks job's PR-diff scan.
+	"testdata/merge-queue-proof-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the

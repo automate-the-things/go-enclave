@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.79 history entry, the line after
+	// ciHistoryLine is the start of the v1.80 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.79 (2026-12-03, Tenant Agent order 05:45Z, owner: both pools full):"
+	ciHistoryLine = "# v1.80 (2026-12-03): security scanning leaves"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -97,7 +97,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.79 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.80 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -159,6 +159,8 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 			}
 		case name == publishJob && job.If == publishIf:
 		case name == templateHarnessJob && got == templateHarnessRunner:
+		// v1.80: the gitleaks job runs on the same hosted runner.
+		case name == gitleaksJob && got == templateHarnessRunner:
 		default:
 			bad = append(bad, fmt.Sprintf("job %s runs-on %q: not hosted and not preflight's runner selection", name, got))
 		}
