@@ -232,6 +232,38 @@ make release-verify TAG=vX.Y.Z-alpha MAIN_REF=dev/main
 make consumer-check TAG=vX.Y.Z-alpha
 ```
 
+### The first public release
+
+The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
+`make release-alpha`. There is no release candidate, no staging week and no
+plain `vX.Y.Z` for it ([SPEC release criteria](SPEC.md#release-criteria)).
+
+- The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
+  the tag. `make check-releasability` is to scan them like any tracked file,
+  and no file is stripped at publish ([releasability](#releasability) says
+  what the gate does today).
+- The published commit is the alpha tag's own commit on `main`; no separate
+  publication commit is made.
+- The nested modules `backends/tpm`, `backends/armtrustzone` and
+  `backends/amdsev` each get a path-prefixed tag
+  `backends/<module>/vX.Y.Z-alpha`, on the `main` commit whose
+  `backends/<module>/go.mod` requires the root at that alpha.
+
+The steps, in order:
+
+1. `make release-alpha VERSION=vX.Y.Z-alpha` prepares `release/vX.Y.Z-alpha`;
+   its pull request merges into `main` once `CI Gate` is green, and
+   `make release-tag VERSION=vX.Y.Z-alpha` tags the merge commit.
+2. The tag's `release.yml` run passes: `make release-verify`, the full gate
+   with FIPS and trivy, and `make consumer-check`.
+3. `make release-tree-check TAG=vX.Y.Z-alpha REF=vX.Y.Z-alpha` passes: the
+   published commit is the tag's commit, so the two trees are the same tree.
+4. A pull request bumps each `backends/<module>/go.mod` to require the root at
+   `vX.Y.Z-alpha` and merges into `main`.
+5. The maintainer tags that `main` commit `backends/<module>/vX.Y.Z-alpha` for
+   each backend module. No make target cuts these tags yet.
+6. `make consumer-check` passes for each backend module at its tag.
+
 ## Gates
 
 The repository's own checks are Go tests in `build/ci/buildgates`, a module of
@@ -557,12 +589,14 @@ line or a log: `curl` reads its `Authorization` header from stdin.
 
 `make check-releasability` refuses a tracked file that names a private host,
 address or workstation path, and tracked per-machine files (`local.mk`,
-anything under `.serena/` but `project.yml`). A line that must name one carries
+anything under `.serena/`). A line that must name one carries
 `lab-string-ok: <reason>` on that line or the one above it; an empty reason is
 not a waiver, and there is no file-level allow list. The agent
-instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
-`.serena/project.yml`) are reported, not refused: they are stripped from the
-tree at publish.
+instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in the release
+tag, and nothing is stripped from the tree at publish
+([the first public release](#the-first-public-release)), so the gate is to
+scan them like any other tracked file. Until the gate itself changes, it still
+skips them and logs each as `strip-at-publish`.
 
 The CI `lint` job also has a `Releasability (private patterns)` step, on every
 event the job runs on. It searches the tracked tree for the patterns in the
