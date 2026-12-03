@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.77 history entry, the line after
+	// ciHistoryLine is the start of the v1.79 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.77 (2026-12-02, owner order 21:45Z via the Tenant Agent at 21:51Z): the"
+	ciHistoryLine = "# v1.79 (2026-12-03, Tenant Agent order 05:45Z, owner: both pools full):"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -34,8 +34,10 @@ const (
 
 // runnerSelectEnv is the step's env as v1.67 to v1.70 write it: v1.54's, the v1.62
 // overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD), the
-// v1.64 pool switch (POOL) and the v1.67 queue runner label (QL).
+// v1.64 pool switch (POOL), the v1.67 queue runner label (QL) and the v1.79
+// two-way overflow wait (OW).
 var runnerSelectEnv = map[string]string{
+	"OW":         "90",
 	"SERVER":     "${{ github.server_url }}",
 	"EVENT":      "${{ github.event_name }}",
 	"HEAD_REPO":  "${{ github.event.pull_request.head.repo.full_name }}",
@@ -95,7 +97,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.77 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.79 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -156,6 +158,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 				bad = append(bad, fmt.Sprintf("job %s reads preflight's runner output without needing preflight", name))
 			}
 		case name == publishJob && job.If == publishIf:
+		case name == templateHarnessJob && got == templateHarnessRunner:
 		default:
 			bad = append(bad, fmt.Sprintf("job %s runs-on %q: not hosted and not preflight's runner selection", name, got))
 		}
@@ -238,7 +241,7 @@ func runSelect(t *testing.T, script string, env map[string]string) (outputs, log
 		"REPO": "o/r", "API": "https://api.github.invalid/repos/o/r/actions",
 		"RUN_ID": "100", "JOB_TOKEN": "t", "HS": "12", "C1": "4", "C2": "4",
 		// This repository sets CI_RUNNER_POOL=balanced; the main-only labels are unset.
-		"PRIVATE": "false", "WAIT_LIMIT": "600", "POOL": "balanced", "ML": "", "MLD": "",
+		"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
 	}
 	for k, v := range env {
 		base[k] = v
