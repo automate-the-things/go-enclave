@@ -144,16 +144,19 @@ gosec_once() {
     (
       cd "$tmp/mod" &&
         GOTOOLCHAIN=$TOOLCHAIN "$go" mod init gosec-build >&2 &&
-        GOTOOLCHAIN=$TOOLCHAIN "$go" get "$pkg@$want" "golang.org/x/tools@$XTOOLS_VERSION" >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" get "$pkg@$want" "golang.org/x/tools@$XTOOLS_VERSION" "golang.org/x/net@$XNET_VERSION" >&2 &&
         GOTOOLCHAIN=$TOOLCHAIN CGO_ENABLED=0 GOBIN=$tmp "$go" install -ldflags "$ldflags" "$pkg" >&2
     )
 }
 
-# build_gosec builds gosec in a throwaway module with golang.org/x/tools at XTOOLS_VERSION.
+# build_gosec builds gosec in a throwaway module with golang.org/x/tools at
+# XTOOLS_VERSION and golang.org/x/net at XNET_VERSION.
 build_gosec() {
   matches "${XTOOLS_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
     die "gosec: XTOOLS_VERSION '${XTOOLS_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
-  retry gosec_once || die "installing $tool $want against golang.org/x/tools $XTOOLS_VERSION failed"
+  matches "${XNET_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "gosec: XNET_VERSION '${XNET_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  retry gosec_once || die "installing $tool $want against golang.org/x/tools $XTOOLS_VERSION and golang.org/x/net $XNET_VERSION failed"
   rm -rf "$tmp/mod"
 }
 

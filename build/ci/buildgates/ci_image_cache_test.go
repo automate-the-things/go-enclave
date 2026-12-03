@@ -53,6 +53,19 @@ fi
 exit 0
 `
 
+// fakeCacheScan stands in for scripts/in-toolchain-image.sh (the trivy image
+// scan, v3) and fakeCacheHistory for scripts/ci-image-history.sh (the
+// private-address check, v4); each logs its argv and exits as told.
+const fakeCacheScan = `#!/bin/sh
+printf 'scan\t%s\n' "$*" >> "$FAKE_LOG"
+exit "${FAKE_SCAN_RC:-0}"
+`
+
+const fakeCacheHistory = `#!/bin/sh
+printf 'history\t%s\n' "$*" >> "$FAKE_LOG"
+exit "${FAKE_HISTORY_RC:-0}"
+`
+
 // cacheRun is one run of the script: its combined output, exit code and the
 // fakes' log lines.
 type cacheRun struct {
@@ -66,7 +79,7 @@ type cacheRun struct {
 var cacheEnvDrop = []string{
 	"GITHUB_SERVER_URL", "GITHUB_EVENT_NAME", "GITHUB_REF", "CI_IMAGE_NAMESPACE",
 	"RELEASE_REGISTRY", "RELEASE_REGISTRY_USER", "RELEASE_REGISTRY_TOKEN",
-	"DOCKER_CONFIG", "TMPDIR",
+	"DOCKER_CONFIG", "TMPDIR", "GITHUB_REPOSITORY", "GHCR_TOKEN",
 }
 
 // cacheBase is the environment of a run that reaches the verb: a forge, a
@@ -103,6 +116,13 @@ func runImageCache(t *testing.T, env map[string]string, args ...string) cacheRun
 	}
 	writeExecutable(t, filepath.Join(bin, "docker"), []byte(fakeCacheDocker))
 	writeExecutable(t, filepath.Join(bin, "make"), []byte(fakeCacheMake))
+	// The script calls its siblings as scripts/<name> from the working
+	// directory, the repository root in CI.
+	if err := os.MkdirAll(filepath.Join(work, "scripts"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	writeExecutable(t, filepath.Join(work, "scripts", "in-toolchain-image.sh"), []byte(fakeCacheScan))
+	writeExecutable(t, filepath.Join(work, "scripts", "ci-image-history.sh"), []byte(fakeCacheHistory))
 	tmp := filepath.Join(work, "tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -219,20 +239,184 @@ func (r cacheRun) expectDocker(t *testing.T, want ...string) {
 }
 
 func TestImageCacheNoForge(t *testing.T) {
-	for name, url := range map[string]string{"unset": "", "github.com": "https://github.com"} {
+	env := map[string]string{"CI_IMAGE_NAMESPACE": cacheNS, "FAKE_TAG": cacheTag}
+	for _, verb := range []string{"pull", "publish"} {
+		r := runImageCache(t, env, verb)
+		r.expect(t, 0, "ci-image-cache: no forge on this host; nothing to do")
+		if len(r.log) != 0 {
+			t.Errorf("%s with no GITHUB_SERVER_URL called a tool: %q", verb, r.log)
+		}
+	}
+}
+
+// cacheGHCRRef is the v5 ghcr.io name for cacheTag under cacheGHCRRepo,
+// lower-cased.
+const (
+	cacheGHCRRepo = "Owner/Go-Enclave"
+	cacheGHCRRef  = "ghcr.io/owner/go-enclave/toolchain:abc123-main"
+)
+
+// cacheGHCREnv is a github.com run: the repository, a tag, no forge
+// namespace.
+func cacheGHCREnv() map[string]string {
+	return map[string]string{
+		"GITHUB_SERVER_URL": "https://github.com",
+		"GITHUB_REPOSITORY": cacheGHCRRepo,
+		"FAKE_TAG":          cacheTag,
+		"FAKE_DIGEST":       "ghcr.io/owner/go-enclave/toolchain@sha256:feed",
+	}
+}
+
+// v5: on github.com the cache is ghcr.io under the repository. A pull with no
+// GHCR_TOKEN misses without a registry call; publish runs on main only, logs
+// in with GHCR_TOKEN on stdin, and scans and checks the image before the push.
+func TestImageCacheGHCR(t *testing.T) {
+	t.Run("pull with the daemon holding the tag", func(t *testing.T) {
+		env := cacheGHCREnv()
+		env["FAKE_HAS_LOCAL"] = "0"
+		r := runImageCache(t, env, "pull")
+		r.expect(t, 0, "ci-image-cache: the daemon holds "+cacheTag+"; no pull")
+		r.expectDocker(t, "image inspect "+cacheTag)
+	})
+	t.Run("pull with no GHCR_TOKEN builds", func(t *testing.T) {
+		r := runImageCache(t, cacheGHCREnv(), "pull")
+		r.expect(t, 1, "ci-image-cache: no GHCR_TOKEN (the job's GITHUB_TOKEN); the job builds "+cacheTag)
+		r.expectDocker(t, "image inspect "+cacheTag)
+	})
+	t.Run("no GITHUB_REPOSITORY", func(t *testing.T) {
+		env := cacheGHCREnv()
+		delete(env, "GITHUB_REPOSITORY")
+		r := runImageCache(t, env, "pull")
+		r.expect(t, 1, "ci-image-cache: GITHUB_REPOSITORY is not set")
+		if len(r.dockerCalls()) != 0 {
+			t.Errorf("docker calls %q with no repository", r.dockerCalls())
+		}
+	})
+	for name, ev := range map[string][2]string{
+		"publish on a pull_request": {"pull_request", "refs/heads/main"},
+		"publish off main":          {"push", "refs/heads/topic"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			env := map[string]string{"CI_IMAGE_NAMESPACE": cacheNS, "FAKE_TAG": cacheTag}
-			if url != "" {
-				env["GITHUB_SERVER_URL"] = url
+			env := cacheGHCREnv()
+			env["GHCR_TOKEN"] = cacheToken
+			env["GITHUB_EVENT_NAME"], env["GITHUB_REF"] = ev[0], ev[1]
+			r := runImageCache(t, env, "publish")
+			if r.code != 1 || !strings.Contains(r.out, "ci-image-cache: publish runs on") {
+				t.Errorf("exit %d, want 1 and a refusal; output:\n%s", r.code, r.out)
 			}
-			for _, verb := range []string{"pull", "publish"} {
-				r := runImageCache(t, env, verb)
-				r.expect(t, 0, "ci-image-cache: no forge registry on this host; nothing to do")
-				if len(r.log) != 0 {
-					t.Errorf("%s on %q called a tool: %q", verb, url, r.log)
-				}
+			if len(r.dockerCalls()) != 0 {
+				t.Errorf("docker calls %q on a refused publish", r.dockerCalls())
 			}
 		})
+	}
+	t.Run("publish with no GHCR_TOKEN", func(t *testing.T) {
+		env := cacheGHCREnv()
+		env["GITHUB_EVENT_NAME"], env["GITHUB_REF"] = "push", "refs/heads/main"
+		r := runImageCache(t, env, "publish")
+		r.expect(t, 1, "ci-image-cache: GHCR_TOKEN is not set")
+		if len(r.dockerCalls()) != 0 {
+			t.Errorf("docker calls %q with no token", r.dockerCalls())
+		}
+	})
+	t.Run("publish when ghcr.io holds the hash", func(t *testing.T) {
+		env := cacheGHCREnv()
+		env["GHCR_TOKEN"] = cacheToken
+		env["GITHUB_EVENT_NAME"], env["GITHUB_REF"] = "workflow_dispatch", "refs/heads/main"
+		env["FAKE_MANIFEST_RC"] = "0"
+		r := runImageCache(t, env, "publish")
+		r.expect(t, 0, "ci-image-cache: ghcr.io holds "+cacheGHCRRef+"; nothing to publish")
+		r.expectDocker(t, "login ghcr.io -u x-access-token --password-stdin", "manifest inspect "+cacheGHCRRef)
+	})
+	t.Run("publish builds, scans, checks and pushes", func(t *testing.T) {
+		env := cacheGHCREnv()
+		env["GHCR_TOKEN"] = cacheToken
+		env["GITHUB_EVENT_NAME"], env["GITHUB_REF"] = "push", "refs/heads/main"
+		r := runImageCache(t, env, "publish", "V=1")
+		r.expect(t, 0, "ci-image-cache: published "+cacheTag+" as ghcr.io/owner/go-enclave/toolchain@sha256:feed")
+		r.expectDocker(t,
+			"login ghcr.io -u x-access-token --password-stdin",
+			"manifest inspect "+cacheGHCRRef,
+			"save -o toolchain-image.tar "+cacheTag,
+			"tag "+cacheTag+" "+cacheGHCRRef,
+			"push -q "+cacheGHCRRef,
+			"image inspect --format {{index .RepoDigests 0}} "+cacheGHCRRef,
+			"image rm "+cacheGHCRRef)
+		expectScannedBeforePush(t, r)
+		if got := r.makeCalls(); len(got) != 2 || got[1] != "docker-build-toolchain V=1" {
+			t.Errorf("make calls %q, want the build with the extra args", got)
+		}
+		if strings.Contains(r.out, cacheToken) {
+			t.Errorf("the token appears in the output:\n%s", r.out)
+		}
+	})
+}
+
+// expectScannedBeforePush checks that the trivy scan and then the history
+// check ran on the built tag, each once, before any push.
+func expectScannedBeforePush(t *testing.T, r cacheRun) {
+	t.Helper()
+	at := map[string]int{}
+	for i, line := range r.log {
+		for _, k := range []string{"scan\t", "history\t"} {
+			if strings.HasPrefix(line, k) {
+				if _, dup := at[k]; dup {
+					t.Errorf("%q ran twice", k)
+				}
+				at[k] = i
+			}
+		}
+		if strings.Contains(line, "\tpush ") {
+			at["push"] = i
+		}
+	}
+	scan, okS := at["scan\t"]
+	hist, okH := at["history\t"]
+	push, okP := at["push"]
+	if !okS || !okH || !okP || scan >= hist || hist >= push {
+		t.Errorf("want scan, then history, then push; log:\n%s", strings.Join(r.log, "\n"))
+		return
+	}
+	if want := "scan\t" + cacheTag + " trivy image --input toolchain-image.tar --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1"; r.log[scan] != want {
+		t.Errorf("scan call %q, want %q", r.log[scan], want)
+	}
+	if want := "history\t" + cacheTag; r.log[hist] != want {
+		t.Errorf("history call %q, want %q", r.log[hist], want)
+	}
+}
+
+// v3 and v4: a fixed CRITICAL or HIGH finding, or a private address in the
+// image, refuses the push on both registries.
+func TestImageCachePublishScanRefuses(t *testing.T) {
+	envs := map[string]map[string]string{"forge": cachePublishEnv(), "ghcr.io": cacheGHCREnv()}
+	envs["ghcr.io"]["GHCR_TOKEN"] = cacheToken
+	envs["ghcr.io"]["GITHUB_EVENT_NAME"], envs["ghcr.io"]["GITHUB_REF"] = "push", "refs/heads/main"
+	for reg, base := range envs {
+		for name, c := range map[string][2]string{
+			"trivy finding":   {"FAKE_SCAN_RC", "trivy image found a fixed CRITICAL or HIGH vulnerability in " + cacheTag + "; refusing the push"},
+			"private address": {"FAKE_HISTORY_RC", cacheTag + " carries a private address in its history or config; refusing the push"},
+		} {
+			t.Run(reg+", "+name, func(t *testing.T) {
+				env := map[string]string{}
+				for k, v := range base {
+					env[k] = v
+				}
+				env[c[0]] = "1"
+				r := runImageCache(t, env, "publish")
+				r.expect(t, 1, "ci-image-cache: "+c[1])
+				for _, call := range r.dockerCalls() {
+					if strings.HasPrefix(call, "push ") || strings.HasPrefix(call, "tag ") {
+						t.Errorf("a refused image reached %q", call)
+					}
+				}
+				if reg == "forge" {
+					for _, call := range r.dockerCalls() {
+						if strings.HasPrefix(call, "login ") {
+							t.Errorf("the forge login ran before the refusal: %q", call)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -365,11 +549,13 @@ func TestImageCachePublish(t *testing.T) {
 			}
 			r.expectDocker(t,
 				"manifest inspect "+cacheRemote,
+				"save -o toolchain-image.tar "+cacheTag,
 				"login forge.example -u release-bot --password-stdin",
 				"tag "+cacheTag+" "+cacheRemote,
 				"push -q "+cacheRemote,
 				"image inspect --format {{index .RepoDigests 0}} "+cacheRemote,
 				"image rm "+cacheRemote)
+			expectScannedBeforePush(t, r)
 			var stdin []string
 			for _, line := range r.log {
 				if s, ok := strings.CutPrefix(line, "docker-stdin\t"); ok {
