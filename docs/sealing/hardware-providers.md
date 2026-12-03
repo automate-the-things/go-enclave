@@ -1,6 +1,6 @@
 # Hardware KeyProtector providers — removed
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-11-24
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-03
 > A record of where the hardware `KeyProtector` providers went. No code in this repository implements them.
 
 go-enclave ships no hardware `KeyProtector` provider. Its scope is the
@@ -19,8 +19,11 @@ Two hardware providers used to ship here, and both were removed:
   `github.com/jeremyhahn/go-xkms/pkg/enclaveprovider`, over go-xkms's TPM 2.0
   sealer.
 - **TrustZone**: `(*armtrustzone.Backend).KeyProtector`, over the OP-TEE
-  trusted application's SEAL and UNSEAL commands. It also lives in go-xkms:
-  the same `enclaveprovider.NewKeyProtector`, over go-xkms's OP-TEE sealer.
+  trusted application's SEAL and UNSEAL commands. Its caller moves to
+  go-xkms too: `enclaveprovider.NewKeyProtector` takes any go-xkms
+  `types.Sealer`, but go-xkms v0.65.0-alpha has no OP-TEE sealer, only the
+  codec of the trusted application's sealed blob
+  (`github.com/jeremyhahn/go-xkms/pkg/enclaveprovider/opteeblob`).
   The arm-trustzone backend itself stays in go-enclave
   ([arm-trustzone design](../backends/arm-trustzone-design.md)).
 

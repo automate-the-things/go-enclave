@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-24
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -99,11 +99,13 @@ hardware providers are removed from go-enclave:
   same package has `NewRootUnsealer(sealer, attrs, sealedRoot)` and
   `ProvisionRoot`.
 - **`(*armtrustzone.Backend).KeyProtector()`.** The method is gone from
-  `backends/armtrustzone`. The TrustZone provider is the same
-  `enclaveprovider.NewKeyProtector` from
-  `github.com/jeremyhahn/go-xkms/pkg/enclaveprovider`, over go-xkms's OP-TEE
-  sealer; pass it to `enclave.WithKeyProtector`. The arm-trustzone backend
-  stays: `Connect`, `Connector` and `Random` are unchanged.
+  `backends/armtrustzone`. go-xkms's `enclaveprovider.NewKeyProtector`
+  (package `github.com/jeremyhahn/go-xkms/pkg/enclaveprovider`) takes any
+  go-xkms `types.Sealer`, but go-xkms v0.65.0-alpha has no OP-TEE sealer: it
+  has only the codec of the trusted application's sealed blob (package
+  `github.com/jeremyhahn/go-xkms/pkg/enclaveprovider/opteeblob`). Until go-xkms
+  ships an OP-TEE sealer, seal with the memory provider below or with a
+  go-xkms sealer you have. The arm-trustzone backend stays: `Connect`, `Connector` and `Random` are unchanged.
 - **Without a device.** Seal with the memory provider instead:
 
   ```go
@@ -115,8 +117,9 @@ hardware providers are removed from go-enclave:
 No sealed value needs converting: a `Sealed` lives only in the memory of the
 process that sealed it ([configuration and
 persistence](sealing/engineering.md#configuration-and-persistence)). A blob
-that the removed provider produced is opened by the go-xkms provider only
-where go-xkms documents that compatibility.
+that the removed provider produced does not open under the go-xkms provider:
+go-xkms documents that anything its provider did not produce fails with an
+error matching `enclave.ErrSealedAuthentication`.
 
 #### Attestation removal (planned)
 
