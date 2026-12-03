@@ -517,6 +517,40 @@ what="verify-pr: a nested module under backends/ is linted and tested from its o
 check all 'rc_is 0' 'called "$lint_diff"' 'called "golangci-lint b : run --new-from-rev=$vbase ./..."' \
   'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ."' 'says "tests: ran go test -race on: backends/b"'
 
+# The floor binds the root module's packages, as make coverage does; the
+# backend modules run under test-backends without it, so a new package there
+# has its tests run in its own module and is held to no floor.
+topic backends/b/newp/a.go
+vrun STUB_HITS=0
+what="verify-pr: a new package of a backend module is tested in its module and not held to the floor"
+check all 'rc_is 0' '! grep -q "coverprofile" "$D/calls"' 'says "coverage: backends/b/newp skipped"' \
+  'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ./newp"' 'says "tests: ran go test -race on: backends/b/newp"' tmp_empty
+
+topic newpkg/a.go backends/b/newp/a.go
+vrun
+what="verify-pr: beside a new backend package, a new root-module package is still held to the floor"
+check all 'rc_is 0' 'says "coverage: ran on the new packages: newpkg"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./newpkg"' \
+  '[ "$(grep -c "coverprofile" "$D/calls")" -eq 1 ]' 'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ./newp"' \
+  'says "tests: ran go test -race on: backends/b/newp"'
+
+vrun STUB_HITS=0
+what="verify-pr: a new root-module package below the floor fails beside a new backend package"
+check all 'rc_is 1' 'says "coverage: FAIL (newpkg is below the 90% floor)"' tmp_empty
+
+# A package with no non-test Go file has no statement to count, and
+# coverage-gate.sh rejects such a profile: its tests run in step 6.
+for f in tonly/a_test.go:vr:./tonly:tonly backends/b/tonly/a_test.go:b:./tonly:backends/b/tonly; do
+  r=$f tf=${f%%:*}
+  r=${r#*:} tm=${r%%:*}
+  r=${r#*:} tp=${r%%:*} td=${r#*:}
+  topic "$tf"
+  vrun
+  what="verify-pr: a new test-only package ($tf) is tested and not held to the floor"
+  check all 'rc_is 0' '! grep -q "coverprofile" "$D/calls"' "says \"coverage: $td skipped\"" \
+    "called \"go $tm : test -race -count=1 -timeout=120s -cpu=1,2,8 $tp\"" "says \"tests: ran go test -race on: $td\""
+done
+
 topic build/ci/buildgates/gates_test.go
 vrun
 what="verify-pr: a change only in build/ci/buildgates runs that module's make targets"
