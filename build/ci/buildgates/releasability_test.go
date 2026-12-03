@@ -142,13 +142,6 @@ type internalFileRule struct {
 	guidance string
 }
 
-// stripAtPublishRules are the agent-instruction files the publish step removes.
-var stripAtPublishRules = []internalFileRule{
-	{name: "CLAUDE.md", guidance: "agent instructions: stripped from the public tree at publish (scaffold §7)"},
-	{name: "AGENTS.md", guidance: "agent instructions: stripped from the public tree at publish (scaffold §7)"},
-	{name: ".claude", dir: true, guidance: "agent configuration: stripped from the public tree at publish (scaffold §7)"},
-}
-
 var internalFileRules = []internalFileRule{
 	{name: ".serena", dir: true, guidance: "local agent tool state: untrack it, it is in .gitignore"},
 	{name: "scheduled_tasks.lock", guidance: "agent scheduler state: untrack it, it is in .gitignore"},
@@ -229,11 +222,6 @@ func TestReleasability_TrackedTreeIsPubliclyReleasable(t *testing.T) {
 		b.WriteString("is the point -- waive the line with a `" + waiverPrefix + " <reason>` comment.\n")
 		b.WriteString("Rules and rationale: build/ci/buildgates/releasability_test.go.")
 		t.Error(b.String())
-	}
-	for _, name := range files {
-		if f, ok := stripAtPublish(name); ok {
-			t.Logf("strip-at-publish: %s -- %s", f.path, f.guidance)
-		}
 	}
 	t.Logf("scanned %d tracked file(s)", len(files))
 }
@@ -516,9 +504,6 @@ func TestReleasability_InternalFilesAreRefused(t *testing.T) {
 		if f, bad := internalFile(p); bad {
 			t.Errorf("%s refused as internal: %v", p, f)
 		}
-		if f, strip := stripAtPublish(p); strip {
-			t.Errorf("%s reported as strip-at-publish: %v", p, f)
-		}
 	}
 }
 
@@ -580,7 +565,7 @@ func TestReleasability_AgentInstructionsAreScanned(t *testing.T) {
 	}
 }
 
-// End to end against a real index: tracked leaks fail, untracked and strip-at-publish files do not.
+// End to end against a real index: tracked leaks fail, agent files included; untracked files do not.
 func TestReleasability_PlantedTreeFailsTheGate(t *testing.T) {
 	root := t.TempDir()
 	rules := siteRules(t)
@@ -633,6 +618,7 @@ func TestReleasability_PlantedTreeFailsTheGate(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%d:%s:%s", f.path, f.line, f.class, f.match))
 	}
 	want := []string{
+		"CLAUDE.md:1:" + string(classLabAddress) + ":" + addr,
 		"docs/deploy.md:1:" + string(classLabAddress) + ":" + addr,
 		"docs/runner.md:1:" + string(classLabHost) + ":gpuhost",
 		"docs/runner.md:1:" + string(classOwnerPath) + ":/home/owner",
@@ -697,9 +683,6 @@ func trackedFiles(root string) ([]string, error) {
 func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, error) {
 	var findings []leakFinding
 	for _, name := range files {
-		if _, stripped := stripAtPublish(name); stripped {
-			continue // not published, so neither refused nor scanned
-		}
 		if f, bad := internalFile(name); bad {
 			findings = append(findings, f)
 		}
@@ -739,15 +722,7 @@ func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, 
 // internalFile reports whether a tracked path is one that must not be
 // published at all.
 func internalFile(name string) (leakFinding, bool) {
-	if _, stripped := stripAtPublish(name); stripped {
-		return leakFinding{}, false
-	}
 	return matchFileRule(name, internalFileRules)
-}
-
-// stripAtPublish reports whether a path is stripped at publish.
-func stripAtPublish(name string) (leakFinding, bool) {
-	return matchFileRule(name, stripAtPublishRules)
 }
 
 func matchFileRule(name string, rules []internalFileRule) (leakFinding, bool) {
