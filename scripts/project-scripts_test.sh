@@ -423,6 +423,9 @@ echo 'module example.com/g' > "$V/build/ci/buildgates/go.mod"
 echo 'package buildgates' > "$V/build/ci/buildgates/gates.go"
 echo 'module example.com/b' > "$V/backends/b/go.mod"
 echo 'package b' > "$V/backends/b/b.go"
+mkdir -p "$V/backends/amdsev/integration/kittest"
+echo 'module example.com/a' > "$V/backends/amdsev/go.mod"
+echo 'package kittest' > "$V/backends/amdsev/integration/kittest/k.go"
 git -C "$V" add -A
 git -C "$V" commit -q -m base
 vbase=$(git -C "$V" rev-parse HEAD)
@@ -522,26 +525,75 @@ check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbas
   'says "tests: ran make check-buildgates check-releasability check-changelog-assembly check-scripts (build/ci/buildgates)"' \
   '! grep -q "test -race" "$D/calls"'
 
-suites='check-(project-scripts|in-toolchain-image|scripts|changelog-assembly|ci-python-suites|it-runner)'
-all_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
+suites='check-(project-scripts|in-toolchain-image|scripts|changelog-assembly|ci-python-suites|it-runner|fuzz-runner)'
+lib_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
+all_suites='check-changelog-assembly check-ci-python-suites check-fuzz-runner check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
 # TestScripts reads every script under scripts/, so each of them runs
-# check-scripts beside its own suite.
+# check-scripts beside its own suite. A script another suite's script runs
+# (release-verify.sh runs release-check-tag.sh, which runs release-notes.sh;
+# verify-pr.sh and the integration runner run coverage-gate.sh) runs that
+# suite too.
 for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
   'scripts/project-scripts_test.sh:check-project-scripts check-scripts' \
+  'scripts/release-check-tag.sh:check-project-scripts check-scripts' \
+  'scripts/release-notes.sh:check-project-scripts check-scripts' \
   'scripts/in-toolchain-image.sh:check-in-toolchain-image check-scripts' \
   'scripts/in-toolchain-image_test.sh:check-in-toolchain-image check-scripts' \
   'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
   'scripts/changelog-assemble.sh:check-changelog-assembly check-scripts' \
   'scripts/ci-mask-lan.sh:check-ci-python-suites check-scripts' \
-  'scripts/coverage-gate.sh:check-it-runner check-scripts' \
-  "Makefile:$all_suites" "scripts/lib.sh:$all_suites"; do
+  'scripts/coverage-gate.sh:check-it-runner check-project-scripts check-scripts' \
+  'build/docker/devcontainer/run-integration-tests.sh:check-it-runner' \
+  'build/docker/devcontainer/run-integration-tests_test.sh:check-it-runner' \
+  'build/fuzz/fuzz.sh:check-fuzz-runner' 'build/fuzz/fuzz_test.sh:check-fuzz-runner' \
+  "Makefile:$all_suites"; do
   topic "${c%%:*}"
   vrun
   what="verify-pr: a diff touching ${c%%:*} runs make ${c#*:}"
   check all 'rc_is 0' 'called "make vr : --no-print-directory -s ${c#*:}"' \
-    'says "tests: ran make ${c#*:} (scripts/ or the Makefile)"' '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' \
+    'says "tests: ran make ${c#*:} (the suites of the changed scripts)"' '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' \
     '! says "tests: skipped"' '! grep -q "test -race" "$D/calls"'
 done
+
+# The kit's scripts under scripts/amd-sev-snp/ source scripts/lib.sh, and
+# backends/amdsev/integration/kittest drives them with go test.
+kittest='go amdsev : test -race -count=1 -timeout=120s -cpu=1,2,8 ./integration/kittest'
+topic scripts/lib.sh
+vrun
+what="verify-pr: a diff touching scripts/lib.sh runs make $lib_suites and the kit's go test"
+check all 'rc_is 0' 'called "make vr : --no-print-directory -s $lib_suites"' 'called "$kittest"' \
+  '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' 'says "tests: ran go test -race on: backends/amdsev/integration/kittest"'
+topic scripts/amd-sev-snp/run.sh
+vrun
+what="verify-pr: a diff touching scripts/amd-sev-snp/ runs check-scripts and the kit's go test"
+check all 'rc_is 0' 'called "make vr : --no-print-directory -s check-scripts"' 'called "$kittest"' \
+  'says "tests: ran go test -race on: backends/amdsev/integration/kittest"'
+
+# go test reads a package's testdata/ (the fuzz seed corpus included), so a
+# change there tests the package above it; module files test every package
+# of their module.
+gotest_root='go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./.'
+for c in "testdata/fuzz/FuzzOpenOnDeviceInto/seed:$gotest_root" "testdata/contract-v1/x.json:$gotest_root" \
+  "old/testdata/fuzz/FuzzOld/seed:$gotest_old" \
+  'backends/b/testdata/fuzz/FuzzB/seed:go b : test -race -count=1 -timeout=120s -cpu=1,2,8 .' \
+  'backends/b/go.sum:go b : test -race -count=1 -timeout=120s -cpu=1,2,8 .'; do
+  topic "${c%%:*}"
+  vrun
+  what="verify-pr: a diff touching only ${c%%:*} runs ${c#*:}"
+  check all 'rc_is 0' 'called "${c#*:}"' '[ "$(grep -c "test -race" "$D/calls")" -eq 1 ]' \
+    '! says "coverage: ran"'
+done
+topic notgo/testdata/x.json
+vrun
+what="verify-pr: testdata/ under a directory with no package tests nothing"
+check all 'rc_is 0' '! grep -q "test -race" "$D/calls"'
+topic go.mod go.sum
+vrun
+what="verify-pr: a diff touching the root go.mod tests every package of the root module, and no other"
+check all 'rc_is 0' 'called "$gotest_root"' 'called "$gotest_old"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./par/child"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./gone"' \
+  '[ "$(grep -c "test -race" "$D/calls")" -eq 4 ]' 'says "tests: ran go test -race on: . gone old par/child"'
 
 topic old/old.go
 vrun
@@ -558,7 +610,7 @@ topic build/ci/buildgates/gates_test.go scripts/changelog-assemble.sh scripts/co
 vrun
 what="verify-pr: check-changelog-assembly runs once when build/ci/buildgates and changelog-assemble.sh both change"
 check all 'rc_is 0' '[ "$(grep -c "check-changelog-assembly" "$D/calls")" -eq 1 ]' \
-  'called "make vr : --no-print-directory -s check-it-runner"'
+  'called "make vr : --no-print-directory -s check-it-runner check-project-scripts"'
 
 # The buildgates module's tests read files across the tree: the feature map
 # reads scripts/features.map, docs/, go.mod, the root module's Go files and
