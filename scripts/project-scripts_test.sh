@@ -559,6 +559,30 @@ what="verify-pr: check-changelog-assembly runs once when build/ci/buildgates and
 check all 'rc_is 0' '[ "$(grep -c "check-changelog-assembly" "$D/calls")" -eq 1 ]' \
   'called "make vr : --no-print-directory -s check-it-runner"'
 
+# The buildgates module's tests read files across the tree: the feature map
+# reads scripts/features.map, docs/, go.mod, the root module's Go files and
+# test/integration/; the markdown-link check every tracked .md; the Makefile,
+# scripts and devcontainer checks their files; check-releasability every
+# tracked file. Any change runs check-buildgates and check-releasability, once.
+tree='check-buildgates check-releasability'
+for f in scripts/features.map docs/SPEC.md ROADMAP.md changelog.d/sealing.md docs/sealing/user.md \
+  AGENTS.md CLAUDE.md CHANGELOG.md README.md go.mod Makefile scripts/lib.sh test/integration/COVERAGE.md \
+  build/docker/devcontainer/Dockerfile old/old.go; do
+  topic "$f"
+  vrun
+  what="verify-pr: a diff touching $f runs make $tree"
+  check all 'rc_is 0' 'called "make vr : --no-print-directory -s $tree"' \
+    'says "tests: ran make $tree (every tracked file is a build/ci/buildgates input)"' \
+    '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' '[ "$(grep -c "check-releasability" "$D/calls")" -eq 1 ]'
+done
+for f in build/ci/buildgates/gates_test.go .github/workflows/x.yml; do
+  topic "$f"
+  vrun
+  what="verify-pr: a diff touching $f runs check-buildgates and check-releasability once"
+  check all 'rc_is 0' '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' \
+    '[ "$(grep -c "check-releasability" "$D/calls")" -eq 1 ]'
+done
+
 git -C "$V" checkout -q -B topic main
 git -C "$V" rm -q old/keep.go gone/gone.go
 git -C "$V" commit -q -m topic
