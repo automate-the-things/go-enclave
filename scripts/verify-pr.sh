@@ -14,7 +14,8 @@
 #   6 tests     go test -race on each touched package (deleted .go files
 #               included; a changed testdata/ file touches the package above
 #               it, a go.mod or go.sum every package of its module); one
-#               that runs past the timeout is left to CI and named. A
+#               that runs past the timeout, with no failure, race or panic
+#               reported before it, is left to CI and named. A
 #               touched build/ci/buildgates runs its make targets, and a
 #               change to a script, a build/ runner or the Makefile the
 #               suites that test it (check-changelog-assembly,
@@ -179,9 +180,27 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 left=
 
+# golist MODULE DIR: go list DIR in MODULE, its import path on stdout. Returns
+# 0 when the package loads, 2 when no file of it builds without build tags,
+# 1 on any other error (printed).
+golist() {
+  if (cd "$1" && "$go_cmd" list "$(rel "$1" "$2")") > "$tmp/list" 2> "$tmp/list.err"; then
+    cat "$tmp/list"
+    return 0
+  fi
+  cat "$tmp/list" >> "$tmp/list.err"
+  if grep -Eq 'build constraints exclude all Go files|no Go files in' "$tmp/list.err"; then
+    return 2
+  fi
+  cat "$tmp/list.err" >&2
+  return 1
+}
+
 # gotest MODULE DIR LOG [FLAG...]: go test -race in MODULE on DIR. Returns 0
-# on a pass, 2 when the tests ran past the timeout (named in $left), 1 on a
-# failure (the log printed). Every caller passes -cpu=1,2,8, as the
+# on a pass, 2 when the tests ran past the timeout and reported nothing else
+# (named in $left), 1 on a failure (the log printed). A test failure, a race
+# or a panic reported before the timeout is a failure: the timeout does not
+# hide it. Every caller passes -cpu=1,2,8, as the
 # Makefile's TESTFLAGS do: some races show only with more than one CPU, and
 # a new package's coverage run is its only test run.
 gotest() {
@@ -190,7 +209,9 @@ gotest() {
   if (cd "$_m" && "$go_cmd" test -race -count=1 -timeout="$timeout" "$@" "$(rel "$_m" "$_d")") > "$_log" 2>&1; then
     return 0
   fi
-  if grep -q 'test timed out after' "$_log"; then
+  if grep -q 'test timed out after' "$_log" &&
+    ! grep -v 'test timed out after' "$_log" |
+    grep -Eq '^[[:space:]]*--- FAIL|^WARNING: DATA RACE|race detected during execution of test|^panic: '; then
     left="$left $_d"
     return 2
   fi
@@ -212,10 +233,13 @@ for d in $pkgs; do
     *) continue ;;
   esac
   has_src "$d" || { say "coverage: $d skipped (no non-test Go file; step 6 tests it)"; continue; }
-  ip=$(cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" 2>/dev/null) || {
-    say "coverage: $d skipped (no package without build tags)"
-    continue
-  }
+  rc=0
+  ip=$(golist "$m" "$d") || rc=$?
+  case $rc in
+    0) ;;
+    2) say "coverage: $d skipped (no package without build tags)"; continue ;;
+    *) fail coverage "go list $d" ;;
+  esac
   prof="$tmp/cover.out"
   rc=0
   gotest "$m" "$d" "$tmp/log" -cpu=1,2,8 -covermode=atomic -coverprofile="$prof" || rc=$?
@@ -312,7 +336,13 @@ for d in $pkgs; do
     build/ci/buildgates) continue ;;
     *) say "tests: $d skipped (module $m runs under its own make target)"; continue ;;
   esac
-  (cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" >/dev/null 2>&1) || continue
+  rc=0
+  golist "$m" "$d" >/dev/null || rc=$?
+  case $rc in
+    0) ;;
+    2) continue ;;
+    *) fail tests "go list $d" ;;
+  esac
   rc=0
   gotest "$m" "$d" "$tmp/log" -cpu=1,2,8 || rc=$?
   [ "$rc" -ne 1 ] || fail tests "go test $d"
