@@ -3568,7 +3568,7 @@ jobs:
   # replaces the image job's `make coverage (unit tests and the threshold)`
   # step, which ran coverage-enclave, coverage-providertest,
   # coverage-backendtest, coverage-memscan and test-backends one after
-  # another and set the PR wall. Each shard runs existing make targets in the
+  # another and set the PR wall. Each shard runs one existing make target in the
   # toolchain image with make test's flags (-race, -cpu=1,2,8), and each
   # coverage-<pkg> target holds its package to COVERAGE_THRESHOLD exactly as
   # make coverage does, on that package's whole profile. `make coverage` is
@@ -3586,8 +3586,12 @@ jobs:
       fail-fast: false
       matrix:
         shard:
+          # One make coverage target per shard: providertest, not the root
+          # package, is the longest, so no two share a runner.
           - coverage-enclave
-          - coverage-providertest coverage-backendtest coverage-memscan
+          - coverage-providertest
+          - coverage-backendtest
+          - coverage-memscan
           - test-backends
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
