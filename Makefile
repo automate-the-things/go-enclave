@@ -61,23 +61,30 @@ export GO := $(GOCMD)
 export TRIVY_VERSION
 export TRIVY_SHA256_LINUX_AMD64 TRIVY_SHA256_LINUX_ARM64 TRIVY_BIN_SHA256_LINUX_AMD64 TRIVY_BIN_SHA256_LINUX_ARM64
 export SHELLCHECK_SHA256_LINUX_AMD64 SHELLCHECK_SHA256_LINUX_ARM64 SHELLCHECK_BIN_SHA256_LINUX_AMD64 SHELLCHECK_BIN_SHA256_LINUX_ARM64
-export XTOOLS_VERSION
+export XTOOLS_VERSION XNET_VERSION
 tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 
 # gosec flags live only here; CI runs `make gosec`. golangci-lint runs gosec
 # too (lint-go), but cannot write the SARIF code scanning reads.
 #   -concurrency=4: gosec sizes workers from host cores, ignoring cgroup limits.
-#   -exclude-dir=test: test/ is never shipped; shipped packages are always scanned.
-#     build/ci/buildgates is its own module, which `./...` from the root never
-#     reaches, so it needs no exclusion; trivy and govulncheck still cover it.
+#   -exclude-dir takes an unanchored regular expression over the directories
+#   gosec walks from `./...` (test, providertest, ...), so each value is
+#   anchored with ^: a bare `test` also skipped providertest/ and backendtest/.
+#   -exclude-dir=^test/: test/ is never shipped; shipped packages are always scanned.
+#   -exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates: the nested modules.
+#     gosec from v2.30.0 descends into them from `./...`, where go list does
+#     not; golangci-lint's gosec scans each backend module, and trivy and
+#     govulncheck still cover buildgates.
 #   SARIF for code scanning, plus text on stdout for Gitea logs.
 #   No -exclude rules: fix the finding or annotate `#nosec G### -- why`.
-GOSEC_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=test \
+GOSEC_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=^test/ \
+	-exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates \
 	-fmt=sarif -out=gosec.sarif -stdout -verbose=text
 
 # The same rules for the GOEXPERIMENT=runtimesecret pass: no SARIF (the
 # default pass writes it), the build differs only by secret_erase.go.
-GOSEC_RUNTIMESECRET_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=test \
+GOSEC_RUNTIMESECRET_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=^test/ \
+	-exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates \
 	-fmt=text -stdout -verbose=text
 
 # golangci-lint flags. --allow-serial-runners waits for golangci-lint's
@@ -706,7 +713,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection and code-review.yml's v5.12.13 and v5.12.14 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -714,9 +721,28 @@ check-ci-python-suites:
 	@python3 -I testdata/ci-mask-lan-tests.py
 	@python3 -I testdata/job-output-handoff-tests.py
 	@python3 -I testdata/runner-select-tests.py
-	@python3 -I testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
-	@python3 -I testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
-	@python3 -I testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
+	@python3 -I testdata/merge-queue-tests.py
+	@python3 -I testdata/hold-tests.py
+	@python3 -I testdata/ci-gate-cancel-tests.py
+	@python3 -I testdata/toolchain-image-tests.py
+	@python3 -I testdata/concurrency-group-tests.py
+	@python3 -I testdata/main-proof-tests.py
+	@python3 -I testdata/template-harness-tests.py
+	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5126-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5127-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5130-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5140-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5141-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5142-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5143-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5144-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5145-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5147-tests.py .github/workflows/code-review.yml
 
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
@@ -725,6 +751,16 @@ check-ci-python-suites:
 .PHONY: lint-gates
 lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites
 	@echo "lint-gates completed successfully"
+
+## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)
+## VERIFY_BASE=<ref>: verify-pr: the branch the diff is taken against, at its merge base with HEAD (default main, then origin/main; neither: a full lint, no tests)
+# Runs on the committed tip; each step prints one line (ran, skipped and why,
+# or FAIL) and the first failure stops the run.
+$(call raw_bind,VERIFY_BASE)
+.PHONY: verify-pr
+verify-pr:
+	@bin=$(call tool,golangci-lint,GOLANGCI) && \
+	GOLANGCI="$$bin" GOLANGCI_FLAGS='$(GOLANGCI_FLAGS)' MAKE='$(MAKE)' sh scripts/verify-pr.sh
 
 # CI AGGREGATES. ci.yml and release.yml each call these, one per job, so a job
 # is one `make` line and the two workflows cannot drift apart. Each target runs
@@ -781,10 +817,10 @@ ci: ci-fast ci-integration
 deps-latest:
 	@sh scripts/deps-latest.sh
 
-## deps-check: fail on any module a go.mod requires that is behind its latest release without a "// held: <reason>" comment on its require or replace line, except one whose latest release is under 7 days old, which is reported (needs the module proxy)
+## deps-check: in the root, build/ci/buildgates and each BACKEND_MODULES module, fail on any module a go.mod requires that is behind its latest release without a "// held: <reason>" comment on its require or replace line, except one whose latest release is under 7 days old, which is reported (needs the module proxy)
 .PHONY: deps-check
 deps-check:
-	@sh scripts/deps-check.sh
+	@sh scripts/deps-check.sh . build/ci/buildgates $(BACKEND_MODULES)
 
 ## release: Prepare a production release on release/<version> (VERSION=vX.Y.Z; refuses -alpha and -rc.N)
 # The version is explicit, never derived. A release is two steps. The three

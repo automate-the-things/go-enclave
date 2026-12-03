@@ -15,6 +15,17 @@ var ciPythonSuites = []string{
 	// overflow runner): its fork isolation, overflow and lookup failures run
 	// against a stub Actions API.
 	"testdata/runner-select-tests.py",
+	// The merge queue: the gate's merge_group trigger, its always() and the
+	// balanced placement of a queue run.
+	"testdata/merge-queue-tests.py",
+	// The held run (v1.70): the hold step, the guard, CI Gate's held step
+	// and automerge's restart, run under bash.
+	"testdata/hold-tests.py",
+	// CI Gate's always() and not-canceled conditions per event.
+	"testdata/ci-gate-cancel-tests.py",
+	// The template-harness job (v1.78): its shape, CI Gate's needs and check
+	// lines, and its step script under bash against stub go and python3.
+	"testdata/template-harness-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
@@ -79,10 +90,11 @@ func TestLintGatesRunsTheCIPythonSuites(t *testing.T) {
 
 // TestLintGatesRunsTheCIPythonSuites_RefusesWhatItMustRefuse pins the check.
 func TestLintGatesRunsTheCIPythonSuites_RefusesWhatItMustRefuse(t *testing.T) {
-	good := "\nlint-gates: check-a check-py\n\t@echo ok\n\ncheck-py:\n" +
-		"\t@python3 -I " + ciPythonSuites[0] + "\n" +
-		"\t@python3 -I " + ciPythonSuites[1] + "\n" +
-		"\t@python3 -I " + ciPythonSuites[2] + "\n\ncheck-a:\n\t@true\n"
+	good := "\nlint-gates: check-a check-py\n\t@echo ok\n\ncheck-py:\n"
+	for _, suite := range ciPythonSuites {
+		good += "\t@python3 -I " + suite + "\n"
+	}
+	good += "\ncheck-a:\n\t@true\n"
 	if b := ciPythonSuiteViolations(good); len(b) != 0 {
 		t.Fatalf("a good Makefile is refused: %v", b)
 	}
@@ -90,6 +102,7 @@ func TestLintGatesRunsTheCIPythonSuites_RefusesWhatItMustRefuse(t *testing.T) {
 		{"target not in lint-gates", "check-a check-py\n", "check-a\n"},
 		{"a suite dropped", "\t@python3 -I " + ciPythonSuites[1] + "\n", ""},
 		{"the runner-select suite dropped", "\t@python3 -I " + ciPythonSuites[2] + "\n", ""},
+		{"the hold suite dropped", "\t@python3 -I " + ciPythonSuites[4] + "\n", ""},
 		{"without -I", "python3 -I " + ciPythonSuites[0], "python3 " + ciPythonSuites[0]},
 		{"no lint-gates", "\nlint-gates:", "\nlint-all:"},
 	} {

@@ -41,6 +41,11 @@ var scheduleGuardEnv = [][2]string{
 	{"SERVER", "${{ github.server_url }}"},
 	{"REF", "${{ github.ref }}"},
 	{"HEAD_REF", "${{ github.head_ref }}"},
+	// v1.67: the hold step's reason; a pull request run that has one is held.
+	{"HOLD", "${{ steps.hold.outputs.reason }}"},
+	// v1.72: github.com's REST API, for the merge_group proof of a push to main.
+	{"GH_RUNS_API", "${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/ci.yml/runs"},
+	{"GH_REPO_API", "${{ github.api_url }}/repos/${{ github.repository }}"},
 }
 
 // scheduleGuardAPITools are the programs a step could reach an API with.
@@ -98,29 +103,37 @@ func scheduleGuardViolations(src []byte) (script string, bad []string, err error
 }
 
 // scheduleGuardRun is one run of the guard's script: the run the runner
-// describes to it, the verdict it must write, and whether it may call an API.
+// describes to it, the verdict it must write, whether it may call an API,
+// and the hold step's reason (v1.67; empty when the run is not held).
 type scheduleGuardRun struct {
 	name                        string
 	event, server, ref, headRef string
 	want                        string
 	wantAPI                     bool
+	hold                        string
 }
 
 // scheduleGuardRuns are the runs the script is held to. On github.com, where
-// this repository's CI runs, no row may call an API. The rows on another
-// server show that the stubs see a call: there the guard asks for a count or
-// a proof and gets no answer.
+// this repository's CI runs, no row may call an API but a push to main: there
+// (v1.72) the guard asks for the merge_group proof of the commit, gets no
+// answer, and runs the full tier. The rows on another server show that the
+// stubs see a call: there the guard asks for a count or a proof and gets no
+// answer.
 var scheduleGuardRuns = []scheduleGuardRun{
-	{"a dispatch off main is refused", "workflow_dispatch", githubServer, branchRef, "", "refused", false},
-	{"a dispatch on a tag is refused", "workflow_dispatch", githubServer, "refs/tags/v1.0.0", "", "refused", false},
-	{"a dispatch on main runs", "workflow_dispatch", githubServer, mainRef, "", "run", false},
-	{"a pull request from a checkpoint branch is refused", "pull_request", githubServer, pullRef, checkpointHead, "refused", false},
-	{"an ordinary pull request runs", "pull_request", githubServer, pullRef, "ci/some-branch", "run", false},
-	{"a push to main runs", "push", githubServer, mainRef, "", "run", false},
-	{"a schedule run runs", "schedule", githubServer, mainRef, "", "run", false},
-	{"a dispatch off main on another server is refused before any call", "workflow_dispatch", otherServer, branchRef, "", "refused", false},
-	{"a schedule run on another server that gets no count is unreadable", "schedule", otherServer, mainRef, "", "unreadable", true},
-	{"a push to main on another server that gets no proof runs", "push", otherServer, mainRef, "", "run", true},
+	{"a dispatch off main is refused", "workflow_dispatch", githubServer, branchRef, "", "refused", false, ""},
+	{"a dispatch on a tag is refused", "workflow_dispatch", githubServer, "refs/tags/v1.0.0", "", "refused", false, ""},
+	{"a dispatch on main runs", "workflow_dispatch", githubServer, mainRef, "", "run", false, ""},
+	{"a pull request from a checkpoint branch is refused", "pull_request", githubServer, pullRef, checkpointHead, "refused", false, ""},
+	{"an ordinary pull request runs", "pull_request", githubServer, pullRef, "ci/some-branch", "run", false, ""},
+	{"a push to main that gets no merge_group proof runs", "push", githubServer, mainRef, "", "run", true, ""},
+	{"a schedule run runs", "schedule", githubServer, mainRef, "", "run", false, ""},
+	{"a dispatch off main on another server is refused before any call", "workflow_dispatch", otherServer, branchRef, "", "refused", false, ""},
+	{"a schedule run on another server that gets no count is unreadable", "schedule", otherServer, mainRef, "", "unreadable", true, ""},
+	{"a push to main on another server that gets no proof runs", "push", otherServer, mainRef, "", "run", true, ""},
+	// v1.67: a pull request the hold step held is held, with no ::error::
+	// (CI Gate passes it as HELD); a push is never held.
+	{"a held pull request is held", "pull_request", githubServer, pullRef, "ci/some-branch", "held", false, "draft"},
+	{"a push to main with a hold reason runs", "push", githubServer, mainRef, "", "run", true, "draft"},
 }
 
 // scheduleGuardFixture is where the guard's script runs: a directory of
@@ -172,9 +185,10 @@ func (fx scheduleGuardFixture) violations(t *testing.T, script string) []string 
 		out, failed := runStepScript(t, script, tmp, []string{
 			"PATH=" + fx.stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"GITHUB_OUTPUT=" + output, "RUNNER_TEMP=" + tmp, "API_CALLS=" + calls,
-			"EVENT=" + r.event, "SERVER=" + r.server, "REF=" + r.ref, "HEAD_REF=" + r.headRef,
+			"EVENT=" + r.event, "SERVER=" + r.server, "REF=" + r.ref, "HEAD_REF=" + r.headRef, "HOLD=" + r.hold,
 			"SHA=0123456789abcdef0123456789abcdef01234567",
 			"RUNS_API=" + api + "/actions/workflows/ci.yml/runs", "REPO_API=" + api,
+			"GH_RUNS_API=" + r.server + "/repos/owner/name/actions/workflows/ci.yml/runs", "GH_REPO_API=" + r.server + "/repos/owner/name",
 			// Both tokens are set in every run, so a run that makes no call
 			// is one that chose not to, not one that had no token.
 			"JOB_TOKEN=" + scheduleGuardJobToken, "BOT=" + scheduleGuardBotToken,
@@ -192,10 +206,11 @@ func (fx scheduleGuardFixture) violations(t *testing.T, script string) []string 
 		if got := outs["proof"]; len(got) != 1 || got[0] != "" {
 			bad = append(bad, fmt.Sprintf("%s: proof written: %q, want one empty value: no run proved the tree", r.name, got))
 		}
-		switch said := strings.Contains(out, "::error::"); {
-		case r.want != "run" && !said:
+		// v1.67: a held run is no failure and prints no ::error::.
+		switch said, clean := strings.Contains(out, "::error::"), r.want == "run" || r.want == "held"; {
+		case !clean && !said:
 			bad = append(bad, fmt.Sprintf("%s: no ::error:: line; a verdict that stops the run says why. Output:\n%s", r.name, out))
-		case r.want == "run" && said:
+		case clean && said:
 			bad = append(bad, fmt.Sprintf("%s: an ::error:: line beside a run verdict:\n%s", r.name, out))
 		}
 		for _, token := range []string{scheduleGuardJobToken, scheduleGuardBotToken} {
@@ -273,6 +288,11 @@ func TestScheduleGuardDecidesTheVerdict_RefusesWhatItMustRefuse(t *testing.T) {
 	const (
 		offMain    = `[ "$REF" != refs/heads/main ] && [ "$REF" != refs/heads/ci/deps-bump ]; then`
 		checkpoint = `[ "${HEAD_REF#lane-ckpt/}" != "$HEAD_REF" ]; then`
+		// v1.72: the proof on a push to main, on github.com as on the forge.
+		mainProof = `if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then`
+		// The pre-v1.72 line: the tree proof on the forge only.
+		forgeOnlyProof = `if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$SERVER" != https://github.com ]; then`
+		ghProof        = `[ -n "$JOB_TOKEN" ] && mgproof "$JOB_TOKEN" && read_ok=yes`
 	)
 	for _, tc := range []struct{ name, old, new string }{
 		{"the verdict output is a constant", "verdict: " + scheduleGuardVerdict, "verdict: run"},
@@ -287,8 +307,14 @@ func TestScheduleGuardDecidesTheVerdict_RefusesWhatItMustRefuse(t *testing.T) {
 		{"a checkpoint pull request runs", checkpoint, "false; then"},
 		{"every pull request is refused", checkpoint, "true; then"},
 		{"a schedule run on github.com asks the API", `elif [ "$SERVER" = https://github.com ]; then`, `elif [ "$SERVER" = https://example.invalid ]; then`},
-		{"a push to main on github.com reads the tree proof", ` && [ "$SERVER" != https://github.com ]; then`, "; then"},
+		{"a push to main on github.com asks for no proof (the forge-only line)", mainProof, forgeOnlyProof},
+		{"a push to main on github.com skips the merge_group proof", ghProof, "read_ok=yes"},
+		{"no push to main reads a proof", mainProof, "if false; then"},
+		{"the merge_group proof's API is not github.com's", `GH_RUNS_API: ${{ github.api_url }}/`, `GH_RUNS_API: ${{ github.server_url }}/`},
 		{"a count that cannot be read runs", "verdict=unreadable", "verdict=run"},
+		{"the hold reason is a constant", "HOLD: ${{ steps.hold.outputs.reason }}", "HOLD: ''"},
+		{"a held pull request runs", `elif [ "$EVENT" = pull_request ] && [ -n "$HOLD" ]; then`, "elif false; then"},
+		{"every run is held", `elif [ "$EVENT" = pull_request ] && [ -n "$HOLD" ]; then`, "elif true; then"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(job, tc.old) {

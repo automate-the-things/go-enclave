@@ -691,6 +691,7 @@ func toolEnv(t *testing.T, bin string, over map[string]string) map[string]string
 		"TOOLCHAIN":      "go1.27.1",
 		"GO":             goCmd,
 		"XTOOLS_VERSION": "v0.52.0",
+		"XNET_VERSION":   "v0.61.0",
 	}
 	for _, k := range []string{"TRIVY", "SHELLCHECK"} {
 		for _, kind := range []string{"SHA256", "BIN_SHA256"} {
@@ -913,10 +914,10 @@ func TestScriptsToolResolve_GosecBuildsAgainstThePinnedXTools(t *testing.T) {
 	// A failed build is retried from a fresh module, three attempts in all,
 	// 10 s then 20 s apart, before tool.sh fails as it always has.
 	want := strings.Repeat("GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 mod init gosec-build\n"+
-		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/securego/gosec/v2/cmd/gosec@v2.29.0 golang.org/x/tools@v0.52.0\n"+
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/securego/gosec/v2/cmd/gosec@v2.29.0 golang.org/x/tools@v0.52.0 golang.org/x/net@v0.61.0\n"+
 		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 install -ldflags -X main.Version=v2.29.0 github.com/securego/gosec/v2/cmd/gosec\n", 3)
-	if ok || string(calls) != want || !strings.Contains(out, "against golang.org/x/tools v0.52.0 failed") {
-		t.Fatalf("gosec was not built in a module raising x/tools (ok=%v, go calls %q):\n%s", ok, calls, out)
+	if ok || string(calls) != want || !strings.Contains(out, "against golang.org/x/tools v0.52.0 and golang.org/x/net v0.61.0 failed") {
+		t.Fatalf("gosec was not built in a module raising x/tools and x/net (ok=%v, go calls %q):\n%s", ok, calls, out)
 	}
 	if waits, _ := os.ReadFile(sleepLog); string(waits) != "10\n20\n" {
 		t.Fatalf("gosec attempts were not 10 s then 20 s apart (waits %q)", waits)
@@ -926,6 +927,12 @@ func TestScriptsToolResolve_GosecBuildsAgainstThePinnedXTools(t *testing.T) {
 	env["XTOOLS_VERSION"] = "latest"
 	if out, ok := runScript(t, t.TempDir(), env, "tool.sh", "gosec", "v2.29.0"); ok || !strings.Contains(out, "XTOOLS_VERSION 'latest' is not a pinned") {
 		t.Fatalf("built gosec against an unpinned x/tools (ok=%v):\n%s", ok, out)
+	}
+	env["XTOOLS_VERSION"] = "v0.52.0"
+
+	env["XNET_VERSION"] = "latest"
+	if out, ok := runScript(t, t.TempDir(), env, "tool.sh", "gosec", "v2.29.0"); ok || !strings.Contains(out, "XNET_VERSION 'latest' is not a pinned") {
+		t.Fatalf("built gosec against an unpinned x/net (ok=%v):\n%s", ok, out)
 	}
 }
 
