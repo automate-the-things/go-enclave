@@ -8,8 +8,9 @@
 #   3 spec      make changelog-check: changelog.d/ against docs/SPEC.md
 #   4 workflows make check-ci-python-suites check-buildgates, only when the
 #               diff touches .github/ or testdata/*-tests.*
-#   5 coverage  each package new since the merge base meets the floor
-#               (coverage-gate.sh)
+#   5 coverage  each root-module package new since the merge base meets the
+#               floor (coverage-gate.sh), as in make coverage; a new backend
+#               or test-only package is left to step 6
 #   6 tests     go test -race on each touched package (deleted .go files
 #               included; a changed testdata/ file touches the package above
 #               it, a go.mod or go.sum every package of its module); one
@@ -69,6 +70,16 @@ module_of() {
 has_go() {
   if [ "$2" = . ]; then _t=$(git ls-tree --name-only "$1" 2>/dev/null); else _t=$(git ls-tree --name-only "$1" -- "$2/" 2>/dev/null); fi
   case $_t in *.go|*.go"$NL"*) return 0 ;; esac
+  return 1
+}
+
+# has_src DIR: DIR (. for the root) holds a non-test .go file directly in it at
+# HEAD, so a coverage profile of it has statements to count.
+has_src() {
+  if [ "$1" = . ]; then _t=$(git ls-tree --name-only HEAD); else _t=$(git ls-tree --name-only HEAD -- "$1/"); fi
+  for _f in $_t; do
+    case $_f in *_test.go) ;; *.go) return 0 ;; esac
+  done
   return 1
 }
 
@@ -192,7 +203,15 @@ new=
 for d in $pkgs; do
   has_go "$base" "$d" && continue
   m=$(module_of "$d")
-  case $m in .|backends/*) ;; *) continue ;; esac
+  # The floor binds the root module's packages, as make coverage does. The
+  # backend modules run under test-backends with no floor, and a package
+  # with no non-test Go file has no statement to count: step 6 tests both.
+  case $m in
+    .) ;;
+    backends/*) say "coverage: $d skipped (module $m has no floor; step 6 tests it)"; continue ;;
+    *) continue ;;
+  esac
+  has_src "$d" || { say "coverage: $d skipped (no non-test Go file; step 6 tests it)"; continue; }
   ip=$(cd "$m" && "$go_cmd" list "$(rel "$m" "$d")" 2>/dev/null) || {
     say "coverage: $d skipped (no package without build tags)"
     continue
