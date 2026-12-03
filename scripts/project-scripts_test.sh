@@ -380,8 +380,8 @@ check all 'rc_is 1' 'says "is not on old"'
 
 # --- verify-pr.sh -------------------------------------------------------------
 # Stub make, golangci-lint and go in $D/vbin record "NAME DIR : ARGS"; a call
-# whose "NAME ARGS" matches STUB_FAIL exits 1 (printing a test timeout first
-# when STUB_TIMEOUT is set). go list answers example.com/m/<dir>; go test
+# whose "NAME ARGS" matches STUB_FAIL exits 1, printing first the lines of
+# STUB_LOG, then a test timeout when STUB_TIMEOUT is set. go list answers example.com/m/<dir>; go test
 # -coverprofile writes one statement of that package, hit STUB_HITS times (1).
 vp="$here/verify-pr.sh"
 mkdir -p "$D/vbin"
@@ -393,6 +393,7 @@ rec "$STUB_CALLS" "${0##*/} ${PWD##*/} :" "$@"
 # shellcheck disable=SC2254
 case "${0##*/} $*" in
   ${STUB_FAIL:-no-failure})
+    [ -z "${STUB_LOG-}" ] || printf '%s\n' "$STUB_LOG"
     [ -z "${STUB_TIMEOUT-}" ] || echo 'panic: test timed out after 2m0s'
     exit 1 ;;
 esac
@@ -510,6 +511,41 @@ check all 'rc_is 1' 'says "tests: FAIL (go test old)"' tmp_empty
 vrun STUB_FAIL='go test*./old' STUB_TIMEOUT=1
 what="verify-pr: a package whose tests run past the timeout is left to CI and named"
 check all 'rc_is 0' 'says "tests: left to CI (past 120s): old"' tmp_empty
+
+# A run that fails or races and then hangs is a failure: the timeout does not
+# hide what came before it, and the log is printed.
+for l in '--- FAIL: TestA (0.00s)' '    --- FAIL: TestA/sub (0.00s)' 'WARNING: DATA RACE' \
+  'testing.go:1490: race detected during execution of test' 'panic: boom'; do
+  vrun STUB_FAIL='go test*./old' STUB_LOG="$l" STUB_TIMEOUT=1
+  what="verify-pr: a package that reports \"$l\" and then runs past the timeout fails the run"
+  check all 'rc_is 1' 'says "tests: FAIL (go test old)"' 'says "$l"' 'says "panic: test timed out after"' \
+    '! says "left to CI"' tmp_empty
+done
+
+vrun STUB_FAIL='go list*./old' STUB_LOG='go: errors parsing go.mod'
+what="verify-pr: a touched package go list cannot load fails the run, its error printed"
+check all 'rc_is 1' 'says "tests: FAIL (go list old)"' 'says "go: errors parsing go.mod"' '! called "$gotest_old"' tmp_empty
+
+vrun STUB_FAIL='go list*./old' STUB_LOG='package example.com/m/old: build constraints exclude all Go files in old'
+what="verify-pr: a touched package with no file outside build tags is passed over"
+check all 'rc_is 0' '! called "$gotest_old"' '! says "FAIL"' tmp_empty
+
+topic newpkg/a.go
+vrun STUB_FAIL='go test*./newpkg' STUB_LOG='--- FAIL: TestA (0.00s)' STUB_TIMEOUT=1
+what="verify-pr: a new package that fails and then runs past the timeout fails coverage"
+check all 'rc_is 1' 'says "coverage: FAIL (go test newpkg)"' 'says "--- FAIL: TestA"' '! says "left to CI"' tmp_empty
+
+vrun STUB_FAIL='go test*./newpkg' STUB_TIMEOUT=1
+what="verify-pr: a new package whose tests only run past the timeout is left to CI"
+check all 'rc_is 0' 'says "coverage: newpkg left to CI"' tmp_empty
+
+vrun STUB_FAIL='go list*./newpkg' STUB_LOG='go: errors parsing go.mod'
+what="verify-pr: a new package go list cannot load fails coverage, its error printed"
+check all 'rc_is 1' 'says "coverage: FAIL (go list newpkg)"' 'says "go: errors parsing go.mod"' tmp_empty
+
+vrun STUB_FAIL='go list*./newpkg' STUB_LOG='package example.com/m/newpkg: build constraints exclude all Go files in newpkg'
+what="verify-pr: a new package with no file outside build tags skips coverage"
+check all 'rc_is 0' 'says "coverage: newpkg skipped (no package without build tags)"' tmp_empty
 
 topic backends/b/b.go
 vrun
