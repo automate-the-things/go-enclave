@@ -296,6 +296,36 @@ func TestScriptsMakefile_GosecScansEveryShippedPackage(t *testing.T) {
 	}
 }
 
+// TestScriptsMakefile_BackendModulesTargetIsItsOwn holds the backend modules'
+// unit tests to their own target, test-backend-modules. A target named
+// test-backends is also the per-feature target of the `backends` feature,
+// which runs the root race suite; one name for both ran that suite twice.
+// make test, make coverage and the coverage matrix in ci.yml each run the
+// modules through test-backend-modules.
+func TestScriptsMakefile_BackendModulesTargetIsItsOwn(t *testing.T) {
+	root := repoRoot(t)
+	mk := readFile(t, filepath.Join(root, "Makefile"))
+	if !regexp.MustCompile(`(?m)^test-backend-modules:`).MatchString(mk) {
+		t.Error("Makefile: no test-backend-modules: rule")
+	}
+	if regexp.MustCompile(`(?m)^test-backends:`).MatchString(mk) {
+		t.Error("Makefile: an explicit test-backends: rule; it is the backends feature's target")
+	}
+	for _, target := range []string{"test", "coverage"} {
+		m := regexp.MustCompile(`(?m)^` + target + `:([^=\n][^\n]*)$`).FindStringSubmatch(mk)
+		if m == nil || !slices.Contains(strings.Fields(m[1]), "test-backend-modules") {
+			t.Errorf("Makefile: %s: does not depend on test-backend-modules", target)
+		}
+	}
+	ci := readFile(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if !regexp.MustCompile(`(?m)^\s+- test-backend-modules$`).MatchString(ci) {
+		t.Error("ci.yml: the coverage matrix has no test-backend-modules shard")
+	}
+	if regexp.MustCompile(`(?m)^\s+- test-backends$`).MatchString(ci) {
+		t.Error("ci.yml: the coverage matrix runs test-backends, the backends feature's root race suite, not the modules")
+	}
+}
+
 // TestScriptsMakefile_DepsCheckCoversEveryModule holds make deps-check to
 // every module of the repository: the root, build/ci/buildgates and each of
 // the Makefile's BACKEND_MODULES, so a stale requirement in any of them fails

@@ -44,7 +44,8 @@ const (
 	releaseRunner = "[self-hosted linux x64 release]"
 	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
 	// ubuntu-latest, which has python3, on github.com; the batch label on
-	// another forge. It is the one job a server_url choice may pick.
+	// another forge. It and the v1.80 gitleaks job are the jobs a server_url
+	// choice may pick.
 	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
 	// templateHarnessJob is the v1.78 job that runs the template harness.
 	templateHarnessJob = "template-harness"
@@ -60,6 +61,7 @@ var templateRunners = map[string]map[string]string{
 		"integration": dockerRunner, "soak": dockerRunner, "fips": dockerRunner,
 		"cross-build": dockerRunner, "runtimesecret": dockerRunner, "coverage": dockerRunner,
 		templateHarnessJob: templateHarnessRunner,
+		gitleaksJob:        templateHarnessRunner, // v1.80: hosted, as template-harness
 	},
 }
 

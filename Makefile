@@ -347,11 +347,11 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
-test: $(TEST_TARGETS) test-backends
+test: $(TEST_TARGETS) test-backend-modules
 
-## test-backends: unit tests of each backend module (BACKEND_MODULES)
-.PHONY: test-backends
-test-backends:
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+.PHONY: test-backend-modules
+test-backend-modules:
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
@@ -371,9 +371,9 @@ $(COVERAGE_TARGETS): coverage-%: coverage-profile-%
 $(BENCH_TARGETS): bench-%:
 	"$$GOCMD" test -run '^$$' -bench . -benchmem $(PKGDIR_$*)
 
-## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backends
+## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
-coverage: $(COVERAGE_TARGETS) test-backends
+coverage: $(COVERAGE_TARGETS) test-backend-modules
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -540,7 +540,7 @@ integration-test-arm-trustzone: docker-build
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
 # in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backends builds a test that needs the hardware.
+# root module nor make test-backend-modules builds a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:
@@ -713,7 +713,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -728,6 +728,7 @@ check-ci-python-suites:
 	@python3 -I testdata/concurrency-group-tests.py
 	@python3 -I testdata/main-proof-tests.py
 	@python3 -I testdata/template-harness-tests.py
+	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml

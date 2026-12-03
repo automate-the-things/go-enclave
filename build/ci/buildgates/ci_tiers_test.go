@@ -148,7 +148,21 @@ const (
 	// integrationJob takes it, and it must.
 	termIntegration = "needs.preflight.outputs.integration_paths != 'false'"
 	integrationJob  = "integration"
+	// termDiff (v1.80) is the diff tier's term: the gitleaks job scans the
+	// PR diff, or the queue's base to head, and runs on no other event.
+	termDiff    = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+	gitleaksJob = "gitleaks"
 )
+
+// mqProofJobs (v1.80) skip on a merge_group run when a green PR run of the
+// same tree proved them: each must hold its mqSkipTerm, and no other job
+// may take one.
+var mqProofJobs = []string{lintJob, "image", lintGatesJob, templateHarnessJob, integrationJob, gitleaksJob}
+
+// mqSkipTerm is job's v1.80 merge queue proof term.
+func mqSkipTerm(job string) string {
+	return "!contains(needs.preflight.outputs.mq_skip, '," + job + ",')"
+}
 
 // tierTerms are the terms each gate tier's job `if:` must hold; termDraft and
 // termRun may join any of them.
@@ -158,6 +172,7 @@ var tierTerms = map[string][]string{
 	"scoped":  {termScoped},
 	"full":    {termFull, termPRFull, termDraft},
 	"nightly": {termNightly},
+	"diff":    {termDiff},
 }
 
 // ciJobTimeouts is every ci.yml job's timeout-minutes (#277): the measured
@@ -169,7 +184,7 @@ var tierTerms = map[string][]string{
 var ciJobTimeouts = map[string]int{
 	preflightJob: 10, publishJob: 60, lintJob: 41, "image": 48, "coverage": 36, "cross-build": 36, "runtimesecret": 36,
 	lintGatesJob: 20, "fips": 11, "integration": 22, "soak": 56, ciGateJob: 5,
-	"tpm-swtpm": 30, "optee": 180, templateHarnessJob: 15,
+	"tpm-swtpm": 30, "optee": 180, templateHarnessJob: 15, gitleaksJob: 10,
 }
 
 // lintSteps are go-enclave's four lint steps, which v1.30 moved from the
@@ -396,7 +411,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 				continue
 			}
 			if _, ok := tierTerms[m[3]]; !ok {
-				bad = append(bad, fmt.Sprintf("job %s: %s is tagged %q, want pr, code, scoped, full or nightly", ciGateJob, m[2], m[3]))
+				bad = append(bad, fmt.Sprintf("job %s: %s is tagged %q, want pr, code, scoped, full, nightly or diff", ciGateJob, m[2], m[3]))
 			}
 			tier[m[2]] = m[3]
 		}
@@ -460,30 +475,17 @@ func ciTierViolations(src []byte) ([]string, error) {
 
 	// v1.42 (owner ruling 742 (1)): the CI Gate is hermetic. No step runs a
 	// check whose answer changes with no change to the tree (deps-check,
-	// make security, trivy image); scans.yml runs them on main. gosec reads
-	// only the tree: one pr-tier step runs it on every tier.
-	runsGosec := false
+	// make security, trivy image); scans.yml runs them on main. v1.80: gosec
+	// and govulncheck left the lint job too; scans.yml runs them nightly, so
+	// no ci.yml step runs either.
 	for _, name := range jobs {
 		for _, st := range wf.Jobs[name].Steps {
-			for _, advisory := range []string{"make deps-check", "make security", "trivy image"} {
+			for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
 				if strings.Contains(st.Run, advisory) {
-					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.42 runs it in scans.yml only", name, advisory))
+					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.80 runs it in scans.yml only", name, advisory))
 				}
 			}
-			if !strings.Contains(st.Run, "make gosec") {
-				continue
-			}
-			runsGosec = true
-			if tier[name] != "pr" {
-				bad = append(bad, fmt.Sprintf("job %s runs `make gosec` but is tagged %q, want pr", name, tier[name]))
-			}
-			if strings.Contains(fmt.Sprint(st.If), "CI_FULL_TIER") {
-				bad = append(bad, fmt.Sprintf("job %s: the `make gosec` step is conditioned on CI_FULL_TIER; v1.42 runs it on every tier", name))
-			}
 		}
-	}
-	if !runsGosec {
-		bad = append(bad, "no step runs `make gosec`")
 	}
 
 	// v1.29.0: every job that names the integration image reads the Alpine
@@ -520,6 +522,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name == integrationJob && !slices.Contains(terms, termIntegration) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.76)", name, job.If, termIntegration))
 		}
+		if slices.Contains(mqProofJobs, name) && !slices.Contains(terms, mqSkipTerm(name)) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q: a proven merge_group run must skip it (v1.80)", name, job.If, mqSkipTerm(name)))
+		}
 		for _, want := range tierTerms[t] {
 			if !slices.Contains(terms, want) {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if (%v) lacks %q", name, t, job.If, want))
@@ -531,7 +536,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			codeInFull := term == termCode && t == "full"
 			// v1.76: the integration job's path scope, and no other job's.
 			integrationScope := term == termIntegration && t == "full" && name == integrationJob
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope {
+			// v1.80: a merge queue proof job's own skip term, and no other.
+			mqSkip := term == mqSkipTerm(name) && slices.Contains(mqProofJobs, name)
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -726,6 +733,140 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 	return bad, nil
 }
 
+// scansWorkflowFile is the reusable scans workflow (scans-template v1.1.0).
+const scansWorkflowFile = ".github/workflows/scans.yml"
+
+// nightlyScansIf is the `if:` of nightly.yml's scans job (nightly-template
+// v1.13): main only, github.com only, on the schedule or a dispatch.
+const nightlyScansIf = "${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+
+// nightlyScansViolations returns what is wrong with the nightly security
+// scan (ci-template v1.80): gosec, govulncheck, go mod verify, trivy fs and
+// trivy image left the pull request pipeline, so nightly.yml's scans job
+// must call scans.yml on main each night, and scans.yml must be callable,
+// stay dispatchable, accept the caller's schedule event and run
+// `make security` and `trivy image`; or nil.
+func nightlyScansViolations(nightly, scans []byte) ([]string, error) {
+	type job struct {
+		If          any               `yaml:"if"`
+		Uses        string            `yaml:"uses"`
+		Permissions map[string]string `yaml:"permissions"`
+		Steps       []struct {
+			Run string `yaml:"run"`
+		} `yaml:"steps"`
+	}
+	type workflow struct {
+		On   any            `yaml:"on"`
+		Jobs map[string]job `yaml:"jobs"`
+	}
+	var n, s workflow
+	if err := yaml.Unmarshal(nightly, &n); err != nil {
+		return nil, err
+	}
+	if err := yaml.Unmarshal(scans, &s); err != nil {
+		return nil, err
+	}
+	var bad []string
+	call, ok := n.Jobs["scans"]
+	if !ok {
+		bad = append(bad, "nightly.yml has no scans job; the nightly security scan would never run")
+	} else {
+		if call.Uses != "./"+scansWorkflowFile {
+			bad = append(bad, fmt.Sprintf("nightly.yml job scans: uses %q, want ./%s", call.Uses, scansWorkflowFile))
+		}
+		if fmt.Sprint(call.If) != nightlyScansIf {
+			bad = append(bad, fmt.Sprintf("nightly.yml job scans: if %v, want %s", call.If, nightlyScansIf))
+		}
+		// A called workflow cannot raise its caller's grant.
+		for name, j := range s.Jobs {
+			for scope, level := range j.Permissions {
+				granted := call.Permissions[scope]
+				if granted != level && granted != "write" {
+					bad = append(bad, fmt.Sprintf("nightly.yml job scans grants %s: %q, but scans.yml job %s asks %s: %s", scope, granted, name, scope, level))
+				}
+			}
+		}
+	}
+	events, err := workflowEvents(s.On)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range []string{"workflow_call", "workflow_dispatch"} {
+		if _, ok := events[e]; !ok {
+			bad = append(bad, fmt.Sprintf("scans.yml has no %s: trigger", e))
+		}
+	}
+	runs := map[string]bool{}
+	for name, j := range s.Jobs {
+		cond := fmt.Sprint(j.If)
+		if strings.Contains(cond, "github.event_name == 'workflow_dispatch'") && !strings.Contains(cond, "github.event_name == 'schedule'") {
+			bad = append(bad, fmt.Sprintf("scans.yml job %s runs on a dispatch only; nightly.yml calls it on its schedule", name))
+		}
+		for _, st := range j.Steps {
+			for _, scan := range []string{"make security", "trivy image"} {
+				if strings.Contains(st.Run, scan) {
+					runs[scan] = true
+				}
+			}
+		}
+	}
+	for _, scan := range []string{"make security", "trivy image"} {
+		if !runs[scan] {
+			bad = append(bad, fmt.Sprintf("scans.yml runs no `%s`; the nightly security scan dropped it", scan))
+		}
+	}
+	return bad, nil
+}
+
+func TestNightlyCallsTheSecurityScans(t *testing.T) {
+	root := repoRoot(t)
+	read := func(f string) []byte {
+		src, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		return src
+	}
+	nightly, scans := read(nightlyWorkflowFile), read(scansWorkflowFile)
+	bad, err := nightlyScansViolations(nightly, scans)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, b := range bad {
+		t.Error(b)
+	}
+	for _, tc := range []struct{ name, file, old, new string }{
+		{"nightly drops the scans job", "nightly", "  scans:\n    name: Scans\n", "  scans-gone:\n    name: Scans\n"},
+		{"nightly calls another workflow", "nightly", "uses: ./" + scansWorkflowFile, "uses: ./.github/workflows/ci.yml"},
+		{"nightly scans off main", "nightly", "    if: " + nightlyScansIf, "    if: ${{ github.server_url == 'https://github.com' }}"},
+		{"nightly grant below scans.yml's", "nightly", "      issues: write", "      issues: read"},
+		{"scans.yml not callable", "scans", "  workflow_call:\n", ""},
+		{"scans.yml not dispatchable", "scans", "  workflow_dispatch:\n", ""},
+		{"scans.yml on dispatch only again", "scans", "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')", "github.event_name == 'workflow_dispatch'"},
+		{"scans.yml drops make security", "scans", "\"make security GO_BUILD_TAGS", "\"make build GO_BUILD_TAGS"},
+		{"scans.yml drops trivy image", "scans", "trivy image --input", "trivy config --input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, s := string(nightly), string(scans)
+			target := &n
+			if tc.file == "scans" {
+				target = &s
+			}
+			if !strings.Contains(*target, tc.old) {
+				t.Fatalf("%s.yml no longer holds %q; update the case", tc.file, tc.old)
+			}
+			*target = strings.Replace(*target, tc.old, tc.new, 1)
+			bad, err := nightlyScansViolations([]byte(n), []byte(s))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(bad) == 0 {
+				t.Errorf("accepted: %s", tc.name)
+			}
+		})
+	}
+}
+
 func TestCIGateTiersMatchTheJobs(t *testing.T) {
 	root := repoRoot(t)
 	src, err := os.ReadFile(filepath.Join(root, ciWorkflowFile))
@@ -857,13 +998,14 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const fullIf = "    if: " + fullTierJobIf + "\n"
 	// lintHead is the lint job's head: a PR-tier job that needs the preflight
 	// job for its guard (v1.34; the arch-gates job before), and lintIf its if.
-	const lintIf = "    if: " + guardedPRJobIf + "\n"
+	const lintIf = "    if: ${{ " + termDraft + " && " + termRun + " && " + "!contains(needs.preflight.outputs.mq_skip, ',lint,')" + " }}\n"
 	// lintRunsOn is the lint job's runs-on line: the runner preflight picks.
 	const lintRunsOn = "    runs-on: " + dockerRunner + "   # v1.48\n"
-	const lintHead = "    name: Lint [lint, gosec, build tags]\n" + lintRunsOn + "    needs: preflight   # v1.34\n" + lintIf
-	const lintNeeds = "    name: Lint [lint, gosec, build tags]\n" + lintRunsOn + "    needs: preflight   # v1.34\n"
+	const lintName = "    name: Lint [lint, build tags]\n"
+	const lintNeeds = lintName + lintRunsOn + "    needs: preflight   # v1.34\n"
+	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n" + lintIf
 	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " }}\n"
-	const scopedIf = " && " + termScoped + " }}\n"
+	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
 		{"pr job tagged full", `needs.lint.result }}" pr`, `needs.lint.result }}" full`},
@@ -872,8 +1014,9 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job tagged nightly", `needs.fips.result }}" full`, `needs.fips.result }}" nightly`},
 		{"code job tagged pr", `needs.image.result }}" code`, `needs.image.result }}" pr`},
 		{"untagged check", `needs.image.result }}" code`, `needs.image.result }}"`},
-		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee, template-harness]"},
-		{"gate misses template-harness", "optee, template-harness]", "optee]"},
+		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness, gitleaks]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee, template-harness, gitleaks]"},
+		{"gate misses template-harness", "optee, template-harness, gitleaks]", "optee, gitleaks]"},
+		{"gate misses gitleaks", "optee, template-harness, gitleaks]", "optee, template-harness]"},
 		{"gate misses coverage", "image, coverage, cross-build,", "image, cross-build,"},
 		{"gate misses cross-build", "coverage, cross-build, runtimesecret,", "coverage, runtimesecret,"},
 		{"gate misses runtimesecret", "coverage, cross-build, runtimesecret,", "coverage, cross-build,"},
@@ -899,7 +1042,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"fips without the guard in needs", "    name: FIPS\n    needs: preflight   # v1.34\n", "    name: FIPS\n"},
 		{"swtpm without the guard in needs", fullIf + "    needs: preflight   # v1.34\n", fullIf + "    needs: lint\n"},
 		{"optee guarded through the image job only", "    needs: preflight   # v1.34; optee reports on a docs-only PR\n", "    needs: [image]\n"},
-		{"lint without the guard in needs", lintHead, "    name: Lint [lint, gosec, build tags]\n" + lintRunsOn + lintIf},
+		{"lint without the guard in needs", lintHead, lintName + lintRunsOn + lintIf},
 		{"lint runs a refused dispatch", lintHead, lintNeeds + "    if: " + draftIf + "\n"},
 		{"gate does not fail on a draft", gateDraftCheck, `[ "${DRAFT}" = never ]`},
 		{"gate DRAFT flag differs", "          DRAFT: " + gateDraftEnv, "          DRAFT: ${{ github.event.pull_request.draft == false }}"},
@@ -910,15 +1053,23 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
 		{"gate skips every held draft", " && " + gateDraftSkip + " }}\n", " && !startsWith(needs.preflight.outputs.hold, 'draft') }}\n"},
 		{"integration loses the path scope", " && " + termIntegration + " }}\n", " }}\n"},
-		{"lint-gates takes the integration path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " }}\n", "needs.preflight.outputs.verdict == 'run' && " + termIntegration + " && " + termScoped + " }}\n"},
+		{"lint-gates takes the integration path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " && ", "needs.preflight.outputs.verdict == 'run' && " + termIntegration + " && " + termScoped + " && "},
+		{"lint-gates without its merge queue proof skip", scopedIf, " && " + termScoped + " }}\n"},
+		{"lint without its merge queue proof skip", lintHead, lintNeeds + "    if: " + guardedPRJobIf + "\n"},
+		{"integration without its merge queue proof skip", " && " + mqSkipTerm(integrationJob) + " && " + termIntegration, " && " + termIntegration},
+		{"lint-gates takes the lint job's skip", mqSkipTerm(lintGatesJob), mqSkipTerm(lintJob)},
+		{"gitleaks on every event", "    if: ${{ (" + termDiff + ") && ", "    if: ${{ "},
+		{"gate drops gitleaks's check", `needs.gitleaks.result }}" diff`, `needs.gitleaks.result }}" nightly`},
+		{"gosec back in the lint job", "      - name: make build\n", "      - name: make gosec\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make gosec\n      - name: make build\n"},
+		{"govulncheck back in the lint job", "      - name: make build\n", "      - name: make govulncheck\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make govulncheck govulncheck-runtimesecret\n      - name: make build\n"},
 		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
 		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},
 		{"full job with a looser if", fullIf, "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n"},
 		{"nightly job without its if", nightlyIf, ""},
 		{"nightly job on the full tier's if", nightlyIf, fullIf},
-		{"pr job needs a full job", lintNeeds, "    name: Lint [lint, gosec, build tags]\n" + lintRunsOn + "    needs: [preflight, fips]\n"},
-		{"pr job needs a nightly job", lintNeeds, "    name: Lint [lint, gosec, build tags]\n" + lintRunsOn + "    needs: [preflight, soak]\n"},
+		{"pr job needs a full job", lintNeeds, lintName + lintRunsOn + "    needs: [preflight, fips]\n"},
+		{"pr job needs a nightly job", lintNeeds, lintName + lintRunsOn + "    needs: [preflight, soak]\n"},
 		{"gate FULL_TIER flag differs", "          FULL_TIER: " + fullTierEnv, "          FULL_TIER: ${{ github.event_name == 'push' }}"},
 		{"gate NIGHTLY flag differs", "          NIGHTLY: " + nightlyTierIf, "          NIGHTLY: ${{ github.event_name == 'schedule' }}"},
 		{"gate drops check()", gateCheckFunc, "chk() {"},
@@ -926,9 +1077,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"workflow CI_FULL_TIER differs", "  CI_FULL_TIER: " + fullTierIf, "  CI_FULL_TIER: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}"},
 		{"labeled type added back", "types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened, ready_for_review, labeled]"},
 		{"gate on a self-hosted label", "    name: CI Gate\n    runs-on: " + ciGateRunner, "    name: CI Gate\n    runs-on: ci-gate"},
-		{"deps-check back in the PR gate", "      - name: make gosec\n", "      - name: make deps-check\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make deps-check\n      - name: make gosec\n"},
+		{"deps-check back in the PR gate", "      - name: make build\n", "      - name: make deps-check\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make deps-check\n      - name: make build\n"},
 		{"make security back in the image job", "      - name: make build\n", "      - name: make security\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make security\n      - name: make build\n"},
-		{"gosec back on the PR tier only", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight", "      - name: make gosec\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.CI_FULL_TIER != 'true' && needs.preflight"}, //nolint:misspell // the Actions function's spelling, not prose
 		{"gate without its held step", "      - name: " + gateHeldStep + "\n", "      - name: Report a hold\n"},
 		{"gate checks a held run", "        if: " + gateCheckIf + "   # v1.70\n", ""},
 		{"gate uses an action", "      - name: Fail closed on any non-success\n", "      - uses: actions/checkout@abc # v7\n      - name: Fail closed on any non-success\n"},
