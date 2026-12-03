@@ -11,14 +11,17 @@
 #   5 coverage  each package new since the merge base meets the floor
 #               (coverage-gate.sh)
 #   6 tests     go test -race on each touched package (deleted .go files
-#               included); one that runs past the timeout is left to CI and
-#               named. A touched build/ci/buildgates runs its make targets,
-#               and a change under scripts/ or to the Makefile the script
+#               included; a changed testdata/ file touches the package above
+#               it, a go.mod or go.sum every package of its module); one
+#               that runs past the timeout is left to CI and named. A
+#               touched build/ci/buildgates runs its make targets, and a
+#               change to a script, a build/ runner or the Makefile the
 #               suites that test it (check-changelog-assembly,
-#               check-ci-python-suites, check-in-toolchain-image,
-#               check-it-runner, check-project-scripts, check-scripts).
-#               Any change runs check-buildgates and check-releasability,
-#               whose tests read files across the tree, once
+#               check-ci-python-suites, check-fuzz-runner,
+#               check-in-toolchain-image, check-it-runner,
+#               check-project-scripts, check-scripts). Any change runs
+#               check-buildgates and check-releasability, whose tests read
+#               files across the tree, once
 # Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
 # pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
@@ -69,14 +72,35 @@ has_go() {
   return 1
 }
 
-# The touched package directories: those of the changed .go files, added,
-# changed or deleted, whose directory still holds Go files at HEAD, testdata/
-# excluded, each once.
+# module_pkgs MODULE: every package directory of MODULE at HEAD, testdata/
+# and nested modules excluded.
+module_pkgs() {
+  if [ "$1" = . ]; then git ls-files -- '*.go'; else git ls-files -- "$1/*.go"; fi | while IFS= read -r _f; do
+    case /$_f in */testdata/*) continue ;; esac
+    case $_f in */*) _d=${_f%/*} ;; *) _d=. ;; esac
+    [ "$(module_of "$_d")" != "$1" ] || printf '%s\n' "$_d"
+  done | sort -u
+}
+
+# The touched package directories, each once: those of the changed .go files,
+# added, changed or deleted, whose directory still holds Go files at HEAD; the
+# package above a changed file under testdata/, which go test reads (the fuzz
+# seed corpus included; the Python suites testdata/*-tests.* are step 4's);
+# every package of a module whose go.mod or go.sum changed; and the kit's
+# kittest package, which drives scripts/amd-sev-snp/ and so scripts/lib.sh.
 pkgs=$(printf '%s\n' "$changed" | while IFS= read -r f; do
-  case $f in *.go) ;; *) continue ;; esac
-  case /$f in */testdata/*) continue ;; esac
-  case $f in */*) d=${f%/*} ;; *) d=. ;; esac
-  [ -f "$f" ] || has_go HEAD "$d" || continue
+  case $f in
+    go.mod|go.sum) module_pkgs .; continue ;;
+    */go.mod|*/go.sum) module_pkgs "${f%/*}"; continue ;;
+    scripts/amd-sev-snp/*|scripts/lib.sh) d=backends/amdsev/integration/kittest ;;
+    testdata/*-tests.*) continue ;;
+    testdata/*) d=. ;;
+    */testdata/*) d=${f%%/testdata/*} ;;
+    *.go) case $f in */*) d=${f%/*} ;; *) d=. ;; esac
+      [ ! -f "$f" ] || { printf '%s\n' "$d"; continue; } ;;
+    *) continue ;;
+  esac
+  has_go HEAD "$d" || continue
   printf '%s\n' "$d"
 done | sort -u)
 
@@ -204,26 +228,33 @@ for m in $nested; do
   say "tests: ran make $gates ($m)"
   gated=yes bg=yes
 done
-# A change under scripts/ or to the Makefile runs the make targets that test
-# it: check-changelog-assembly for changelog-assemble.sh,
-# check-ci-python-suites for ci-mask-lan.sh, check-it-runner for
-# coverage-gate.sh, check-in-toolchain-image for
-# in-toolchain-image*.sh, check-project-scripts for the scripts
-# project-scripts_test.sh drives; the Makefile and lib.sh, which every script
-# reads, run them all. TestScripts reads every script under scripts/, so any
-# change there runs check-scripts as well. check-changelog-assembly and
-# check-scripts are left out when the buildgates targets above ran them.
+# A change to a script, a build/ runner or the Makefile runs the make targets
+# that test it: check-changelog-assembly for changelog-assemble.sh,
+# check-ci-python-suites for ci-mask-lan.sh, check-in-toolchain-image for
+# in-toolchain-image*.sh, check-it-runner for the integration runner, its
+# test and coverage-gate.sh, which it runs, check-fuzz-runner for build/fuzz/,
+# check-project-scripts for the scripts project-scripts_test.sh drives and
+# those they run (coverage-gate.sh, release-check-tag.sh, release-notes.sh);
+# lib.sh, which every script but the fuzz runner sources, runs all but
+# check-fuzz-runner, and the Makefile all of them. TestScripts reads every
+# script under scripts/, so any change there runs check-scripts as well.
+# check-changelog-assembly and check-scripts are left out when the buildgates
+# targets above ran them.
 suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
   case $f in
     Makefile|scripts/lib.sh)
       printf '%s\n' check-changelog-assembly check-ci-python-suites check-in-toolchain-image \
-        check-it-runner check-project-scripts check-scripts ;;
+        check-it-runner check-project-scripts check-scripts
+      [ "$f" != Makefile ] || echo check-fuzz-runner ;;
     scripts/changelog-assemble.sh) echo check-changelog-assembly ;;
     scripts/ci-mask-lan.sh) echo check-ci-python-suites ;;
-    scripts/coverage-gate.sh) echo check-it-runner ;;
+    scripts/coverage-gate.sh) printf '%s\n' check-it-runner check-project-scripts ;;
+    build/docker/devcontainer/run-integration-tests.sh|build/docker/devcontainer/run-integration-tests_test.sh) echo check-it-runner ;;
+    build/fuzz/*) echo check-fuzz-runner ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
     scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
-    scripts/release-verify.sh|scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
+    scripts/release-verify.sh|scripts/release-check-tag.sh|scripts/release-notes.sh) echo check-project-scripts ;;
+    scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
   esac
   case $f in scripts/*) echo check-scripts ;; esac
 done | sort -u)
@@ -235,7 +266,7 @@ done
 if [ -n "$targets" ]; then
   # shellcheck disable=SC2086 # a list of targets
   "$mk" --no-print-directory -s $targets || fail tests "make$targets"
-  say "tests: ran make$targets (scripts/ or the Makefile)"
+  say "tests: ran make$targets (the suites of the changed scripts)"
   gated=yes
 fi
 # The buildgates module's tests read files across the tree: the feature map
