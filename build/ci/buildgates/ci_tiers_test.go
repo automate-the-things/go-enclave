@@ -733,6 +733,140 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 	return bad, nil
 }
 
+// scansWorkflowFile is the reusable scans workflow (scans-template v1.1.0).
+const scansWorkflowFile = ".github/workflows/scans.yml"
+
+// nightlyScansIf is the `if:` of nightly.yml's scans job (nightly-template
+// v1.13): main only, github.com only, on the schedule or a dispatch.
+const nightlyScansIf = "${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+
+// nightlyScansViolations returns what is wrong with the nightly security
+// scan (ci-template v1.80): gosec, govulncheck, go mod verify, trivy fs and
+// trivy image left the pull request pipeline, so nightly.yml's scans job
+// must call scans.yml on main each night, and scans.yml must be callable,
+// stay dispatchable, accept the caller's schedule event and run
+// `make security` and `trivy image`; or nil.
+func nightlyScansViolations(nightly, scans []byte) ([]string, error) {
+	type job struct {
+		If          any               `yaml:"if"`
+		Uses        string            `yaml:"uses"`
+		Permissions map[string]string `yaml:"permissions"`
+		Steps       []struct {
+			Run string `yaml:"run"`
+		} `yaml:"steps"`
+	}
+	type workflow struct {
+		On   any            `yaml:"on"`
+		Jobs map[string]job `yaml:"jobs"`
+	}
+	var n, s workflow
+	if err := yaml.Unmarshal(nightly, &n); err != nil {
+		return nil, err
+	}
+	if err := yaml.Unmarshal(scans, &s); err != nil {
+		return nil, err
+	}
+	var bad []string
+	call, ok := n.Jobs["scans"]
+	if !ok {
+		bad = append(bad, "nightly.yml has no scans job; the nightly security scan would never run")
+	} else {
+		if call.Uses != "./"+scansWorkflowFile {
+			bad = append(bad, fmt.Sprintf("nightly.yml job scans: uses %q, want ./%s", call.Uses, scansWorkflowFile))
+		}
+		if fmt.Sprint(call.If) != nightlyScansIf {
+			bad = append(bad, fmt.Sprintf("nightly.yml job scans: if %v, want %s", call.If, nightlyScansIf))
+		}
+		// A called workflow cannot raise its caller's grant.
+		for name, j := range s.Jobs {
+			for scope, level := range j.Permissions {
+				granted := call.Permissions[scope]
+				if granted != level && granted != "write" {
+					bad = append(bad, fmt.Sprintf("nightly.yml job scans grants %s: %q, but scans.yml job %s asks %s: %s", scope, granted, name, scope, level))
+				}
+			}
+		}
+	}
+	events, err := workflowEvents(s.On)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range []string{"workflow_call", "workflow_dispatch"} {
+		if _, ok := events[e]; !ok {
+			bad = append(bad, fmt.Sprintf("scans.yml has no %s: trigger", e))
+		}
+	}
+	runs := map[string]bool{}
+	for name, j := range s.Jobs {
+		cond := fmt.Sprint(j.If)
+		if strings.Contains(cond, "github.event_name == 'workflow_dispatch'") && !strings.Contains(cond, "github.event_name == 'schedule'") {
+			bad = append(bad, fmt.Sprintf("scans.yml job %s runs on a dispatch only; nightly.yml calls it on its schedule", name))
+		}
+		for _, st := range j.Steps {
+			for _, scan := range []string{"make security", "trivy image"} {
+				if strings.Contains(st.Run, scan) {
+					runs[scan] = true
+				}
+			}
+		}
+	}
+	for _, scan := range []string{"make security", "trivy image"} {
+		if !runs[scan] {
+			bad = append(bad, fmt.Sprintf("scans.yml runs no `%s`; the nightly security scan dropped it", scan))
+		}
+	}
+	return bad, nil
+}
+
+func TestNightlyCallsTheSecurityScans(t *testing.T) {
+	root := repoRoot(t)
+	read := func(f string) []byte {
+		src, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		return src
+	}
+	nightly, scans := read(nightlyWorkflowFile), read(scansWorkflowFile)
+	bad, err := nightlyScansViolations(nightly, scans)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, b := range bad {
+		t.Error(b)
+	}
+	for _, tc := range []struct{ name, file, old, new string }{
+		{"nightly drops the scans job", "nightly", "  scans:\n    name: Scans\n", "  scans-gone:\n    name: Scans\n"},
+		{"nightly calls another workflow", "nightly", "uses: ./" + scansWorkflowFile, "uses: ./.github/workflows/ci.yml"},
+		{"nightly scans off main", "nightly", "    if: " + nightlyScansIf, "    if: ${{ github.server_url == 'https://github.com' }}"},
+		{"nightly grant below scans.yml's", "nightly", "      issues: write", "      issues: read"},
+		{"scans.yml not callable", "scans", "  workflow_call:\n", ""},
+		{"scans.yml not dispatchable", "scans", "  workflow_dispatch:\n", ""},
+		{"scans.yml on dispatch only again", "scans", "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')", "github.event_name == 'workflow_dispatch'"},
+		{"scans.yml drops make security", "scans", "\"make security GO_BUILD_TAGS", "\"make build GO_BUILD_TAGS"},
+		{"scans.yml drops trivy image", "scans", "trivy image --input", "trivy config --input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, s := string(nightly), string(scans)
+			target := &n
+			if tc.file == "scans" {
+				target = &s
+			}
+			if !strings.Contains(*target, tc.old) {
+				t.Fatalf("%s.yml no longer holds %q; update the case", tc.file, tc.old)
+			}
+			*target = strings.Replace(*target, tc.old, tc.new, 1)
+			bad, err := nightlyScansViolations([]byte(n), []byte(s))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(bad) == 0 {
+				t.Errorf("accepted: %s", tc.name)
+			}
+		})
+	}
+}
+
 func TestCIGateTiersMatchTheJobs(t *testing.T) {
 	root := repoRoot(t)
 	src, err := os.ReadFile(filepath.Join(root, ciWorkflowFile))
