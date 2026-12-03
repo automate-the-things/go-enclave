@@ -169,7 +169,7 @@ var tierTerms = map[string][]string{
 var ciJobTimeouts = map[string]int{
 	preflightJob: 10, publishJob: 60, lintJob: 41, "image": 48, "coverage": 36, "cross-build": 36, "runtimesecret": 36,
 	lintGatesJob: 20, "fips": 11, "integration": 22, "soak": 56, ciGateJob: 5,
-	"tpm-swtpm": 30, "optee": 180,
+	"tpm-swtpm": 30, "optee": 180, templateHarnessJob: 15,
 }
 
 // lintSteps are go-enclave's four lint steps, which v1.30 moved from the
@@ -872,7 +872,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job tagged nightly", `needs.fips.result }}" full`, `needs.fips.result }}" nightly`},
 		{"code job tagged pr", `needs.image.result }}" code`, `needs.image.result }}" pr`},
 		{"untagged check", `needs.image.result }}" code`, `needs.image.result }}"`},
-		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee]"},
+		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee, template-harness]"},
+		{"gate misses template-harness", "optee, template-harness]", "optee]"},
 		{"gate misses coverage", "image, coverage, cross-build,", "image, cross-build,"},
 		{"gate misses cross-build", "coverage, cross-build, runtimesecret,", "coverage, runtimesecret,"},
 		{"gate misses runtimesecret", "coverage, cross-build, runtimesecret,", "coverage, cross-build,"},

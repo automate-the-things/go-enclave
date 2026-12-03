@@ -42,6 +42,12 @@ const (
 	// releaseRunner is publish-images' label list; its if runs it on
 	// github.com only when RELEASE_RUNNER is true (ci_tiers_test.go).
 	releaseRunner = "[self-hosted linux x64 release]"
+	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
+	// ubuntu-latest, which has python3, on github.com; the batch label on
+	// another forge. It is the one job a server_url choice may pick.
+	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
+	// templateHarnessJob is the v1.78 job that runs the template harness.
+	templateHarnessJob = "template-harness"
 )
 
 // templateRunners names, per workflow, the jobs that take the template's
@@ -53,6 +59,7 @@ var templateRunners = map[string]map[string]string{
 		"lint": dockerRunner, "lint-gates": dockerRunner, "image": dockerRunner,
 		"integration": dockerRunner, "soak": dockerRunner, "fips": dockerRunner,
 		"cross-build": dockerRunner, "runtimesecret": dockerRunner, "coverage": dockerRunner,
+		templateHarnessJob: templateHarnessRunner,
 	},
 }
 
