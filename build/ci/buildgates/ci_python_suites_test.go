@@ -23,6 +23,9 @@ var ciPythonSuites = []string{
 	"testdata/hold-tests.py",
 	// CI Gate's always() and not-canceled conditions per event.
 	"testdata/ci-gate-cancel-tests.py",
+	// The template-harness job (v1.78): its shape, CI Gate's needs and check
+	// lines, and its step script under bash against stub go and python3.
+	"testdata/template-harness-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
