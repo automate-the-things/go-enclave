@@ -347,11 +347,11 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
-test: $(TEST_TARGETS) test-backends
+test: $(TEST_TARGETS) test-backend-modules
 
-## test-backends: unit tests of each backend module (BACKEND_MODULES)
-.PHONY: test-backends
-test-backends:
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+.PHONY: test-backend-modules
+test-backend-modules:
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
@@ -371,9 +371,9 @@ $(COVERAGE_TARGETS): coverage-%: coverage-profile-%
 $(BENCH_TARGETS): bench-%:
 	"$$GOCMD" test -run '^$$' -bench . -benchmem $(PKGDIR_$*)
 
-## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backends
+## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
-coverage: $(COVERAGE_TARGETS) test-backends
+coverage: $(COVERAGE_TARGETS) test-backend-modules
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -540,7 +540,7 @@ integration-test-arm-trustzone: docker-build
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
 # in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backends builds a test that needs the hardware.
+# root module nor make test-backend-modules builds a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:

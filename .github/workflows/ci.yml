@@ -3764,7 +3764,7 @@ jobs:
   # CUSTOMIZE (go-enclave): make coverage as parallel shards. This job
   # replaces the image job's `make coverage (unit tests and the threshold)`
   # step, which ran coverage-enclave, coverage-providertest,
-  # coverage-backendtest, coverage-memscan and test-backends one after
+  # coverage-backendtest, coverage-memscan and test-backend-modules one after
   # another and set the PR wall. Each shard runs one existing make target in the
   # toolchain image with make test's flags (-race, -cpu=1,2,8), and each
   # coverage-<pkg> target holds its package to COVERAGE_THRESHOLD exactly as
@@ -3789,7 +3789,7 @@ jobs:
           - coverage-providertest
           - coverage-backendtest
           - coverage-memscan
-          - test-backends
+          - test-backend-modules
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-

@@ -76,7 +76,7 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
 | `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
-| `make test-backends` | The unit tests of `backends/tpm` and `backends/armtrustzone` |
+| `make test-backend-modules` | The unit tests of `backends/tpm` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
 `make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
