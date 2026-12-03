@@ -7,6 +7,9 @@ GOSEC_VERSION=v2.30.0
 # v0.52.0 gosec's go.mod names. An old x/tools such as v0.49.0 cannot read the
 # export data (version 5) Go 1.27 writes, so every import fails to type-check.
 XTOOLS_VERSION=v0.53.0
+# golang.org/x/net for the same gosec build module: gosec's own requirement is
+# older than the release the toolchain image's trivy scan accepts.
+XNET_VERSION=v0.62.0
 # Raise with `go list -m golang.org/x/vuln@latest`.
 GOVULNCHECK_VERSION=v1.10.0
 # Raise with `go list -m github.com/rhysd/actionlint@latest`.
@@ -16,12 +19,12 @@ ACTIONLINT_VERSION=v1.7.12
 # archive per Linux arch and the binary inside it (see scripts/tool.sh).
 # Raise a version and all four of its hashes together, or not at all.
 #
-# trivy's archive hashes are from the release's trivy_0.76.2_checksums.txt.
-TRIVY_VERSION=v0.76.2
-TRIVY_SHA256_LINUX_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-TRIVY_SHA256_LINUX_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
-TRIVY_BIN_SHA256_LINUX_AMD64=6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3
-TRIVY_BIN_SHA256_LINUX_ARM64=7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f
+# trivy's archive hashes are from the release's trivy_0.77.0_checksums.txt.
+TRIVY_VERSION=v0.77.0
+TRIVY_SHA256_LINUX_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+TRIVY_SHA256_LINUX_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+TRIVY_BIN_SHA256_LINUX_AMD64=ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37
+TRIVY_BIN_SHA256_LINUX_ARM64=e6534bc9ee81c177b0c780eb555fa738e76f5d3206a359ae3493f2c1b3721c2c
 # The shellcheck pin (actionlint and lint-scripts). Upstream publishes no
 # checksums; these are the SHA-256s of the v0.11.0 release archives and of the
 # binaries inside them, computed from the downloads.
