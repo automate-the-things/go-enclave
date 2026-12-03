@@ -449,14 +449,15 @@ what="verify-pr: a Go change runs fmt, the diff lint, changelog-check and the pa
 check all 'rc_is 0' 'called "make vr : --no-print-directory -s fmt-check"' 'called "$lint_diff"' \
   'called "make vr : --no-print-directory -s changelog-check"' '! called "$wf_make"' 'called "$gotest_old"' \
   'says "workflows: skipped"' 'says "coverage: skipped (no new package since main)"' 'says "tests: ran go test -race on: old"' \
-  '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 6 ]'
+  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 7 ]'
 
 for f in .github/workflows/x.yml testdata/x-tests.py; do
   topic "$f"
   vrun
   what="verify-pr: a diff touching $f runs the workflow suites; no package is tested"
   check all 'rc_is 0' 'called "$wf_make"' 'says "workflows: ran make check-ci-python-suites check-buildgates"' \
-    'says "tests: skipped (no touched package)"' '! grep -q "test -race" "$D/calls"'
+    'says "tests: ran make check-releasability (every tracked file"' '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' \
+    '! grep -q "test -race" "$D/calls"'
 done
 
 topic docs/x.md testdata/other.txt

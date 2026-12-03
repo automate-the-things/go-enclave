@@ -16,7 +16,9 @@
 #               and a change under scripts/ or to the Makefile the script
 #               suites that test it (check-changelog-assembly,
 #               check-ci-python-suites, check-in-toolchain-image,
-#               check-it-runner, check-project-scripts, check-scripts)
+#               check-it-runner, check-project-scripts, check-scripts).
+#               Any change runs check-buildgates and check-releasability,
+#               whose tests read files across the tree, once
 # Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
 # pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
@@ -192,6 +194,7 @@ fi
 # only: step 4 may have run it).
 ran=
 gated=
+bg=
 for m in $nested; do
   [ "$m" = build/ci/buildgates ] || continue
   gates="check-releasability check-changelog-assembly check-scripts"
@@ -199,7 +202,7 @@ for m in $nested; do
   # shellcheck disable=SC2086 # a list of targets
   "$mk" --no-print-directory -s $gates || fail tests "make $gates"
   say "tests: ran make $gates ($m)"
-  gated=yes
+  gated=yes bg=yes
 done
 # A change under scripts/ or to the Makefile runs the make targets that test
 # it: check-changelog-assembly for changelog-assemble.sh,
@@ -226,13 +229,29 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
 done | sort -u)
 targets=
 for t in $suites; do
-  case $t in check-changelog-assembly|check-scripts) [ -z "$gated" ] || continue ;; esac
+  case $t in check-changelog-assembly|check-scripts) [ -z "$bg" ] || continue ;; esac
   targets="$targets $t"
 done
 if [ -n "$targets" ]; then
   # shellcheck disable=SC2086 # a list of targets
   "$mk" --no-print-directory -s $targets || fail tests "make$targets"
   say "tests: ran make$targets (scripts/ or the Makefile)"
+  gated=yes
+fi
+# The buildgates module's tests read files across the tree: the feature map
+# reads scripts/features.map, docs/, go.mod, the root module's Go files and
+# test/integration/; the markdown-link check every tracked .md; the Makefile,
+# scripts and devcontainer checks their files; check-releasability every
+# tracked file. So any change runs check-buildgates and check-releasability,
+# each once: step 4 ran check-buildgates for .github/ or testdata/ changes,
+# and the buildgates targets above both.
+tree=
+[ -n "$wf" ] || [ -n "$bg" ] || tree=check-buildgates
+[ -n "$bg" ] || tree="${tree:+$tree }check-releasability"
+if [ -n "$changed" ] && [ -n "$tree" ]; then
+  # shellcheck disable=SC2086 # a list of targets
+  "$mk" --no-print-directory -s $tree || fail tests "make $tree"
+  say "tests: ran make $tree (every tracked file is a build/ci/buildgates input)"
   gated=yes
 fi
 for d in $pkgs; do
