@@ -167,7 +167,7 @@ var tierTerms = map[string][]string{
 // builds the toolchain image before make lint: ceil(1.5 x (19 + 8)) = 41, the
 // cold-cache run of main fc58102.
 var ciJobTimeouts = map[string]int{
-	preflightJob: 10, publishJob: 60, lintJob: 41, "image": 48, "cross-build": 36, "runtimesecret": 36,
+	preflightJob: 10, publishJob: 60, lintJob: 41, "image": 48, "coverage": 36, "cross-build": 36, "runtimesecret": 36,
 	lintGatesJob: 20, "fips": 11, "integration": 22, "soak": 56, ciGateJob: 5,
 	"tpm-swtpm": 30, "optee": 180,
 }
@@ -872,9 +872,10 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job tagged nightly", `needs.fips.result }}" full`, `needs.fips.result }}" nightly`},
 		{"code job tagged pr", `needs.image.result }}" code`, `needs.image.result }}" pr`},
 		{"untagged check", `needs.image.result }}" code`, `needs.image.result }}"`},
-		{"gate misses a need", "needs: [preflight, lint, image, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee]", "needs: [preflight, lint, image, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee]"},
-		{"gate misses cross-build", "image, cross-build, runtimesecret,", "image, runtimesecret,"},
-		{"gate misses runtimesecret", "image, cross-build, runtimesecret,", "image, cross-build,"},
+		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee]"},
+		{"gate misses coverage", "image, coverage, cross-build,", "image, cross-build,"},
+		{"gate misses cross-build", "coverage, cross-build, runtimesecret,", "coverage, runtimesecret,"},
+		{"gate misses runtimesecret", "coverage, cross-build, runtimesecret,", "coverage, cross-build,"},
 		{"gate misses lint-gates", "runtimesecret, lint-gates, fips,", "runtimesecret, fips,"},
 		{"gate needs publish-images", "runtimesecret, lint-gates, fips,", "runtimesecret, lint-gates, publish-images, fips,"},
 		{"lint-gates tagged pr", `needs.lint-gates.result }}" scoped`, `needs.lint-gates.result }}" pr`},

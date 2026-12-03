@@ -52,7 +52,7 @@ var templateRunners = map[string]map[string]string{
 		"preflight": preflightRunner, "ci-gate": gateRunner, "publish-images": releaseRunner,
 		"lint": dockerRunner, "lint-gates": dockerRunner, "image": dockerRunner,
 		"integration": dockerRunner, "soak": dockerRunner, "fips": dockerRunner,
-		"cross-build": dockerRunner, "runtimesecret": dockerRunner,
+		"cross-build": dockerRunner, "runtimesecret": dockerRunner, "coverage": dockerRunner,
 	},
 }
 
