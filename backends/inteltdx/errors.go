@@ -2,6 +2,7 @@ package inteltdx
 
 import (
 	"errors"
+	"io/fs"
 	"strconv"
 )
 
@@ -36,7 +37,7 @@ type GuestError struct {
 // Error is [ErrTDXGuestUnavailable]'s text, the step, the path and the cause.
 func (e *GuestError) Error() string {
 	msg := ErrTDXGuestUnavailable.Error() + ": " + e.Op
-	if e.Path != "" {
+	if e.Path != "" && !causeNamesPath(e.Cause, e.Path) {
 		msg += " " + strconv.Quote(e.Path)
 	}
 	if e.Cause != nil {
@@ -50,6 +51,13 @@ func (e *GuestError) Is(target error) bool { return target == ErrTDXGuestUnavail
 
 // Unwrap returns Cause.
 func (e *GuestError) Unwrap() error { return e.Cause }
+
+// causeNamesPath reports whether cause is a path error that already names
+// path, so the text prints the path once.
+func causeNamesPath(cause error, path string) bool {
+	var pe *fs.PathError
+	return errors.As(cause, &pe) && pe.Path == path
+}
 
 // AttributesError is the error behind [ErrDebugTD].
 type AttributesError struct {
