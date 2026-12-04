@@ -603,8 +603,10 @@ docker-build-toolchain:
 	@ref=$$(sh scripts/devcontainer.sh tag) && repo=$${ref%%:*} && \
 	set -- -f build/docker/devcontainer/Dockerfile --target toolchain -t "$$ref" -t "$$repo:latest" && \
 	if [ -n "$${GO_BUILD_PROXY:-}" ]; then set -- "$$@" --secret id=goproxy,env=GO_BUILD_PROXY; fi && \
+	if [ -n "$${BUILDX_BUILDER:-}" ]; then set -- "$$@" --load; fi && \
 	if docker image inspect "$$ref" >/dev/null 2>&1; then docker tag "$$ref" "$$repo:latest" && echo "$$ref is already held; tagged $$repo:latest"; \
-	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi
+	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi && \
+	{ docker image inspect "$$ref" >/dev/null 2>&1 || { echo "$$ref was built but is not in the daemon's image store" >&2; exit 1; }; }
 
 ## it-image: Print the integration image's content-addressed tag, go-enclave-ci-it:<hash> of the build context (ci.yml's IT_IMAGE)
 .PHONY: it-image
