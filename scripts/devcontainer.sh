@@ -51,6 +51,8 @@ inputs() {
     build/ci/buildgates/go.sum \
     backends/amdsev/go.mod \
     backends/amdsev/go.sum \
+    backends/inteltdx/go.mod \
+    backends/inteltdx/go.sum \
     backends/armtrustzone/go.mod \
     backends/armtrustzone/go.sum \
     backends/tpm/go.mod \
