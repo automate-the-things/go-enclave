@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.80 history entry, the line after
+	// ciHistoryLine is the start of the v1.81 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.80 (2026-12-03): security scanning leaves"
+	ciHistoryLine = "# v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -61,6 +61,7 @@ type runnerSelectWorkflow struct {
 	Env  map[string]any `yaml:"env"`
 	Jobs map[string]struct {
 		RunsOn  any               `yaml:"runs-on"`
+		Uses    string            `yaml:"uses"`
 		If      string            `yaml:"if"`
 		Needs   any               `yaml:"needs"`
 		Outputs map[string]string `yaml:"outputs"`
@@ -97,7 +98,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.80 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.81 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -161,6 +162,9 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		case name == templateHarnessJob && got == templateHarnessRunner:
 		// v1.80: the gitleaks job runs on the same hosted runner.
 		case name == gitleaksJob && got == templateHarnessRunner:
+		// v1.81: failure-issue calls a reusable workflow, whose own jobs
+		// name their runner; the call job has none.
+		case isFailureIssueCall(name, job.Uses) && job.RunsOn == nil:
 		default:
 			bad = append(bad, fmt.Sprintf("job %s runs-on %q: not hosted and not preflight's runner selection", name, got))
 		}
@@ -204,6 +208,8 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"queue runner label dropped", "QL: ${{ vars.CI_QUEUE_RUNNER_LABEL }}", "QX: ${{ vars.CI_QUEUE_RUNNER_LABEL }}"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
+		// v1.81: only the failure-issue call job runs without a runs-on.
+		{"failure-issue calls another workflow without a runner", "    uses: ./.github/workflows/failure-issue.yml\n", "    uses: ./.github/workflows/other.yml\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(src, tc.old) {

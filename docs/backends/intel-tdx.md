@@ -1,7 +1,7 @@
 # intel-tdx backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
-> Conflicts with this document are defects. The module `backends/inteltdx` is planned and does not exist yet; once it does, it is canonical: where it and this document disagree, fix this document to match it.
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
+> Conflicts with this document are defects. The module `backends/inteltdx` is canonical: where it and this document disagree, fix this document to match it. Its hardware suite, `backends/inteltdx/integration`, is planned and does not exist yet.
 > The design and test plan of SPEC row [confiner-tdx](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an Intel TDX trust domain. It follows the shape of [amd-sev-snp](amd-sev-snp.md) and the owner's [decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
 
 ## Problem
@@ -89,7 +89,11 @@ the Linux TDX guest driver's user API, `include/uapi/linux/tdx-guest.h`
    (64) zero bytes. The kernel runs `TDCALL[TDG.MR.REPORT]` and fills
    `tdreport` with the `TDX_REPORT_LEN` (1024) byte TDREPORT. The ioctl returns
    0 on success and `EIO` when the TDCALL fails. `New` then closes the device.
-3. **Check the attributes.** `New` reads the TD's `ATTRIBUTES` field from the
+3. **Check the report type.** `New` refuses a TDREPORT whose
+   `REPORTMACSTRUCT.REPORTTYPE.TYPE`, byte 0 of the report, is not `0x81`
+   (TDX; `0x00` is SGX and every other value is reserved). `SUBTYPE` and
+   `VERSION` are not checked, so a module that raises `VERSION` is accepted.
+4. **Check the attributes.** `New` reads the TD's `ATTRIBUTES` field from the
    TDREPORT's `TDINFO` and refuses when its `DEBUG` bit is set: a TD launched
    with it lets the host's VMM read and write the TD's private memory and CPU
    state through the TDX module's debug interface. The TDREPORT is produced
@@ -97,12 +101,14 @@ the Linux TDX guest driver's user API, `include/uapi/linux/tdx-guest.h`
    in it.
 
 The copied header defines the ioctl and the request struct but not the
-TDREPORT's layout. The byte offset of `TDINFO.ATTRIBUTES` in the TDREPORT and
-the position of its `DEBUG` bit come from the Intel TDX module's ABI
-specification, which is not yet copied into the
-[reference index](../reference/README.md). They are pinned there, with the
-specification's revision, before the code that reads them lands; this page
-does not state them until then.
+TDREPORT's layout, which the Intel TDX module defines
+([excerpt](../reference/intel-tdx-module-tdreport.h), pinned at the module's
+source release `TDX_MODULE_2.0.20` in the
+[reference index](../reference/README.md#intel-tdx-module)). The TDREPORT is
+`REPORTMACSTRUCT` (256 bytes), `TEE_TCB_INFO` (239 bytes), 17 reserved bytes
+and `TDINFO_STRUCT` (512 bytes), packed. `TDINFO.ATTRIBUTES` is the first
+field of `TDINFO_STRUCT`: the 64-bit little-endian value at byte offset 512 of
+the TDREPORT, bytes 512 to 519. Its bit 0 is `DEBUG`.
 
 **No quote.** Detection needs only the local TDREPORT. A quote would need the
 host's DCAP stack (the TD Quoting Enclave and QGS) and the configfs-tsm
@@ -126,6 +132,7 @@ the root uses ([errors.go](../../errors.go)):
 |---|---|
 | `/dev/tdx_guest` cannot be opened: the host, a plain KVM guest, an AMD guest (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Op: "open", Path: "/dev/tdx_guest", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` the `*os.PathError` |
 | `TDX_CMD_GET_REPORT0` fails (`EIO` from the TDCALL, or another errno) | `*GuestError{Op: "report", Path: "/dev/tdx_guest", Cause}`; `Cause` the `*os.SyscallError` |
+| The TDREPORT's `REPORTTYPE.TYPE` is not `0x81` (TDX) | `*GuestError{Op: "reporttype", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` a `*ReportTypeError` carrying the `TYPE` byte |
 | The TDREPORT's `TDINFO.ATTRIBUTES` has `DEBUG` set | `*GuestError{Op: "attributes", Cause}`; `Cause` an `*AttributesError` matching `ErrDebugTD`, carrying the attributes |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrTDXGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
@@ -143,8 +150,9 @@ backend; the program's `Detect` or its own code chooses.
 The backend is proven inside a real TD on an Intel Xeon with TDX. No simulator
 or emulated platform stands in for it, and QEMU drives KVM on that CPU, never
 TCG. Unit tests cover only what touches no device: every detection step and
-refusal, including a TDREPORT with `DEBUG` set, through a fake `guestOS`, and
-the error texts and unwrapping. They run in `make test-backends` and need no
+refusal, including a TDREPORT with `DEBUG` set and one whose report type is not
+TDX, through a fake `guestOS`, and the error texts and unwrapping. They run in
+`make test-backend-modules` and need no
 hardware.
 
 The hardware suite follows the [amd-sev-snp test plan](amd-sev-snp.md#test-plan):
@@ -194,7 +202,9 @@ until then the unit tests run.
   [reference index](../reference/README.md)): `TDX_CMD_GET_REPORT0`,
   `struct tdx_report_req`, `TDX_REPORTDATA_LEN` and `TDX_REPORT_LEN`.
 - Linux `Documentation/virt/coco/tdx-guest.rst`: `/dev/tdx_guest`.
-- Intel TDX module ABI specification (not yet copied): the TDREPORT, `TDINFO`,
-  `ATTRIBUTES` and its `DEBUG` bit, pinned before the code that reads them.
+- Intel TDX module source release `TDX_MODULE_2.0.20`, `include/tdx_api_defs.h`
+  ([excerpt](../reference/intel-tdx-module-tdreport.h), pinned in the
+  [reference index](../reference/README.md#intel-tdx-module)): the TDREPORT,
+  `TDINFO`, `ATTRIBUTES` and its `DEBUG` bit.
 - [confidential-vm proposal](confidential-vm.md): the TDX kernel interfaces
   and the threat model, and the owner's decisions for this row.

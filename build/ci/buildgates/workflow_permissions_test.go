@@ -2,8 +2,11 @@ package buildgates
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-yaml"
@@ -118,6 +121,194 @@ func TestWorkflowPermissionsGate_RefusesWhatItMustRefuse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bad, err := permissionsViolations([]byte(tc.src))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if (len(bad) > 0) != tc.wantBad {
+				t.Fatalf("violations = %v, want a refusal: %v", bad, tc.wantBad)
+			}
+		})
+	}
+}
+
+// A job that calls a local reusable workflow (`uses: ./.github/workflows/f.yml`)
+// grants the called workflow at most its own `permissions:` (or, when it has
+// none, the caller's top-level block). A called workflow that declares a scope,
+// at its top level or on a job, above what the caller grants makes GitHub refuse
+// the whole calling run at startup, before any job runs.
+
+// permissionLevels orders the levels of one scope.
+var permissionLevels = map[string]int{"none": 0, "read": 1, "write": 2}
+
+// permissionGrant reads a `permissions:` value into scope -> level. A nil
+// value (key absent) grants nothing.
+func permissionGrant(v any) (map[string]int, error) {
+	out := map[string]int{}
+	switch p := v.(type) {
+	case nil:
+		return out, nil
+	case string:
+		var level int
+		switch p {
+		case "read-all":
+			level = permissionLevels["read"]
+		case "write-all":
+			level = permissionLevels["write"]
+		default:
+			return nil, fmt.Errorf("`permissions: %s` is not read-all, write-all or a mapping", p)
+		}
+		for scope := range workflowPermissionScopes {
+			out[scope] = level
+		}
+		return out, nil
+	case map[string]any:
+		for scope, level := range p {
+			l, isString := level.(string)
+			n, known := permissionLevels[l]
+			if !isString || !known || !workflowPermissionScopes[scope] {
+				return nil, fmt.Errorf("`permissions: %s: %v` is not a scope at none, read or write", scope, level)
+			}
+			out[scope] = n
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("`permissions:` is a %T, want a string or a mapping", v)
+	}
+}
+
+// permissionAsk is one `permissions:` block a called workflow declares.
+type permissionAsk struct {
+	where string
+	perms any
+}
+
+// reusableCallViolations checks every local reusable-workflow call among
+// workflows (repository-relative path -> source).
+func reusableCallViolations(workflows map[string][]byte) ([]string, error) {
+	type job struct {
+		Uses        string `yaml:"uses"`
+		Permissions any    `yaml:"permissions"`
+	}
+	type doc struct {
+		Permissions any            `yaml:"permissions"`
+		Jobs        map[string]job `yaml:"jobs"`
+	}
+	docs := map[string]doc{}
+	for path, src := range workflows {
+		var d doc
+		if err := yaml.Unmarshal(src, &d); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		docs[filepath.ToSlash(path)] = d
+	}
+	var bad []string
+	for _, caller := range slices.Sorted(maps.Keys(docs)) {
+		d := docs[caller]
+		for _, name := range slices.Sorted(maps.Keys(d.Jobs)) {
+			j := d.Jobs[name]
+			if !strings.HasPrefix(j.Uses, "./") {
+				continue
+			}
+			callee := strings.TrimPrefix(j.Uses, "./")
+			cd, ok := docs[callee]
+			if !ok {
+				bad = append(bad, fmt.Sprintf("%s job %s calls %s, which is not a workflow here", caller, name, j.Uses))
+				continue
+			}
+			grantSrc := j.Permissions
+			if grantSrc == nil {
+				grantSrc = d.Permissions
+			}
+			granted, err := permissionGrant(grantSrc)
+			if err != nil {
+				bad = append(bad, fmt.Sprintf("%s job %s: %v", caller, name, err))
+				continue
+			}
+			asks := []permissionAsk{{"top level", cd.Permissions}}
+			for _, cj := range slices.Sorted(maps.Keys(cd.Jobs)) {
+				asks = append(asks, permissionAsk{"job " + cj, cd.Jobs[cj].Permissions})
+			}
+			for _, a := range asks {
+				want, err := permissionGrant(a.perms)
+				if err != nil {
+					bad = append(bad, fmt.Sprintf("%s %s: %v", callee, a.where, err))
+					continue
+				}
+				for _, scope := range slices.Sorted(maps.Keys(want)) {
+					if want[scope] > granted[scope] {
+						bad = append(bad, fmt.Sprintf("%s job %s grants %s: %s, but %s %s asks for %s: %s; GitHub refuses the run at startup",
+							caller, name, scope, levelName(granted[scope]), callee, a.where, scope, levelName(want[scope])))
+					}
+				}
+			}
+		}
+	}
+	return bad, nil
+}
+
+func levelName(n int) string {
+	for name, l := range permissionLevels {
+		if l == n {
+			return name
+		}
+	}
+	return fmt.Sprint(n)
+}
+
+func TestReusableWorkflowsAskNoMoreThanCallersGrant(t *testing.T) {
+	root := repoRoot(t)
+	files := workflowFiles(t, root)
+	if len(files) < minWorkflowFiles {
+		t.Fatalf("discovery floor: found %d workflow file(s), want at least %d; the gate would check nothing", len(files), minWorkflowFiles)
+	}
+	srcs := map[string][]byte{}
+	for _, f := range files {
+		src, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		srcs[f] = src
+	}
+	bad, err := reusableCallViolations(srcs)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, b := range bad {
+		t.Error(b)
+	}
+}
+
+// TestReusableCallGate_RefusesWhatItMustRefuse pins the call check against
+// hand-written caller and callee pairs.
+func TestReusableCallGate_RefusesWhatItMustRefuse(t *testing.T) {
+	const callee = ".github/workflows/callee.yml"
+	const caller = ".github/workflows/caller.yml"
+	call := func(target, jobPerms string) string {
+		return "name: c\npermissions:\n  contents: read\njobs:\n  f:\n    uses: ./" + target + "\n" + jobPerms
+	}
+	for _, tc := range []struct {
+		name, caller, callee string
+		wantBad              bool
+	}{
+		{"callee top level above the job grant", call(callee, "    permissions:\n      issues: write\n"),
+			"on: workflow_call\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      issues: write\n", true},
+		{"callee job write above a read grant", call(callee, "    permissions:\n      issues: read\n"),
+			"on: workflow_call\npermissions: {}\njobs:\n  a:\n    permissions:\n      issues: write\n", true},
+		{"callee read-all against one scope", call(callee, "    permissions:\n      contents: read\n"),
+			"on: workflow_call\npermissions: read-all\njobs: {}\n", true},
+		{"callee not there", call(".github/workflows/gone.yml", "    permissions: {}\n"),
+			"on: workflow_call\npermissions: {}\njobs: {}\n", true},
+		{"no job grant, top level short", call(callee, ""),
+			"on: workflow_call\npermissions: {}\njobs:\n  a:\n    permissions:\n      issues: write\n", true},
+		{"callee empty top level", call(callee, "    permissions:\n      issues: write\n"),
+			"on: workflow_call\npermissions: {}\njobs:\n  a:\n    permissions:\n      issues: write\n", false},
+		{"write grant covers read", call(callee, "    permissions:\n      issues: write\n      contents: write\n"),
+			"on: workflow_call\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      issues: write\n", false},
+		{"no job grant falls back to top level", call(callee, ""),
+			"on: workflow_call\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      contents: none\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad, err := reusableCallViolations(map[string][]byte{caller: []byte(tc.caller), callee: []byte(tc.callee)})
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
