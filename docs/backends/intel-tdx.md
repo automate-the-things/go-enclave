@@ -89,7 +89,11 @@ the Linux TDX guest driver's user API, `include/uapi/linux/tdx-guest.h`
    (64) zero bytes. The kernel runs `TDCALL[TDG.MR.REPORT]` and fills
    `tdreport` with the `TDX_REPORT_LEN` (1024) byte TDREPORT. The ioctl returns
    0 on success and `EIO` when the TDCALL fails. `New` then closes the device.
-3. **Check the attributes.** `New` reads the TD's `ATTRIBUTES` field from the
+3. **Check the report type.** `New` refuses a TDREPORT whose
+   `REPORTMACSTRUCT.REPORTTYPE.TYPE`, byte 0 of the report, is not `0x81`
+   (TDX; `0x00` is SGX and every other value is reserved). `SUBTYPE` and
+   `VERSION` are not checked, so a module that raises `VERSION` is accepted.
+4. **Check the attributes.** `New` reads the TD's `ATTRIBUTES` field from the
    TDREPORT's `TDINFO` and refuses when its `DEBUG` bit is set: a TD launched
    with it lets the host's VMM read and write the TD's private memory and CPU
    state through the TDX module's debug interface. The TDREPORT is produced
@@ -128,6 +132,7 @@ the root uses ([errors.go](../../errors.go)):
 |---|---|
 | `/dev/tdx_guest` cannot be opened: the host, a plain KVM guest, an AMD guest (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Op: "open", Path: "/dev/tdx_guest", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` the `*os.PathError` |
 | `TDX_CMD_GET_REPORT0` fails (`EIO` from the TDCALL, or another errno) | `*GuestError{Op: "report", Path: "/dev/tdx_guest", Cause}`; `Cause` the `*os.SyscallError` |
+| The TDREPORT's `REPORTTYPE.TYPE` is not `0x81` (TDX) | `*GuestError{Op: "reporttype", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` a `*ReportTypeError` carrying the `TYPE` byte |
 | The TDREPORT's `TDINFO.ATTRIBUTES` has `DEBUG` set | `*GuestError{Op: "attributes", Cause}`; `Cause` an `*AttributesError` matching `ErrDebugTD`, carrying the attributes |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrTDXGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
@@ -145,8 +150,9 @@ backend; the program's `Detect` or its own code chooses.
 The backend is proven inside a real TD on an Intel Xeon with TDX. No simulator
 or emulated platform stands in for it, and QEMU drives KVM on that CPU, never
 TCG. Unit tests cover only what touches no device: every detection step and
-refusal, including a TDREPORT with `DEBUG` set, through a fake `guestOS`, and
-the error texts and unwrapping. They run in `make test-backends` and need no
+refusal, including a TDREPORT with `DEBUG` set and one whose report type is not
+TDX, through a fake `guestOS`, and the error texts and unwrapping. They run in
+`make test-backend-modules` and need no
 hardware.
 
 The hardware suite follows the [amd-sev-snp test plan](amd-sev-snp.md#test-plan):

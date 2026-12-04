@@ -22,13 +22,14 @@ var ErrDebugTD = errors.New("inteltdx: the TD's attributes allow debugging")
 // that failed and wraps its cause.
 type GuestError struct {
 	// Op is the failed step: "platform" (not Linux), "open" and "report"
-	// for /dev/tdx_guest, or "attributes" for the TDREPORT's attributes.
+	// for /dev/tdx_guest, "reporttype" for the TDREPORT's report type, or
+	// "attributes" for its attributes.
 	Op string
-	// Path is the device the step used; empty for "platform" and
-	// "attributes".
+	// Path is the device the step used; empty for "platform", "reporttype"
+	// and "attributes".
 	Path string
-	// Cause is the refused call's *os.PathError or *os.SyscallError, an
-	// [*AttributesError], or errors.ErrUnsupported.
+	// Cause is the refused call's *os.PathError or *os.SyscallError, a
+	// [*ReportTypeError], an [*AttributesError], or errors.ErrUnsupported.
 	Cause error
 }
 
@@ -63,3 +64,15 @@ func (e *AttributesError) Error() string {
 
 // Is reports every AttributesError as [ErrDebugTD].
 func (e *AttributesError) Is(target error) bool { return target == ErrDebugTD }
+
+// ReportTypeError is the cause of a [GuestError] at the "reporttype" step:
+// the TDREPORT's REPORTMACSTRUCT.REPORTTYPE.TYPE is not 0x81 (TDX).
+type ReportTypeError struct {
+	// Type is the report's REPORTTYPE.TYPE byte.
+	Type uint8
+}
+
+// Error names the TYPE byte the report carries and the one TDX uses.
+func (e *ReportTypeError) Error() string {
+	return "REPORTTYPE.TYPE 0x" + strconv.FormatUint(uint64(e.Type), 16) + ", want 0x81 (TDX)"
+}

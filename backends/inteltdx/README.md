@@ -25,8 +25,10 @@ if err := enclave.Register(b); err != nil {
 1. `/dev/tdx_guest` must open read-write; the kernel registers it only when it
    runs as a TD, and it is root-only by default;
 2. `TDX_CMD_GET_REPORT0`, with zero REPORTDATA, must return the 1024-byte
-   TDREPORT; and
-3. the TDREPORT's `TDINFO.ATTRIBUTES` (the little-endian 64-bit value at byte
+   TDREPORT;
+3. the TDREPORT's `REPORTMACSTRUCT.REPORTTYPE.TYPE` (byte 0) must be `0x81`,
+   TDX; and
+4. the TDREPORT's `TDINFO.ATTRIBUTES` (the little-endian 64-bit value at byte
    512) must have its `DEBUG` bit, bit 0, clear.
 
 A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
