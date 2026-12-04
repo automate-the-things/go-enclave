@@ -228,7 +228,8 @@ func TestScriptsDevcontainer_BuildFailsWhenTheResultIsNotInTheStore(t *testing.T
 	}
 }
 
-// builder-create makes a docker-container builder under CI_CGROUP_PARENT
+// builder-create makes a docker-container builder running the BuildKit image
+// pinned in scripts/tool-pins.sh (BUILDKIT_IMAGE), under CI_CGROUP_PARENT
 // (default ci.slice, empty for none), validated as in-toolchain-image.sh
 // validates it.
 func TestScriptsDevcontainer_BuilderCreateChargesTheCISlice(t *testing.T) {
@@ -238,9 +239,9 @@ func TestScriptsDevcontainer_BuilderCreateChargesTheCISlice(t *testing.T) {
 		want   string
 		failed bool
 	}{
-		{"default", nil, "docker buildx create --name ci-7-1-image-0 --driver docker-container --driver-opt cgroup-parent=ci.slice --bootstrap", false},
-		{"named", map[string]string{"CI_CGROUP_PARENT": "build.slice"}, "docker buildx create --name ci-7-1-image-0 --driver docker-container --driver-opt cgroup-parent=build.slice --bootstrap", false},
-		{"empty", map[string]string{"CI_CGROUP_PARENT": ""}, "docker buildx create --name ci-7-1-image-0 --driver docker-container --bootstrap", false},
+		{"default", nil, "docker buildx create --name ci-7-1-image-0 --driver docker-container --driver-opt image=" + buildkitImage + " --driver-opt cgroup-parent=ci.slice --bootstrap", false},
+		{"named", map[string]string{"CI_CGROUP_PARENT": "build.slice"}, "docker buildx create --name ci-7-1-image-0 --driver docker-container --driver-opt image=" + buildkitImage + " --driver-opt cgroup-parent=build.slice --bootstrap", false},
+		{"empty", map[string]string{"CI_CGROUP_PARENT": ""}, "docker buildx create --name ci-7-1-image-0 --driver docker-container --driver-opt image=" + buildkitImage + " --bootstrap", false},
 		{"invalid", map[string]string{"CI_CGROUP_PARENT": "-x; rm"}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -94,6 +94,9 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 		if !strings.Contains(stepField(c, "run"), `BUILDX_BUILDER=`) || !strings.Contains(stepField(c, "run"), "GITHUB_ENV") {
 			out = append(out, fmt.Sprintf("job %s creates a builder but does not select it with BUILDX_BUILDER in $GITHUB_ENV", n))
 		}
+		if text := builderNameText(c); !hasAll(text, builderNameParts) {
+			out = append(out, fmt.Sprintf("job %s names its builder without all of %s; two jobs, matrix legs or attempts could share it", n, strings.Join(builderNameParts, " ")))
+		}
 		if remove < 0 || remove != len(steps)-1 || remove < last {
 			out = append(out, fmt.Sprintf("job %s does not remove its builder in its last step (`sh scripts/devcontainer.sh builder-rm`)", n))
 			continue
@@ -101,8 +104,84 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 		if !strings.Contains(stepField(steps[remove], "if"), "always()") {
 			out = append(out, fmt.Sprintf("job %s removes its builder without `if: always()`", n))
 		}
+		if strings.Contains(stepField(steps[remove], "if"), "steps.") {
+			out = append(out, fmt.Sprintf("job %s removes its builder only on a step output, which a failed create leaves unset", n))
+		}
 	}
 	return out, nil
+}
+
+// builderNameParts are the expressions a CI builder's name carries, so that no
+// two jobs, matrix legs or attempts of a run share one builder.
+var builderNameParts = []string{"${{ github.run_id }}", "${{ github.run_attempt }}", "${{ github.job }}", "${{ strategy.job-index }}"}
+
+// builderNameText is the text that names a create step's builder: its run
+// script and its env values.
+func builderNameText(s map[string]any) string {
+	text := stepField(s, "run")
+	env, _ := s["env"].(map[string]any)
+	for _, v := range env {
+		if sv, ok := v.(string); ok {
+			text += "\n" + sv
+		}
+	}
+	return text
+}
+
+func hasAll(s string, parts []string) bool {
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// buildkitImage is the BuildKit image every CI builder runs, pinned by digest:
+// docker buildx create would otherwise pull whatever moby/buildkit tag buildx
+// defaults to.
+const buildkitImage = "moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
+
+// buildkitPinViolations checks that tool-pins.sh pins BUILDKIT_IMAGE to
+// buildkitImage and that devcontainer.sh's builder-create passes it to
+// docker buildx create.
+func buildkitPinViolations(pins, script string) []string {
+	var out []string
+	value, found := "", false
+	for _, line := range strings.Split(pins, "\n") {
+		if v, ok := strings.CutPrefix(line, "BUILDKIT_IMAGE="); ok {
+			value, found = v, true
+		}
+	}
+	switch {
+	case !found:
+		out = append(out, "scripts/tool-pins.sh has no BUILDKIT_IMAGE= line")
+	case !strings.Contains(value, "@sha256:"):
+		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q is not pinned by digest; want %s", value, buildkitImage))
+	case value != buildkitImage:
+		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q, want %s", value, buildkitImage))
+	}
+	_, create, _ := strings.Cut(script, "\n  builder-create)\n")
+	create, _, _ = strings.Cut(create, "\n    ;;\n")
+	if !strings.Contains(create, `--driver-opt "image=$BUILDKIT_IMAGE"`) {
+		out = append(out, "scripts/devcontainer.sh builder-create does not pass --driver-opt \"image=$BUILDKIT_IMAGE\" to docker buildx create")
+	}
+	return out
+}
+
+func TestCIBuilderRunsThePinnedBuildkitImage(t *testing.T) {
+	root := repoRoot(t)
+	pins, err := os.ReadFile(filepath.Join(root, "scripts", "tool-pins.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "scripts", "devcontainer.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range buildkitPinViolations(string(pins), string(script)) {
+		t.Error(m)
+	}
 }
 
 func TestSelfHostedImageBuildsUseTheCIBuilder(t *testing.T) {
@@ -136,9 +215,11 @@ func TestSelfHostedImageBuildsUseTheCIBuilder(t *testing.T) {
 const builderCreateStep = `
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          echo "BUILDX_BUILDER=ci-1" >> "$GITHUB_ENV"
-          sh scripts/devcontainer.sh builder-create ci-1
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 `
 
 const builderRmStep = `
@@ -169,10 +250,14 @@ func TestImageBuilderViolations(t *testing.T) {
 		{"compose build without the builder", "bigdisk", "\n      - run: docker compose -f c.yaml -p p build integration\n", "no docker-container builder"},
 		{"builder made after the build", "bigdisk", buildStep + builderCreateStep + builderRmStep, "no docker-container builder"},
 		{"builder on hosted runners too", "bigdisk", strings.Replace(builderCreateStep, "        if: runner.environment != 'github-hosted'\n", "", 1) + buildStep + builderRmStep, "without `if: runner.environment"},
-		{"builder not selected", "bigdisk", strings.Replace(builderCreateStep, `BUILDX_BUILDER=ci-1`, `NAME=ci-1`, 1) + buildStep + builderRmStep, "does not select it"},
+		{"builder not selected", "bigdisk", strings.Replace(builderCreateStep, `BUILDX_BUILDER=$CI_BUILDER`, `NAME=$CI_BUILDER`, 1) + buildStep + builderRmStep, "does not select it"},
+		{"fixed builder name", "bigdisk", strings.Replace(builderCreateStep, "ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}", "ci-image", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"builder name shared by matrix legs", "bigdisk", strings.Replace(builderCreateStep, "-${{ strategy.job-index }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"builder name shared by attempts", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.run_attempt }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"never removed", "bigdisk", builderCreateStep + buildStep, "does not remove its builder"},
 		{"removed before the last step", "bigdisk", builderCreateStep + buildStep + builderRmStep + "\n      - run: make lint\n", "does not remove its builder"},
 		{"removed only on success", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "always() && ", "", 1), "without `if: always()`"},
+		{"removed only after a created output", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "env.BUILDX_BUILDER != ''", "steps.builder.outcome == 'success'", 1), "only on a step output"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,6 +274,32 @@ func TestImageBuilderViolations(t *testing.T) {
 			}
 			if len(v) != 1 || !strings.Contains(v[0], tc.wantBad) {
 				t.Fatalf("violations %q, want one containing %q for:\n%s", v, tc.wantBad, src)
+			}
+		})
+	}
+
+	pins := "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\nBUILDKIT_IMAGE=" + buildkitImage + "\n"
+	script := "case $1 in\n  builder-create)\n    set -- --name \"$name\" --driver docker-container --driver-opt \"image=$BUILDKIT_IMAGE\"\n    ;;\n  builder-rm)\n    ;;\nesac\n"
+	for _, tc := range []struct {
+		name, pins, script, wantBad string
+	}{
+		{"pinned and used", pins, script, ""},
+		{"no pin", "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\n", script, "no BUILDKIT_IMAGE= line"},
+		{"tag-only pin", strings.Replace(pins, buildkitImage, "moby/buildkit:v0.35.1", 1), script, "not pinned by digest"},
+		{"another digest", strings.Replace(pins, "@sha256:baf6", "@sha256:0af6", 1), script, "want " + buildkitImage},
+		{"pin not passed", pins, strings.Replace(script, ` --driver-opt "image=$BUILDKIT_IMAGE"`, "", 1), "does not pass --driver-opt"},
+		{"pin passed outside builder-create", pins, strings.Replace(script, ` --driver-opt "image=$BUILDKIT_IMAGE"`, "", 1) + `# --driver-opt "image=$BUILDKIT_IMAGE"` + "\n", "does not pass --driver-opt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := buildkitPinViolations(tc.pins, tc.script)
+			if tc.wantBad == "" {
+				if len(v) != 0 {
+					t.Fatalf("unexpected violations %q", v)
+				}
+				return
+			}
+			if len(v) != 1 || !strings.Contains(v[0], tc.wantBad) {
+				t.Fatalf("violations %q, want one containing %q", v, tc.wantBad)
 			}
 		})
 	}
