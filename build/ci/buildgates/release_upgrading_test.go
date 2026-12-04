@@ -49,6 +49,7 @@ func TestScriptsReleaseCheckTagRefusesUnreleasedUpgrading(t *testing.T) {
 		{"pending steps under Upgrading", upgradingReadme("### Unreleased (from v0.12)"), "### Unreleased"},
 		{"stamped", upgradingReadme("### v0.13.0-alpha (from v0.12)"), ""},
 		{"no pending steps", upgradingReadme("### v0.12.1-alpha (from v0.12)"), ""},
+		{"a bare heading names the form release.sh stamps", upgradingReadme("### Unreleased"), "'### Unreleased (from <previous version>)'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := checkTagTree(t, "0.13.0-alpha\n", upgradingChangelog, map[string]string{"docs/README.md": tc.readme})
@@ -84,6 +85,13 @@ func TestScriptsReleaseCheckTagRequiresUpgradingSectionForBreaking(t *testing.T)
 			readmeText("# docs\n\n## Features\n\n### v0.13.0-alpha (from v0.12)\n\n## Upgrading\n\nIntro.\n"), "### v0.13.0-alpha (from"},
 		{"no docs/README.md", "v0.13.0-alpha", "0.13.0-alpha\n", breakingChangelog, nil, "### v0.13.0-alpha (from"},
 		{"breaking only in an older section", "v0.13.0-alpha", "0.13.0-alpha\n", olderBreaking, nil, ""},
+		// A plain release folds its prereleases' sections into its own, so the
+		// steps a prerelease stamped under its own version count for it.
+		{"plain release, steps under a folded prerelease", "v0.13.0", "0.13.0\n", foldedBreaking, readmeText(upgradingReadme("### v0.13.0-alpha (from v0.12)")), ""},
+		{"plain release, steps under its own version", "v0.13.0", "0.13.0\n", foldedBreaking, readmeText(upgradingReadme("### v0.13.0 (from v0.12)")), ""},
+		{"plain release, steps under another version's prerelease", "v0.13.0", "0.13.0\n", foldedBreaking, readmeText(upgradingReadme("### v0.13.1-alpha (from v0.12)")), "### v0.13.0 (from"},
+		{"plain release, no steps", "v0.13.0", "0.13.0\n", foldedBreaking, readmeText(upgradingReadme("### v0.12.1-alpha (from v0.12)")), "### v0.13.0 (from"},
+		{"candidate, steps only under its alpha", "v0.13.0-rc.1", "0.13.0-rc.1\n", candidateBreaking, readmeText(upgradingReadme("### v0.13.0-alpha (from v0.12)")), "### v0.13.0-rc.1 (from"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			extra := map[string]string{}
@@ -109,6 +117,63 @@ func TestScriptsReleaseCheckTagRequiresUpgradingSectionForBreaking(t *testing.T)
 }
 
 func readmeText(s string) *string { return &s }
+
+// foldedBreaking is breakingChangelog after the plain v0.13.0 release folded
+// the v0.13.0-alpha section into its own; candidateBreaking is the same entry
+// shipped by a candidate, which folds nothing.
+var (
+	foldedBreaking    = strings.Replace(breakingChangelog, "## [v0.13.0-alpha]", "## [v0.13.0]", 1)
+	candidateBreaking = strings.Replace(breakingChangelog, "## [v0.13.0-alpha]", "## [v0.13.0-rc.1]", 1)
+)
+
+// TestScriptsReleaseFoldsPrereleaseUpgradingSteps cuts an alpha that ships a
+// **BREAKING** entry, with its steps under `### Unreleased (from …)`, then
+// cuts later releases of the same version, each with no breaking entry of
+// its own, through the real release.sh, changelog-assemble.sh,
+// release-check-tag.sh and release-tag.sh. The plain release folds the
+// alpha's entry into its own section; the alpha's stamped heading carries
+// its steps.
+func TestScriptsReleaseFoldsPrereleaseUpgradingSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		later []string // kind:version, cut in order after the alpha
+	}{
+		{"alpha then release", []string{"release:v0.13.0"}},
+		{"alpha then candidate", []string{"candidate:v0.13.0-rc.1"}},
+		{"alpha, candidate, release", []string{"candidate:v0.13.0-rc.1", "release:v0.13.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := upgradingReleaseRepo(t, upgradingReadme("### Unreleased (from v0.12)"))
+			r.fragment("backends.md", "### Changed\n\n- **BREAKING** backends: Register returns an error. See [Upgrading](docs/README.md#upgrading).\n")
+			r.cut("alpha", "v0.13.0-alpha")
+			stamped := upgradingReadme("### v0.13.0-alpha (from v0.12)")
+			for _, kv := range tc.later {
+				kind, version, _ := strings.Cut(kv, ":")
+				r.fragment("later.md", "### Added\n\n- something after the alpha\n")
+				r.cut(kind, version)
+				if got := r.git(r.dir, "show", "HEAD:docs/README.md") + "\n"; got != stamped {
+					t.Fatalf("%s changed docs/README.md:\n%s", version, got)
+				}
+			}
+			if kind, _, _ := strings.Cut(tc.later[len(tc.later)-1], ":"); kind == "release" {
+				if cl := r.git(r.dir, "show", "HEAD:CHANGELOG.md"); strings.Contains(cl, "## [v0.13.0-alpha]") || !strings.Contains(cl, "**BREAKING** backends") {
+					t.Fatalf("the release did not fold the alpha's breaking entry:\n%s", cl)
+				}
+			}
+		})
+	}
+}
+
+// fragment commits a changelog fragment on main and pushes it to dev.
+func (r *releaseRepo) fragment(name, body string) {
+	r.t.Helper()
+	if err := os.WriteFile(filepath.Join(r.dir, "changelog.d", name), []byte(body), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git(r.dir, "add", "-A")
+	r.git(r.dir, "commit", "-q", "-m", "changelog: "+name)
+	r.git(r.dir, "push", "-q", "dev", "main")
+}
 
 // upgradingReleaseRepo is a releaseRepo at v0.12.0-alpha whose main carries
 // the given docs/README.md.
