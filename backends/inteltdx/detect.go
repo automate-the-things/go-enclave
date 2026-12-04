@@ -15,6 +15,16 @@ const (
 	// reportLen is TDX_REPORT_LEN, the size of the TDREPORT the kernel
 	// returns.
 	reportLen = 1024
+	// reportTypeOffset is the byte offset of REPORTMACSTRUCT.REPORTTYPE.TYPE
+	// in the TDREPORT: REPORTMACSTRUCT opens the report and REPORTTYPE opens
+	// REPORTMACSTRUCT, with TYPE its first byte, then SUBTYPE, VERSION and a
+	// reserved byte (Intel TDX module, report_mac_struct_t and
+	// td_report_type_t; docs/reference/intel-tdx-module-tdreport.h).
+	reportTypeOffset = 0
+	// reportTypeTDX is the TYPE of a TDX report: 0x00 is SGX and every other
+	// value is reserved (td_report_type_t). SUBTYPE and VERSION are not
+	// checked, so a module that raises VERSION is still accepted.
+	reportTypeTDX = 0x81
 	// attributesOffset is the byte offset of TDINFO.ATTRIBUTES in the
 	// TDREPORT: REPORTMACSTRUCT (256 bytes), TEE_TCB_INFO (239 bytes) and 17
 	// reserved bytes precede TDINFO_STRUCT, whose first field is the TD's
@@ -60,7 +70,18 @@ func (g guestOS) detect(path string) error {
 	if err != nil {
 		return &GuestError{Op: "report", Path: path, Cause: err}
 	}
+	if err := checkReportType(req.tdReport[:]); err != nil {
+		return err
+	}
 	return checkAttributes(req.tdReport[:])
+}
+
+// checkReportType refuses a TDREPORT whose REPORTTYPE.TYPE is not TDX.
+func checkReportType(report []byte) error {
+	if t := report[reportTypeOffset]; t != reportTypeTDX {
+		return &GuestError{Op: "reporttype", Cause: &ReportTypeError{Type: t}}
+	}
+	return nil
 }
 
 // checkAttributes refuses a TDREPORT whose TDINFO.ATTRIBUTES has the DEBUG
