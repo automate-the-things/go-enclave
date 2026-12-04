@@ -3063,6 +3063,15 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
       # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
@@ -3152,6 +3161,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
@@ -3497,6 +3515,15 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
       # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
@@ -3764,6 +3791,15 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
       # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
@@ -3873,6 +3909,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
@@ -4006,6 +4051,15 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
       # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
@@ -4126,6 +4180,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
@@ -4274,6 +4337,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
@@ -4473,6 +4545,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
@@ -4877,6 +4958,15 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove the
+      # ci-* builders older than the longest job timeout (the stack reaper's
+      # bound) before this job makes its own.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
       # builder, the docker-container driver with its BuildKit container under
