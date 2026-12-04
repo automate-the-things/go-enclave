@@ -726,6 +726,7 @@ check-ci-python-suites:
 	@python3 -I testdata/ci-gate-cancel-tests.py
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py
+	@python3 -I -B testdata/ci-v181-tests.py
 	@python3 -I testdata/main-proof-tests.py
 	@python3 -I testdata/template-harness-tests.py
 	@python3 -I testdata/merge-queue-proof-tests.py
@@ -744,6 +745,7 @@ check-ci-python-suites:
 	@python3 -I -B testdata/code-review-v5144-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5145-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5147-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5150-tests.py .github/workflows/code-review.yml
 
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint

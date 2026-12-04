@@ -91,6 +91,11 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 	}
 	var bad []string
 	for name, job := range wf.Jobs {
+		// v1.81: the failure-issue call job runs a reusable workflow and
+		// has no runs-on of its own.
+		if isFailureIssueCall(name, job.Uses) && job.RunsOn == nil {
+			continue
+		}
 		if want := wantRunsOn(runners, name); fmt.Sprint(job.RunsOn) != want {
 			bad = append(bad, fmt.Sprintf("job %s: runs-on %v, want %s", name, job.RunsOn, want))
 		}
@@ -170,6 +175,8 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 		{"image jobs on the hosted label", dockerRunner, hostedRunner},
 		{"gate on the docker runner", gateRunner, dockerRunner},
 		{"publish-images off the release label", "[self-hosted, linux, x64, release]", "[self-hosted, linux, x64]"},
+		// v1.81: the runs-on exemption holds for the failure-issue call only.
+		{"failure-issue calls another workflow", "    uses: ./.github/workflows/failure-issue.yml\n", "    uses: ./.github/workflows/other.yml\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(wf, tc.old) {
@@ -237,7 +244,8 @@ func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 
 type proxyWorkflow struct {
 	Jobs map[string]struct {
-		RunsOn any `yaml:"runs-on"`
+		RunsOn any    `yaml:"runs-on"`
+		Uses   string `yaml:"uses"`
 		Steps  []struct {
 			Env map[string]any `yaml:"env"`
 			Run string         `yaml:"run"`

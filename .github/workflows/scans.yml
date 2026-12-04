@@ -1,4 +1,4 @@
-# Scans on main, nightly and on dispatch: deps-check, security and trivy image; a finding opens or updates one issue by fixed title and fails the run.
+# scans-template: v1.1.1 — scans on main, nightly and on dispatch: deps-check, security and trivy image; a finding opens or updates one issue by fixed title and fails the run.
 # scans-template v1.1.0 (ci-template v1.80): every security scan is off the
 # pull request pipeline. ci.yml v1.80 drops `make gosec` and govulncheck, so
 # this workflow is where gosec, govulncheck (each also under
@@ -18,6 +18,11 @@ name: Scans
 
 on:
   workflow_call:
+    # v1.1.1: the issues this run wrote, for failure-issue.yml.
+    outputs:
+      issue:
+        description: 'the scan issue number this run wrote'
+        value: ${{ jobs.scans.outputs.issue }}
   workflow_dispatch:
 
 permissions:
@@ -37,6 +42,8 @@ jobs:
     if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      issue: ${{ steps.scan-issue.outputs.number }}   # v1.1.1
     # Least privilege: the one write is the issue for a finding.
     permissions:
       contents: read
@@ -104,6 +111,7 @@ jobs:
 
       # One issue for the findings, found by its exact title: created, updated, or closed by the first clean run.
       - name: Open, update or close the scan issue
+        id: scan-issue
         if: ${{ !cancelled() && steps.scans.outcome == 'success' }}
         env:
           FIRED: ${{ steps.scans.outputs.fired }}
@@ -131,6 +139,7 @@ jobs:
             jq -n --arg b "$body" '{body: $b}' | gh api -X PATCH "repos/$REPO/issues/$issue" --input - >/dev/null
             echo "updated #$issue"
           fi
+          echo "number=$issue" >> "$GITHUB_OUTPUT"   # v1.1.1
 
       # A finding fails the run, after the issue is open, so it is seen and
       # fixed. This is not CI: no PR and no main commit status reads it.
