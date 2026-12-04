@@ -54,9 +54,11 @@ on:
   merge_group:
     types: [checks_requested]
 
+# Local: a merge_group run (the required Signatures context of a queue
+# entry) is never cancelled, as a push run is not (ci-template v1.81).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'merge_group' }}
 
 permissions:
   contents: read
