@@ -63,11 +63,27 @@ head_sha=$(git rev-parse HEAD)
 sh "$here/release-version-check.sh" "$version"
 sh "$here/changelog-assemble.sh" "$version" "$(date -u +%Y-%m-%d)"
 printf '%s\n' "${version#v}" > VERSION
-sh "$here/release-check-tag.sh" "$version" || die "the assembled tree would be refused by release.yml; nothing was committed (git checkout -- VERSION CHANGELOG.md changelog.d to start over)"
+# The upgrade steps written since the last release sit under
+# `### Unreleased (from …)` in docs/README.md's Upgrading section; the release
+# commit names them with the version. With no such heading nothing is written.
+stamped=
+if [ -f docs/README.md ]; then
+  awk -v v="$version" '/^## /{up = ($0 == "## Upgrading")}
+    up && index($0, "### Unreleased (from ") == 1 {$0 = "### " v substr($0, length("### Unreleased") + 1)}
+    {print}' docs/README.md > docs/README.md.stamp
+  if cmp -s docs/README.md docs/README.md.stamp; then
+    rm -f docs/README.md.stamp
+  else
+    cat docs/README.md.stamp > docs/README.md
+    rm -f docs/README.md.stamp
+    stamped=docs/README.md
+  fi
+fi
+sh "$here/release-check-tag.sh" "$version" || die "the assembled tree would be refused by release.yml; nothing was committed (git checkout -- VERSION CHANGELOG.md changelog.d docs/README.md to start over)"
 # The assembled tree carries over onto the new branch; main stays as fetched.
 git checkout -q -b "$release_branch"
 
-"$agent_git" "$repo_name" add -A -- VERSION CHANGELOG.md changelog.d
+"$agent_git" "$repo_name" add -A -- VERSION CHANGELOG.md changelog.d ${stamped:+"$stamped"}
 "$agent_git" "$repo_name" commit -m "chore(release): $version"
 "$agent_git" "$repo_name" push dev "refs/heads/$release_branch:refs/heads/$release_branch"
 git checkout -q main

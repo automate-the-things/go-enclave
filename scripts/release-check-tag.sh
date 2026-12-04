@@ -32,11 +32,32 @@ fi
 if [ ! -f CHANGELOG.md ]; then
   fail "CHANGELOG.md not found"
 else
-  sh "$here/release-notes.sh" "$tag" CHANGELOG.md >/dev/null || fail "CHANGELOG.md has no usable section for $tag (see above)"
+  notes=$(sh "$here/release-notes.sh" "$tag" CHANGELOG.md) || fail "CHANGELOG.md has no usable section for $tag (see above)"
 
   pending=$(unreleased_pending CHANGELOG.md)
   [ -z "$pending" ] || fail "[Unreleased] still holds entries the $tag release leaves out: $pending"
 fi
+
+# The ### headings under `## Upgrading` in docs/README.md, one per line, with a
+# leading newline so each can be matched whole from its start.
+upgrading=
+if [ -f docs/README.md ]; then
+  upgrading=$(awk '/^## /{up = ($0 == "## Upgrading")} up && /^### /' docs/README.md)
+fi
+upgrading="
+$upgrading"
+case "$upgrading" in
+  *"
+### Unreleased"*) fail "docs/README.md still has an '### Unreleased' heading under '## Upgrading'; release.sh stamps it with the version in the release commit" ;;
+esac
+case "${notes-}" in
+  *'**BREAKING**'*)
+    case "$upgrading" in
+      *"
+### $tag (from "*) ;;
+      *) fail "the $tag section of CHANGELOG.md holds a **BREAKING** entry but docs/README.md has no '### $tag (from …)' heading under '## Upgrading'" ;;
+    esac ;;
+esac
 
 if [ -d changelog.d ]; then
   for f in changelog.d/*.md; do
