@@ -140,26 +140,49 @@ func hasAll(s string, parts []string) bool {
 // buildkitImage is the BuildKit image every CI builder runs, pinned by digest:
 // docker buildx create would otherwise pull whatever moby/buildkit tag buildx
 // defaults to.
-const buildkitImage = "moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
+// buildkitImageForm is the form devcontainer.sh's builder-create requires
+// of BUILDKIT_IMAGE: <image>:<tag>@sha256:<64 hex>. The test holds the pin by
+// its form, so a BuildKit bump edits scripts/tool-pins.sh alone.
+var buildkitImageForm = regexp.MustCompile(`^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 
-// buildkitPinViolations checks that tool-pins.sh pins BUILDKIT_IMAGE to
-// buildkitImage and that devcontainer.sh's builder-create passes it to
-// docker buildx create.
-func buildkitPinViolations(pins, script string) []string {
-	var out []string
-	value, found := "", false
+// buildkitPin returns the value of the last BUILDKIT_IMAGE= line of pins.
+func buildkitPin(pins string) (value string, found bool) {
 	for _, line := range strings.Split(pins, "\n") {
 		if v, ok := strings.CutPrefix(line, "BUILDKIT_IMAGE="); ok {
 			value, found = v, true
 		}
 	}
+	return value, found
+}
+
+// pinnedBuildkitImage returns BUILDKIT_IMAGE as scripts/tool-pins.sh pins it,
+// for tests that run devcontainer.sh against the real pins.
+func pinnedBuildkitImage(t *testing.T) string {
+	t.Helper()
+	pins, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "tool-pins.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, found := buildkitPin(string(pins))
+	if !found {
+		t.Fatal("scripts/tool-pins.sh has no BUILDKIT_IMAGE= line")
+	}
+	return value
+}
+
+// buildkitPinViolations checks that tool-pins.sh pins BUILDKIT_IMAGE as
+// <image>:<tag>@sha256:<64 hex> and that devcontainer.sh's builder-create
+// passes it to docker buildx create.
+func buildkitPinViolations(pins, script string) []string {
+	var out []string
+	value, found := buildkitPin(pins)
 	switch {
 	case !found:
 		out = append(out, "scripts/tool-pins.sh has no BUILDKIT_IMAGE= line")
 	case !strings.Contains(value, "@sha256:"):
-		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q is not pinned by digest; want %s", value, buildkitImage))
-	case value != buildkitImage:
-		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q, want %s", value, buildkitImage))
+		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q is not pinned by digest; want <image>:<tag>@sha256:<64 hex>", value))
+	case !buildkitImageForm.MatchString(value):
+		out = append(out, fmt.Sprintf("scripts/tool-pins.sh: BUILDKIT_IMAGE=%q is not of the form <image>:<tag>@sha256:<64 hex>", value))
 	}
 	_, create, _ := strings.Cut(script, "\n  builder-create)\n")
 	create, _, _ = strings.Cut(create, "\n    ;;\n")
@@ -278,15 +301,18 @@ func TestImageBuilderViolations(t *testing.T) {
 		})
 	}
 
-	pins := "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\nBUILDKIT_IMAGE=" + buildkitImage + "\n"
+	const image = "example.org/buildkit:v1.2.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	pins := "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\nBUILDKIT_IMAGE=" + image + "\n"
 	script := "case $1 in\n  builder-create)\n    set -- --name \"$name\" --driver docker-container --driver-opt \"image=$BUILDKIT_IMAGE\"\n    ;;\n  builder-rm)\n    ;;\nesac\n"
 	for _, tc := range []struct {
 		name, pins, script, wantBad string
 	}{
 		{"pinned and used", pins, script, ""},
 		{"no pin", "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\n", script, "no BUILDKIT_IMAGE= line"},
-		{"tag-only pin", strings.Replace(pins, buildkitImage, "moby/buildkit:v0.35.1", 1), script, "not pinned by digest"},
-		{"another digest", strings.Replace(pins, "@sha256:baf6", "@sha256:0af6", 1), script, "want " + buildkitImage},
+		{"tag-only pin", strings.Replace(pins, image, "example.org/buildkit:v1.2.3", 1), script, "not pinned by digest"},
+		{"digest-only pin", strings.Replace(pins, ":v1.2.3@", "@", 1), script, "not of the form"},
+		{"short digest", strings.Replace(pins, "0123456789abcdef\n", "\n", 1), script, "not of the form"},
+		{"upper-case digest", strings.Replace(pins, "@sha256:0123456789abcdef", "@sha256:0123456789ABCDEF", 1), script, "not of the form"},
 		{"pin not passed", pins, strings.Replace(script, ` --driver-opt "image=$BUILDKIT_IMAGE"`, "", 1), "does not pass --driver-opt"},
 		{"pin passed outside builder-create", pins, strings.Replace(script, ` --driver-opt "image=$BUILDKIT_IMAGE"`, "", 1) + `# --driver-opt "image=$BUILDKIT_IMAGE"` + "\n", "does not pass --driver-opt"},
 	} {
