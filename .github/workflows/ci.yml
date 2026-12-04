@@ -3013,6 +3013,21 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
       # v1.42 (ruling 742 (1)): ci-image-cache.sh v3 scans the toolchain
       # image it built with `trivy image` (--ignore-unfixed, --skip-dirs
       # /opt/go/mod, CRITICAL and HIGH) before it pushes it, and refuses the
@@ -3024,6 +3039,12 @@ jobs:
           IN_IMAGE_NETWORK: bridge   # v1.42: the scan reads the trivy database
         run: |
           scripts/ci-image-cache.sh publish GO_BUILD_PROXY="${GOPROXY:-}"   # CUSTOMIZE: no forge credential in an image build
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # v1.30 (fix 1, parallel jobs; fix 5, gosec on the PR tier): the
   # lint-class stages, moved from the image job, in a job of their own that
@@ -3078,6 +3099,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -3252,6 +3288,12 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.GO_BUILD_TAGS != '' && needs.preflight.outputs.docs_only != 'true' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "GO_BUILD_TAGS='$GO_BUILD_TAGS' sh scripts/assert-build-tags.sh"
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
       # v1.30 (fix 5) ran `make gosec` here on the PR tier; v1.42 brought it
       # back after make security left the image job, and v1.74 added
       # govulncheck on a PR that changes go.mod or go.sum. v1.80: both left
@@ -3383,6 +3425,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -3569,6 +3626,12 @@ jobs:
         run: |
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # v1.27 (Tenant Agent m1192 (6), item 27): a repository's `make lint-gates`
   # (its own gates beside `make lint`: script, workflow, generated-code and
   # module checks) runs in this job, in parallel with the image job's
@@ -3627,6 +3690,21 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
       - name: Free runner disk
@@ -3676,6 +3754,12 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make cross-build
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   runtimesecret:
     name: Unit tests [runtimesecret]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -3712,6 +3796,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -3760,6 +3859,12 @@ jobs:
       - name: make test-runtimesecret
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-runtimesecret
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # CUSTOMIZE (go-enclave): make coverage as parallel shards. This job
   # replaces the image job's `make coverage (unit tests and the threshold)`
@@ -3821,6 +3926,21 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
       - name: Free runner disk
@@ -3873,6 +3993,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   lint-gates:
     name: Lint Gates [toolchain image]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -3917,6 +4043,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -3987,6 +4128,12 @@ jobs:
           IN_IMAGE_NETWORK: none   # CUSTOMIZE: bridge when a gate needs the module proxy or a network
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # Integration tests run in the integration image (ci-standard.md §2), as a
   # compose stack on the runner host started by `make integration-test`. The
   # stack is named per run under the repo's prefix, the job reaps stale stacks
@@ -4041,6 +4188,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -4171,6 +4333,12 @@ jobs:
           IT_IMAGE="$IT_IMAGE" docker compose -f build/docker/devcontainer/compose.yaml -p "$IT_PROJECT" down --volumes || true
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # Soak (v1.23, owner item 101): the integration suite looped in the
   # integration image until SOAK_MINUTES have passed, each iteration its own
   # compose stack, torn down before the next; the first red iteration fails
@@ -4216,6 +4384,21 @@ jobs:
           # (testdata/ci-mask-lan-tests.py M1 to M5).
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
       # the image build needs more. Only on a GitHub-hosted runner (v1.48).
@@ -4353,6 +4536,12 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/soak-project"
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # CUSTOMIZE: further stages run in the image job as steps of the same
   # shape (one `make` target in the toolchain image, `if: !cancelled()`). A
@@ -4597,6 +4786,21 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
       # A GitHub-hosted runner has about 14 GB free; the image build needs more.
       # A self-hosted runner has the disk and no sudo.
       - name: Free disk for the image build
@@ -4624,6 +4828,12 @@ jobs:
 
       - name: make test-fips (toolchain image)
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-fips
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result; on a hosted runner there is none.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # CUSTOMIZE (TPM provider conformance): backends/tpm's swtpm-tagged
   # tests (providertest conformance with its residue sweep, and the sealed
