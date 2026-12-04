@@ -46,7 +46,7 @@ func TestBackendConfinesProcess(t *testing.T) {
 		t.Fatalf("Name() = %q", b.Name())
 	}
 	c, ok := b.(enclave.Confiner)
-	if !ok || !c.ConfinesProcess() || !c.ConfinesProcess() {
+	if !ok || !c.ConfinesProcess() {
 		t.Fatal("backend does not confine the process")
 	}
 	if _, ok := b.(enclave.Prober); ok {
