@@ -233,6 +233,7 @@ func TestScriptsDevcontainer_BuildFailsWhenTheResultIsNotInTheStore(t *testing.T
 // (default ci.slice, empty for none), validated as in-toolchain-image.sh
 // validates it.
 func TestScriptsDevcontainer_BuilderCreateChargesTheCISlice(t *testing.T) {
+	buildkitImage := pinnedBuildkitImage(t)
 	for _, tc := range []struct {
 		name   string
 		over   map[string]string
