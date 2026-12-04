@@ -45,7 +45,9 @@ def main():
     check(expr is not None, "C0 concurrency group not found in ci.yml")
     if expr is None:
         return
-    check(cancel == "true", f"C0 cancel-in-progress is a literal true, got {cancel!r}")
+    # v1.81: an expression, false on push, merge_group and schedule (ci-v181-tests.py part C).
+    check(cancel == "${{ github.event_name != 'push' && github.event_name != 'merge_group' && github.event_name != 'schedule' }}",
+          f"C0 cancel-in-progress is v1.81's expression, got {cancel!r}")
     base = {"repository": "o/r", "sha": "aaa111", "ref": "refs/heads/main", "event_name": "push"}
 
     def g(**kw):

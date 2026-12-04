@@ -124,7 +124,7 @@ const (
 	mainEventConcurrencyGroup = "${{ github.workflow }}-${{ github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}"
 	// ciCancelInProgress is ci.yml's cancel-in-progress since ci-template
 	// v1.81: true on a pull request only, so a superseded pull request run is
-	// cancelled and a push, merge_group or schedule run never is. ci.yml must
+	// canceled and a push, merge_group or schedule run never is. ci.yml must
 	// carry it; another pull_request workflow may carry it or a literal true.
 	ciCancelInProgress = "${{ github.event_name != 'push' && github.event_name != 'merge_group' && github.event_name != 'schedule' }}"
 	// ciSchedule is the one CI schedule, ci.yml's weekly cron: Tuesday night,
