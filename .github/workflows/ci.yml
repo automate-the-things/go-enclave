@@ -3065,9 +3065,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -3082,7 +3083,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -3164,9 +3165,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -3181,7 +3183,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -3517,9 +3519,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -3534,7 +3537,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -3793,9 +3796,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -3810,7 +3814,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -3912,9 +3916,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -3929,7 +3934,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -4053,9 +4058,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -4070,7 +4076,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -4183,9 +4189,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -4200,7 +4207,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -4340,9 +4347,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -4357,7 +4365,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -4548,9 +4556,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -4565,7 +4574,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -4961,9 +4970,10 @@ jobs:
 
       # Self-hosted only: a runner killed mid-job never reaches the step that
       # removes its builder, and the builder's BuildKit container and state
-      # volume stay on the host under a name no later run repeats. Remove the
-      # ci-* builders older than the longest job timeout (the stack reaper's
-      # bound) before this job makes its own.
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
         if: runner.environment != 'github-hosted'
         run: sh scripts/devcontainer.sh builder-reap
@@ -4978,7 +4988,7 @@ jobs:
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
