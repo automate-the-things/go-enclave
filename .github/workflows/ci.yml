@@ -3041,7 +3041,10 @@ jobs:
           scripts/ci-image-cache.sh publish GO_BUILD_PROXY="${GOPROXY:-}"   # CUSTOMIZE: no forge credential in an image build
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -3289,7 +3292,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "GO_BUILD_TAGS='$GO_BUILD_TAGS' sh scripts/assert-build-tags.sh"
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -3627,7 +3633,10 @@ jobs:
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -3755,7 +3764,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make cross-build
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -3861,7 +3873,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-runtimesecret
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -3994,7 +4009,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -4129,7 +4147,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -4334,7 +4355,10 @@ jobs:
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -4538,7 +4562,10 @@ jobs:
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
@@ -4830,7 +4857,10 @@ jobs:
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-fips
 
       # The builder Create the CI image builder made, removed whatever the
-      # job's result; on a hosted runner there is none.
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
         if: ${{ always() && env.BUILDX_BUILDER != '' }}
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"

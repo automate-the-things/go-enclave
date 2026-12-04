@@ -193,11 +193,17 @@ case $1 in
     if [ -n "$cgroup_parent" ] && ! matches "$cgroup_parent" '^[A-Za-z0-9][A-Za-z0-9_.@:/-]*$'; then
       die "CI_CGROUP_PARENT must be a cgroup name such as ci.slice, or empty: $cgroup_parent"
     fi
+    # The builder's BuildKit image, pinned by digest in scripts/tool-pins.sh,
+    # never the moby/buildkit tag buildx defaults to.
+    # shellcheck source=tool-pins.sh
+    BUILDKIT_IMAGE=$(. ./scripts/tool-pins.sh && printf '%s' "${BUILDKIT_IMAGE-}")
+    matches "$BUILDKIT_IMAGE" '^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$' ||
+      die "BUILDKIT_IMAGE in scripts/tool-pins.sh must be <image>:<tag>@sha256:<64 hex>: '$BUILDKIT_IMAGE'"
     name=$2
-    set -- --name "$name" --driver docker-container
+    set -- --name "$name" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
     if [ -n "$cgroup_parent" ]; then set -- "$@" --driver-opt "cgroup-parent=$cgroup_parent"; fi
     docker buildx create "$@" --bootstrap >/dev/null || die "creating the buildx builder $name failed"
-    echo "created the buildx builder $name (docker-container, cgroup parent ${cgroup_parent:-none})"
+    echo "created the buildx builder $name (docker-container, BuildKit $BUILDKIT_IMAGE, cgroup parent ${cgroup_parent:-none})"
     ;;
   builder-rm)
     [ $# -eq 2 ] || die "usage: $0 builder-rm <name>"
