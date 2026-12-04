@@ -180,7 +180,11 @@ to pass `release-check-tag.sh`, which refuses:
 - a fragment left in `changelog.d/`, or no literal `## [vX.Y.Z…]` heading;
 - an `### Unreleased` heading still under `## Upgrading` in `docs/README.md`;
 - a **BREAKING** entry in the version's `CHANGELOG.md` section with no
-  `### <version> (from …)` heading under `## Upgrading` for that version.
+  `### <version> (from …)` heading under `## Upgrading` for that version. A
+  plain release folds its prereleases' sections into its own, so for it a
+  `### <version>-<prerelease> (from …)` heading, stamped when an alpha or a
+  candidate of the same version shipped the entry, also counts. A
+  prerelease matches its own version only.
 
 `release-tag.sh` runs `release-check-tag.sh` again before it tags. It commits and signs on a new branch `release/<version>`, pushes that
 branch and nothing else (never `main`, never a tag), returns the checkout to

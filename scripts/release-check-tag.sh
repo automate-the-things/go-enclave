@@ -48,15 +48,21 @@ upgrading="
 $upgrading"
 case "$upgrading" in
   *"
-### Unreleased"*) fail "docs/README.md still has an '### Unreleased' heading under '## Upgrading'; release.sh stamps it with the version in the release commit" ;;
+### Unreleased"*) fail "docs/README.md still has an '### Unreleased' heading under '## Upgrading'; write its steps under '### Unreleased (from <previous version>)', the form release.sh stamps with the version in the release commit" ;;
 esac
+# A plain release folds its prereleases' sections into its own
+# (changelog-assemble.sh), so a **BREAKING** entry an alpha or a candidate of
+# the same version shipped keeps the steps release.sh stamped under that
+# prerelease. A prerelease folds nothing and matches its own version only.
 case "${notes-}" in
   *'**BREAKING**'*)
-    case "$upgrading" in
-      *"
-### $tag (from "*) ;;
-      *) fail "the $tag section of CHANGELOG.md holds a **BREAKING** entry but docs/README.md has no '### $tag (from …)' heading under '## Upgrading'" ;;
-    esac ;;
+    steps=$(printf '%s\n' "$upgrading" | awk -v tag="$tag" '
+      index($0, "### " tag " (from ") == 1 { ok = 1 }
+      tag !~ /-/ && index($0, "### " tag "-") == 1 && substr($0, length(tag) + 6) ~ /^[0-9A-Za-z.-]+ \(from / { ok = 1 }
+      END { print ok + 0 }')
+    nor=
+    case $tag in *-*) ;; *) nor=", nor a '### $tag-<prerelease> (from …)' heading of a prerelease it folds" ;; esac
+    [ "$steps" = 1 ] || fail "the $tag section of CHANGELOG.md holds a **BREAKING** entry but docs/README.md has no '### $tag (from …)' heading under '## Upgrading'$nor" ;;
 esac
 
 if [ -d changelog.d ]; then
