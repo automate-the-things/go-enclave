@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-24
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -70,7 +70,10 @@ This is the only place migration guidance is written; each feature's `user.md`
 and `api.md` link here. The module is pre-1.0: a breaking change lands in a
 MINOR bump, and its [CHANGELOG.md](../CHANGELOG.md) entry is marked
 **BREAKING** and links here. Upgrade one release at a time. Each section
-describes its release under the names that release shipped.
+describes its release under the names that release shipped. Steps for changes
+not yet released go under `### Unreleased (from <previous version>)`; the
+release commit stamps that heading with the version it releases, and a release
+with a breaking change and no section of its own is refused.
 
 ### Unreleased (from v0.12)
 

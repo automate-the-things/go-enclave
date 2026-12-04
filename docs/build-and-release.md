@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -171,9 +171,18 @@ Before it writes anything, it refuses:
 It does not read `main`'s `CI Gate` (see [the rule](#the-ci-gate-rule)).
 
 Then it writes `VERSION` unprefixed, folds `changelog.d/` into `CHANGELOG.md`
-(`changelog-assemble.sh`), and requires the result to pass
-`release-check-tag.sh`: no fragment left, and a literal `## [vX.Y.Z…]`
-heading. It commits and signs on a new branch `release/<version>`, pushes that
+(`changelog-assemble.sh`), and stamps the upgrade steps: under `## Upgrading`
+in `docs/README.md`, the heading `### Unreleased (from …)` becomes
+`### <version> (from …)`, for every kind. With no such heading `docs/README.md`
+is left alone, and a second stamp changes no byte. It then requires the result
+to pass `release-check-tag.sh`, which refuses:
+
+- a fragment left in `changelog.d/`, or no literal `## [vX.Y.Z…]` heading;
+- an `### Unreleased` heading still under `## Upgrading` in `docs/README.md`;
+- a **BREAKING** entry in the version's `CHANGELOG.md` section with no
+  `### <version> (from …)` heading under `## Upgrading` for that version.
+
+`release-tag.sh` runs `release-check-tag.sh` again before it tags. It commits and signs on a new branch `release/<version>`, pushes that
 branch and nothing else (never `main`, never a tag), returns the checkout to
 `main`, and prints the branch to open the pull request from. Repeating a step
 leaves the same bytes.
