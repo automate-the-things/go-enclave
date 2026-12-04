@@ -241,6 +241,8 @@ func TestFeatureMap_EveryIntegrationTestBelongsToExactlyOneFeature(t *testing.T)
 var docsNonFeatureDirs = map[string]string{
 	// The standards the code implements (handbook documentation.md §9).
 	"reference": "standards text",
+	// Row plans, docs/plans/<issue>.md, which land before a row's lane starts.
+	"plans": "row plans",
 }
 
 // docsFeatureDirs is the set of directories under <root>/docs that must each be
