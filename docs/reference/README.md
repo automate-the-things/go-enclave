@@ -1,6 +1,6 @@
 # Reference standards
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Standards first: where a standard exists, go-enclave implements it as written
@@ -11,8 +11,9 @@ go-enclave implements no draft.
 
 The NIST publications are works of the US government. The RFCs are
 redistributed verbatim under the IETF Trust's legal provisions. The Linux
-TEE header carries Linaro's BSD-2-Clause notice, and the SEV guest header its
-GPL-2.0-only WITH Linux-syscall-note identifier; each keeps its notice. One
+TEE header carries Linaro's BSD-2-Clause notice, the SEV guest header its
+GPL-2.0-only WITH Linux-syscall-note identifier, and the TDX guest header its
+GPL-2.0 WITH Linux-syscall-note identifier; each keeps its notice. One
 standard is pinned without a copy, because its licence forbids one
 ([AMD SEV-SNP](#amd-sev-snp)).
 
@@ -26,6 +27,7 @@ standard is pinned without a copy, because its licence forbids one
 | [rfc9562.txt](rfc9562.txt) | Universally Unique IDentifiers (UUIDs) | RFC 9562, May 2024 | `armtrustzone`: `parseUUID` and `teecUUID.octets` ([client.go](../../backends/armtrustzone/client.go)), the TA UUID's text form and its network-order octets |
 | [linux-uapi-tee.h](linux-uapi-tee.h) | Linux TEE subsystem user API, `include/uapi/linux/tee.h` | linaro-swg/linux tag `optee-4.11.0` (commit `cf6e3218c25183cbc45551e85d0dd531f00fcc3d`), the kernel OP-TEE 4.11.0's `qemu_v8.xml` manifest pins | `armtrustzone`: the ioctl structs and numbers in [tee_linux.go](../../backends/armtrustzone/tee_linux.go), used by [client_linux.go](../../backends/armtrustzone/client_linux.go) |
 | [linux-uapi-sev-guest.h](linux-uapi-sev-guest.h) | Linux AMD SEV guest driver user API, `include/uapi/linux/sev-guest.h` | Linux tag `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`); sha256 `5d59ad10380e462d92cbb5c1d9d4773e2a0c126e7876db38e8814c9d38a082a5` | `amdsev`: `reportRequest`, `reportResponse` ([detect.go](../../backends/amdsev/detect.go)), `guestRequest` and `SNP_GET_REPORT` ([detect_linux.go](../../backends/amdsev/detect_linux.go)) |
+| [linux-uapi-tdx-guest.h](linux-uapi-tdx-guest.h) | Linux Intel TDX guest driver user API, `include/uapi/linux/tdx-guest.h` | Debian package `linux-libc-dev` 6.12.117-1 (Linux 6.12), `/usr/include/linux/tdx-guest.h`; sha256 `89fd9412e07908332bfcc1562b0f96b72d82f24ff1f72dcb3ed6e4ce4952b428` | `inteltdx` (planned): `TDX_CMD_GET_REPORT0` and `struct tdx_report_req` in detection ([design](../backends/intel-tdx.md#detecting-a-td-from-userspace)) |
 | (not copied, see [AMD SEV-SNP](#amd-sev-snp)) | SEV Secure Nested Paging Firmware ABI Specification, AMD publication 56860 | Revision 1.58, May 2025; sha256 `771b330961d8aa95892813cee82b782756a2943cebd33a371858c206001b6faf` | `amdsev`: `MSG_REPORT_RSP` and the `ATTESTATION_REPORT` `POLICY` field's `DEBUG` bit in `deviceReport`, `tsmEntryReport` and `checkPolicy` ([detect.go](../../backends/amdsev/detect.go)) |
 | [TCG_TPM2_r1p59_Part1_Architecture_pub.pdf](TCG_TPM2_r1p59_Part1_Architecture_pub.pdf) | Trusted Platform Module Library, Part 1: Architecture | Family 2.0, Level 00, Revision 01.59, November 2019 (see [TCG TPM 2.0](#tcg-tpm-20)); sha256 `18e393ef8f61d4c5deebb578cc4220b025fdaff2c28a7e3264f16e37796c3d9b` | `tpm`: the salted, parameter-encrypted session in `startSession` ([protector.go](../../backends/tpm/protector.go)) and the `KDFa` and CFB parameter encryption it relies on |
 | [TCG_TPM2_r1p59_Part2_Structures_pub.pdf](TCG_TPM2_r1p59_Part2_Structures_pub.pdf) | Trusted Platform Module Library, Part 2: Structures | Family 2.0, Level 00, Revision 01.59, November 2019; sha256 `95b27445c8a3302bffaf0eed0e729f228698d0296a91161f51320fbe4d7c5121` | `tpm`: `TPMT_PUBLIC` in `parentTemplate`, `storageTemplate` ([blob.go](../../backends/tpm/blob.go)); the format-one response codes the error mapping reads |

@@ -48,7 +48,9 @@ None.
 
 ## Future
 
-- **confiner** — the `Confiner` capability for Intel SGX, Intel TDX and Arm CCA (AMD SEV-SNP is confiner-sev-snp, under Now): the process or VM runs inside the protected environment at RAM speed; attestation is go-xkms's — [#193](../../issues/193) — blocked: needs the hardware to test on (for SGX, Xeon Scalable, Ice Lake-SP or newer, with Flexible Launch Control)
+- **confiner-tdx** — the `Confiner` capability for a process inside an Intel TDX trust domain: the nested module `backends/inteltdx`, whose handles are the root's locked-memory enclaves, refusing with a typed error outside a trust domain with debugging off; attestation is go-xkms's; design [docs/backends/intel-tdx.md](docs/backends/intel-tdx.md) — [#550](../../issues/550) — blocked: needs the hardware to test on (5th Gen Xeon Scalable or Xeon 6 with TDX on)
+- **confiner-cca** — the `Confiner` capability for a process inside an Arm CCA Realm: the process runs inside the protected environment at RAM speed; attestation is go-xkms's — [#550](../../issues/550) — blocked: needs the hardware to test on (an Armv9-A host with RME; no emulator)
+- **confiner-sgx** — the `Confiner` capability for a process inside an Intel SGX enclave under a library OS: the process runs inside the protected environment at RAM speed; attestation is go-xkms's — [#550](../../issues/550) — blocked: needs the hardware to test on (Xeon Scalable, Ice Lake-SP or newer, with Flexible Launch Control; client CPUs have no SGX)
 
 ## Dependencies
 
@@ -56,5 +58,5 @@ None.
 - Down: every layer above, from go-quicraft up, consumes the enclave interface and re-exports it through its own SDK — enclave-interface, sealing.
 - go-xkms: its `EnclaveBackend` keeps key material in `Sealed` envelopes; keys, key operations (TPM, PKCS#11, secure elements, cloud KMS) and attestation live in go-xkms, which takes over the hardware providers go-enclave is to remove — keyprotector-providers.
 - trusted-firmware: supplies the OP-TEE trusted application the TrustZone backend binds to, pinned at v0.4.2-alpha in `scripts/tool-pins.sh`; its vault trusted application holds the secure-world memory — arm-trustzone.
-- Out of tree: the confiner backends depend on go-enclave, never the reverse; `backends/amdsev` is a nested module that requires a released root — confiner, confiner-sev-snp.
+- Out of tree: the confiner backends depend on go-enclave, never the reverse; `backends/amdsev` is a nested module that requires a released root, as `backends/inteltdx` is to be — confiner-tdx, confiner-cca, confiner-sgx, confiner-sev-snp.
 - Standards watch: none; go-enclave implements no draft standard ([reference](docs/reference/README.md)).
