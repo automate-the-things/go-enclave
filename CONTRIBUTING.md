@@ -125,7 +125,11 @@ Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`,
 - Mark a breaking change under `### Changed`, start the entry with
   `**BREAKING** <feature>:`, and link the migration note in
   [docs/README.md#upgrading](docs/README.md#upgrading). The migration steps
-  live there, not in the changelog.
+  live there, not in the changelog: add them under
+  `### Unreleased (from <previous version>)` in its Upgrading section (open
+  that heading if it is not there yet). The release commit renames it to the
+  version, and a release whose section holds a **BREAKING** entry without its
+  own Upgrading heading is refused.
 - CI, workflow, lint, test-only, refactoring and docs-only changes get no
   entry, nor does anything that changes nothing for callers. A raised
   minimum Go version, a security fix, a dependency change that affects

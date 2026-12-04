@@ -32,11 +32,38 @@ fi
 if [ ! -f CHANGELOG.md ]; then
   fail "CHANGELOG.md not found"
 else
-  sh "$here/release-notes.sh" "$tag" CHANGELOG.md >/dev/null || fail "CHANGELOG.md has no usable section for $tag (see above)"
+  notes=$(sh "$here/release-notes.sh" "$tag" CHANGELOG.md) || fail "CHANGELOG.md has no usable section for $tag (see above)"
 
   pending=$(unreleased_pending CHANGELOG.md)
   [ -z "$pending" ] || fail "[Unreleased] still holds entries the $tag release leaves out: $pending"
 fi
+
+# The ### headings under `## Upgrading` in docs/README.md, one per line, with a
+# leading newline so each can be matched whole from its start.
+upgrading=
+if [ -f docs/README.md ]; then
+  upgrading=$(awk '/^## /{up = ($0 == "## Upgrading")} up && /^### /' docs/README.md)
+fi
+upgrading="
+$upgrading"
+case "$upgrading" in
+  *"
+### Unreleased"*) fail "docs/README.md still has an '### Unreleased' heading under '## Upgrading'; write its steps under '### Unreleased (from <previous version>)', the form release.sh stamps with the version in the release commit" ;;
+esac
+# A plain release folds its prereleases' sections into its own
+# (changelog-assemble.sh), so a **BREAKING** entry an alpha or a candidate of
+# the same version shipped keeps the steps release.sh stamped under that
+# prerelease. A prerelease folds nothing and matches its own version only.
+case "${notes-}" in
+  *'**BREAKING**'*)
+    steps=$(printf '%s\n' "$upgrading" | awk -v tag="$tag" '
+      index($0, "### " tag " (from ") == 1 { ok = 1 }
+      tag !~ /-/ && index($0, "### " tag "-") == 1 && substr($0, length(tag) + 6) ~ /^[0-9A-Za-z.-]+ \(from / { ok = 1 }
+      END { print ok + 0 }')
+    nor=
+    case $tag in *-*) ;; *) nor=", nor a '### $tag-<prerelease> (from …)' heading of a prerelease it folds" ;; esac
+    [ "$steps" = 1 ] || fail "the $tag section of CHANGELOG.md holds a **BREAKING** entry but docs/README.md has no '### $tag (from …)' heading under '## Upgrading'$nor" ;;
+esac
 
 if [ -d changelog.d ]; then
   for f in changelog.d/*.md; do
