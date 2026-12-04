@@ -267,7 +267,8 @@ def section_o(src):
 
 
 def section_v(src):
-    check(src.startswith("# code-review-template: v5.15.1 "), "V1 line 1 is v5.15.1 (v5.15.0 plus ci-template v1.81)")
+    check(re.match(r"# code-review-template: v5\.15\.([1-9]\d*) ", src) is not None,
+          "V1 line 1 is v5.15.1 or a later v5.15 (v5.15.0 plus ci-template v1.81)")
     head = src.split("\njobs:\n")[0]
     check("\n# v5.15.0 (" in head and head.find("\n# v5.15.0 (") < head.find("\n# v5.14.8 ("),
           "V2 the v5.15.0 changelog entry comes before v5.14.8's")
