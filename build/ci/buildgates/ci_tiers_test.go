@@ -122,6 +122,11 @@ const (
 	// mainEventConcurrencyGroup is the v1.53 group, one per event on main.
 	// A pull_request workflow other than ci.yml may still carry it.
 	mainEventConcurrencyGroup = "${{ github.workflow }}-${{ github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}"
+	// ciCancelInProgress is ci.yml's cancel-in-progress since ci-template
+	// v1.81: true on a pull request only, so a superseded pull request run is
+	// cancelled and a push, merge_group or schedule run never is. ci.yml must
+	// carry it; another pull_request workflow may carry it or a literal true.
+	ciCancelInProgress = "${{ github.event_name != 'push' && github.event_name != 'merge_group' && github.event_name != 'schedule' }}"
 	// ciSchedule is the one CI schedule, ci.yml's weekly cron: Tuesday night,
 	// 04:00 UTC Wednesday.
 	ciSchedule = "0 4 * * 3"
@@ -153,6 +158,61 @@ const (
 	termDiff    = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
 	gitleaksJob = "gitleaks"
 )
+
+// ci-template v1.81: the failure-issue job and the go.mod/go.sum govulncheck
+// step.
+const (
+	// failureIssueJob is the v1.81 job that calls failure-issue.yml on a
+	// schedule run. It is a reusable-workflow caller (`uses:`), so GitHub
+	// allows it no runs-on and no timeout-minutes, and it needs every job,
+	// CI Gate too, so it is outside CI Gate's needs. Only this job, calling
+	// failureIssueWorkflow, is exempt from the runner, timeout, gate-needs
+	// and run-verdict rules; failureIssueViolations holds it to its own.
+	failureIssueJob      = "failure-issue"
+	failureIssueWorkflow = "./.github/workflows/failure-issue.yml"
+	failureIssueIf       = "${{ always() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}"
+	// govulncheckStep is the v1.81 lint step: govulncheck runs again on a
+	// pull request whose diff changes a go.mod or go.sum (preflight output
+	// gomod), and on no other run; scans.yml still runs it nightly on main.
+	govulncheckStep = "govulncheck (go.mod or go.sum changed, v1.81)"
+	govulncheckIf   = "${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}" //nolint:misspell // the Actions cancelled() function
+)
+
+// isFailureIssueCaller reports whether a job is ci-template v1.81's
+// failure-issue job calling failure-issue.yml; no other job is exempt.
+func isFailureIssueCaller(name, uses string) bool {
+	return name == failureIssueJob && uses == failureIssueWorkflow
+}
+
+// failureIssueViolations holds ci.yml's v1.81 failure-issue job to its rules:
+// it calls failure-issue.yml, runs on a github.com schedule run only (after
+// every job, whatever they returned), and needs every other job, CI Gate
+// included.
+func failureIssueViolations(wf tieredWorkflow) []string {
+	job, ok := wf.Jobs[failureIssueJob]
+	if !ok {
+		return []string{fmt.Sprintf("no %s job (ci-template v1.81): a failed schedule run would be silent", failureIssueJob)}
+	}
+	var bad []string
+	if job.Uses != failureIssueWorkflow {
+		bad = append(bad, fmt.Sprintf("job %s: uses %q, want %s", failureIssueJob, job.Uses, failureIssueWorkflow))
+	}
+	if fmt.Sprint(job.If) != failureIssueIf {
+		bad = append(bad, fmt.Sprintf("job %s: if is %v, want %s", failureIssueJob, job.If, failureIssueIf))
+	}
+	var others []string
+	for name := range wf.Jobs {
+		if name != failureIssueJob {
+			others = append(others, name)
+		}
+	}
+	slices.Sort(others)
+	needs := slices.Sorted(slices.Values(job.Needs))
+	if !slices.Equal(needs, slices.Compact(slices.Clone(needs))) || !slices.Equal(needs, others) {
+		bad = append(bad, fmt.Sprintf("job %s: needs %v, want every other job once: %v", failureIssueJob, job.Needs, others))
+	}
+	return bad
+}
 
 // mqProofJobs (v1.80) skip on a merge_group run when a green PR run of the
 // same tree proved them: each must hold its mqSkipTerm, and no other job
@@ -224,6 +284,7 @@ type tieredJob struct {
 	RunsOn  any      `yaml:"runs-on"`
 	Needs   jobNeeds `yaml:"needs"`
 	Timeout int      `yaml:"timeout-minutes"`
+	Uses    string   `yaml:"uses"` // a reusable-workflow caller (v1.81 failure-issue)
 	Steps   []struct {
 		Name string            `yaml:"name"`
 		If   any               `yaml:"if"`
@@ -329,7 +390,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name != ciGateJob {
 			jobs = append(jobs, name)
 		}
-		if name != ciGateJob && name != publishJob {
+		// v1.81: the failure-issue caller needs CI Gate, so it is not in
+		// CI Gate's needs; failureIssueViolations checks it.
+		if name != ciGateJob && name != publishJob && !isFailureIssueCaller(name, wf.Jobs[name].Uses) {
 			gated = append(gated, name)
 		}
 	}
@@ -377,7 +440,17 @@ func ciTierViolations(src []byte) ([]string, error) {
 		}
 	}
 
+	bad = append(bad, failureIssueViolations(wf)...)
+
 	for _, name := range append(slices.Clone(jobs), ciGateJob) {
+		// v1.81: GitHub allows no timeout-minutes on a `uses:` caller job;
+		// failure-issue.yml's own job carries the timeout.
+		if isFailureIssueCaller(name, wf.Jobs[name].Uses) {
+			if got := wf.Jobs[name].Timeout; got != 0 {
+				bad = append(bad, fmt.Sprintf("job %s: timeout-minutes is %d; a `uses:` caller job takes none", name, got))
+			}
+			continue
+		}
 		if want, got := ciJobTimeouts[name], wf.Jobs[name].Timeout; want == 0 || got != want {
 			bad = append(bad, fmt.Sprintf("job %s: timeout-minutes is %d, want %d (ciJobTimeouts, #277)", name, got, want))
 		}
@@ -477,15 +550,36 @@ func ciTierViolations(src []byte) ([]string, error) {
 	// check whose answer changes with no change to the tree (deps-check,
 	// make security, trivy image); scans.yml runs them on main. v1.80: gosec
 	// and govulncheck left the lint job too; scans.yml runs them nightly, so
-	// no ci.yml step runs either.
+	// no ci.yml step runs either. v1.81 brings govulncheck back for one case
+	// only: the lint job's govulncheckStep, on a pull request whose diff
+	// changes a go.mod or go.sum (govulncheckIf). Any other step that runs
+	// it, or that step on a wider if or in another job, is refused. A shell
+	// comment line runs nothing, so it is not read as running a check.
+	govulnSteps := 0
 	for _, name := range jobs {
 		for _, st := range wf.Jobs[name].Steps {
-			for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
-				if strings.Contains(st.Run, advisory) {
-					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.80 runs it in scans.yml only", name, advisory))
+			v181 := st.Name == govulncheckStep
+			if v181 {
+				govulnSteps++
+				if name != lintJob || fmt.Sprint(st.If) != govulncheckIf {
+					bad = append(bad, fmt.Sprintf("job %s: step %q has if %v; ci-template v1.81 runs it in the %s job only, if: %s", name, st.Name, st.If, lintJob, govulncheckIf))
+				}
+			}
+			for line := range strings.SplitSeq(st.Run, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(line), "#") {
+					continue
+				}
+				for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
+					if !strings.Contains(line, advisory) || (v181 && advisory == "govulncheck") {
+						continue
+					}
+					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.80 runs it in scans.yml only (v1.81: govulncheck also in step %q)", name, advisory, govulncheckStep))
 				}
 			}
 		}
+	}
+	if govulnSteps != 1 {
+		bad = append(bad, fmt.Sprintf("%d steps named %q, want 1 (ci-template v1.81: a go.mod or go.sum change is checked before it merges)", govulnSteps, govulncheckStep))
 	}
 
 	// v1.29.0: every job that names the integration image reads the Alpine
@@ -704,9 +798,15 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 	if _, ok := events["pull_request"]; ok {
 		c, _ := wf.Concurrency.(map[string]any)
 		group, _ := c["group"].(string)
-		okGroup := group == refConcurrencyGroup || (filepath.Base(file) != "ci.yml" && group == mainEventConcurrencyGroup)
-		if c == nil || !okGroup || c["cancel-in-progress"] != true {
-			bad = append(bad, fmt.Sprintf("runs on pull_request but its workflow-level concurrency is %v, want group: %s, cancel-in-progress: true", wf.Concurrency, refConcurrencyGroup))
+		isCI := filepath.Base(file) == "ci.yml"
+		okGroup := group == refConcurrencyGroup || (!isCI && group == mainEventConcurrencyGroup)
+		// ci-template v1.81: ci.yml cancels a superseded pull request run
+		// only (ciCancelInProgress), never a push, merge_group or schedule
+		// run; another pull_request workflow may still cancel with true.
+		cancel := c["cancel-in-progress"]
+		okCancel := cancel == ciCancelInProgress || (!isCI && cancel == true)
+		if c == nil || !okGroup || !okCancel {
+			bad = append(bad, fmt.Sprintf("runs on pull_request but its workflow-level concurrency is %v, want group: %s, cancel-in-progress: %s (ci.yml, v1.81) or true (another workflow)", wf.Concurrency, refConcurrencyGroup, ciCancelInProgress))
 		}
 	}
 	sched, ok := events["schedule"]
@@ -840,7 +940,9 @@ func TestNightlyCallsTheSecurityScans(t *testing.T) {
 		{"nightly calls another workflow", "nightly", "uses: ./" + scansWorkflowFile, "uses: ./.github/workflows/ci.yml"},
 		{"nightly scans off main", "nightly", "    if: " + nightlyScansIf, "    if: ${{ github.server_url == 'https://github.com' }}"},
 		{"nightly grant below scans.yml's", "nightly", "      issues: write", "      issues: read"},
-		{"scans.yml not callable", "scans", "  workflow_call:\n", ""},
+		// scans-template v1.1.1 (ci-template v1.81): workflow_call carries the
+		// `issue` output, so the whole trigger block goes.
+		{"scans.yml not callable", "scans", "  workflow_call:\n    # v1.1.1: the issue this run wrote, for failure-issue.yml.\n    outputs:\n      issue:\n        description: 'the scan issue number this run opened or updated, empty when none'\n        value: ${{ jobs.scans.outputs.issue }}\n", ""},
 		{"scans.yml not dispatchable", "scans", "  workflow_dispatch:\n", ""},
 		{"scans.yml on dispatch only again", "scans", "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')", "github.event_name == 'workflow_dispatch'"},
 		{"scans.yml drops make security", "scans", "\"make security GO_BUILD_TAGS", "\"make build GO_BUILD_TAGS"},
@@ -1062,6 +1164,17 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate drops gitleaks's check", `needs.gitleaks.result }}" diff`, `needs.gitleaks.result }}" nightly`},
 		{"gosec back in the lint job", "      - name: make build\n", "      - name: make gosec\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make gosec\n      - name: make build\n"},
 		{"govulncheck back in the lint job", "      - name: make build\n", "      - name: make govulncheck\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make govulncheck govulncheck-runtimesecret\n      - name: make build\n"},
+		// v1.81: govulncheck runs on a go.mod or go.sum pull request only, in
+		// the lint job's one step.
+		{"v1.81 govulncheck on every pull request", " && needs.preflight.outputs.gomod == 'true' }}\n", " }}\n"},
+		{"v1.81 govulncheck step renamed", "      - name: " + govulncheckStep + "\n", "      - name: govulncheck\n"},
+		{"v1.81 govulncheck step dropped", "      - name: " + govulncheckStep + "\n        if: " + govulncheckIf + "\n        env:\n          IN_IMAGE_NETWORK: bridge\n        run: |\n          tags=$(printf '%s' \"$GO_BUILD_TAGS\" | tr -s ' ' ',')\n          scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" \"govulncheck -tags '$tags' ./...\"\n", ""},
+		// v1.81: the failure-issue caller stays outside CI Gate and after it.
+		{"gate needs failure-issue", "optee, template-harness, gitleaks]", "optee, template-harness, gitleaks, failure-issue]"},
+		{"failure-issue does not need ci-gate", ", optee, ci-gate]", ", optee]"},
+		{"failure-issue off the schedule", "    if: " + failureIssueIf + "\n", "    if: ${{ always() }}\n"},
+		{"failure-issue calls another workflow", "    uses: " + failureIssueWorkflow + "\n", "    uses: ./.github/workflows/scans.yml\n"},
+		{"failure-issue dropped", "  failure-issue:\n", "  failure-issue-x:\n"},
 		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
 		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},
@@ -1131,6 +1244,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	}
 
 	const wantConc = "concurrency:\n  group: " + refConcurrencyGroup + "\n  cancel-in-progress: true\n"
+	const wantConcV181 = "concurrency:\n  group: " + refConcurrencyGroup + "\n  cancel-in-progress: " + ciCancelInProgress + "\n"
 	for _, tc := range []struct {
 		name, file, src string
 		wantBad         bool
@@ -1144,7 +1258,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"pull_request, per-commit main group", "x.yml", "on:\n  pull_request:\n" + wantConc + "jobs: {}\n", false},
 		{"pull_request, v1.53 main-event group", "x.yml", "on:\n  pull_request:\nconcurrency:\n  group: " + mainEventConcurrencyGroup + "\n  cancel-in-progress: true\njobs: {}\n", false},
 		{"ci.yml, v1.53 main-event group", "ci.yml", "on:\n  pull_request:\n  schedule:\n    - cron: '" + ciSchedule + "'\nconcurrency:\n  group: " + mainEventConcurrencyGroup + "\n  cancel-in-progress: true\njobs: {}\n", true},
-		{"ci.yml, v1.61 group", "ci.yml", "on:\n  pull_request:\n  schedule:\n    - cron: '" + ciSchedule + "'\n" + wantConc + "jobs: {}\n", false},
+		// v1.81: ci.yml keeps the v1.61 group and cancels a pull request run
+		// only; v1.80's literal true would cancel a queue or schedule run.
+		{"ci.yml, v1.61 group with v1.80's literal cancel", "ci.yml", "on:\n  pull_request:\n  schedule:\n    - cron: '" + ciSchedule + "'\n" + wantConc + "jobs: {}\n", true},
+		{"ci.yml, v1.61 group, v1.81 cancel", "ci.yml", "on:\n  pull_request:\n  schedule:\n    - cron: '" + ciSchedule + "'\n" + wantConcV181 + "jobs: {}\n", false},
+		{"ci.yml, v1.81 cancel without schedule", "ci.yml", "on:\n  pull_request:\n  schedule:\n    - cron: '" + ciSchedule + "'\nconcurrency:\n  group: " + refConcurrencyGroup + "\n  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'merge_group' }}\njobs: {}\n", true},
+		{"pull_request, v1.81 cancel", "x.yml", "on:\n  pull_request:\n" + wantConcV181 + "jobs: {}\n", false},
 		{"push only, no concurrency", "x.yml", "on:\n  push:\njobs: {}\n", false},
 		{"scheduled", "x.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\njobs: {}\n", true},
 		{"nightly.yml on its slot", "nightly.yml", "on:\n  schedule:\n    - cron: '" + nightlySchedule + "'\n  workflow_dispatch:\njobs: {}\n", false},

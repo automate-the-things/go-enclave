@@ -91,6 +91,12 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 	}
 	var bad []string
 	for name, job := range wf.Jobs {
+		// ci-template v1.81: the failure-issue job calls failure-issue.yml,
+		// whose own job runs on ubuntu-latest; GitHub allows a `uses:` caller
+		// no runs-on. Only that job, with no runs-on, is exempt.
+		if isFailureIssueCaller(name, job.Uses) && job.RunsOn == nil {
+			continue
+		}
 		if want := wantRunsOn(runners, name); fmt.Sprint(job.RunsOn) != want {
 			bad = append(bad, fmt.Sprintf("job %s: runs-on %v, want %s", name, job.RunsOn, want))
 		}
@@ -147,6 +153,29 @@ func TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse(t *testing.T) {
 				}
 			})
 		}
+	}
+	// v1.81: the runs-on exemption is the failure-issue caller's alone.
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), ciWorkflowFile))
+	if err != nil {
+		t.Fatalf("read %s: %v", ciWorkflowFile, err)
+	}
+	const caller = "    uses: " + failureIssueWorkflow + "\n"
+	for _, tc := range []struct{ name, new string }{
+		{"failure-issue calls another workflow", "    uses: ./.github/workflows/scans.yml\n"},
+		{"failure-issue on a self-hosted label", "    runs-on: self-hosted\n" + caller},
+	} {
+		t.Run("ci.yml/"+tc.name, func(t *testing.T) {
+			if !strings.Contains(string(src), caller) {
+				t.Fatalf("%s no longer contains %q; update this case", ciWorkflowFile, caller)
+			}
+			bad, err := hostedRunnerViolations([]byte(strings.Replace(string(src), caller, tc.new, 1)), templateRunners[ciWorkflowFile])
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(bad) == 0 {
+				t.Fatal("no violation; want a refusal")
+			}
+		})
 	}
 }
 
@@ -237,7 +266,8 @@ func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 
 type proxyWorkflow struct {
 	Jobs map[string]struct {
-		RunsOn any `yaml:"runs-on"`
+		RunsOn any    `yaml:"runs-on"`
+		Uses   string `yaml:"uses"` // a reusable-workflow caller (v1.81 failure-issue)
 		Steps  []struct {
 			Env map[string]any `yaml:"env"`
 			Run string         `yaml:"run"`
