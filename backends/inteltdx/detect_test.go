@@ -13,6 +13,8 @@ import (
 type fakeGuest struct {
 	openErr, reportErr, closeErr error
 	attributes                   uint64
+	// reportType, when set, replaces the TDX REPORTTYPE.TYPE byte.
+	reportType *byte
 
 	path        string
 	fd          int
@@ -42,6 +44,10 @@ func (f *fakeGuest) os() guestOS {
 			for i := range req.tdReport {
 				req.tdReport[i] = 0xA5
 			}
+			req.tdReport[reportTypeOffset] = reportTypeTDX
+			if f.reportType != nil {
+				req.tdReport[reportTypeOffset] = *f.reportType
+			}
 			binary.LittleEndian.PutUint64(req.tdReport[attributesOffset:], f.attributes)
 			return nil
 		},
@@ -62,6 +68,9 @@ func successGuest() *fakeGuest { return &fakeGuest{attributes: 1 << 28} }
 func TestLayoutMatchesTheReference(t *testing.T) {
 	if attributesOffset != 512 {
 		t.Fatalf("attributesOffset = %d, want 512", attributesOffset)
+	}
+	if reportTypeOffset != 0 || reportTypeTDX != 0x81 {
+		t.Fatalf("REPORTTYPE.TYPE at %d = %#x, want 0x81 at 0", reportTypeOffset, reportTypeTDX)
 	}
 	if attributesDebug != 1 {
 		t.Fatalf("attributesDebug = %#x, want bit 0", attributesDebug)
@@ -155,6 +164,51 @@ func TestDetectRefusesDebugTD(t *testing.T) {
 		if f.closed != 1 {
 			t.Fatalf("attributes %#x: closed %d times, want 1", attrs, f.closed)
 		}
+	}
+}
+
+// TestDetectRefusesNonTDXReportType checks that a TDREPORT whose
+// REPORTMACSTRUCT.REPORTTYPE.TYPE is not 0x81 (TDX) is refused at the
+// "reporttype" step, before its attributes are read.
+func TestDetectRefusesNonTDXReportType(t *testing.T) {
+	for _, typ := range []byte{0x00, 0x80, 0x82, 0xFF} {
+		f := &fakeGuest{reportType: &typ}
+		err := f.os().detect(devicePath)
+		var ge *GuestError
+		var rte *ReportTypeError
+		if !errors.As(err, &ge) || ge.Op != "reporttype" || ge.Path != "" {
+			t.Fatalf("type %#x: err = %v, want the reporttype step", typ, err)
+		}
+		if !errors.Is(err, ErrTDXGuestUnavailable) || errors.Is(err, ErrDebugTD) {
+			t.Fatalf("type %#x: err = %v, want ErrTDXGuestUnavailable only", typ, err)
+		}
+		if !errors.As(err, &rte) || rte.Type != typ {
+			t.Fatalf("type %#x: ReportTypeError = %+v", typ, rte)
+		}
+		if f.closed != 1 {
+			t.Fatalf("type %#x: closed %d times, want 1", typ, f.closed)
+		}
+	}
+}
+
+// TestCheckReportTypeReadsOnlyTYPE checks that SUBTYPE, VERSION and the
+// rest of the report do not change the outcome: only the TYPE byte does.
+func TestCheckReportTypeReadsOnlyTYPE(t *testing.T) {
+	report := make([]byte, reportLen)
+	for i := range report {
+		report[i] = 0xFF
+	}
+	report[reportTypeOffset] = reportTypeTDX
+	if err := checkReportType(report); err != nil {
+		t.Fatalf("checkReportType(TDX, SUBTYPE/VERSION 0xFF) = %v, want nil", err)
+	}
+	report[reportTypeOffset+1], report[reportTypeOffset+2] = 0, 1
+	if err := checkReportType(report); err != nil {
+		t.Fatalf("checkReportType(TDX, VERSION 1) = %v, want nil", err)
+	}
+	report[reportTypeOffset] = 0x00
+	if err := checkReportType(report); !errors.Is(err, ErrTDXGuestUnavailable) {
+		t.Fatalf("checkReportType(SGX) = %v, want ErrTDXGuestUnavailable", err)
 	}
 }
 

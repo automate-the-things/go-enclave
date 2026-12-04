@@ -58,3 +58,14 @@ func TestAttributesErrorContract(t *testing.T) {
 		t.Fatalf("%v: want ErrDebugTD only", err)
 	}
 }
+
+func TestReportTypeErrorContract(t *testing.T) {
+	err := &GuestError{Op: "reporttype", Cause: &ReportTypeError{Type: 0x82}}
+	want := "inteltdx: not an Intel TDX trust domain: reporttype: REPORTTYPE.TYPE 0x82, want 0x81 (TDX)"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if !errors.Is(err, ErrTDXGuestUnavailable) || errors.Is(err, ErrDebugTD) {
+		t.Fatalf("%v: want ErrTDXGuestUnavailable only", err)
+	}
+}
