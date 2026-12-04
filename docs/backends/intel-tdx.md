@@ -1,7 +1,7 @@
 # intel-tdx backend — design
 
 > **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
-> Conflicts with this document are defects. The module `backends/inteltdx` is planned and does not exist yet; once it does, it is canonical: where it and this document disagree, fix this document to match it.
+> Conflicts with this document are defects. The module `backends/inteltdx` is canonical: where it and this document disagree, fix this document to match it. Its hardware suite, `backends/inteltdx/integration`, is planned and does not exist yet.
 > The design and test plan of SPEC row [confiner-tdx](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an Intel TDX trust domain. It follows the shape of [amd-sev-snp](amd-sev-snp.md) and the owner's [decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
 
 ## Problem
