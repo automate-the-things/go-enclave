@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.81 history entry, the line after
+	// ciHistoryLine is the start of the v1.81.1 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to"
+	ciHistoryLine = "# v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -98,7 +98,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.81 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.81.1 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {

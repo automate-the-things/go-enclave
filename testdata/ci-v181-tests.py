@@ -162,7 +162,7 @@ step = step_block(CI, "govulncheck (go.mod or go.sum changed, v1.81)")
 check(step is not None, "V0 the step `govulncheck (go.mod or go.sum changed, v1.81)` exists")
 check(CI.count("- name: govulncheck (") == 1, "V0 exactly one govulncheck step in ci.yml")
 check(step is not None and step in (job_block(CI, "lint") or ""), "V0 the step is in the lint job")
-check(CI.startswith("# ci-template: v1.81 "), "V0 line 1 is ci-template v1.81")
+check(re.match(r"# ci-template: v1\.81(\.\d+)? ", CI) is not None, "V0 line 1 is ci-template v1.81 or a v1.81.x patch")
 if step:
     check("IN_IMAGE_NETWORK: bridge" in step, "V1 the step has the network for the vulnerability database")
     check("continue-on-error" not in step and "|| true" not in step, "V1 a finding is not swallowed")
@@ -250,7 +250,8 @@ crc = {"github.server_url": "https://github.com", "github.event_name": "pull_req
 for a in ("opened", "reopened", "ready_for_review"):
     check(render(cr_group, dict(crc, **{"github.event.action": a})) == "code-review-pr-7",
           f"K3 code-review.yml: a {a} run waits in the PR's group code-review-pr-7")
-for f, line in (("code-review.yml", "# code-review-template: v5.15.1 "), ("signatures.yml", "# signatures-template: v2 ")):
+# v5.15.2 (go-xkms #2518) carries v5.15.1's change.
+for f, line in (("code-review.yml", "# code-review-template: v5.15.2 "), ("signatures.yml", "# signatures-template: v2 ")):
     check(read(f).startswith(line), f"K4 {f} line 1 names {line.split(': ')[1].strip()}")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
