@@ -1,7 +1,7 @@
 #!/bin/sh
 # devcontainer.sh — build, run and name the devcontainer images.
 #
-# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command]
+# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name>
 #
 #   tag     print the toolchain image's content-addressed reference,
 #           go-enclave-toolchain:<12 hex> (`make toolchain-image`; lane-verify's
@@ -25,6 +25,14 @@
 #           offline, as the invoking user (`make docker-run CMD='make lint'`);
 #           the command is one string, run by bash -c. Without one, the
 #           image's default command.
+#   builder-create <name>
+#           create a buildx builder with the docker-container driver, its
+#           BuildKit container under the cgroup CI_CGROUP_PARENT (default
+#           ci.slice, as scripts/in-toolchain-image.sh). CI selects it with
+#           BUILDX_BUILDER on a self-hosted runner, so its image builds are
+#           charged to the CI slice; `build` then loads each result.
+#   builder-rm <name>
+#           remove that builder; nothing to do when it does not exist.
 #
 # Runs from the repository root, wherever it is called from.
 set -eu
@@ -106,7 +114,7 @@ held() {
   docker image inspect "$1" >/dev/null 2>&1
 }
 
-[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command]"
+[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name>"
 case $1 in
   tag)
     [ $# -eq 1 ] || die "usage: $0 tag"
@@ -133,6 +141,10 @@ case $1 in
     if [ -n "${GO_BUILD_PROXY:-}" ]; then
       set -- "$@" --secret id=goproxy,env=GO_BUILD_PROXY
     fi
+    # A selected buildx builder (BUILDX_BUILDER: CI's docker-container builder
+    # on a self-hosted runner, `builder-create`) keeps its result in its own
+    # store unless the build loads it into the daemon's.
+    if [ -n "${BUILDX_BUILDER:-}" ]; then set -- "$@" --load; fi
     if held "$ref"; then
       docker tag "$ref" "$repo:latest"
       echo "$ref is already held; tagged $repo:latest"
@@ -141,13 +153,17 @@ case $1 in
       docker tag "$ref" "$repo:latest"
       echo "$ref was built by another job meanwhile; tagged $repo:latest"
     fi
+    held "$ref" || die "$ref was built but is not in the daemon's image store"
     if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
+    # compose build loads its result into the image store with any builder;
+    # the check after it holds it to that.
     if held "$it"; then
       echo "$it is already held"
     elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
       held "$it" || die "building $it failed"
       echo "$it was built by another job meanwhile"
     fi
+    held "$it" || die "$it was built but is not in the daemon's image store"
     echo "built $ref ($repo:latest) and $it"
     ;;
   run)
@@ -166,7 +182,33 @@ case $1 in
       docker compose -f "$compose" -p "$project" run --rm toolchain
     fi
     ;;
+  builder-create)
+    [ $# -eq 2 ] || die "usage: $0 builder-create <name>"
+    docker_ok builder-create
+    matches "$2" '^[A-Za-z0-9][A-Za-z0-9_.-]*$' || die "the builder name must be letters, digits, '_', '.' and '-': $2"
+    # The cgroup the builder's BuildKit container runs under, as
+    # scripts/in-toolchain-image.sh names it: CI_CGROUP_PARENT, default
+    # ci.slice; empty for none.
+    cgroup_parent=${CI_CGROUP_PARENT-ci.slice}
+    if [ -n "$cgroup_parent" ] && ! matches "$cgroup_parent" '^[A-Za-z0-9][A-Za-z0-9_.@:/-]*$'; then
+      die "CI_CGROUP_PARENT must be a cgroup name such as ci.slice, or empty: $cgroup_parent"
+    fi
+    name=$2
+    set -- --name "$name" --driver docker-container
+    if [ -n "$cgroup_parent" ]; then set -- "$@" --driver-opt "cgroup-parent=$cgroup_parent"; fi
+    docker buildx create "$@" --bootstrap >/dev/null || die "creating the buildx builder $name failed"
+    echo "created the buildx builder $name (docker-container, cgroup parent ${cgroup_parent:-none})"
+    ;;
+  builder-rm)
+    [ $# -eq 2 ] || die "usage: $0 builder-rm <name>"
+    docker_ok builder-rm
+    if docker buildx inspect "$2" >/dev/null 2>&1; then
+      docker buildx rm "$2" || die "removing the buildx builder $2 failed"
+    else
+      echo "no buildx builder $2; nothing to remove"
+    fi
+    ;;
   *)
-    die "unknown command '$1' (tag, it-tag, inputs, build, run)"
+    die "unknown command '$1' (tag, it-tag, inputs, build, run, builder-create, builder-rm)"
     ;;
 esac
