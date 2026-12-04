@@ -20,7 +20,7 @@ func TestGetReport0Number(t *testing.T) {
 	)
 	want := uint32((iocRead|iocWrite)<<dirShift | (reportDataLen+reportLen)<<sizeShift | 'T'<<typeShift | 1)
 	if tdxCmdGetReport0 != want {
-		t.Fatalf("tdxCmdGetReport0 = %#x, want %#x", tdxCmdGetReport0, want)
+		t.Fatalf("tdxCmdGetReport0 = %#x, want %#x", uint32(tdxCmdGetReport0), want)
 	}
 }
 
