@@ -1,0 +1,49 @@
+# backends/inteltdx
+
+The go-enclave backend for a process running inside an Intel TDX trust
+domain (TD). It is its own module and requires a released go-enclave root.
+
+The TDX module encrypts the TD's private memory with a key the host never
+holds, so the whole process lies inside the trust boundary. The backend's
+handles are the root package's locked-memory enclaves; it adds
+`enclave.Confiner`, whose `ConfinesProcess` reports true. Its name is `tdx`.
+
+```go
+a, err := enclave.NewAllocator(1 << 20)
+// ...
+b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
+// ...
+if err := enclave.Register(b); err != nil {
+	// ...
+}
+```
+
+## Detection
+
+`New` proves the TD from userspace before it returns:
+
+1. `/dev/tdx_guest` must open read-write; the kernel registers it only when it
+   runs as a TD, and it is root-only by default;
+2. `TDX_CMD_GET_REPORT0`, with zero REPORTDATA, must return the 1024-byte
+   TDREPORT; and
+3. the TDREPORT's `TDINFO.ATTRIBUTES` (the little-endian 64-bit value at byte
+   512) must have its `DEBUG` bit, bit 0, clear.
+
+A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
+matching `ErrTDXGuestUnavailable` whose `Op` names the step: `open`, `report`,
+`attributes` (its `Cause` an `*AttributesError` matching `ErrDebugTD`), or
+`platform` off Linux. The TDREPORT's MAC is not checked and the report is not
+kept or returned.
+
+The backend is not an `enclave.Prober`: `Detect` never selects it, and
+`main` registers it. Attestation and key protection are not in this module.
+
+The design is [docs/backends/intel-tdx.md](../../docs/backends/intel-tdx.md);
+the TDREPORT layout is pinned in
+[docs/reference](../../docs/reference/README.md#intel-tdx-module).
+
+## Tests
+
+Unit tests drive every detection step and refusal through an unexported seam
+and run `backendtest.TestBackend` on the success seam; no device is needed.
+The run inside a real TD is a separate hardware suite.
