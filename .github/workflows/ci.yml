@@ -3341,15 +3341,6 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.GO_BUILD_TAGS != '' && needs.preflight.outputs.docs_only != 'true' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "GO_BUILD_TAGS='$GO_BUILD_TAGS' sh scripts/assert-build-tags.sh"
 
-      # The builder Create the CI image builder made, removed whatever the
-      # job's result (always(): after a failed step or a cancel too); on a
-      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
-      # the create step writes before builder-create runs, never a step
-      # output, so a create that fails half way is still removed.
-      - name: Remove the CI image builder
-        if: ${{ always() && env.BUILDX_BUILDER != '' }}
-        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
-
       # v1.30 (fix 5) ran `make gosec` here on the PR tier; v1.42 brought it
       # back after make security left the image job, and v1.74 added
       # govulncheck on a PR that changes go.mod or go.sum. v1.80: both left
@@ -3376,6 +3367,15 @@ jobs:
         run: |
           tags=$(printf '%s' "$GO_BUILD_TAGS" | tr -s ' ' ',')
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck -tags '$tags' ./..."
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
       # v1.42 (ruling 742 (1)): `Base commit for deps-check (ruling 640)` and
       # `make deps-check` left this job. deps-check reads the module proxy and
