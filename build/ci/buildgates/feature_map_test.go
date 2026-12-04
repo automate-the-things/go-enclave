@@ -236,20 +236,49 @@ func TestFeatureMap_EveryIntegrationTestBelongsToExactlyOneFeature(t *testing.T)
 	}
 }
 
-func TestFeatureMap_EveryDocsDirectoryIsAFeatureAndBack(t *testing.T) {
-	root := repoRoot(t)
+// docsNonFeatureDirs are the directories under docs/ that hold no feature,
+// each with the reason it is not one.
+var docsNonFeatureDirs = map[string]string{
+	// The standards the code implements (handbook documentation.md §9).
+	"reference": "standards text",
+	// Row plans, docs/plans/<issue>.md, which land before a row's lane starts.
+	"plans": "row plans",
+}
+
+// docsFeatureDirs is the set of directories under <root>/docs that must each be
+// a feature in scripts/features.map.
+func docsFeatureDirs(t *testing.T, root string) map[string]bool {
+	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(root, "docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dirs := map[string]bool{}
 	for _, e := range entries {
-		// docs/reference/ holds the standards the code implements
-		// (handbook documentation.md §9), not a feature.
-		if e.IsDir() && e.Name() != "reference" {
+		if _, exempt := docsNonFeatureDirs[e.Name()]; e.IsDir() && !exempt {
 			dirs[e.Name()] = true
 		}
 	}
+	return dirs
+}
+
+func TestFeatureMap_DocsDirectoriesThatAreNotFeatures(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"docs/README.md":          "index\n",
+		"docs/alpha/user.md":      "a\n",
+		"docs/reference/rfc.txt":  "standard\n",
+		"docs/plans/1.md":         "plan\n",
+		"docs/plans/deep/note.md": "plan\n",
+	})
+	got := docsFeatureDirs(t, root)
+	if len(got) != 1 || !got["alpha"] {
+		t.Errorf("docsFeatureDirs = %v, want only alpha: docs/reference/ and docs/plans/ hold no feature", got)
+	}
+}
+
+func TestFeatureMap_EveryDocsDirectoryIsAFeatureAndBack(t *testing.T) {
+	root := repoRoot(t)
+	dirs := docsFeatureDirs(t, root)
 	for _, fl := range readFeatureMap(t, root) {
 		if !dirs[fl.Feature] {
 			t.Errorf("scripts/features.map names feature %s, which has no docs/%s/", fl.Feature, fl.Feature)
