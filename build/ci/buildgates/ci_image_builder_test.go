@@ -97,6 +97,9 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 		if text := builderNameText(c); !hasAll(text, builderNameParts) {
 			out = append(out, fmt.Sprintf("job %s names its builder without all of %s; two jobs, matrix legs or attempts could share it", n, strings.Join(builderNameParts, " ")))
 		}
+		if env, _ := c["env"].(map[string]any); !strings.HasPrefix(fmt.Sprint(env["CI_BUILDER"]), ciBuilderPrefix) {
+			out = append(out, fmt.Sprintf("job %s names its builder (CI_BUILDER) without the prefix %s; builder-reap removes only builders so named, and leaves one without it on the host", n, ciBuilderPrefix))
+		}
 		if remove < 0 || remove != len(steps)-1 || remove < last {
 			out = append(out, fmt.Sprintf("job %s does not remove its builder in its last step (`sh scripts/devcontainer.sh builder-rm`)", n))
 			continue
@@ -239,7 +242,7 @@ const builderCreateStep = `
       - name: Create the CI image builder
         if: runner.environment != 'github-hosted'
         env:
-          CI_BUILDER: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
@@ -274,7 +277,8 @@ func TestImageBuilderViolations(t *testing.T) {
 		{"builder made after the build", "bigdisk", buildStep + builderCreateStep + builderRmStep, "no docker-container builder"},
 		{"builder on hosted runners too", "bigdisk", strings.Replace(builderCreateStep, "        if: runner.environment != 'github-hosted'\n", "", 1) + buildStep + builderRmStep, "without `if: runner.environment"},
 		{"builder not selected", "bigdisk", strings.Replace(builderCreateStep, `BUILDX_BUILDER=$CI_BUILDER`, `NAME=$CI_BUILDER`, 1) + buildStep + builderRmStep, "does not select it"},
-		{"fixed builder name", "bigdisk", strings.Replace(builderCreateStep, "ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}", "ci-image", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"fixed builder name", "bigdisk", strings.Replace(builderCreateStep, "go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}", "go-enclave-ci-image", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"builder name another repository's reap could match", "bigdisk", strings.Replace(builderCreateStep, "CI_BUILDER: go-enclave-ci-", "CI_BUILDER: ci-", 1) + buildStep + builderRmStep, "without the prefix go-enclave-ci-"},
 		{"builder name shared by matrix legs", "bigdisk", strings.Replace(builderCreateStep, "-${{ strategy.job-index }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"builder name shared by attempts", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.run_attempt }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"never removed", "bigdisk", builderCreateStep + buildStep, "does not remove its builder"},
