@@ -267,8 +267,8 @@ def section_o(src):
 
 
 def section_v(src):
-    check(re.match(r"# code-review-template: v5\.15\.([1-9]\d*) ", src) is not None,
-          "V1 line 1 is v5.15.1 or a later v5.15 (v5.15.0 plus ci-template v1.81)")
+    check(re.match(r"# code-review-template: v5\.(15\.([1-9]\d*)|(1[6-9]|[2-9]\d)\.\d+) ", src) is not None,
+          "V1 line 1 is v5.15.1 or later (v5.15.0 plus ci-template v1.81)")
     head = src.split("\njobs:\n")[0]
     check("\n# v5.15.0 (" in head and head.find("\n# v5.15.0 (") < head.find("\n# v5.14.8 ("),
           "V2 the v5.15.0 changelog entry comes before v5.14.8's")
@@ -361,8 +361,8 @@ def section_z(src):
     ff = fn(oc, "fallback_fits")
     lim_d = int(once(r"\n      FALLBACK_MAX_DIFF_BYTES: ([0-9]+)\n", "\n" + oc, "FALLBACK_MAX_DIFF_BYTES"))
     lim_f = int(once(r"\n      FALLBACK_MAX_FILES_BYTES: ([0-9]+)\n", "\n" + oc, "FALLBACK_MAX_FILES_BYTES"))
-    check(0 < lim_d <= 128 * 1024 and 0 < lim_f <= lim_d,
-          f"Z0 the limits are set and leave the 64k-token context room for the prompt ({lim_d}, {lim_f})")
+    check(0 < lim_d <= 192 * 1024 and 0 < lim_f <= lim_d,
+          f"Z0 the limits are set and leave a model slot room for the prompt ({lim_d}, {lim_f}; v5.16.1: 192 KiB at most)")
     prep = step(oc, "Prepare the reviewer's config, the change and the prompt")
     i, j = prep.find('fallback_fits "$OC_DATA/change.diff" "$OC_DATA/files.txt"'), prep.find("nonce=$(od")
     check(0 < i < j and 'if [ "$MODE" = fallback ]; then' in prep[i - 80:i],
