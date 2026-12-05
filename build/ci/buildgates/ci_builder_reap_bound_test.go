@@ -2,6 +2,7 @@ package buildgates
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,7 +34,8 @@ func jobTimeoutMinutes(job map[string]any) (int, error) {
 	case uint64:
 		return int(n), nil
 	case float64:
-		return int(n), nil
+		// Round up: a job of 60.5 minutes outlives a 60-minute bound.
+		return int(math.Ceil(n)), nil
 	case string:
 		i, err := strconv.Atoi(strings.TrimSpace(n))
 		if err != nil {
@@ -44,9 +46,17 @@ func jobTimeoutMinutes(job map[string]any) (int, error) {
 	return 0, fmt.Errorf("timeout-minutes %v has type %T", v, v)
 }
 
+// builderJobSteps are the devcontainer.sh commands that mark a job whose
+// builder the reap must leave alone while the job lives: a job that creates a
+// go-enclave-ci-* builder, and a job that reaps them.
+var builderJobSteps = []string{"devcontainer.sh builder-create", "devcontainer.sh builder-reap"}
+
 // longestReapingJobTimeout returns the longest timeout-minutes among the
-// jobs of one workflow that run `devcontainer.sh builder-reap`, and the
-// job that sets it. It returns 0 when no job reaps.
+// jobs of one workflow that run `devcontainer.sh builder-create` or
+// `devcontainer.sh builder-reap`, and the job that sets it. The reap is safe
+// only if no live builder is older than its bound, and a builder lives as long
+// as the job that created it, so a job that creates without reaping counts.
+// It returns 0 when no job creates or reaps.
 func longestReapingJobTimeout(src []byte) (int, string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
@@ -54,14 +64,16 @@ func longestReapingJobTimeout(src []byte) (int, string, error) {
 	}
 	longest, which := 0, ""
 	for n, job := range jobs {
-		reaps := false
+		builds := false
 		for _, s := range jobSteps(job) {
-			if strings.Contains(stepField(s, "run"), "devcontainer.sh builder-reap") {
-				reaps = true
-				break
+			run := stepField(s, "run")
+			for _, cmd := range builderJobSteps {
+				if strings.Contains(run, cmd) {
+					builds = true
+				}
 			}
 		}
-		if !reaps {
+		if !builds {
 			continue
 		}
 		m, err := jobTimeoutMinutes(job)
@@ -76,8 +88,8 @@ func longestReapingJobTimeout(src []byte) (int, string, error) {
 }
 
 // builderReapBoundViolation reports when builder-reap's default age bound,
-// read from the script source, is below the longest timeout of a reaping job
-// plus five minutes: a builder younger than that may belong to a live job.
+// read from the script source, is below the longest timeout of a job that
+// creates or reaps builders plus five minutes: a builder younger than that may belong to a live job.
 func builderReapBoundViolation(script []byte, longestMinutes int, job string) (string, error) {
 	m := builderReapDefaultRE.FindSubmatch(script)
 	if m == nil {
@@ -89,14 +101,15 @@ func builderReapBoundViolation(script []byte, longestMinutes int, job string) (s
 	}
 	want := (longestMinutes + 5) * 60
 	if got < want {
-		return fmt.Sprintf("builder-reap's default age bound %d s is below the longest reaping job timeout (%s, %d minutes) plus five minutes, %d s: it can reap a live job's builder", got, job, longestMinutes, want), nil
+		return fmt.Sprintf("builder-reap's default age bound %d s is below the longest timeout of a job that creates or reaps builders (%s, %d minutes) plus five minutes, %d s: it can reap a live job's builder", got, job, longestMinutes, want), nil
 	}
 	return "", nil
 }
 
 // TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout holds the
 // default age bound of `devcontainer.sh builder-reap` to at least the longest
-// timeout-minutes of any workflow job that reaps, plus five minutes.
+// timeout-minutes of any workflow job that creates or reaps builders, plus
+// five minutes.
 func TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout(t *testing.T) {
 	root := repoRoot(t)
 	files := workflowFiles(t, root)
@@ -118,7 +131,7 @@ func TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout(t *testing.
 		}
 	}
 	if longest == 0 {
-		t.Fatal("no workflow job runs devcontainer.sh builder-reap")
+		t.Fatal("no workflow job runs devcontainer.sh builder-create or builder-reap")
 	}
 	script, err := os.ReadFile(filepath.Join(root, "scripts", "devcontainer.sh"))
 	if err != nil {
