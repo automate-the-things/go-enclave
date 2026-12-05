@@ -1,15 +1,18 @@
 #!/bin/sh
-# release-ci-gate.sh merged <sha> <branch>: require a success CI Gate check run on the merged release pull request's head.
+# release-ci-gate.sh merged <sha> <branch> | main <sha>: require a success CI Gate check run on the head of the pull request merged as <sha> (from release branch <branch>, or from any branch into main).
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
 
-usage="usage: $0 merged <sha> <release-branch>"
-[ $# -eq 3 ] && [ "$1" = merged ] || die "$usage"
+usage="usage: $0 merged <sha> <release-branch> | $0 main <sha>"
+case $#:${1-} in
+  3:merged) branch=$3 ;;
+  2:main) branch= ;;
+  *) die "$usage" ;;
+esac
 sha=$2
-branch=$3
 matches "$sha" '^[0-9a-f]{40}$' || die "'$sha' is not a full commit id"
-matches "$branch" '^release/v[0-9A-Za-z.-]+$' || die "'$branch' is not a release branch"
+[ -z "$branch" ] || matches "$branch" '^release/v[0-9A-Za-z.-]+$' || die "'$branch' is not a release branch"
 
 api=${FORGE_API_URL-}
 forge_repo=${FORGE_REPOSITORY-}
@@ -61,8 +64,11 @@ code=$(get "commits/$sha/pulls" "$work/pulls") || code=000
 [ "$code" = 200 ] || die "could not read the forge's pull requests for $sha (HTTP $code); refusing to release on an unanswered check"
 pr=$(jq -r --arg sha "$sha" --arg branch "$branch" '
   [.[]? | select(.merge_commit_sha == $sha and .merged_at != null
-                 and .head.ref == $branch and .base.ref == "main")]
+                 and ($branch == "" or .head.ref == $branch) and .base.ref == "main")]
   | if length == 1 then "\(.[0].number) \(.[0].head.sha)" else empty end' "$work/pulls" 2>/dev/null) || pr=
+if [ -z "$pr" ] && [ -z "$branch" ]; then
+  die "no pull request into main was merged as $sha; tag only a commit a merged pull request put on main"
+fi
 [ -n "$pr" ] || die "no pull request from $branch was merged as $sha; tag only the commit the release pull request's merge put on main"
 number=${pr%% *}
 head=${pr#* }

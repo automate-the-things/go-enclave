@@ -855,6 +855,13 @@ release-alpha:
 release-tag:
 	@sh scripts/release-tag.sh
 
+## release-tag-modules: After the root tag and the go.mod bump merged, tag each backends/<module>/VERSION on main's HEAD and push the tags (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-tag-modules.sh: every backends/<module>/go.mod must
+# require the root at VERSION, and HEAD's pull request must have CI Gate success.
+.PHONY: release-tag-modules
+release-tag-modules:
+	@sh scripts/release-tag-modules.sh
+
 # RELEASE TARGETS: release.yml calls these, never the scripts directly. Each
 # takes TAG=vX.Y.Z[-pre].
 
