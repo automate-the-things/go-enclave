@@ -23,6 +23,7 @@ rules.
 | `make integration-test` / `make integration-test-<feature>` | The integration suite in the devcontainer (needs Docker); never on the host |
 | `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
+| `make integration-test-amd-sev` | The `amdsev` backend's hardware run, as root on an AMD SEV host: a guest per mode in `AMDSEV_GUESTS` (default `sev sev-es`) and a plain KVM control |
 | `make verify-pr` | The checks a branch passes before its PR opens, on what it changes against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` / `make ci` | The full gate without Docker / with Docker |
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
@@ -40,8 +41,8 @@ fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequ
 - In the root package, constructors return interfaces and concrete types stay
   unexported.
 - Importing a package registers nothing. `main` calls `Register`.
-- The root module depends only on `golang.org/x/sys`. `backends/tpm` and
-  `backends/armtrustzone` are separate modules that require a released root,
+- The root module depends only on `golang.org/x/sys`. `backends/amdsev`,
+  `backends/tpm` and `backends/armtrustzone` are separate modules that require a released root,
   never the reverse. No `replace` directives and no `go.work`: the Makefile
   sets `GOWORK=off`.
 - Shipped source cites no issue numbers; `make lint-gates` checks this.
@@ -83,6 +84,8 @@ The other constraints are GOOS and GOARCH: per-OS files such as
                             Sealer, backends, Detect, linux-secretmem, WipeAll
 providertest/               conformance suite for KeyProtector and RootUnsealer providers
 backendtest/                conformance suite for backends
+backends/amdsev/            AMD SEV-SNP guest backend, Confiner (its own module);
+                            integration/ is its hardware suite (amdsev tag)
 backends/tpm/               TPM 2.0 KeyProtector (its own module)
 backends/armtrustzone/      OP-TEE backend and KeyProtector (its own module)
 internal/memscan/           process-memory scan the residue tests share (Linux)
