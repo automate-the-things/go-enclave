@@ -29,6 +29,9 @@ var ciPythonSuites = []string{
 	// The merge queue proof (v1.80): preflight's tested-tree step, CI Gate's
 	// mqproven, and the gitleaks job's PR-diff scan.
 	"testdata/merge-queue-proof-tests.py",
+	// The CI Gate name and the trigger list (v1.81.1): no labeled or
+	// unlabeled trigger, and the gate is named CI Gate.
+	"testdata/ci-trigger-gate-name-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
