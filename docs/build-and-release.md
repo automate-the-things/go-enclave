@@ -367,7 +367,7 @@ drives the runner on a stub `go`.
 
 ## CI
 
-`ci.yml` is the handbook's CI template v1.80, named on its first line. Where
+`ci.yml` is the handbook's CI template v1.81.1, named on its first line. Where
 the repository departs from the template, the line carries a `CUSTOMIZE`
 comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
@@ -544,6 +544,8 @@ pull request, and a run the schedule guard refused.
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. A fork's pull request never runs it |
 | `ghcr-optee-fixture.yml` | dispatch only | Publishes the OP-TEE fixture image from a `docker save` archive (modes `placeholder` and `fixture`), checking its config digest before and after the push |
+| `failure-issue.yml` | called by the last job of `ci.yml` (its schedule runs), `nightly.yml` and `toolchain-image.yml` (its publish runs on `main`); github.com only | Opens or updates one issue per failed workflow, by a fixed title, and closes it on the workflow's next green run; the handbook's failure-issue template |
+| `pr-closed.yml` | a pull request into `main` closed or merged (`pull_request_target`); github.com only | Cancels the closed pull request's own queued and running `ci.yml` and `code-review.yml` runs on its head commit, matched by run name; it checks out nothing. The handbook's pr-closed template |
 
 `TOOL_INSTALL=1`, the default, installs a missing pin into `bin/tools/`.
 `TOOL_INSTALL=0` installs nothing and fails closed. `ci.yml` sets neither,
@@ -580,7 +582,7 @@ security bump goes before anything else, alone.
 
 | Kind | What the pass reads | What the batch does |
 |---|---|---|
-| Go modules | `make deps-check` in the five modules (the root, `build/ci/buildgates`, `backends/tpm`, `backends/armtrustzone`, `backends/amdsev`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
+| Go modules | `make deps-check` in the six modules (the root, `build/ci/buildgates`, `backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
 | Tool pins and the Go image | Each pin in `scripts/tool-pins.sh` against its upstream latest; `GO_IMAGE` in `build/docker/devcontainer/Dockerfile` against the latest Go patch release | Moves a pin's version and all of its hashes together; moves `GO_IMAGE` together with the `go` line of every `go.mod` |
 | Template versions | The first line of each workflow under `.github/workflows/` against the handbook template's current version | One commit per template version, with this repository's `CUSTOMIZE` lines applied again; `ciTemplateHeader`, `ciHistoryLine` and the carried `testdata/*-tests.py` suites change with it |
 | Dependabot | Open alerts and bot pull requests | Pending: its procedure is not settled yet |
