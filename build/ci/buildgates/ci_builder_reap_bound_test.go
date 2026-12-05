@@ -135,6 +135,7 @@ func TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout(t *testing.
 
 func TestLongestReapingJobTimeout(t *testing.T) {
 	reap := "      - run: sh scripts/devcontainer.sh builder-reap\n"
+	create := "      - run: sh scripts/devcontainer.sh builder-create\n"
 	tests := []struct {
 		name    string
 		yaml    string
@@ -147,6 +148,8 @@ func TestLongestReapingJobTimeout(t *testing.T) {
 		{"unset timeout is the default", "jobs:\n  a:\n    steps:\n" + reap, defaultJobTimeoutMinutes, "a", false},
 		{"string timeout", "jobs:\n  a:\n    timeout-minutes: '45'\n    steps:\n" + reap, 45, "a", false},
 		{"expression timeout", "jobs:\n  a:\n    timeout-minutes: ${{ inputs.t }}\n    steps:\n" + reap, 0, "", true},
+		{"creating job counts without a reap", "jobs:\n  a:\n    timeout-minutes: 60\n    steps:\n" + reap + "  b:\n    timeout-minutes: 500\n    steps:\n" + create, 500, "b", false},
+		{"fractional timeout rounds up", "jobs:\n  a:\n    timeout-minutes: 60.5\n    steps:\n" + reap, 61, "a", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,5 +191,25 @@ func TestBuilderReapBoundViolation(t *testing.T) {
 				t.Errorf("violation %q, wantBad %v", msg, tc.wantBad)
 			}
 		})
+	}
+}
+
+// TestBuilderReapBoundCreateOnlyJobViolation runs the whole check on a fixture
+// workflow whose job creates a builder without reaping one: its timeout, above
+// the bound, must turn the check red.
+func TestBuilderReapBoundCreateOnlyJobViolation(t *testing.T) {
+	workflow := "jobs:\n" +
+		"  reap:\n    timeout-minutes: 60\n    steps:\n      - run: sh scripts/devcontainer.sh builder-reap\n" +
+		"  build:\n    timeout-minutes: 300\n    steps:\n      - run: sh scripts/devcontainer.sh builder-create\n"
+	longest, job, err := longestReapingJobTimeout([]byte(workflow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := builderReapBoundViolation([]byte("    min_age=${2:-11100}\n"), longest, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg == "" {
+		t.Errorf("a builder-create-only job of %d minutes (%q) passed a bound of 11100 s", longest, job)
 	}
 }
