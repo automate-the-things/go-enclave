@@ -10,9 +10,17 @@ import (
 func TestGuestErrorContract(t *testing.T) {
 	cause := &os.PathError{Op: "open", Path: devicePath, Err: syscall.EACCES}
 	err := error(&GuestError{Op: "open", Path: devicePath, Cause: cause})
-	want := `inteltdx: not an Intel TDX trust domain: open "/dev/tdx_guest": open /dev/tdx_guest: permission denied`
+	want := `inteltdx: not an Intel TDX trust domain: open: open /dev/tdx_guest: permission denied`
 	if err.Error() != want {
-		t.Fatalf("Error() = %q, want %q", err.Error(), want)
+		t.Fatalf("Error() = %q, want %q (the device path once)", err.Error(), want)
+	}
+	if got := err.(*GuestError).Path; got != devicePath {
+		t.Fatalf("Path = %q, want %q", got, devicePath)
+	}
+	other := &GuestError{Op: "open", Path: devicePath, Cause: &os.PathError{Op: "open", Path: "/dev/other", Err: syscall.EACCES}}
+	wantOther := `inteltdx: not an Intel TDX trust domain: open "/dev/tdx_guest": open /dev/other: permission denied`
+	if other.Error() != wantOther {
+		t.Fatalf("Error() = %q, want %q", other.Error(), wantOther)
 	}
 	if !errors.Is(err, ErrTDXGuestUnavailable) || !errors.Is(err, syscall.EACCES) {
 		t.Fatalf("%v does not match ErrTDXGuestUnavailable and EACCES", err)
