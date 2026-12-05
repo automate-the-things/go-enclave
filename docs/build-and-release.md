@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-05
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -112,6 +112,7 @@ The published commit is then checked with
 | `make release-candidate VERSION=vX.Y.Z-rc.N` | pre-release |
 | `make release VERSION=vX.Y.Z` | production |
 | `make release-tag VERSION=…` | any of the three, after the release pull request merged |
+| `make release-tag-modules VERSION=…` | after the root tag, once each `backends/<module>/go.mod` requires the root at it ([the first public release](#the-first-public-release)) |
 
 A release is two steps, because `main`'s ruleset takes a commit only through a
 pull request whose `CI Gate` check passed, and nobody pushes `main` directly:
@@ -248,33 +249,66 @@ make consumer-check TAG=vX.Y.Z-alpha
 ### The first public release
 
 The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
-`make release-alpha`. There is no release candidate, no staging week and no
-plain `vX.Y.Z` for it ([SPEC release criteria](SPEC.md#release-criteria)).
+`make release-alpha`. The default number is `v0.13.0-alpha`; the maintainer
+confirms it at the cut. There is no release candidate, no staging week, no
+`-rc.N` and no plain `vX.Y.Z` for it
+([SPEC release criteria](SPEC.md#release-criteria)).
 
 - The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
   the tag. `make check-releasability` scans them like any tracked file, and
   no file is stripped at publish ([releasability](#releasability)).
 - The published commit is the alpha tag's own commit on `main`; no separate
   publication commit is made.
-- The nested modules `backends/tpm`, `backends/armtrustzone` and
-  `backends/amdsev` each get a path-prefixed tag
+- Every backend module, each directory under `backends/` that holds a
+  `go.mod` (`backends/amdsev`, `backends/armtrustzone`, `backends/inteltdx`
+  and `backends/tpm`), gets a path-prefixed tag
   `backends/<module>/vX.Y.Z-alpha`, on the `main` commit whose
   `backends/<module>/go.mod` requires the root at that alpha.
+- Nothing is announced before the tag's `release.yml` run is green.
 
 The steps, in order:
 
 1. `make release-alpha VERSION=vX.Y.Z-alpha` prepares `release/vX.Y.Z-alpha`;
    its pull request merges into `main` once `CI Gate` is green, and
    `make release-tag VERSION=vX.Y.Z-alpha` tags the merge commit.
-2. The tag's `release.yml` run passes: `make release-verify`, the full gate
-   with FIPS and trivy, and `make consumer-check`.
-3. `make release-tree-check TAG=vX.Y.Z-alpha REF=vX.Y.Z-alpha` passes: the
-   published commit is the tag's commit, so the two trees are the same tree.
-4. A pull request bumps each `backends/<module>/go.mod` to require the root at
-   `vX.Y.Z-alpha` and merges into `main`.
-5. The maintainer tags that `main` commit `backends/<module>/vX.Y.Z-alpha` for
-   each backend module. No make target cuts these tags yet.
-6. `make consumer-check` passes for each backend module at its tag.
+2. The tag's `release.yml` run is the gate. Its jobs `verify`, `gate`,
+   `integration` and `consumer` run `make release-verify`, the full gate with
+   FIPS and trivy, the integration suite and `make consumer-check`.
+3. On the tag, the maintainer runs `make release-verify TAG=vX.Y.Z-alpha
+   MAIN_REF=dev/main`, `make consumer-check TAG=vX.Y.Z-alpha` and
+   `make release-tree-check TAG=vX.Y.Z-alpha REF=vX.Y.Z-alpha`: the published
+   commit is the tag's commit, so the two trees are the same tree.
+4. A pull request from the maintenance branch moves each
+   `backends/<module>/go.mod` and `go.sum` to require the root at
+   `vX.Y.Z-alpha`, and merges into `main`.
+5. On that merge commit, `make release-tag-modules VERSION=vX.Y.Z-alpha` tags
+   every backend module ([below](#what-release-tag-modulessh-refuses)).
+6. `release.yml` triggers on `v*` tags only, so no workflow runs for the
+   nested tags. The maintainer runs `make consumer-check` by hand for each
+   backend module at its tag.
+
+### What `release-tag-modules.sh` refuses
+
+Run on `main` after the root tag's workflow passed and the go.mod bump merged.
+Before it tags, it refuses:
+
+- a missing version, or one that is not a release version;
+- any branch but `main`, a dirty tree, and a local `main` that is not `dev`'s
+  `main` as just fetched;
+- a root tag `VERSION` that is not on `dev`, or a `dev` it cannot query;
+- a `backends/<module>/go.mod` that does not require the root module at
+  `VERSION`;
+- a `backends/<module>/VERSION` tag that exists locally or on `dev`;
+- a HEAD the forge does not name as the merge commit of a merged pull request
+  into `main`, or a `CI Gate` check run on that pull request's head that is
+  not `success` (`release-ci-gate.sh main <sha>`);
+- a `dev` whose `refs/heads/release-lock` cannot be read or does not read as
+  an object name.
+
+Then it creates every tag, signed and annotated, and pushes them with the
+move of `dev`'s release lock to the tagged commit in one atomic push, leased
+on the lock it read ([release order](#release-order-the-release-lock)). When
+`dev` refuses that push, it deletes the local tags; nothing was written.
 
 ## Gates
 
@@ -656,6 +690,7 @@ rules.
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
 | `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
 | `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
 | `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
