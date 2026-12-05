@@ -51,13 +51,13 @@ func jobTimeoutMinutes(job map[string]any) (int, error) {
 // go-enclave-ci-* builder, and a job that reaps them.
 var builderJobSteps = []string{"devcontainer.sh builder-create", "devcontainer.sh builder-reap"}
 
-// longestReapingJobTimeout returns the longest timeout-minutes among the
+// longestBuilderJobTimeout returns the longest timeout-minutes among the
 // jobs of one workflow that run `devcontainer.sh builder-create` or
 // `devcontainer.sh builder-reap`, and the job that sets it. The reap is safe
 // only if no live builder is older than its bound, and a builder lives as long
 // as the job that created it, so a job that creates without reaping counts.
 // It returns 0 when no job creates or reaps.
-func longestReapingJobTimeout(src []byte) (int, string, error) {
+func longestBuilderJobTimeout(src []byte) (int, string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
 		return 0, "", err
@@ -70,6 +70,7 @@ func longestReapingJobTimeout(src []byte) (int, string, error) {
 			for _, cmd := range builderJobSteps {
 				if strings.Contains(run, cmd) {
 					builds = true
+					break
 				}
 			}
 		}
@@ -89,7 +90,8 @@ func longestReapingJobTimeout(src []byte) (int, string, error) {
 
 // builderReapBoundViolation reports when builder-reap's default age bound,
 // read from the script source, is below the longest timeout of a job that
-// creates or reaps builders plus five minutes: a builder younger than that may belong to a live job.
+// creates or reaps builders plus five minutes: a builder younger than that
+// may belong to a live job.
 func builderReapBoundViolation(script []byte, longestMinutes int, job string) (string, error) {
 	m := builderReapDefaultRE.FindSubmatch(script)
 	if m == nil {
@@ -122,7 +124,7 @@ func TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, job, err := longestReapingJobTimeout(src)
+		m, job, err := longestBuilderJobTimeout(src)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
@@ -146,7 +148,7 @@ func TestScriptsDevcontainer_BuilderReapBoundCoversLongestJobTimeout(t *testing.
 	}
 }
 
-func TestLongestReapingJobTimeout(t *testing.T) {
+func TestLongestBuilderJobTimeout(t *testing.T) {
 	reap := "      - run: sh scripts/devcontainer.sh builder-reap\n"
 	create := "      - run: sh scripts/devcontainer.sh builder-create\n"
 	tests := []struct {
@@ -166,7 +168,7 @@ func TestLongestReapingJobTimeout(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, job, err := longestReapingJobTimeout([]byte(tc.yaml))
+			got, job, err := longestBuilderJobTimeout([]byte(tc.yaml))
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
 			}
@@ -214,7 +216,7 @@ func TestBuilderReapBoundCreateOnlyJobViolation(t *testing.T) {
 	workflow := "jobs:\n" +
 		"  reap:\n    timeout-minutes: 60\n    steps:\n      - run: sh scripts/devcontainer.sh builder-reap\n" +
 		"  build:\n    timeout-minutes: 300\n    steps:\n      - run: sh scripts/devcontainer.sh builder-create\n"
-	longest, job, err := longestReapingJobTimeout([]byte(workflow))
+	longest, job, err := longestBuilderJobTimeout([]byte(workflow))
 	if err != nil {
 		t.Fatal(err)
 	}
