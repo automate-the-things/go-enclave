@@ -250,8 +250,9 @@ crc = {"github.server_url": "https://github.com", "github.event_name": "pull_req
 for a in ("opened", "reopened", "ready_for_review"):
     check(render(cr_group, dict(crc, **{"github.event.action": a})) == "code-review-pr-7",
           f"K3 code-review.yml: a {a} run waits in the PR's group code-review-pr-7")
-# v5.15.2 (go-xkms #2518) carries v5.15.1's change.
-for f, line in (("code-review.yml", "# code-review-template: v5.15.2 "), ("signatures.yml", "# signatures-template: v2 ")):
+# v5.15.2 (go-xkms #2518) carries v5.15.1's change; v5.16.0
+# (code-review-v5160-tests.py) carries both.
+for f, line in (("code-review.yml", "# code-review-template: v5.16.0 "), ("signatures.yml", "# signatures-template: v2 ")):
     check(read(f).startswith(line), f"K4 {f} line 1 names {line.split(': ')[1].strip()}")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
