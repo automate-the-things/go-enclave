@@ -47,8 +47,9 @@ func run() int {
 		}
 	}
 	// The tests' working and temporary directory, on the initrd's own
-	// writable root.
-	if err := os.MkdirAll("/tmp", 0o1777); err != nil {
+	// writable root. The tests run as root; one that drops its credential
+	// brings its own directory.
+	if err := os.MkdirAll("/tmp", 0o750); err != nil {
 		return fail("mkdir /tmp: %v", err)
 	}
 	lim := unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}
