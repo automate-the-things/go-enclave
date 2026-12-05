@@ -37,8 +37,9 @@
 #           remove the builders go-enclave's CI left behind when a runner was
 #           killed: each buildx_buildkit_go-enclave-ci-*0 container, its _state
 #           volume and its buildx record, created at least min-age-seconds ago
-#           (default 11100, the longest job timeout plus five minutes, as
-#           scripts/reap-stale-ci-stacks.sh). The runner hosts are shared, and
+#           (default 11100, as scripts/reap-stale-ci-stacks.sh: at least the
+#           longest timeout of a job that reaps, plus five minutes). The
+#           runner hosts are shared, and
 #           a builder carries no label of ours, so the name prefix
 #           go-enclave-ci- (every CI_BUILDER in ci.yml) is the scope: a younger
 #           builder, or any container, volume or builder not so named (another
@@ -233,9 +234,10 @@ case $1 in
   builder-reap)
     [ $# -le 2 ] || die "usage: $0 builder-reap [min-age-seconds]"
     docker_ok builder-reap
-    # The age bound is scripts/reap-stale-ci-stacks.sh's: the longest job
-    # timeout in ci.yml (180 minutes) plus five, so no live job's builder is
-    # ever old enough. Only go-enclave's own builders, named
+    # The age bound is scripts/reap-stale-ci-stacks.sh's, and at least the
+    # longest timeout-minutes of any workflow job that runs builder-reap plus
+    # five minutes, so no live job's builder is ever old enough (the
+    # buildgates test reads both and fails when it is not). Only go-enclave's own builders, named
     # $ci_builder_prefix*, are candidates; the hosts are shared.
     min_age=${2:-11100}
     matches "$min_age" '^[0-9]+$' || die "min-age-seconds must be a number: $min_age"
