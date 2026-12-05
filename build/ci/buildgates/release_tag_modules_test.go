@@ -201,9 +201,10 @@ func TestScriptsReleaseTagModules_RefusesBeforeItTags(t *testing.T) {
 
 func TestScriptsReleaseTagModules_LeavesNoTagWhenThePushIsRefused(t *testing.T) {
 	r := newTagModulesRepo(t)
-	main := r.git(r.bare, "rev-parse", "main")
-	// Another release moves the lock after every read and before the push.
-	r.beforePush("set -e\ngit --git-dir='" + r.bare + "' update-ref " + releaseLock + " " + main + "\n")
+	// Another release moves the lock, to the root's release commit, after
+	// every read and before the push.
+	other := r.git(r.bare, "rev-parse", "main^")
+	r.beforePush("set -e\ngit --git-dir='" + r.bare + "' update-ref " + releaseLock + " " + other + "\n")
 	out, ok := r.tagModules(tagModulesVersion)
 	if _, err := os.Stat(r.env["AGENT_GIT"] + ".before-push"); err == nil {
 		t.Fatalf("release-tag-modules never pushed, so nothing interleaved:\n%s", out)
@@ -219,7 +220,7 @@ func TestScriptsReleaseTagModules_LeavesNoTagWhenThePushIsRefused(t *testing.T) 
 			t.Fatalf("a refused push left tags %q in %s:\n%s", got, dir, out)
 		}
 	}
-	if got := r.git(r.bare, "rev-parse", releaseLock); got != main {
-		t.Fatalf("dev's release lock is %s, want the other release's %s", got, main)
+	if got := r.git(r.bare, "rev-parse", releaseLock); got != other {
+		t.Fatalf("dev's release lock is %s, want the other release's %s", got, other)
 	}
 }
