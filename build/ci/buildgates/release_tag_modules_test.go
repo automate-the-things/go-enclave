@@ -1,0 +1,225 @@
+package buildgates
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The root module's path and release in a tagModulesRepo, and the backend
+// modules it holds. backends/docs has no go.mod: it is not a module and is
+// never tagged.
+const (
+	tagModulesRoot    = "example.com/root"
+	tagModulesVersion = "v1.4.0-alpha"
+)
+
+var tagModulesModules = []string{"backends/alpha", "backends/beta"}
+
+// newTagModulesRepo is a releaseRepo after the root's release: the root tag
+// tagModulesVersion is on dev, and main's HEAD is the merged pull request
+// that bumped every backend module's go.mod to require the root at it. The
+// forge names that pull request, from a branch that is not a release
+// branch, with a green CI Gate on its head. Tags are signed with a stand-in
+// ssh-keygen (signaturesFakeKeygen), so git verify-tag checks them.
+func newTagModulesRepo(t *testing.T) *releaseRepo {
+	t.Helper()
+	r := newReleaseRepo(t)
+	keys := t.TempDir()
+	keygen := filepath.Join(keys, "ssh-keygen")
+	writeExecutable(t, keygen, []byte(signaturesFakeKeygen))
+	key := filepath.Join(keys, "key")
+	signers := filepath.Join(keys, "allowed-signers")
+	for path, body := range map[string]string{key: "KEYT", signers: "t@example.com ssh-ed25519 KEYT\n"} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, kv := range [][2]string{
+		{"gpg.format", "ssh"}, {"gpg.ssh.program", keygen},
+		{"user.signingkey", key}, {"gpg.ssh.allowedSignersFile", signers},
+	} {
+		r.env["GIT_CONFIG_KEY_"+string(rune('0'+i))] = kv[0]
+		r.env["GIT_CONFIG_VALUE_"+string(rune('0'+i))] = kv[1]
+	}
+	r.env["GIT_CONFIG_COUNT"] = "4"
+
+	rootSHA := r.git(r.dir, "rev-parse", "HEAD")
+	r.git(r.bare, "tag", tagModulesVersion, rootSHA)
+	r.write(map[string]string{
+		"go.mod":                "module " + tagModulesRoot + "\n\ngo 1.24\n",
+		"backends/alpha/go.mod": "module " + tagModulesRoot + "/backends/alpha\n\ngo 1.24\n\nrequire " + tagModulesRoot + " " + tagModulesVersion + "\n",
+		"backends/beta/go.mod": "module " + tagModulesRoot + "/backends/beta\n\ngo 1.24\n\nrequire (\n" +
+			"\tgolang.org/x/sys v0.30.0 // indirect\n\t" + tagModulesRoot + " " + tagModulesVersion + " // the root\n)\n",
+		"backends/docs/README.md": "not a module\n",
+	})
+	r.landOnMain("chore(deps): require the root at " + tagModulesVersion + " (#9)")
+	return r
+}
+
+// write writes files (path, content) under the repository.
+func (r *releaseRepo) write(files map[string]string) {
+	r.t.Helper()
+	for name, body := range files {
+		p := filepath.Join(r.dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+// landOnMain commits the working tree on main, pushes it to dev's main and
+// has the forge name it the merge commit of a merged pull request into main
+// whose head has a green CI Gate.
+func (r *releaseRepo) landOnMain(msg string) string {
+	r.t.Helper()
+	r.git(r.dir, "add", "-A")
+	r.git(r.dir, "commit", "-q", "-m", msg)
+	r.git(r.dir, "push", "-q", "dev", "main")
+	head := r.git(r.dir, "rev-parse", "HEAD")
+	prHead := strings.Repeat("ab", 20)
+	merged := "2026-11-17T00:00:00Z"
+	r.forge.setState(prHead, "success")
+	r.forge.setPulls(head, fakePull{
+		Number: 9, State: "closed", MergeCommitSHA: head, MergedAt: &merged,
+		Head: fakePullRe{Ref: "maintenance/bump", SHA: prHead}, Base: fakePullRe{Ref: "main"},
+	})
+	return head
+}
+
+func (r *releaseRepo) tagModules(version string) (string, bool) {
+	r.t.Helper()
+	return runScript(r.t, r.dir, mergeEnv(r.env, map[string]string{"VERSION": version}), "release-tag-modules.sh")
+}
+
+// moduleTags is every backends/ tag in dir.
+func (r *releaseRepo) moduleTags(dir string) string {
+	r.t.Helper()
+	return r.git(dir, "tag", "-l", "backends/*")
+}
+
+func TestScriptsReleaseTagModules_TagsEveryBackendModule(t *testing.T) {
+	r := newTagModulesRepo(t)
+	head := r.git(r.dir, "rev-parse", "HEAD")
+	out, ok := r.tagModules(tagModulesVersion)
+	if !ok {
+		t.Fatalf("release-tag-modules refused:\n%s", out)
+	}
+	var want []string
+	for _, m := range tagModulesModules {
+		tag := m + "/" + tagModulesVersion
+		want = append(want, tag)
+		for _, dir := range []string{r.dir, r.bare} {
+			if got := r.git(dir, "cat-file", "-t", "refs/tags/"+tag); got != "tag" {
+				t.Fatalf("%s in %s is a %q, want an annotated tag:\n%s", tag, dir, got, out)
+			}
+			if got := r.git(dir, "rev-parse", tag+"^{commit}"); got != head {
+				t.Fatalf("%s in %s tags %s, want main's HEAD %s", tag, dir, got, head)
+			}
+		}
+		if body := r.git(r.bare, "cat-file", "tag", tag); !strings.Contains(body, "-----BEGIN SSH SIGNATURE-----") {
+			t.Fatalf("%s on dev is not signed:\n%s", tag, body)
+		}
+		r.git(r.bare, "verify-tag", tag)
+	}
+	if got := r.moduleTags(r.bare); got != strings.Join(want, "\n") {
+		t.Fatalf("dev holds backend tags %q, want %q (backends/docs has no go.mod)", got, want)
+	}
+	if got := r.git(r.bare, "rev-parse", releaseLock); got != head {
+		t.Fatalf("dev's release lock is %s, want the tagged commit %s", got, head)
+	}
+}
+
+func TestScriptsReleaseTagModules_RefusesBeforeItTags(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		setup         func(r *releaseRepo)
+		wantMsg       string
+	}{
+		{"no version", "", nil, "state the version explicitly"},
+		{"not a release version", "v1.4.0-beta", nil, "is not vX.Y.Z"},
+		{"another branch", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.dir, "checkout", "-q", "-b", "other")
+		}, "nested module tags are cut from main; you are on other"},
+		{"a dirty tree", tagModulesVersion, func(r *releaseRepo) {
+			r.write(map[string]string{"stray": "x\n"})
+		}, "working tree not clean"},
+		{"main behind dev", tagModulesVersion, func(r *releaseRepo) {
+			r.advanceDev("a later change")
+		}, "is not dev/main"},
+		{"no root tag on dev", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "-d", tagModulesVersion)
+		}, "the root tag " + tagModulesVersion + " is not on dev"},
+		{"a module requires an older root", tagModulesVersion, func(r *releaseRepo) {
+			r.write(map[string]string{"backends/beta/go.mod": "module " + tagModulesRoot + "/backends/beta\n\ngo 1.24\n\nrequire " + tagModulesRoot + " v1.3.0-alpha\n"})
+			r.landOnMain("chore: an older root")
+		}, "backends/beta/go.mod requires " + tagModulesRoot + " at v1.3.0-alpha, not " + tagModulesVersion},
+		{"a module does not require the root", tagModulesVersion, func(r *releaseRepo) {
+			r.write(map[string]string{"backends/alpha/go.mod": "module " + tagModulesRoot + "/backends/alpha\n\ngo 1.24\n"})
+			r.landOnMain("chore: no root")
+		}, "backends/alpha/go.mod requires " + tagModulesRoot + " at no version, not " + tagModulesVersion},
+		{"a module tag exists locally", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.dir, "tag", "backends/beta/"+tagModulesVersion)
+		}, "tag backends/beta/" + tagModulesVersion + " already exists locally"},
+		{"a module tag exists on dev", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "backends/alpha/"+tagModulesVersion, "main")
+		}, "already exists on dev: backends/alpha/" + tagModulesVersion},
+		{"no merged pull request names HEAD", tagModulesVersion, func(r *releaseRepo) {
+			r.forge.setPulls(r.git(r.dir, "rev-parse", "HEAD"))
+		}, "no pull request into main was merged as"},
+		{"CI Gate failed on the pull request", tagModulesVersion, func(r *releaseRepo) {
+			r.forge.setState(strings.Repeat("ab", 20), "failure")
+		}, "CI Gate is not success"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTagModulesRepo(t)
+			if tc.setup != nil {
+				tc.setup(r)
+			}
+			before := r.state()
+			lock := r.git(r.bare, "for-each-ref", "--format=%(objectname)", releaseLock)
+			out, ok := r.tagModules(tc.version)
+			if ok {
+				t.Fatalf("release-tag-modules passed, want a refusal naming %q:\n%s", tc.wantMsg, out)
+			}
+			if !strings.Contains(out, tc.wantMsg) {
+				t.Fatalf("refusal does not name %q:\n%s", tc.wantMsg, out)
+			}
+			if after := r.state(); after != before {
+				t.Fatalf("a refused run changed the repository or dev:\n%s", out)
+			}
+			if got := r.git(r.bare, "for-each-ref", "--format=%(objectname)", releaseLock); got != lock {
+				t.Fatalf("a refused run moved dev's release lock from %q to %q", lock, got)
+			}
+		})
+	}
+}
+
+func TestScriptsReleaseTagModules_LeavesNoTagWhenThePushIsRefused(t *testing.T) {
+	r := newTagModulesRepo(t)
+	main := r.git(r.bare, "rev-parse", "main")
+	// Another release moves the lock after every read and before the push.
+	r.beforePush("set -e\ngit --git-dir='" + r.bare + "' update-ref " + releaseLock + " " + main + "\n")
+	out, ok := r.tagModules(tagModulesVersion)
+	if _, err := os.Stat(r.env["AGENT_GIT"] + ".before-push"); err == nil {
+		t.Fatalf("release-tag-modules never pushed, so nothing interleaved:\n%s", out)
+	}
+	if ok {
+		t.Fatalf("release-tag-modules passed after dev's release lock moved, want a refusal:\n%s", out)
+	}
+	if !strings.Contains(out, "nothing was written") {
+		t.Fatalf("refusal does not say nothing was written:\n%s", out)
+	}
+	for _, dir := range []string{r.dir, r.bare} {
+		if got := r.moduleTags(dir); got != "" {
+			t.Fatalf("a refused push left tags %q in %s:\n%s", got, dir, out)
+		}
+	}
+	if got := r.git(r.bare, "rev-parse", releaseLock); got != main {
+		t.Fatalf("dev's release lock is %s, want the other release's %s", got, main)
+	}
+}
