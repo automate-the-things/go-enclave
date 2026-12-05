@@ -235,10 +235,13 @@ case $1 in
     [ $# -le 2 ] || die "usage: $0 builder-reap [min-age-seconds]"
     docker_ok builder-reap
     # The age bound is scripts/reap-stale-ci-stacks.sh's, and at least the
-    # longest timeout-minutes of any workflow job that runs builder-reap plus
-    # five minutes, so no live job's builder is ever old enough (the
-    # buildgates test reads both and fails when it is not). Only go-enclave's own builders, named
-    # $ci_builder_prefix*, are candidates; the hosts are shared.
+    # longest timeout-minutes of any workflow job that runs builder-create or
+    # builder-reap plus five minutes, so no live job's builder is ever old
+    # enough. Two buildgates tests fail when it is not:
+    # ci_builder_reap_test.go holds it to the stack reaper's bound, and
+    # ci_builder_reap_bound_test.go to the longest job timeout. Only
+    # go-enclave's own builders, named $ci_builder_prefix*, are candidates;
+    # the hosts are shared.
     min_age=${2:-11100}
     matches "$min_age" '^[0-9]+$' || die "min-age-seconds must be a number: $min_age"
     now=$(date +%s)
