@@ -1,13 +1,13 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-15
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-05
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
 [memory enclave](../memory-enclave/user.md), is the default. This module also
 ships the [linux-secretmem](../linux-secretmem/user.md) backend
 (`enclave.NewSecretMemory`). Hardware backends ship as their own modules:
-[arm-trustzone](#arm-trustzone) today, with TEEs and secure elements
+[arm-trustzone](#arm-trustzone) and [amd-sev-snp](#amd-sev-snp) today, with TEEs and secure elements
 [proposed](#proposed-hardware-backends). A sealer can keep its keys in a backend
 (`WithBackend`) and `Sealed.OpenIn` can open into one; see
 [sealing](../sealing/user.md) ([architecture](architecture.md)).
@@ -136,13 +136,58 @@ test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL yet; against
 a TA without them, `Connect` and `Random` work but the first seal fails with a
 `*CommandError` for command `0x3`.
 
+## amd-sev-snp
+
+`github.com/jeremyhahn/go-enclave/backends/amdsev` is the backend for a
+process inside an AMD SEV-SNP guest ([design](amd-sev-snp.md)). Its handles
+are the root's locked-memory enclaves, drawn on the allocator you give it;
+what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
+reports true and which it holds with `CapabilityConfine` beside
+`CapabilityImport`. Construct it in `main` and register it:
+
+```go
+a, err := enclave.NewAllocator(1 << 20)
+if err != nil {
+	return err
+}
+b, err := amdsev.New(a) // refuses outside an SEV-SNP guest
+if err != nil {
+	return err // errors.Is(err, amdsev.ErrSNPGuestUnavailable)
+}
+if err := enclave.Register(b); err != nil {
+	return err
+}
+```
+
+`New` returns the backend only when the guest kernel answers for SNP, through
+`/dev/sev-guest` or else the configfs-tsm `sev_guest` provider, and the
+guest's policy forbids debugging. On the host, in a plain KVM guest and in an
+SEV or SEV-ES guest without SNP it returns a nil backend and a
+`*amdsev.GuestError`, and nothing claims confinement. It is no `Prober`, so
+`Detect` never selects it. To require the claim, test the backend for
+`enclave.Confiner`:
+
+```go
+c, ok := b.(enclave.Confiner)
+if !ok || !c.ConfinesProcess() {
+	return errors.New("this program must run inside an SEV-SNP guest")
+}
+```
+
+The claim covers the host: SNP encrypts the guest's memory, so the host and
+its hypervisor cannot read the process's pages. It does not cover the guest
+itself: the guest kernel, guest root and `ptrace` inside the guest reach the
+material as they would outside a confidential VM. It does not attest the
+guest; evidence and the SNP derived key are go-xkms's.
+
 ## Proposed hardware backends
 
 None is proposed today.
 
-A program in an AMD SEV-SNP or Intel TDX confidential VM keeps its usual
-backend: the VM already encrypts every page of the guest against the host.
-Its attestation and SEV-SNP sealing are proposed in
+A program in an Intel TDX confidential VM keeps its usual backend: the VM
+already encrypts every page of the guest against the host. A program in an
+AMD SEV-SNP guest can register the [amd-sev-snp](#amd-sev-snp) backend to
+claim it. Its attestation and SEV-SNP sealing are proposed in
 [confidential-vm.md](confidential-vm.md), which is not a backend.
 
 ## Troubleshooting
@@ -155,6 +200,11 @@ Its attestation and SEV-SNP sealing are proposed in
 | `*CapabilityError` | The handle or backend lacks what the operation needs, such as byte access to a secure element's key. Choose a backend that provides it; nothing falls back silently. |
 | `*armtrustzone.CommandError` with `Command` `0x3` (code `0xffff000a` or `0xffff0006`) from a seal | The trusted application has no SEAL command. Install a TA release that has SEAL and UNSEAL. |
 | `enclave.ErrSealedAuthentication` from an open through the arm-trustzone `KeyProtector` | The blob was sealed by another device or TA, or was altered. It cannot be opened here; re-seal from source on this device. |
+| `amdsev.ErrSNPGuestUnavailable`, `*GuestError` `Op` `open` on `/dev/sev-guest` | The device is missing (`ENOENT`: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP) or refused this process (`EACCES`: it is root-only by default). Run as root inside an SEV-SNP guest whose kernel has `CONFIG_SEV_GUEST`. `Next` carries the configfs-tsm step's refusal. |
+| `*GuestError` `Op` `report` | `SNP_GET_REPORT` failed, or the firmware answered with a non-zero status or a report of the wrong size (`ErrReportRefused`). Check the guest kernel and the host firmware. |
+| `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. |
+| `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read. It is the device step's `Next`. |
+| `*GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux SEV-SNP guest can run it. |
 
 ## Upgrading
 

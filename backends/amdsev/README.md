@@ -25,7 +25,15 @@ if err := enclave.Register(b); err != nil {
 1. `/dev/sev-guest` must open and answer `SNP_GET_REPORT` (requested at
    VMPL 3) with firmware status 0 and a 1184-byte report; else
 2. a configfs-tsm entry under `/sys/kernel/config/tsm/report` must name the
-   `sev_guest` provider.
+   `sev_guest` provider and return a 1184-byte report from `outblob`.
+
+Whichever step returns the report, `New` reads its `POLICY` field and
+refuses when the `DEBUG` bit, bit 19, is set: a guest the host may debug has
+memory the host can decrypt. That refusal is a `*GuestError` with `Op`
+`policy` whose `Cause` is a `*PolicyError` matching `ErrDebugPolicy`; a
+device report with `DEBUG` set is final, and `New` does not try configfs-tsm
+after it. The report's signature is not verified and the report is not kept:
+attestation is not in this module.
 
 A CPUID or `/proc/cpuinfo` flag is never taken as proof. On a host, a plain
 VM, or an SEV or SEV-ES guest without SNP, `New` returns a `*GuestError`

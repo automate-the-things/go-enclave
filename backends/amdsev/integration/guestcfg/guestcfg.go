@@ -51,7 +51,7 @@ type Config struct {
 // DefaultRun is the in-guest test selection for a mode.
 func DefaultRun(mode string) string {
 	if mode == ModeSNP {
-		return "^TestAmdSev_Guest(Conformance|HoldNeedle)$"
+		return "^TestAmdSev_Guest(Conformance|NonRootRefusal|HoldNeedle)$"
 	}
 	return "^TestAmdSev_Guest(Refusal|HoldNeedle)$"
 }
