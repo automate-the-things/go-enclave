@@ -10,8 +10,9 @@
 // [New] proves SNP from userspace before it returns a backend: the guest's
 // SEV-SNP device must answer an SNP_GET_REPORT request on /dev/sev-guest, or a
 // configfs-tsm report entry must name the sev_guest provider. A CPUID or
-// /proc/cpuinfo flag alone is never taken as proof. On a host, a plain VM, or
-// an SEV or SEV-ES guest without SNP, New returns an error matching
+// /proc/cpuinfo flag alone is never taken as proof. On a host, a plain VM, an
+// SEV or SEV-ES guest without SNP, an SNP guest whose report's POLICY has the
+// DEBUG bit set, or a platform other than Linux, New returns an error matching
 // [ErrSNPGuestUnavailable].
 //
 // Attestation and key protection are not in this module.
