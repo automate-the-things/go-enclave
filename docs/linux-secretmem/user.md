@@ -28,14 +28,18 @@ Elsewhere the backend still builds: `NewSecretMemory` returns
 
 ## Register it and detect
 
-Nothing registers the backend on import. `main` builds it over the
-`Allocator` whose budget it shares with locked memory, registers it, and calls
+Nothing registers the backend on import. `main` installs an `Allocator` as
+the process allocator with `SetAllocator`, so the backend and locked memory
+share its one budget, builds the backend over it, registers it, and calls
 `Detect`:
 
 ```go
 alloc, err := enclave.NewAllocator(16 << 20)
 if err != nil {
 	return err
+}
+if err := enclave.SetAllocator(alloc); err != nil {
+	return err // ErrAllocatorInstalled: a ProcessAllocator call came first
 }
 secretmem, err := enclave.NewSecretMemory(alloc)
 switch {
@@ -64,10 +68,20 @@ releases it. `WipeAll` sweeps it. `handle.Backend().Name()` is
 `enclave.SecretMemoryBackendName` (`"linux-secretmem"`).
 
 ```go
-h, err := backend.(enclave.Importer).Import(ctx, material)
+var h enclave.Handle
+if imp, ok := backend.(enclave.Importer); ok {
+	h, err = imp.Import(ctx, material)
+} else {
+	// Locked memory, the fallback Detect returns, is not an Importer:
+	// allocate through the Allocator instead.
+	h, err = alloc.New(material)
+}
+if err != nil {
+	return err
+}
 ```
 
-`Import` wipes `material` on every return path. A refusal is a
+`Import` and `Allocator.New` wipe `material` on every return path. A refusal is a
 `*enclave.MemfdSecretError`, never a memory enclave in its place.
 
 ## Open sealed values into it

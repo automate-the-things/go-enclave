@@ -11,6 +11,9 @@ reports true.
 ```go
 a, err := enclave.NewAllocator(1 << 20)
 // ...
+if err := enclave.SetAllocator(a); err != nil { // one budget for the process
+	// ...
+}
 b, err := amdsev.New(a) // errors.Is(err, amdsev.ErrSNPGuestUnavailable) off SNP
 // ...
 if err := enclave.Register(b); err != nil {
