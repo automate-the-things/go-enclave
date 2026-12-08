@@ -225,7 +225,7 @@ for d in $pkgs; do
   has_go "$base" "$d" && continue
   m=$(module_of "$d")
   # The floor binds the root module's packages, as make coverage does. The
-  # backend modules run under test-backends with no floor, and a package
+  # backend modules run under test-backend-modules with no floor, and a package
   # with no non-test Go file has no statement to count: step 6 tests both.
   case $m in
     .) ;;

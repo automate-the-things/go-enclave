@@ -554,7 +554,7 @@ check all 'rc_is 0' 'called "$lint_diff"' 'called "golangci-lint b : run --new-f
   'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ."' 'says "tests: ran go test -race on: backends/b"'
 
 # The floor binds the root module's packages, as make coverage does; the
-# backend modules run under test-backends without it, so a new package there
+# backend modules run under test-backend-modules without it, so a new package there
 # has its tests run in its own module and is held to no floor.
 topic backends/b/newp/a.go
 vrun STUB_HITS=0
