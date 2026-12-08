@@ -34,7 +34,7 @@ import (
 // that would leave a schedule there.
 //
 // There is no constructor for sealed bytes: the envelope format is internal,
-// unversioned and keyed to a process-lifetime Sealer.
+// carries an internal version and is keyed to a process-lifetime Sealer.
 //
 // A Sealed owns no locked pages and is not destroyed by [WipeAll].
 // After a sweep it may still report [Sealed.IsAlive] while
@@ -86,11 +86,12 @@ type Sealed interface {
 	// importer wipes the scratch, which is then destroyed, so the plaintext never
 	// reaches the heap. The caller owns the returned handle and must Destroy it.
 	//
-	// It returns [ErrInvalidBackend] for a nil or typed-nil b, a
+	// It returns [ErrInvalidBackend] for a nil or typed-nil b and a
 	// [*CapabilityError] naming [CapabilityImport] for a backend that cannot
-	// import, before anything is decrypted, and one naming [CapabilityBytes]
-	// when the handle the backend returned has no [ByteAccess], which is
-	// destroyed. These checks precede the destroyed check. A backend's own
+	// import, before anything is decrypted; these two checks precede the
+	// destroyed check. After the value is decrypted and imported, it returns
+	// a [*CapabilityError] naming [CapabilityBytes] when the handle the
+	// backend returned has no [ByteAccess], which is destroyed. A backend's own
 	// failure is joined under [ErrOpenFailed], except [ErrInvalidImport] and the
 	// capability refusals, which are returned as they are. Otherwise it returns
 	// what Open returns.
