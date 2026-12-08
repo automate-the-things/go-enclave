@@ -1,6 +1,6 @@
 # Backend conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > The conformance suite for the [backend seam](../backends/architecture.md). Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -105,7 +105,8 @@ for.
 | `Config`, `HandleCase`, `TestBackend`, the lifecycle, concurrency and config checks | [backendtest/backendtest.go](../../backendtest/backendtest.go) |
 | Per-capability checks, capability sets | [backendtest/capabilities.go](../../backendtest/capabilities.go) |
 | Residue sweep | [backendtest/residue.go](../../backendtest/residue.go); the `/proc/self/mem` scan it shares with the root package's tests is [internal/memscan](../../internal/memscan/memscan_linux.go) |
-| `ErrInvalidConfig`/`ConfigError`, `ErrAborted`/`AbortedError`, `ErrNotMeasured`/`NotMeasuredError`, `ErrUncheckedCapability`/`UncheckedCapabilityError`, `FindingsError`, `PropertyError` | [backendtest/errors.go](../../backendtest/errors.go) |
+| The refusal check a hardware module runs on a host without its hardware: `CheckRefusal`, `RefusalConfig` and the `PropertyRefusal*` constants | [backendtest/refusal.go](../../backendtest/refusal.go) |
+| `ErrInvalidConfig`/`ConfigError`, `ErrAborted`/`AbortedError`, `ErrNotMeasured`/`NotMeasuredError`, `ErrBudgetNotMeasured`/`BudgetNotMeasuredError`, `ErrNoEndpoint`/`EndpointError`, `ErrNoRegistration`/`RegistrationError`, `ErrUncheckedCapability`/`UncheckedCapabilityError`, `FindingsError`, `PropertyError` | [backendtest/errors.go](../../backendtest/errors.go) |
 
 The backend under test is the author's and lives in the author's module; the
 seam it implements is go-enclave's

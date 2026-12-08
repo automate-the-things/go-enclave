@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	enclave "github.com/jeremyhahn/go-enclave"
 )
@@ -661,6 +662,16 @@ func checkSweeper(r *report, cfg Config) {
 	if !hasCap(cfg.BackendCapabilities, enclave.CapabilitySweep) {
 		return
 	}
+	borrowCase := -1
+	for i, hc := range cfg.Handles {
+		if hasCap(hc.Capabilities, enclave.CapabilityBytes) {
+			borrowCase = i
+			break
+		}
+	}
+	if borrowCase < 0 {
+		r.note("backendtest: Sweeper: the held-borrow probe needs a case with %s; no case has it", enclave.CapabilityBytes)
+	}
 	for _, ctx := range []context.Context{nil, canceledContext(r.ctx)} {
 		b, err := newBackend(cfg)
 		if err != nil {
@@ -701,7 +712,136 @@ func checkSweeper(r *report, cfg Config) {
 		if held, err := sw.Sweep(ctx); held != 0 || err != nil {
 			r.fail(property, "a repeated Sweep(%s) = %d, %v; want 0, nil", contextName(ctx), held, err)
 		}
+		if borrowCase >= 0 {
+			checkSweepHeld(r, cfg, cfg.Handles[borrowCase], ctx)
+		}
 	}
+}
+
+// checkSweepHeld calls Sweep(ctx), ctx nil or ended, on a fresh backend whose
+// one handle, of case hc, has a WithBytes borrow held open. Sweep must return
+// within sweepBound without waiting for the borrow, count the handle held and
+// leave its material alone; once the borrow ends, a Sweep destroys it. Every
+// wait is bounded and the borrow is always released.
+func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
+	const property = "Sweeper"
+	who := hc.Name + ": Sweep(" + contextName(ctx) + ") with a borrow open"
+	b, err := newBackend(cfg)
+	if err != nil {
+		r.fail(property, "%v", err)
+		return
+	}
+	sw, ok := b.(enclave.Sweeper)
+	if !ok {
+		return
+	}
+	h, _, err := newHandleFromBackend(r.ctx, b, hc)
+	if err != nil {
+		r.fail(property, "%s: %v", hc.Name, err)
+		return
+	}
+	ba, ok := h.(enclave.ByteAccess)
+	if !ok {
+		_ = destroy(h)
+		return
+	}
+	c := constantsOf(h)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	free := func() { releaseOnce.Do(func() { close(release) }) }
+	defer free()
+	borrow := make(chan error, 1)
+	// changed is written before borrow is sent and read after it is received.
+	var changed bool
+	go func() {
+		borrow <- ba.WithBytes(func(v []byte) error {
+			at := append([]byte(nil), v...)
+			close(entered)
+			<-release
+			changed = !bytes.Equal(v, at)
+			enclave.Wipe(at)
+			return nil
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-borrow:
+		r.fail(property, "%s: WithBytes = %v without calling fn", hc.Name, err)
+		_ = destroy(h)
+		return
+	case <-time.After(sweepBound):
+		r.fail(property, "%s: WithBytes did not call fn within %v", hc.Name, sweepBound)
+		return
+	case <-r.ctx.Done():
+		return
+	}
+
+	type result struct {
+		held int
+		err  error
+	}
+	swept := make(chan result, 1)
+	go func() {
+		held, err := sw.Sweep(ctx)
+		swept <- result{held, err}
+	}()
+	var res result
+	returned := false
+	select {
+	case res = <-swept:
+		returned = true
+	case <-time.After(sweepBound):
+		r.fail(property, "%s did not return within %v: it waits for the borrow", who, sweepBound)
+	case <-r.ctx.Done():
+	}
+	if returned {
+		if errors.Is(res.err, context.Canceled) || errors.Is(res.err, context.DeadlineExceeded) {
+			r.fail(property, "%s = %d, %v; a context ending is not an error", who, res.held, res.err)
+		}
+		switch {
+		case !h.IsAlive():
+			r.fail(property, "%s: the handle reads destroyed before the borrow ends", who)
+		case res.held == 0:
+			r.fail(property, "%s = 0, %v with the borrowed handle alive; want it counted held", who, res.err)
+		}
+	}
+
+	free()
+	select {
+	case err := <-borrow:
+		if err != nil {
+			r.fail(property, "%s: WithBytes = %v", who, err)
+		}
+		if changed {
+			r.fail(property, "%s: the material changed while the borrow was open", who)
+		}
+	case <-time.After(sweepBound):
+		r.fail(property, "%s: WithBytes did not return within %v of fn returning", who, sweepBound)
+		return
+	case <-r.ctx.Done():
+		return
+	}
+	if !returned {
+		select {
+		case <-swept:
+		case <-time.After(sweepBound):
+			r.fail(property, "%s did not return within %v of the borrow ending", who, sweepBound)
+			return
+		case <-r.ctx.Done():
+			return
+		}
+	}
+
+	if held, err := sw.Sweep(r.ctx); held != 0 || err != nil {
+		r.fail(property, "%s: Sweep once the borrow ended = %d, %v; want 0, nil", hc.Name, held, err)
+	}
+	if h.IsAlive() {
+		r.fail(property, "%s: handle is alive after the borrow ended and Sweep ran", hc.Name)
+	} else {
+		checkDestroyed(r, property, hc.Name+": after Sweep once a held borrow ended", h, b, c)
+	}
+	_ = destroy(h)
 }
 
 func checkConfiner(r *report, cfg Config) {

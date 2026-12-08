@@ -552,7 +552,7 @@ SWTPM_PORT      ?= 2321
 SWTPM_CTRL_PORT ?= 2322
 $(call raw_bind,SWTPM_PORT SWTPM_CTRL_PORT)
 
-## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance and blob-length tests, under -race, on the host (swtpm and swtpm-tools installed)
+## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance, blob-length and reclaim tests (TestReclaimAfterInterrupt_OnSWTPM), under -race, on the host (swtpm and swtpm-tools installed)
 # scripts/swtpm-fixture.sh starts swtpm on loopback TCP with its state in a
 # temporary directory, runs the tests with the host's Go against
 # GO_ENCLAVE_SWTPM=tcp:127.0.0.1:$(SWTPM_PORT), and stops swtpm and removes

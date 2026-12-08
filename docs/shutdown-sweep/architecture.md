@@ -1,6 +1,6 @@
 # Shutdown sweep — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -36,7 +36,8 @@ ledger:
   is sequentially consistent, so no wake-up is lost.
 - **A sweep generation** (`sweepGen`) is bumped before anything is destroyed
   and again on return, so it is odd exactly while a sweep runs. Sealing uses it
-  to answer `Openable` and to detect a sweep overlapping its first root unseal.
+  to answer `Openable`, to detect a sweep overlapping its first root unseal,
+  and to detect a sweep overlapping a KEK rotation.
 - **Backends second.** After the locked-memory phase, the sweep snapshots the
   registered non-default `Sweeper`s under the registry's read lock, releases
   it, and calls each in name order with the caller's `ctx`. Their held counts
@@ -127,7 +128,7 @@ only the owed borrows bound the call.
 | Ledgers, orphans, `WipeAll`, wake mechanism, generation, the `holders`-counting locks, `TryLock` classification, `settleRelease` | [registry.go](../../registry.go) |
 | `holders` field, release body (`releaseLocked`), `publish` (every constructor's last step) | [enclave.go](../../enclave.go) |
 | Orphan creation (failed rollback keeps the mapping) | [mapping.go](../../mapping.go) (`abandon`), [enclave.go](../../enclave.go) (`publish`), [allocator.go](../../allocator.go) (`admit` decides the refund) |
-| Generation consumers | [sealer.go](../../sealer.go), [sealed.go](../../sealed.go) |
+| Generation consumers | [sealer.go](../../sealer.go), [hierarchy.go](../../hierarchy.go) (KEK rotation) |
 
 Ownership: go-enclave owns the process-wide teardown; the consuming binary
 calls it and a library never does

@@ -1,6 +1,6 @@
 # Backend conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Check that a backend you wrote honors the [backend seam](../backends/user.md)
@@ -78,6 +78,40 @@ On a platform without the sweep, or where it cannot measure, set
 `SkipResidueSweep` to the reason. The run logs it through `Logf`; without it the
 result is a `*NotMeasuredError`.
 
+## Check that a hardware module refuses cleanly
+
+A backend module for hardware must also behave on a host without it.
+`backendtest.CheckRefusal` checks that `New` and your hardware probe refuse
+with your typed unavailable error naming the step that failed, register no
+backend, and leave the process's locked-memory budget unchanged. Call it from
+a test that runs on a host without the hardware, not in parallel with tests
+that register a backend or change the budget:
+
+```go
+func TestRefusesWithoutHardware(t *testing.T) {
+	err := backendtest.CheckRefusal(t.Context(), backendtest.RefusalConfig{
+		New:   func() (enclave.Backend, error) { return mybackend.Connect("") },
+		Probe: mybackend.Probe, // nil if the only probe runs inside New
+		Step: func(err error) (string, bool) {
+			var ue *mybackend.UnavailableError
+			if !errors.As(err, &ue) {
+				return "", false
+			}
+			return ue.Step, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+A nil `New` or `Step` is `ErrInvalidConfig`. Otherwise the result is nil or a
+`*FindingsError` whose `*PropertyError`s name the broken property
+(`PropertyRefusalNew` … `PropertyRefusalBudget`); an installed budget that
+cannot be read is `ErrBudgetNotMeasured`, never a pass. The checks are in
+[engineering.md](engineering.md#what-checkrefusal-checks).
+
 ## Read the result
 
 `TestBackend` returns nil, or an error to print. Tell the cases apart with
@@ -111,7 +145,7 @@ config that claims what the suite cannot exercise, and inside a
 
 | Error | Cause and fix |
 |---|---|
-| `ErrInvalidConfig` (`*ConfigError`) | `Field` says which field is wrong: no `New`, no `Handles`, a case with an empty or duplicate name, a case setting both or neither of `New` and `Import`, a non-positive `ImportSize`, or a repeated capability. Fix the config. |
+| `ErrInvalidConfig` (`*ConfigError`) | `Field` says which field is wrong: no `New`, no `Handles`, a case with an empty or duplicate name, a case setting both or neither of `New` and `Import`, a non-positive `ImportSize`, a repeated capability, or a capability listed on the wrong side of the seam (a handle capability in `BackendCapabilities`, or a backend capability in a case's `Capabilities`). Fix the config. |
 | `ErrUncheckedCapability` | The suite cannot exercise a capability you declared: an unknown one, `CapabilityFreeze` without `CapabilityBytes`, `CapabilityImport` with no imported case, a signing key that is not ECDSA, RSA or Ed25519, a decryption key that is not RSA, a derived key it cannot compare, or an `Attester` without `VerifyEvidence`. `Reason` says which; add what it names or stop claiming the capability. |
 | `ErrNotMeasured` | The residue sweep could not run, or the material is under 16 bytes or one repeated byte. Fix the host, give the case random material, or set `SkipResidueSweep` with a reason. |
 | `ErrAborted` | The context ended first. Give the run a longer deadline; findings reported with it are real. |
