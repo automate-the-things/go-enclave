@@ -46,21 +46,26 @@ var allocatorIDs atomic.Uint64
 type Allocator interface {
 	// Import is New behind the [Importer] contract: it resolves opts with
 	// [NewImportSpec] and admits material into a new frozen enclave, wiping
-	// material on every path. Locked memory holds every purpose, since the
+	// material on every path except a read-only one. Locked memory holds every purpose, since the
 	// enclave's [ByteAccess] meets each purpose's contract; a key for
 	// [AlgorithmAES256GCM] must be 32 bytes. Nothing is admitted once ctx has
 	// ended; a nil ctx never ends.
 	//
-	// It returns [ErrInvalidImport] for options NewImportSpec refuses or a key
-	// of the wrong length, ctx's error, and otherwise what New returns.
+	// It returns [ErrSourceReadOnly] for material this process cannot write,
+	// leaving it as it was, [ErrInvalidImport] for options NewImportSpec
+	// refuses or a key of the wrong length, ctx's error, and otherwise what
+	// New returns.
 	Importer
 
 	// New admits [LockedSize](len(data)) bytes and moves data into a new
 	// frozen enclave holding that reservation until its Destroy runs; callers
 	// must Destroy it or the reservation leaks. data is wiped before New
-	// returns, on every path. On failure the enclave is a nil interface.
+	// returns, on every path except a read-only one. On failure the enclave
+	// is a nil interface.
 	//
 	// Errors, each leaving the budget unchanged unless noted:
+	//   - [ErrSourceReadOnly] when this process cannot write data, such as a
+	//     frozen enclave's view inside its WithBytes; data is left as it was;
 	//   - [ErrEmptyEnclave] when data is empty;
 	//   - [ErrBudgetExhausted] (as a [BudgetError]), before any syscall;
 	//   - [ErrLockedMemoryUnavailable] when the kernel refuses the lock. If
@@ -290,6 +295,10 @@ func (a *budgetAllocator) New(data []byte) (ByteAccess, error) {
 
 // admitData is [Allocator.New] returning the implementation.
 func (a *budgetAllocator) admitData(data []byte) (*lockedRegion, error) {
+	// First: every path below wipes data, and wiping a frozen view faults.
+	if readOnly(data) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(data)
 	if err := a.usable(); err != nil {
 		return nil, err
@@ -339,6 +348,10 @@ func (a *budgetAllocator) Probe(ctx context.Context) error { return lockedMemory
 // Import implements [Importer.Import] as [Allocator] describes it, with the
 // receiver errors of New.
 func (a *budgetAllocator) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
+	// First: every path below wipes material, and wiping a frozen view faults.
+	if readOnly(material) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(material)
 	if err := a.usable(); err != nil {
 		return nil, err
