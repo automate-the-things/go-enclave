@@ -204,6 +204,104 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	}
 }
 
+// TestAmdSev_GuestImageInitrdModes packs the initrd under umask 077 and
+// requires every entry's mode and owner to be the script's, not the
+// builder's: the guest's non-root child must traverse / and run
+// /amdsev.test whatever umask and uid built the kit.
+func TestAmdSev_GuestImageInitrdModes(t *testing.T) {
+	cache := t.TempDir()
+	write(t, filepath.Join(cache, "kit", "modules", "sev-guest.ko"), "module")
+	if err := os.Chmod(filepath.Join(cache, "kit", "modules", "sev-guest.ko"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", `umask 077 && exec sh "$0" initrd`, filepath.Join(scripts(t), "guest-image.sh"))
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LC_ALL=C", "AMDSEV_CACHE=" + cache, "GOPROXY=off"}
+	for _, name := range []string{"GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN"} {
+		out, err := exec.Command("go", "env", name).Output()
+		if err != nil {
+			t.Fatalf("go env %s: %v", name, err)
+		}
+		cmd.Env = append(cmd.Env, name+"="+strings.TrimSpace(string(out)))
+	}
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("guest-image.sh initrd: %v\n%s", err, out)
+	}
+	img, err := os.ReadFile(filepath.Join(cache, "kit", "initrd.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]uint64{
+		".":                    0o040755,
+		"amdsev.test":          0o100755,
+		"dev":                  0o040755,
+		"init":                 0o100755,
+		"modules":              0o040755,
+		"modules/sev-guest.ko": 0o100644,
+		"proc":                 0o040755,
+		"sys":                  0o040755,
+		"tmp":                  0o041777,
+	}
+	got := newcEntries(t, img)
+	for name, mode := range want {
+		e, ok := got[name]
+		if !ok {
+			t.Errorf("initrd: no %s", name)
+			continue
+		}
+		if e.mode != mode {
+			t.Errorf("initrd: %s mode %o, want %o", name, e.mode, mode)
+		}
+		if e.uid != 0 || e.gid != 0 {
+			t.Errorf("initrd: %s owner %d:%d, want 0:0", name, e.uid, e.gid)
+		}
+	}
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("initrd: unexpected entry %s", name)
+		}
+	}
+}
+
+type newcEntry struct{ mode, uid, gid uint64 }
+
+// newcEntries parses a cpio newc archive into its entries by name, with
+// any leading "./" removed.
+func newcEntries(t *testing.T, b []byte) map[string]newcEntry {
+	t.Helper()
+	field := func(h []byte, i int) uint64 {
+		v, err := strconv.ParseUint(string(h[6+8*i:14+8*i]), 16, 32)
+		if err != nil {
+			t.Fatalf("initrd: bad newc header field %d: %v", i, err)
+		}
+		return v
+	}
+	pad := func(n int) int { return (n + 3) &^ 3 }
+	entries := map[string]newcEntry{}
+	for off := 0; ; {
+		if len(b)-off < 110 || string(b[off:off+6]) != "070701" {
+			t.Fatalf("initrd: no newc header at offset %d", off)
+		}
+		h := b[off : off+110]
+		size, namesize := int(field(h, 6)), int(field(h, 11))
+		if namesize < 1 || off+110+namesize > len(b) {
+			t.Fatalf("initrd: bad name size at offset %d", off)
+		}
+		name := string(b[off+110 : off+110+namesize-1])
+		if name == "TRAILER!!!" {
+			return entries
+		}
+		if name != "." {
+			name = strings.TrimPrefix(name, "./")
+		}
+		entries[name] = newcEntry{field(h, 1), field(h, 2), field(h, 3)}
+		off = pad(pad(off+110+namesize) + size)
+		if off > len(b) {
+			t.Fatalf("initrd: %s runs past the archive", name)
+		}
+	}
+}
+
 // kit is a fake kit directory with the files guest.sh wants.
 func kit(t *testing.T) string {
 	t.Helper()

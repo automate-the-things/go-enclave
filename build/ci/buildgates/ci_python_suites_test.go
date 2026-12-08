@@ -32,6 +32,9 @@ var ciPythonSuites = []string{
 	// The CI Gate name and the trigger list (v1.81.1): no labeled or
 	// unlabeled trigger, and the gate is named CI Gate.
 	"testdata/ci-trigger-gate-name-tests.py",
+	// The SPEC and ROADMAP agreement check: the lint job's step, the script's
+	// cases on fixture trees, and this repository's own SPEC and ROADMAP.
+	"testdata/spec-roadmap-check-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
