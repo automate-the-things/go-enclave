@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# ci-mask-lan.sh: prints ::add-mask:: for every internal host in the runner's cache, proxy and *_REGISTRY variables.
+# ci-mask-lan.sh: prints ::add-mask:: for every internal host in the runner's cache, proxy and *_REGISTRY variables; a host is classified case-insensitively and without a terminal dot.
 set -euo pipefail
 
 private() {
-	case $1 in
+	local h=${1,,}
+	h=${h%.}
+	case $h in
 	10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 0 ;;
 	'' | direct | off) return 1 ;;
 	*.internal | *.lan | *.local | *.localdomain | *.home.arpa | *.corp) return 0 ;;
