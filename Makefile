@@ -715,7 +715,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites

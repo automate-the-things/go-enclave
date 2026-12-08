@@ -273,7 +273,8 @@ for m in $nested; do
 done
 # A change to a script, a build/ runner or the Makefile runs the make targets
 # that test it: check-changelog-assembly for changelog-assemble.sh,
-# check-ci-python-suites for ci-mask-lan.sh, check-in-toolchain-image for
+# check-ci-python-suites for ci-mask-lan.sh and spec-roadmap-check.py,
+# check-in-toolchain-image for
 # in-toolchain-image*.sh, check-it-runner for the integration runner, its
 # test and coverage-gate.sh, which it runs, check-fuzz-runner for build/fuzz/,
 # check-project-scripts for the scripts project-scripts_test.sh drives and
@@ -290,7 +291,7 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
         check-it-runner check-project-scripts check-scripts
       [ "$f" != Makefile ] || echo check-fuzz-runner ;;
     scripts/changelog-assemble.sh) echo check-changelog-assembly ;;
-    scripts/ci-mask-lan.sh) echo check-ci-python-suites ;;
+    scripts/ci-mask-lan.sh|scripts/spec-roadmap-check.py) echo check-ci-python-suites ;;
     scripts/coverage-gate.sh) printf '%s\n' check-it-runner check-project-scripts ;;
     build/docker/devcontainer/run-integration-tests.sh|build/docker/devcontainer/run-integration-tests_test.sh) echo check-it-runner ;;
     build/fuzz/*) echo check-fuzz-runner ;;
