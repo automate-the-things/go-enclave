@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -62,6 +62,7 @@ type MemfdSecretError struct {
 | `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. `Cause` names the call and errno: `ENOSYS` disabled or too old, `EPERM` filtered, `EAGAIN` no `RLIMIT_MEMLOCK` headroom, `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
 | `*ProbeError` wrapping either | `Detect` passed the backend over. | `ErrBackendUnavailable` and the above. |
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
+| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. | `ErrLockedMemoryUnavailable`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
 
 Texts are the sentinel's, then the cause's text. Match with `errors.Is` and
