@@ -46,9 +46,11 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 
 // NewMemory moves data into a new memory enclave: locked, guarded, read-only
 // pages the package maps itself. The caller's slice is wiped on every return
-// path, including failure.
+// path, including failure, except when it is read-only.
 //
-// It returns [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
+// It returns [ErrSourceReadOnly] for data this process cannot write, such as
+// a frozen enclave's view inside its WithBytes, leaving data as it was (use
+// [NewMemoryCopy]), [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
 // when the kernel refuses the pages (also matching [ErrReleasedWithoutWipe] if
 // the rollback had to unmap unwiped); a failure touches no other enclave. A
 // concurrent [WipeAll] can make a successful return an already-destroyed
@@ -96,6 +98,10 @@ func NewMemory(data []byte) (ByteAccess, error) {
 
 // newMemory is [NewMemory] as a *lockedRegion, for this package's own callers.
 func newMemory(data []byte) (*lockedRegion, error) {
+	// First: every path below wipes data, and wiping a frozen view faults.
+	if readOnly(data) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(data)
 	if len(data) == 0 {
 		return nil, ErrEmptyEnclave
