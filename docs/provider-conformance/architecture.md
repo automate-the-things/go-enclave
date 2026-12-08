@@ -1,6 +1,6 @@
 # Provider conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-07
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -34,7 +34,7 @@ flowchart TD
   KP -- yes --> KPC["KeyProtector checks:<br/>round trip · Protect retains no slice ·<br/>no write after caller wiped dst ·<br/>no disturbance by a later call ·<br/>tampered blob refused · wrong length refused ·<br/>forged blob refused · ended context refused ·<br/>concurrent round trips · residue sweep"]
   KP -- no --> RU
   KPC --> RU{"claims ModeRootKey?"}
-  RU -- yes --> RUC["RootUnsealer checks:<br/>fills whole dst with a real root ·<br/>no disturbance by a later call ·<br/>ended context refused, nothing consumed"]
+  RU -- yes --> RUC["RootUnsealer checks:<br/>fills whole dst with a real root ·<br/>no write after caller wiped dst ·<br/>no disturbance by a later call ·<br/>ended context refused, nothing consumed"]
   RU -- no --> R
   RUC --> R["result: nil, or *FindingsError of *PropertyError<br/>and *NotMeasuredError; + *AbortedError if ctx ended"]
 ```
