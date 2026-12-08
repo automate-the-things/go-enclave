@@ -76,7 +76,7 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
 | `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
-| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/tpm` and `backends/armtrustzone` |
+| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
 `make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
@@ -144,8 +144,8 @@ synonyms.
 
 ## Nested modules
 
-`backends/amdsev`, `backends/tpm` and `backends/armtrustzone` are Go modules
-of their own. Each
+`backends/amdsev`, `backends/inteltdx`, `backends/tpm` and
+`backends/armtrustzone` are Go modules of their own. Each
 requires a released version of the root module, and the root never requires
 them, so the root module keeps a single dependency. Do not add a `replace`
 directive or a `go.work` file; the Makefile sets `GOWORK=off`.

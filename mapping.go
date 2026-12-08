@@ -283,7 +283,7 @@ func (m *mapping) release() error {
 		if uerr := unmapMemory(m.memory); uerr != nil {
 			// Refused too: keep everything for a retry.
 			return &pagesHeldError{
-				err:    withCleanupFailure(&LockedMemoryError{Cause: err}, uerr),
+				err:    withCleanupFailure(&LockedMemoryError{Cause: err}, &LockedMemoryError{Cause: uerr}),
 				locked: !m.unlocked,
 			}
 		}

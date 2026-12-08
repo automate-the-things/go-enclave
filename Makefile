@@ -47,7 +47,7 @@ include scripts/tool-pins.sh
 # version and toolchain). TOOL_INSTALL=0 (CI) installs nothing: a missing or
 # mismatched tool fails closed, with no fallback install. actionlint alone
 # ignores TOOL_INSTALL=0: a verified PATH copy is used, else it is built into
-# TOOLS_DIR at its pin (#146).
+# TOOLS_DIR at its pin.
 TOOL_INSTALL ?= 1
 TOOLS_DIR    := $(CURDIR)/bin/tools
 # TOOLS_DIR derives from the checkout path, so it is raw-bound.
@@ -75,7 +75,7 @@ tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 #     gosec from v2.30.0 descends into them from `./...`, where go list does
 #     not; golangci-lint's gosec scans each backend module, and trivy and
 #     govulncheck still cover buildgates.
-#   SARIF for code scanning, plus text on stdout for Gitea logs.
+#   SARIF for code scanning, plus text on stdout for the CI log.
 #   No -exclude rules: fix the finding or annotate `#nosec G### -- why`.
 GOSEC_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=^test/ \
 	-exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates \
@@ -121,7 +121,7 @@ $(call raw_bind,$(EXTERNAL_VARS))
 # CI VARIABLES: ci.yml passes them, so they are
 # data from a workflow and raw-bound like EXTERNAL_VARS.
 ## MODULE_ENV_FILE=<file>: integration-test: the forge module variables; never read here or printed
-## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset, #293); default the Dockerfile's public proxy
+## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset); default the Dockerfile's public proxy
 ## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
 ## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
@@ -155,7 +155,7 @@ PKGDIR_backendtest  := ./backendtest
 PKGDIR_memscan      := ./internal/memscan
 
 # BACKEND MODULES: hardware backends, each its own module at backends/<name>
-# requiring a released root (#206), so the root never depends on them. lint-go,
+# requiring a released root, so the root never depends on them. lint-go,
 # tidy-check, govulncheck, test and cross-build run in each, as for
 # build/ci/buildgates. coverage runs their unit tests too, with -race, after
 # the root packages; the floor measures the root packages only (their device
@@ -214,7 +214,7 @@ vet: lint-go
 tidy:
 	"$$GOCMD" mod tidy
 
-## tidy-check: fail if go.mod/go.sum (root or build/ci/buildgates) are not tidy
+## tidy-check: fail if go.mod/go.sum (root, build/ci/buildgates and each BACKEND_MODULES module) are not tidy
 # Reports the diff and changes nothing: a gate must not repair what it checks.
 .PHONY: tidy-check
 tidy-check:
@@ -275,7 +275,7 @@ gosec:
 govulncheck:
 	@bin=$(call tool,govulncheck,GOVULNCHECK) && SCAN_MODULES=". build/ci/buildgates $(BACKEND_MODULES)" sh scripts/scan.sh govulncheck "a vulnerability (a CVE)" "$$bin" $(PKG)
 
-## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go (#136)
+## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go
 # The default build never compiles the key-erasure file, so no other lint sees it.
 # The experiment needs the module's own toolchain, so it runs on that go.
 .PHONY: lint-runtimesecret
@@ -319,7 +319,7 @@ trivy-sarif:
 	@$(call trivy_fs,--scanners vuln$(,)secret --exit-code 0 --format sarif --output trivy-results.sarif)
 
 ## security: the security stage — golangci-lint's gosec, gosec and govulncheck (default and runtimesecret builds), modverify, trivy fs
-# ci-security's scans are folded in, so CI's stage (#217) and this target are
+# ci-security's scans are folded in, so CI's stage and this target are
 # one list; release.yml still calls ci-security and trivy.
 .PHONY: security
 security: lint-go gosec gosec-runtimesecret govulncheck govulncheck-runtimesecret modverify trivy
@@ -402,7 +402,7 @@ test-fips:
 	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" build $(PKG)
 	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG)
 
-## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure, #98)
+## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure)
 # See scripts/test-runtimesecret.sh.
 .PHONY: test-runtimesecret
 test-runtimesecret:
@@ -715,7 +715,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -733,6 +733,7 @@ check-ci-python-suites:
 	@python3 -I testdata/template-harness-tests.py
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/spec-roadmap-check-tests.py
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
