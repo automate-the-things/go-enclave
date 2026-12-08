@@ -11,6 +11,9 @@ handles are the root package's locked-memory enclaves; it adds
 ```go
 a, err := enclave.NewAllocator(1 << 20)
 // ...
+if err := enclave.SetAllocator(a); err != nil { // one budget for the process
+	// ...
+}
 b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
 // ...
 if err := enclave.Register(b); err != nil {
@@ -33,8 +36,9 @@ if err := enclave.Register(b); err != nil {
 
 A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
 matching `ErrTDXGuestUnavailable` whose `Op` names the step: `open`, `report`,
-`attributes` (its `Cause` an `*AttributesError` matching `ErrDebugTD`), or
-`platform` off Linux. The TDREPORT's MAC is not checked and the report is not
+`reporttype` (its `Cause` a `*ReportTypeError` when the report's type is not
+`0x81`), `attributes` (its `Cause` an `*AttributesError` matching
+`ErrDebugTD`), or `platform` off Linux. The TDREPORT's MAC is not checked and the report is not
 kept or returned.
 
 The backend is not an `enclave.Prober`: `Detect` never selects it, and

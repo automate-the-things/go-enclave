@@ -1,6 +1,6 @@
 # amd-sev-snp backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. The module `backends/amdsev` is canonical: where it and this document disagree, fix this document to match it.
 > The design and test plan of SPEC row [confiner-sev-snp](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an AMD SEV-SNP guest. It supersedes the Attester and KeyProtector parts of the earlier [confidential-vm proposal](confidential-vm.md).
 
@@ -42,12 +42,15 @@ it, and only where it is true.
   only inside an SNP guest whose policy forbids debugging. Its handles draw
   on `a`; a nil `a` is `enclave.ErrAllocatorNotConstructed`. Nothing happens at import, and nothing is registered: `main` calls
   `enclave.Register` with the value `New` returned.
+- **The name `sev-snp`** (`amdsev.Name`): the name the backend registers
+  under and the `Backend` field of its errors.
 - **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
   `ConfinesProcess()` returns true: `New` succeeded only inside an SNP guest
   the host cannot debug, whose private memory holds the whole process. The answer is fixed for the
   backend's life and never blocks, as `Confiner` requires.
-- **Handles are the root's locked-memory enclaves** (`enclave.NewMemorySized`
-  and `enclave.NewMemoryCopy`, drawn on the allocator `New` was given). SNP adds
+- **Handles are the root's locked-memory enclaves** that the `Import` of the
+  allocator `New` was given returns; the backend makes handles only through
+  `Import`. SNP adds
   nothing per handle inside the guest: the guest kernel and guest root read
   the process's memory as they would outside a CVM
   ([why not a backend](confidential-vm.md#why-not-a-backend)). What the
@@ -116,7 +119,8 @@ the root uses ([errors.go](../../errors.go)):
 | configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, an unreadable or short `outblob` (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrSNPGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
-| A handle failure (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The handle the allocator's `Import` returns lacks byte access or freezing; `Import` destroys it | `*enclave.CapabilityError{Backend: "sev-snp", Capability: enclave.CapabilityBytes}` |
 
 Every `*GuestError` matches `ErrSNPGuestUnavailable`. It has `Is` and
 `Unwrap`, which returns `Cause` and `Next`, so `errors.Is` also matches the
@@ -166,7 +170,7 @@ kernel calls, and the error texts and unwrapping.
 
 The suite is `backends/amdsev/integration`, in the `backends/amdsev` module
 behind the `amdsev` build tag, so neither the root module nor
-`make test-backends` builds a test that needs the hardware.
+`make test-backend-modules` builds a test that needs the hardware.
 `make integration-test-amd-sev` runs it through `scripts/amd-sev-snp/run.sh`
 on the host. `AMDSEV_GUESTS` lists the encrypted guests to boot, from `sev`,
 `sev-es` and `snp` (default `sev sev-es`); the plain KVM control always boots

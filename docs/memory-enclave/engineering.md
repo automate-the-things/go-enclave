@@ -1,6 +1,6 @@
 # Locked-memory enclaves — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -81,8 +81,8 @@ replacements are in [Upgrading](../README.md#upgrading).
 | `ErrInvalidSize` | `NewMemorySized` | `n <= 0` or too large to map (data + two guard pages overflow `int`); decided before `mmap`. |
 | `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again) **only if the error does not also match `ErrReleasedWithoutWipe`** — see below. |
 | `ErrEnclaveDestroyed` | `WithBytes`, `EqualTo`, `Freeze` | Material gone (destroyed, swept, or wiped-but-held). |
-| `ErrNilFunc` | `WithBytes` | `fn` is nil on a live enclave; nothing is borrowed. |
-| `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy`; `NewMemory`/`NewMemoryCopy` (carried with a freeze failure in its rollback's `*CleanupError`); `Allocator.New` likewise | `mprotect` denied, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
+| `ErrNilFunc` | `WithBytes` | `fn` is nil on an enclave that exists, live, destroyed or swept (checked before the destroyed check); nothing is borrowed. |
+| `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy` only | `mprotect` denied on a frozen enclave, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
 | `ErrEnclaveCorrupted` | `Destroy`; also counted by the next `WipeAll` | Canary or guard mismatch. See below. |
 | `ErrCoreDumpLimitUnsupported` | `CoreDumpsDisabled` | Windows: no process-wide core-dump limit exists. |
 | `ErrCoreDumpLimitNotApplied` | `CoreDumpsDisabled` | `HardenProcess` has not run; importing the package leaves `RLIMIT_CORE` alone. |
@@ -118,11 +118,15 @@ the denied `mprotect`. A writable enclave whose `mprotect` is refused was
 already wiped, so it is released and `Destroy` returns `nil`. Under a permanent denial (seccomp), keeping the mapping
 would leave the material resident for the process lifetime, so it is unmapped.
 
-A **constructor** failure is different: a refused freeze always matches
-`ErrLockedMemoryUnavailable` (the construction failed), and when its rollback
-took the unwiped path the rollback's `ErrReleasedWithoutWipe` is carried with it in a `*CleanupError`, so
-that one error matches both. Testing `ErrReleasedWithoutWipe` first classifies
-every case correctly:
+A **constructor** never returns `ErrReleasedWithoutWipe`. A refused freeze
+matches `ErrLockedMemoryUnavailable` (the construction failed) and leaves the
+region writable, so the rollback's release wipes the data before its own
+`mprotect` ([enclave.go](../../enclave.go), `loadFrozen`). If that `mprotect`
+is refused too, the munmap releases already-wiped pages and the rollback adds
+nothing; if the munmap is refused as well, the rollback's pages-held error is
+carried with the freeze failure in a `*CleanupError`. Only `Destroy` of a
+frozen enclave reaches the unwiped path. Testing `ErrReleasedWithoutWipe`
+first classifies every case correctly:
 
 ```go
 err := e.Destroy()
@@ -211,7 +215,10 @@ registrations. Registering best effort would make the exclusion silently
 partial. Neither is acceptable, so none is attempted.
 
 **One syscall per primitive.** The `sys*` functions in `osmem_*.go` each make
-exactly one system call, with no hidden wipe, protection change or advice, so
+exactly one system call, with no hidden wipe, protection change or advice. The
+one exception is `sysDisableCoreDumps` on Unix, which makes two: `setrlimit`,
+then a `getrlimit` read-back that fails with `errCoreLimitNotCleared` unless
+the limit is 0/0. So
 `mapping.go` owns every step's order and failure policy and the release path
 has a single unmap. `VirtualUnlock` refuses pages that are not locked (unlike
 `munlock`), so release unlocks at most once per mapping. An unsupported GOOS
@@ -311,8 +318,8 @@ None. Enclaves live and die with the process.
   `RLIMIT_MEMLOCK` ceiling) and at the freeze, and `VmLck`, `InUse` and the
   shutdown ledger must return to their starting values.
 - **Cross-compilation** of the `CROSS_TARGETS` matrix in the Makefile
-  (`make cross-build`; Android and iOS, which build through the linux and
-  darwin files, are not in it);
+  (`make cross-build`; it includes `android/arm64`, which builds through the
+  linux files; iOS, which builds through the darwin files, is not in it);
   only Linux executes tests.
 - **FIPS strict-mode compatibility** (`make test-fips`): the package builds and
   passes under `GOFIPS140=latest GODEBUG=fips140=only`. That is not a

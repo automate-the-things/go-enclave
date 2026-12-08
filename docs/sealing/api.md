@@ -1,6 +1,6 @@
 # Sealing and the provider seam — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -61,6 +61,7 @@ Every exported symbol of the feature. The contract of each is in
 ### Errors
 
 Sentinels: `ErrSealFailed`, `ErrOpenFailed`, `ErrSealedAuthentication`,
+`ErrUnknownSealedVersion`,
 `ErrPlaintextEscaped`, `ErrMaterialTooLarge`, `ErrSealerWiped`,
 `ErrOpenabilityUnknown`, `ErrInvalidProvider`, `ErrSealerExhausted`,
 `ErrInvalidRotationLimit`, `ErrSealerInstalled`, `ErrNilSealer`,
