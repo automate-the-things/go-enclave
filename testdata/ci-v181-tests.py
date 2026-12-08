@@ -455,9 +455,11 @@ if cr:
     check("https://github.com/o/r/actions/runs/1" in cr[0]["body"], "F4 the body links the run")
 
 # F5: an open issue with the title is updated (body and comment), never a second one.
-existing = [{"number": 41, "title": TITLE},
-            {"number": 42, "title": "[failure-issue] CI failed on main"},
-            {"number": 43, "title": TITLE, "pull_request": {}}]
+BOT = {"login": "github-actions[bot]", "type": "Bot"}
+existing = [{"number": 40, "title": TITLE, "user": {"login": "someone", "type": "User"}},
+            {"number": 41, "title": TITLE, "user": BOT},
+            {"number": 42, "title": "[failure-issue] CI failed on main", "user": BOT},
+            {"number": 43, "title": TITLE, "pull_request": {}, "user": BOT}]
 rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": existing},
                           dict(FENV, NEEDS_JSON=needs(fips="failure", trivy="failure")))
 pt = patches(calls)
