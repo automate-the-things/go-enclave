@@ -81,8 +81,8 @@ These files hold no feature tests; each is named for what it provides.
   and whose faults a test steers, its opaque and phantom handles, a `Confiner`
   and a `Sweeper`.
 
-The `/proc/self/mem` sweep the unit tests and `providertest` share is
-`internal/memscan`. `procfs_test.go` keeps its own sweep because it asserts
+The `/proc/self/mem` sweep the unit tests, `providertest` and `backendtest`
+share is `internal/memscan`. `procfs_test.go` keeps its own sweep because it asserts
 more: exact addresses, every readable mapping including file-backed ones, a
 needle that is never assembled in memory, and failure on any mapping it cannot
 read.

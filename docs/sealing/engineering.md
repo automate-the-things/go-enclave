@@ -556,11 +556,18 @@ process-lifetime `Sealer` (an AST guard test keeps it that way).
   v1](#blob-contract-v1): `contract_v1_test.go` rebuilds every byte with a
   standard-library reference encoder written from this document and opens
   every vector, and every refusal, through the package's own paths.
-- Linux tests sweep the process's readable anonymous mappings for complete
+- Linux tests sweep the process's memory with `memscan.Find` for complete
   copies of known plaintext at chosen moments, as evidence that the tested
-  executions left plaintext only in locked pages. It is evidence, not proof:
-  the sweep skips mappings it cannot read, stops scanning a mapping at a read
-  error, looks only for whole needles, and sees only the paths and moments the
+  executions left plaintext only in locked pages. The sweep reads every
+  readable anonymous mapping, named or not, every writable mapping, and
+  memfd, `/dev/shm`, SysV and unlinked mappings whatever their write
+  permission; it leaves out only mappings without read permission and
+  read-only views of files on disk. A mapping it cannot read fails the whole
+  sweep: it relists the mappings and retries, three listings in all, and the
+  test fails if the error remains. It steps over only pages
+  `/proc/self/pagemap` marks as guard regions, and never reads `[vvar]`,
+  `[vvar_vclock]` or `[vsyscall]`. It is evidence, not proof: the sweep
+  looks only for whole needles, and sees only the paths and moments the
   tests exercise. A test pins the documented key-schedule heap exposure.
 - Package-private `resetProcessSealerForTest` exercises the one-shot install.
 - Context and lock tests never sleep or race a clock: providers block on
