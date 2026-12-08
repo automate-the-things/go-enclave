@@ -343,7 +343,7 @@ func (f *fakeBackend) refuse(material []byte, err error) (enclave.Handle, error)
 	return f.track(&memHandle{handleCore: c}), err
 }
 
-func (f *fakeBackend) Sweep(context.Context) (int, error) {
+func (f *fakeBackend) Sweep(ctx context.Context) (int, error) {
 	f.mu.Lock()
 	handles := f.handles
 	f.handles = nil
@@ -362,9 +362,16 @@ func (f *fakeBackend) Sweep(context.Context) (int, error) {
 		}
 		return 0, nil
 	}
+	// Under a nil or ended ctx a handle with a borrow open is held: it stays
+	// for the next Sweep or Destroy. Under a live ctx Destroy waits it out.
+	noWait := ctx == nil || ctx.Err() != nil
+	held := 0
 	for _, h := range handles {
-		if f.sweepHidesHeld && isBorrowed(h) {
+		if isBorrowed(h) && !f.sweepWaitsOnHeld && (noWait || f.sweepHidesHeld) {
 			f.track(h)
+			if !f.sweepHidesHeld {
+				held++
+			}
 			continue
 		}
 		// A refused release is resumed by the next Destroy.
@@ -373,7 +380,7 @@ func (f *fakeBackend) Sweep(context.Context) (int, error) {
 			err = h.Destroy()
 		}
 	}
-	return 0, nil
+	return held, nil
 }
 
 func (f *fakeBackend) ConfinesProcess() bool {
