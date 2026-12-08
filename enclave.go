@@ -310,7 +310,8 @@ func pagesHeld(err error) bool {
 	return errors.As(err, &held)
 }
 
-// lockedPagesHeld reports whether err left pages that are still mlock'd.
+// lockedPagesHeld reports whether err left pages that are still locked, by
+// mlock or, for secretmem, by the kernel.
 func lockedPagesHeld(err error) bool {
 	var held *pagesHeldError
 	return errors.As(err, &held) && held.locked
