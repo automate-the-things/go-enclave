@@ -67,7 +67,7 @@ type Sealed interface {
 	// matching both ErrOpenFailed and ctx.Err(), and not ErrSealedAuthentication
 	// unless the provider reported that first (see [ErrOpenFailed]). The value is
 	// left intact, and a destination recovered for an abandoned caller is
-	// destroyed.
+	// destroyed. A nil ctx never ends.
 	Open(ctx context.Context) (ByteAccess, error)
 
 	// OpenIn is [Sealed.Open] into b, any backend that can hold the material.
@@ -103,8 +103,8 @@ type Sealed interface {
 	// generation, a KEK page) are not charged, so peak use can exceed the budget
 	// by one page (two) per open in flight. A budget refusal, ErrBudgetExhausted
 	// as a [BudgetError], leaves the value intact and is retryable. A context
-	// already ended is refused before the reservation. Sealing is never
-	// budgeted.
+	// already ended is refused before the reservation; a nil ctx never ends.
+	// Sealing is never budgeted.
 	OpenIn(ctx context.Context, b Backend) (Handle, error)
 
 	// IsAlive reports whether this value still holds its ciphertext, that is,
@@ -231,12 +231,21 @@ func sealedAAD(version uint8, blob []byte) ([]byte, error) {
 // any underlying failure joined. A context already ended on entry is refused
 // before the process Sealer is looked up, so it never installs the default.
 // A root unsealed for a caller that then gave up is kept and used by the next
-// seal.
+// seal. A nil ctx never ends.
 //
 // On a GOEXPERIMENT=boringcrypto build it always returns ErrSealFailed. A
 // failed seal returns a nil interface.
 func NewSealed(ctx context.Context, data []byte) (Sealed, error) {
-	return sealedOut(newSealed(ctx, data))
+	return sealedOut(newSealed(orBackground(ctx), data))
+}
+
+// orBackground returns ctx, or [context.Background] for a nil ctx, so that a
+// nil ctx never ends and never panics.
+func orBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 // newSealed is [NewSealed] as a *sealedValue, for this package's own callers.
@@ -273,9 +282,9 @@ func sealedOut(v *sealedValue, err error) (Sealed, error) {
 // NewSealedFrom is [Sealer.SealFrom] under the process [Sealer], as
 // [NewSealed] is [Sealer.Seal]: it seals the material src holds and leaves
 // src as it was. A context already ended on entry is refused before the
-// process Sealer is looked up.
+// process Sealer is looked up; a nil ctx never ends.
 func NewSealedFrom(ctx context.Context, src Handle) (Sealed, error) {
-	return sealedOut(newSealedFrom(ctx, src))
+	return sealedOut(newSealedFrom(orBackground(ctx), src))
 }
 
 // newSealedFrom is [NewSealedFrom] as a *sealedValue.
@@ -293,13 +302,14 @@ func newSealedFrom(ctx context.Context, src Handle) (*sealedValue, error) {
 
 // Open implements [Sealed.Open].
 func (s *sealedValue) Open(ctx context.Context) (ByteAccess, error) {
-	return byteAccess(s.openIn(ctx, newMemorySized))
+	return byteAccess(s.openIn(orBackground(ctx), newMemorySized))
 }
 
 // OpenIn implements [Sealed.OpenIn]. A typed-nil *budgetAllocator returns
 // [ErrNilAllocator] and never falls back to an unbudgeted open; that check
 // precedes the destroyed check.
 func (s *sealedValue) OpenIn(ctx context.Context, b Backend) (Handle, error) {
+	ctx = orBackground(ctx)
 	// First: a typed-nil *budgetAllocator is ErrNilAllocator, not ErrInvalidBackend.
 	if a, ok := b.(*budgetAllocator); ok {
 		m, err := s.openAdmitted(ctx, a)
