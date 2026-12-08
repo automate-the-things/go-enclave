@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Who does what
@@ -94,10 +94,10 @@ refused there and authenticated work keeps its headroom.
 
 | Need | Call | On refusal |
 |---|---|---|
-| Raise or lower the budget | `a.SetLimit(n)` | `ErrBudgetInUse` (below reservations), `ErrBudgetExceedsRLimit` (raise above the ceiling, checked allocators) — nothing changes |
+| Raise or lower the budget | `a.SetLimit(n)` | `ErrBudgetInUse` (below reservations), `ErrBudgetExceedsRLimit` (raise above the ceiling, checked allocators), `ErrLimitDiscoveryFailed` (a raise whose ceiling reading failed, checked allocators), `ErrInvalidBudget` (negative `n`) — nothing changes |
 | Record a ceiling that already moved | `excess, err := a.ForceLimit(n)` | Only a negative `n` (`ErrInvalidBudget`). `excess > 0` is how far reservations exceed the new budget; a request is admitted again only once reservations fall by `excess` plus that request's page-rounded size |
 | Stop admitting, keep live enclaves | `excess, _ := a.ForceLimit(0)` | Cannot fail (only a negative budget is refused); `excess` is the reservations still live. `SetLimit(0)` is **not** this: lowering a positive budget to 0 with any live reservation returns `ErrBudgetInUse` and changes nothing. (On a budget that is already 0, `SetLimit(0)` is a no-op returning `nil` — equal limits change nothing.) |
-| Move headroom between two budgets | `src.TransferTo(dst, n)` | `ErrBudgetInUse` if `src` cannot spare it; `ErrInvalidTransfer` for `n <= 0`, nil or same `dst`; `ErrAllocatorNotConstructed` for a `dst` this package did not build |
+| Move headroom between two budgets | `src.TransferTo(dst, n)` | `ErrBudgetInUse` if `src` cannot spare it; `ErrInvalidTransfer` for `n <= 0`, nil or same `dst`; `ErrAllocatorNotConstructed` for a `dst` this package did not build; `ErrInvalidBudget` if `dst`'s budget would overflow `int64`; `ErrBudgetExceedsRLimit` or `ErrLimitDiscoveryFailed` when `dst` is a checked allocator and the raise is above its ceiling or the reading failed — nothing changes |
 
 ## Troubleshooting
 

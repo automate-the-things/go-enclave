@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -112,10 +112,11 @@ sequenceDiagram
   A->>A: free += charge, once
 ```
 
-Control flows the other way for budgets. `SetLimit` and `ForceLimit` read the
-ceiling (opted-in allocators only), take the allocator's retune mutex and adjust
-`free` and `limit`; `TransferTo` takes both mutexes in id order and moves the
-bytes. Only the retune path reads `RLIMIT_MEMLOCK`; admission never does.
+Control flows the other way for budgets. `SetLimit` reads the
+ceiling (opted-in allocators only), takes the allocator's retune mutex and
+adjusts `free` and `limit`; `ForceLimit` takes the retune mutex and adjusts them
+without a reading. `TransferTo` reads the destination's ceiling (when the
+destination opted in), takes both mutexes in id order and moves the bytes. Only the retune path reads `RLIMIT_MEMLOCK`; admission never does.
 Contracts and error mapping: [engineering.md](engineering.md).
 
 ## Rejected alternatives
