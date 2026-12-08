@@ -290,6 +290,22 @@ func TestFindSweepsOnlyWhatCanHoldACopy(t *testing.T) {
 	}
 }
 
+func TestFindWithHomeZeroExcludesNothing(t *testing.T) {
+	needle := []byte("the-needle")
+	page := make([]byte, 0x1000)
+	copy(page[0x800:], needle)
+	mem := addressSpace{0: page}
+	line := "0-1000 rw-p 00000000 00:00 0"
+
+	got, err := find(line, mem, needle, 0, scratch(0x400, len(needle)))
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if want := []string{line}; !slices.Equal(got, want) {
+		t.Errorf("find = %q, want %q", got, want)
+	}
+}
+
 // TestFindFailsClosedOnAnUnreadableMapping pins that a swept mapping the
 // reader refuses is a typed error, not a clean result, and that no hit is
 // invented for a mapping that held no needle.
