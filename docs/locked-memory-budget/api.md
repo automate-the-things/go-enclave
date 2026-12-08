@@ -19,7 +19,7 @@ why a bottom-layer library has none).
 | Retune | `Allocator.SetLimit(n)`, `Allocator.ForceLimit(n)` | N/A |
 | Rebalance | `Allocator.TransferTo(dst, n)` | N/A |
 | Observe | `Allocator.InUse()`, `Limit()`, `Available()` | N/A |
-| Install / use the process budget | `enclave.SetAllocator(a)`, `enclave.ProcessAllocator() (Allocator, error)`, `enclave.InstalledAllocator() (Allocator, bool)` | N/A |
+| Install / use the process budget | `enclave.SetAllocator(a)`, `enclave.ProcessAllocator() (Allocator, error)`, `enclave.InstalledAllocator() (Allocator, bool)` (reports the installed allocator, `(nil, false)` when none; never installs or discovers anything, so a later `SetAllocator` still succeeds) | N/A |
 | Read the ceiling | `enclave.DiscoverLockedMemoryLimit()` | N/A |
 | Cost of one enclave | `enclave.LockedSize(n)` | N/A |
 

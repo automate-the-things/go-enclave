@@ -118,8 +118,9 @@ func (e *pagesHeldError) Unwrap() error { return e.err }
 
 // Locked-memory budget.
 var (
-	// ErrBudgetExhausted is returned by [Allocator.New] and
-	// [Allocator.NewSized] when an allocation would exceed the budget. Every
+	// ErrBudgetExhausted is returned by [Allocator.New], [Allocator.NewSized],
+	// [Allocator.Import], a budgeted [Backend]'s Import and [Sealed.OpenIn]
+	// when an allocation would exceed the budget. Every
 	// [BudgetError] matches it. It is returned before any locked memory is
 	// requested.
 	ErrBudgetExhausted = errors.New("enclave: locked-memory budget exhausted")

@@ -18,7 +18,7 @@
 | `Allocator.Name() string` / `Import(ctx, material, opts...) (Handle, error)` | The locked-memory `Backend` (name `"locked-memory"`) and `Importer`: `Import` is an admitted `New` under the [backends](../backends/engineering.md) contract. An `Allocator` is never registered; a memory enclave's `Backend()` returns the one that admitted it. |
 | `SetAllocator(a Allocator) error` | Installs the process allocator. One-shot. Binary only. Nil: `ErrNilAllocator`; an `Allocator` this package did not build: `ErrAllocatorNotConstructed`. |
 | `ProcessAllocator() (Allocator, error)` | Returns the installed allocator, lazily installing the default. Libraries call this. |
-| `InstalledAllocator() (Allocator, bool)` | Returns the installed process allocator and true, or a nil interface and false if none is installed. Unlike `ProcessAllocator` it never installs the default, so a caller can inspect the budget without fixing the allocator and leaving a later `SetAllocator` to fail with `ErrAllocatorInstalled`. |
+| `InstalledAllocator() (Allocator, bool)` | Reports the installed process allocator: `(nil, false)` when none is installed. It never installs the default and never discovers the ceiling, so a later `SetAllocator` still succeeds. |
 | `DiscoverLockedMemoryLimit() (LockedMemoryLimit, error)` | Snapshot of the ceiling and its source. |
 | `LockedMemoryLimit{Bytes int64; Bounded bool; Source LimitSource}` | `Bytes` is a ceiling only when `Bounded`; it is populated for `LimitNotEnforced` and zero when nothing was read. |
 | `LimitSource`: `LimitUnknown`, `LimitRLimit`, `LimitUnlimited`, `LimitNotEnforced`, `LimitUnsupported` | Where the figure came from; each value: [api.md](api.md#limitsource-values). Only `LimitRLimit` is `Bounded`. |
