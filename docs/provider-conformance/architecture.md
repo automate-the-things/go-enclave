@@ -1,6 +1,6 @@
 # Provider conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -58,8 +58,10 @@ at the next boundary once `ctx` ends.
    searches every readable mapping that can hold a runtime copy — anonymous,
    writable, memfd, `/dev/shm`, `/dev/zero` and unlinked (via `/proc/self/maps`
    and `/proc/self/mem`) — for the whole needle outside its home; unreadable
-   mappings and read-only views of on-disk files are skipped and a read error
-   ends the scan of that mapping (limits:
+   mappings, read-only views of on-disk files and `[vvar]`/`[vsyscall]` are
+   skipped, and an `EIO` on a guard page is stepped over. Any other read error
+   fails the whole sweep, which is relisted and retried; if every attempt
+   fails, the property is recorded as not measured (limits:
    [engineering.md](engineering.md#contract-versus-evidence)). It first proves it *can* find the needle
    while the destination is alive, and wipes its own scan buffer after every
    mapping so it cannot plant what it looks for. A sweep that cannot run

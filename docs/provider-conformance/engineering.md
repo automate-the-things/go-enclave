@@ -1,6 +1,6 @@
 # Provider conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-13
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -74,8 +74,15 @@ heuristic in places, so a pass is weaker than the contract:
   writable mapping (private or shared, file-backed or `/dev/zero`), and memfd,
   `/dev/shm`, SysV and unlinked (`(deleted)`) mappings whatever their
   permissions. It skips unreadable mappings and read-only views of files still
-  on disk (program text and rodata), stops scanning a mapping at the first read
-  error. It cannot see a partial copy that holds neither half whole, or a copy
+  on disk (program text and rodata), and never reads `[vvar]` or `[vsyscall]`
+  (`kernelMapping`). An `EIO` on a page marked as a guard region is stepped
+  over (`skipGuard`). Any other read error ends the whole sweep with an
+  `*UnreadableMappingError`
+  ([internal/memscan](../../internal/memscan/memscan_linux.go)); the sweep is
+  relisted from `/proc/self/maps` and retried a bounded number of times, a hit
+  any attempt made is still a finding, and if every attempt fails the property
+  is recorded as not measured ([residue.go](../../providertest/residue.go)),
+  not passed. It cannot see a partial copy that holds neither half whole, or a copy
   in another form (encoded, reversed, interleaved). A copy kept in a heap slice,
   map value, `sync.Pool`, channel buffer, string, a parked goroutine's stack,
   an anonymous private or shared mapping, or a second memory enclave is found;
