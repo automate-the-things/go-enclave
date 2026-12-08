@@ -23,8 +23,8 @@ const softwareProtectLimit = 1 << 31
 // under to its one use, so it is never the root UnsealRoot exports.
 const softwareProtectKeyInfo = "go-enclave v1 SoftwareProvider Protect key"
 
-// SoftwareProvider is the pure-software provider, and the only one go-enclave
-// ships. It implements [RootUnsealer] (the default for [ModeRootKey]),
+// SoftwareProvider is the pure-software provider, and the only pure-software
+// one go-enclave ships. It implements [RootUnsealer] (the default for [ModeRootKey]),
 // [KeyProtector] (AES-GCM under a key derived from the root, for tests and
 // development of [ModePerOperation]) and [HealthReporter]. Its root is
 // generated into a memory enclave at first use, and the Protect key,

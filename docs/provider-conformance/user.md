@@ -1,6 +1,6 @@
 # Provider conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-09
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For authors of a `KeyProtector` and/or `RootUnsealer` — a TPM, HSM or cloud-KMS
@@ -109,7 +109,7 @@ Never set either to silence a failure you have not explained.
 
 | Failure | Usual cause |
 |---|---|
-| mode/interface pairing — "ACCEPTED … which Config.Modes does not claim" | The type has a method of the other interface (often a stub `UnsealRoot`). Remove it, or claim and implement the mode. |
+| mode/interface pairing — "the provider implements … so a caller can select …, which Config.Modes does not claim" | The type has a method of the other interface (often a stub `UnsealRoot`). Remove it, or claim and implement the mode. |
 | a blob this provider did not produce is refused | `Unprotect` decrypts without authenticating, or returns an infrastructure error instead of `ErrSealedAuthentication` for a bad blob. |
 | a blob forged from the provider's public key is refused | `Unprotect` opens a public-key wrap without verifying a signature or MAC an attacker cannot make. |
 | Protect and Unprotect are safe for concurrent use | Shared, unsynchronized state: a scratch buffer, a session or a handle that concurrent calls overwrite. |
