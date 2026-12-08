@@ -498,6 +498,7 @@ var keyProtectorChecks = []func(*report, Config){
 	checkKeyProtectorRefusesAnEndedContext,
 	checkConcurrentUse,
 	checkNoResidueAfterUnprotect,
+	checkUnprotectLeavesTheBlobIntact,
 }
 
 // checkRoundTrip checks that Protect/Unprotect recover the key, Protect does
@@ -542,6 +543,57 @@ func checkRoundTrip(r *report, cfg Config) {
 	}
 	if !bytes.Equal(dst, want) {
 		r.fail(property, "Unprotect wrote %d bytes that are not the protected key into the destination", len(dst))
+	}
+}
+
+// checkUnprotectLeavesTheBlobIntact requires Unprotect to leave the blob it is
+// handed unchanged, on success and on refusal. The Sealer passes a Sealed
+// value's stored blob to Unprotect with no copy, so an Unprotect that decrypts
+// or scrubs in place corrupts the Sealed value and its next Open fails.
+func checkUnprotectLeavesTheBlobIntact(r *report, cfg Config) {
+	const property = "Unprotect leaves the blob it is handed unchanged"
+
+	p, err := newProtector(cfg)
+	if err != nil {
+		r.fail(property, "%v", err)
+		return
+	}
+	key, err := randKey()
+	if err != nil {
+		r.fail(property, "%v", err)
+		return
+	}
+	want := bytes.Clone(key)
+	blob, err := p.Protect(r.ctx, key)
+	if err != nil {
+		r.fail(property, "Protect: %v", err)
+		return
+	}
+	stored := bytes.Clone(blob)
+
+	dst := make([]byte, keyBytes)
+	if err := p.Unprotect(r.ctx, blob, dst); err != nil {
+		r.fail(property, "Unprotect of a blob this provider's own Protect produced: %v", err)
+		return
+	}
+	if !bytes.Equal(blob, stored) {
+		r.fail(property, "a successful Unprotect modified the blob it was handed; a Sealer passes its stored "+
+			"blob with no copy, so the next Open of that Sealed value fails")
+		copy(blob, stored)
+	}
+
+	again := make([]byte, keyBytes)
+	if err := p.Unprotect(r.ctx, blob, again); err != nil {
+		r.fail(property, "a second Unprotect of the same blob: %v", err)
+	} else if !bytes.Equal(again, want) {
+		r.fail(property, "a second Unprotect of the same blob did not recover the protected key")
+	}
+
+	if err := p.Unprotect(r.ctx, blob, make([]byte, keyBytes+1)); err == nil {
+		r.fail(property, "Unprotect accepted a %d-byte destination for a %d-byte key", keyBytes+1, keyBytes)
+	}
+	if !bytes.Equal(blob, stored) {
+		r.fail(property, "a refused Unprotect modified the blob it was handed")
 	}
 }
 
