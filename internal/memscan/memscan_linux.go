@@ -152,7 +152,8 @@ func sweep(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte
 		if !ok || hi <= lo {
 			continue
 		}
-		if home >= lo && home < hi {
+		// Home 0 excludes nothing, so a mapping at address 0 is swept.
+		if home != 0 && home >= lo && home < hi {
 			continue
 		}
 		if kernelMapping(strings.Join(fields[5:], " ")) {
