@@ -41,6 +41,9 @@ type faults struct {
 	// sweepHidesHeld makes Sweep leave a handle with a borrow open alive
 	// but report it released: Sweep returns at once with 0 held.
 	sweepHidesHeld bool
+	// sweepReportsEnded makes Sweep under an ended context return the
+	// context's error, as if its ending were a failure.
+	sweepReportsEnded bool
 	// importRefusalLive makes an Import refused with ErrInvalidImport also
 	// return a live handle holding the material.
 	importRefusalLive bool
@@ -379,6 +382,9 @@ func (f *fakeBackend) Sweep(ctx context.Context) (int, error) {
 		for errors.Is(err, enclave.ErrLockedMemoryUnavailable) {
 			err = h.Destroy()
 		}
+	}
+	if f.sweepReportsEnded {
+		return held, ended(ctx, false)
 	}
 	return held, nil
 }

@@ -206,6 +206,7 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		{name: "Sweep keeps the material of handles it reports dead", property: "Sweeper", cfg: fakeConfig(faults{sweepKeepsMaterial: true})},
 		{name: "repeated sweep reports held", property: "Sweeper", cfg: fakeConfig(faults{sweepTwiceHeld: true})},
 		{name: "Sweep waits on a held borrow", property: "Sweeper", cfg: fakeConfig(faults{sweepWaitsOnHeld: true})},
+		{name: "Sweep reports an ended context as an error", property: "Sweeper", cfg: fakeConfig(faults{sweepReportsEnded: true})},
 		{name: "confiner unstable", property: "Confiner", cfg: fakeConfig(faults{unstableConfine: true})},
 		{name: "Rank unstable", property: "Prober", cfg: fakeConfig(faults{unstableRank: true})},
 		{name: "Probe unstable", property: "Prober", cfg: fakeConfig(faults{unstableProbe: true})},
