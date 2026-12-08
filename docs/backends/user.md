@@ -1,14 +1,14 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-05
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
 [memory enclave](../memory-enclave/user.md), is the default. This module also
 ships the [linux-secretmem](../linux-secretmem/user.md) backend
 (`enclave.NewSecretMemory`). Hardware backends ship as their own modules:
-[arm-trustzone](#arm-trustzone) and [amd-sev-snp](#amd-sev-snp) today, with TEEs and secure elements
-[proposed](#proposed-hardware-backends). A sealer can keep its keys in a backend
+[arm-trustzone](#arm-trustzone), [amd-sev-snp](#amd-sev-snp) and [intel-tdx](#intel-tdx)
+today. A sealer can keep its keys in a backend
 (`WithBackend`) and `Sealed.OpenIn` can open into one; see
 [sealing](../sealing/user.md) ([architecture](architecture.md)).
 
@@ -24,7 +24,11 @@ Nothing registers itself. Construct the backend in `main` and register it, so
 configuration can name it:
 
 ```go
-b, err := tdx.New() // a hardware backend module
+a, err := enclave.NewAllocator(1 << 20)
+if err != nil {
+	return err
+}
+b, err := inteltdx.New(a) // a hardware backend module, registered as "tdx"
 if err != nil {
 	return err
 }
@@ -71,9 +75,9 @@ signing that takes a context or ECDH key agreement, live there. Reach it with
 a type assertion, or with `enclave.As` when the value may wrap it:
 
 ```go
-var t *tdx.Backend
-if enclave.As(backend, &t) {
-	report, err := t.Report(reportData)
+var tz *armtrustzone.Backend
+if enclave.As(backend, &tz) {
+	kp := tz.KeyProtector() // seals with the trusted application's key
 	// …
 }
 ```
@@ -180,14 +184,49 @@ itself: the guest kernel, guest root and `ptrace` inside the guest reach the
 material as they would outside a confidential VM. It does not attest the
 guest; evidence and the SNP derived key are go-xkms's.
 
-## Proposed hardware backends
+## intel-tdx
 
-None is proposed today.
+`github.com/jeremyhahn/go-enclave/backends/inteltdx` is the backend for a
+process inside an Intel TDX trust domain, a TD ([design](intel-tdx.md)). Its
+handles are the root's locked-memory enclaves, drawn on the allocator you give
+it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
+reports true. It is also an `enclave.Importer`. Construct it in `main` and
+register it; it registers under `inteltdx.Name`, `"tdx"`:
 
-A program in an Intel TDX confidential VM keeps its usual backend: the VM
-already encrypts every page of the guest against the host. A program in an
-AMD SEV-SNP guest can register the [amd-sev-snp](#amd-sev-snp) backend to
-claim it. Its attestation and SEV-SNP sealing are proposed in
+```go
+a, err := enclave.NewAllocator(1 << 20)
+if err != nil {
+	return err
+}
+b, err := inteltdx.New(a) // refuses outside a TD
+if err != nil {
+	return err // errors.Is(err, inteltdx.ErrTDXGuestUnavailable)
+}
+if err := enclave.Register(b); err != nil {
+	return err
+}
+```
+
+`New` returns `enclave.ErrAllocatorNotConstructed` for a nil allocator. It
+returns the backend only when `/dev/tdx_guest` opens and answers
+`TDX_CMD_GET_REPORT0` with a TDREPORT whose `REPORTTYPE.TYPE` is `0x81` (TDX)
+and whose `TDINFO.ATTRIBUTES` has the `DEBUG` bit clear; a CPUID flag is never
+taken as proof. On the host, in a plain VM, in an AMD guest, in a TD launched
+with `DEBUG` set and off Linux it returns a nil backend and a
+`*inteltdx.GuestError`, and nothing claims confinement. It is no `Prober`, so
+`Detect` never selects it. To require the claim, test the backend for
+`enclave.Confiner` as for [amd-sev-snp](#amd-sev-snp).
+
+The claim covers the host: the TD's private memory is encrypted with a key the
+host never holds, and the TDX module, not the host's VMM, keeps its page tables
+and CPU state. It does not cover the TD itself: the guest kernel, guest root
+and `ptrace` inside the TD reach the material as they would outside a
+confidential VM. It does not attest the TD: the TDREPORT is read only for its
+type and attributes and is not returned; evidence is go-xkms's.
+
+A program in a confidential VM that registers neither
+[amd-sev-snp](#amd-sev-snp) nor intel-tdx keeps its usual backend, and nothing
+claims confinement. Attestation and confidential-VM sealing are proposed in
 [confidential-vm.md](confidential-vm.md), which is not a backend.
 
 ## Troubleshooting
@@ -205,6 +244,12 @@ claim it. Its attestation and SEV-SNP sealing are proposed in
 | `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. |
 | `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read. It is the device step's `Next`. |
 | `*GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux SEV-SNP guest can run it. |
+| `enclave.ErrAllocatorNotConstructed` from `inteltdx.New` | `New` got a nil allocator. Pass one from `enclave.NewAllocator`. |
+| `inteltdx.ErrTDXGuestUnavailable`, `*inteltdx.GuestError` `Op` `open` on `/dev/tdx_guest` | The device is missing (the host, a plain VM, an AMD guest: the kernel registers it only in a TD) or refused this process (it is root-only by default). Run as root inside a TD. |
+| `*inteltdx.GuestError` `Op` `report` | `TDX_CMD_GET_REPORT0` failed. Check the guest kernel and the TDX module. |
+| `*inteltdx.GuestError` `Op` `reporttype`, cause `*inteltdx.ReportTypeError` | The report's `REPORTTYPE.TYPE` is not `0x81`; `Type` carries the byte it has. The device answered for something other than a TD. |
+| `*inteltdx.GuestError` `Op` `attributes` (`inteltdx.ErrDebugTD`, `*inteltdx.AttributesError`) | The TD was launched with the `DEBUG` attribute, so the host's VMM can read its memory. `Attributes` carries the field; launch the TD with debugging off. |
+| `*inteltdx.GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux TD can run it. |
 
 ## Upgrading
 
