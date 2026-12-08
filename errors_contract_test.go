@@ -69,6 +69,7 @@ var contractSentinels = map[string]error{
 	"ErrSealerNotConstructed":        ErrSealerNotConstructed,
 	"ErrInvalidSealerOption":         ErrInvalidSealerOption,
 	"ErrSealSourceReadOnly":          ErrSealSourceReadOnly,
+	"ErrSourceReadOnly":              ErrSourceReadOnly,
 	"ErrKeyScheduleExposed":          ErrKeyScheduleExposed,
 	"ErrProviderMessageLimit":        ErrProviderMessageLimit,
 	"ErrProviderNotConstructed":      ErrProviderNotConstructed,
