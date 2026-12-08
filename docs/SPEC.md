@@ -1,6 +1,6 @@
 # go-enclave specification
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > What the project is and every feature it has. [ROADMAP.md](../ROADMAP.md) carries what is complete and what remains; the two agree.
 > A feature listed here, in any status, is never deleted: not its docs, code or issues. Removing or re-scoping one is a change to this file.
 
@@ -46,7 +46,8 @@ go-enclave never:
   typed error and never touches another enclave.
 - **Adds a dependency to the root module.** The root module requires only
   `golang.org/x/sys`. Device code that needs more lives in a nested module
-  (`backends/tpm`, `backends/armtrustzone`) or out of tree, which requires the
+  (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`,
+  `backends/inteltdx`) or out of tree, which requires the
   root and never the reverse.
 - **Holds keys, performs key operations or attests.** Keys, key operations
   on a device (signing, decryption, key wrapping) and attestation belong to
@@ -125,8 +126,10 @@ scope change, and each ships its migration in
 - **SDK**: the Go package `github.com/jeremyhahn/go-enclave` (package
   `enclave`); [documentation index](README.md), API reference on
   [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
-- **SDK, nested modules**: `backends/tpm` (package `tpm`) and
-  `backends/armtrustzone` (package `armtrustzone`), each its own Go module.
+- **SDK, nested modules**: `backends/tpm` (package `tpm`),
+  `backends/armtrustzone` (package `armtrustzone`), `backends/amdsev`
+  (package `amdsev`) and `backends/inteltdx` (package `inteltdx`), each its
+  own Go module.
 - **SDK, provider authors**: `providertest`;
   [provider-conformance](provider-conformance/api.md).
 - **SDK, backend authors**: `backendtest`;
@@ -159,7 +162,7 @@ when:
    passes on the tag.
 7. After `backends/<module>/go.mod` requires the root at that alpha, each
    backend module (`backends/tpm`, `backends/armtrustzone`,
-   `backends/amdsev`) is tagged `backends/<module>/vX.Y.Z-alpha` on that
+   `backends/amdsev`, `backends/inteltdx`) is tagged `backends/<module>/vX.Y.Z-alpha` on that
    `main` commit, and `make consumer-check` passes for each.
 8. The published commit is the alpha tag's own commit on `main`; no
    separate publication commit is made.
