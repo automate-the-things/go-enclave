@@ -400,8 +400,8 @@ The interrupted call returns an error matching `ctx.Err()` either way.
   `ErrSealedAuthentication`: the suite thereby measures the label binding.
   This is `TestProviderConformance_OnSWTPM`, under the `swtpm` tag.
   `TestBlobLength_OnSWTPM` checks that a 32-byte key seals into a blob of the
-  fixed length the provider expects. `TestReclaimAfterInterrupt_OnSWTPM` interrupts each
-  handle-bearing command of `Protect` and `Unprotect`, right after it reaches
+  fixed length the provider expects. `TestReclaimAfterInterrupt_OnSWTPM`
+  interrupts each handle-bearing command of `Protect` and `Unprotect`, right after it reaches
   the TPM, more times than swtpm has transient-object and session slots; the
   counts of transient objects and loaded sessions must end where they began,
   and the next `Protect` and `Unprotect` must succeed.
