@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -18,6 +18,7 @@
 | `Allocator.Name() string` / `Import(ctx, material, opts...) (Handle, error)` | The locked-memory `Backend` (name `"locked-memory"`) and `Importer`: `Import` is an admitted `New` under the [backends](../backends/engineering.md) contract. An `Allocator` is never registered; a memory enclave's `Backend()` returns the one that admitted it. |
 | `SetAllocator(a Allocator) error` | Installs the process allocator. One-shot. Binary only. Nil: `ErrNilAllocator`; an `Allocator` this package did not build: `ErrAllocatorNotConstructed`. |
 | `ProcessAllocator() (Allocator, error)` | Returns the installed allocator, lazily installing the default. Libraries call this. |
+| `InstalledAllocator() (Allocator, bool)` | Returns the installed process allocator and true, or a nil interface and false if none is installed. Unlike `ProcessAllocator` it never installs the default, so a caller can inspect the budget without fixing the allocator and leaving a later `SetAllocator` to fail with `ErrAllocatorInstalled`. |
 | `DiscoverLockedMemoryLimit() (LockedMemoryLimit, error)` | Snapshot of the ceiling and its source. |
 | `LockedMemoryLimit{Bytes int64; Bounded bool; Source LimitSource}` | `Bytes` is a ceiling only when `Bounded`; it is populated for `LimitNotEnforced` and zero when nothing was read. |
 | `LimitSource`: `LimitUnknown`, `LimitRLimit`, `LimitUnlimited`, `LimitNotEnforced`, `LimitUnsupported` | Where the figure came from; each value: [api.md](api.md#limitsource-values). Only `LimitRLimit` is `Bounded`. |
@@ -80,7 +81,8 @@
    `ProcessAllocator` call installs a default sized to the discovered ceiling
    when it binds (keeping the ceiling check), `0` for a zero ceiling, and
    `math.MaxInt64` when no ceiling binds. A discovery failure installs nothing;
-   a later call retries. The installed allocator is never replaced, which would
+   a later call retries. `InstalledAllocator` only reads the slot: it never
+   installs the default, so calling it leaves `SetAllocator` available. The installed allocator is never replaced, which would
    strand live reservations on an allocator nothing admits against. The slot is
    the package's generic install-once process singleton (`singleton.go`).
 9. **Readers never see ungranted headroom.** Where a retune writes both words,

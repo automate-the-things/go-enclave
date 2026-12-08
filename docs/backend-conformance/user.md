@@ -1,6 +1,6 @@
 # Backend conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Check that a backend you wrote honors the [backend seam](../backends/user.md)
@@ -77,6 +77,40 @@ evidence that merely differs between calls need not bind the nonce.
 On a platform without the sweep, or where it cannot measure, set
 `SkipResidueSweep` to the reason. The run logs it through `Logf`; without it the
 result is a `*NotMeasuredError`.
+
+## Check that a hardware module refuses cleanly
+
+A backend module for hardware must also behave on a host without it.
+`backendtest.CheckRefusal` checks that `New` and your hardware probe refuse
+with your typed unavailable error naming the step that failed, register no
+backend, and leave the process's locked-memory budget unchanged. Call it from
+a test that runs on a host without the hardware, not in parallel with tests
+that register a backend or change the budget:
+
+```go
+func TestRefusesWithoutHardware(t *testing.T) {
+	err := backendtest.CheckRefusal(t.Context(), backendtest.RefusalConfig{
+		New:   func() (enclave.Backend, error) { return mybackend.Connect("") },
+		Probe: mybackend.Probe, // nil if the only probe runs inside New
+		Step: func(err error) (string, bool) {
+			var ue *mybackend.UnavailableError
+			if !errors.As(err, &ue) {
+				return "", false
+			}
+			return ue.Step, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+A nil `New` or `Step` is `ErrInvalidConfig`. Otherwise the result is nil or a
+`*FindingsError` whose `*PropertyError`s name the broken property
+(`PropertyRefusalNew` … `PropertyRefusalBudget`); an installed budget that
+cannot be read is `ErrBudgetNotMeasured`, never a pass. The checks are in
+[engineering.md](engineering.md#what-checkrefusal-checks).
 
 ## Read the result
 

@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Who does what
@@ -85,6 +85,11 @@ case err != nil:
 }
 defer key.Destroy() // returns the reservation
 ```
+
+To look at the budget without allocating, such as for a health report, call
+`enclave.InstalledAllocator()`: it returns the installed allocator and true,
+or false if none is installed yet, and never installs the default, so the
+binary can still call `SetAllocator`.
 
 For a path that receives untrusted input before authentication, give it its own
 smaller allocator funded from the process budget (`TransferTo`), so a flood is
