@@ -612,6 +612,7 @@ for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
   'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
   'scripts/changelog-assemble.sh:check-changelog-assembly check-scripts' \
   'scripts/ci-mask-lan.sh:check-ci-python-suites check-scripts' \
+  'scripts/spec-roadmap-check.py:check-ci-python-suites check-scripts' \
   'scripts/coverage-gate.sh:check-it-runner check-project-scripts check-scripts' \
   'build/docker/devcontainer/run-integration-tests.sh:check-it-runner' \
   'build/docker/devcontainer/run-integration-tests_test.sh:check-it-runner' \
