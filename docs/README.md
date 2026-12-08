@@ -142,17 +142,19 @@ order: no process can hand its envelopes to another, whatever the release.
 
 #### Backend modules
 
-Two backends ship as nested modules of this repository, each with its own
-`go.mod`. The root module requires neither, so a caller that wants one
-requires it by its own module path; it requires the root at `v0.11.1-alpha`
+Four backends ship as nested modules of this repository, each with its own
+`go.mod`. The root module requires none of them, so a caller that wants one
+requires it by its own module path; each requires the root at `v0.12.0-alpha`
 or later and Go 1.27.4.
 
 | Module | What it gives | Docs |
 |---|---|---|
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | the `arm-trustzone` backend over OP-TEE (`Connect`, `Connector`), and a TrustZone `KeyProtector` from `(*Backend).KeyProtector()` | [backends](backends/user.md#arm-trustzone) |
 | `github.com/jeremyhahn/go-enclave/backends/tpm` | a TPM 2.0 `enclave.KeyProtector` for Linux, `tpm.Open("")` on `/dev/tpmrm0` | [install a hardware provider](sealing/user.md#install-a-hardware-provider) |
+| `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/amd-sev-snp.md) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/intel-tdx.md) |
 
-A caller that uses neither has nothing to change: the root module's
+A caller that uses none of them has nothing to change: the root module's
 dependencies are still `golang.org/x/sys` alone.
 
 ### v0.11.1-alpha (from v0.11.0)
