@@ -120,6 +120,16 @@ func TestBackendConformance_RetryableDestroy(t *testing.T) {
 	}
 }
 
+// TestBackendConformance_SweepCountsAHeldBorrow checks that a Sweep which
+// returns at once but leaves a handle with a borrow open alive, reporting 0
+// held, fails the Sweeper property.
+func TestBackendConformance_SweepCountsAHeldBorrow(t *testing.T) {
+	err := runFake(context.Background(), fakeConfig(faults{sweepHidesHeld: true}))
+	if !hasProperty(err, "Sweeper") {
+		t.Fatalf("TestBackend did not report property %q: %v", "Sweeper", err)
+	}
+}
+
 // TestBackendConformance_BrokenFakesFail proves each check fails: every fake
 // carries one defect, and the run must report the property that names it.
 func TestBackendConformance_BrokenFakesFail(t *testing.T) {
@@ -195,6 +205,7 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		{name: "sweeper leaves live", property: "Sweeper", cfg: fakeConfig(faults{sweepLeavesLive: true})},
 		{name: "Sweep keeps the material of handles it reports dead", property: "Sweeper", cfg: fakeConfig(faults{sweepKeepsMaterial: true})},
 		{name: "repeated sweep reports held", property: "Sweeper", cfg: fakeConfig(faults{sweepTwiceHeld: true})},
+		{name: "Sweep waits on a held borrow", property: "Sweeper", cfg: fakeConfig(faults{sweepWaitsOnHeld: true})},
 		{name: "confiner unstable", property: "Confiner", cfg: fakeConfig(faults{unstableConfine: true})},
 		{name: "Rank unstable", property: "Prober", cfg: fakeConfig(faults{unstableRank: true})},
 		{name: "Probe unstable", property: "Prober", cfg: fakeConfig(faults{unstableProbe: true})},
