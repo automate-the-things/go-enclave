@@ -160,7 +160,10 @@ of the concurrent-use goroutines.
    - **Sweeper**: under a nil and an ended `ctx`, with one handle of every
      case live, `Sweep` returns 0 and nil, every handle is destroyed as item 4
      requires (`IsAlive`, `Size` and every error-returning method), and a
-     second `Sweep` returns 0 and nil again.
+     second `Sweep` returns 0 and nil again. With a `ByteAccess` handle's
+     borrow held open, `Sweep` under a nil and an ended `ctx` returns within
+     the bound, counts the held handle, leaves its material intact, and a
+     later `Sweep` destroys it.
    - **Confiner**: `ConfinesProcess` gives the same answer every time.
    - **Prober**: `Rank` gives the same answer every time, and `Probe` gives
      one verdict, nil or an error, under the run context and a nil one,
