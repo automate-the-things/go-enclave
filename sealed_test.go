@@ -1906,6 +1906,94 @@ func TestSealed_OpenInPerOperationMode(t *testing.T) {
 	}
 }
 
+// TestSealed_NilContextNeverEnds pins that every sealing entry point treats a
+// nil ctx as context.Background() in both modes: each call succeeds, and
+// NewSealed still wipes its source.
+func TestSealed_NilContextNeverEnds(t *testing.T) {
+	var nilCtx context.Context
+	modes := map[string]func() SealerOption{
+		"ModeRootKey":      func() SealerOption { return WithRootUnsealer(NewSoftwareProvider()) },
+		"ModePerOperation": func() SealerOption { return WithKeyProtector(NewSoftwareProvider()) },
+	}
+	for name, opt := range modes {
+		t.Run(name, func(t *testing.T) {
+			freshProcessSealer(t)
+			s, err := NewSealer(opt())
+			if err != nil {
+				t.Fatalf("NewSealer: %v", err)
+			}
+			t.Cleanup(func() { _ = s.Destroy() })
+			if err := SetSealer(s); err != nil {
+				t.Fatalf("SetSealer: %v", err)
+			}
+
+			src, err := NewMemory(append([]byte(nil), sealedMaterial...))
+			if err != nil {
+				t.Fatalf("NewMemory: %v", err)
+			}
+			t.Cleanup(func() { _ = src.Destroy() })
+
+			data := append([]byte(nil), sealedMaterial...)
+			viaNew, err := NewSealed(nilCtx, data)
+			if err != nil {
+				t.Fatalf("NewSealed(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaNew.Destroy() })
+			if !bytes.Equal(data, make([]byte, len(data))) {
+				t.Error("NewSealed(nil ctx) left its source unwiped")
+			}
+
+			viaNewFrom, err := NewSealedFrom(nilCtx, src)
+			if err != nil {
+				t.Fatalf("NewSealedFrom(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaNewFrom.Destroy() })
+
+			viaSeal, err := s.Seal(nilCtx, append([]byte(nil), sealedMaterial...))
+			if err != nil {
+				t.Fatalf("Seal(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaSeal.Destroy() })
+
+			viaSealFrom, err := s.SealFrom(nilCtx, src)
+			if err != nil {
+				t.Fatalf("SealFrom(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaSealFrom.Destroy() })
+
+			a, err := NewAllocator(openBudget(8))
+			if err != nil {
+				t.Fatalf("NewAllocator: %v", err)
+			}
+			for vname, v := range map[string]Sealed{
+				"NewSealed": viaNew, "NewSealedFrom": viaNewFrom,
+				"Seal": viaSeal, "SealFrom": viaSealFrom,
+			} {
+				e, err := v.Open(nilCtx)
+				if err != nil {
+					t.Fatalf("%s: Open(nil ctx) = %v", vname, err)
+				}
+				if !holds(e, sealedMaterial) {
+					t.Errorf("%s: Open(nil ctx) recovered the wrong material", vname)
+				}
+				_ = e.Destroy()
+
+				for bname, b := range map[string]Backend{"DefaultBackend": DefaultBackend(), "Allocator": a} {
+					h, err := v.OpenIn(nilCtx, b)
+					if err != nil {
+						t.Fatalf("%s: OpenIn(nil ctx, %s) = %v", vname, bname, err)
+					}
+					ba, ok := h.(ByteAccess)
+					if !ok || !holds(ba, sealedMaterial) {
+						t.Errorf("%s: OpenIn(nil ctx, %s) recovered the wrong material", vname, bname)
+					}
+					_ = h.Destroy()
+				}
+			}
+		})
+	}
+}
+
 // TestSealed_NoForeignBytesConstructor pins that no exported API turns caller bytes into a *sealedValue.
 func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 	// The sanctioned constructors take plaintext.

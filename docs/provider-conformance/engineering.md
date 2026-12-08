@@ -1,6 +1,6 @@
 # Provider conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-13
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -39,9 +39,9 @@ Package `providertest` (import path `github.com/jeremyhahn/go-enclave/providerte
 | a blob forged from the provider's public key is refused | per-operation | The blob `Config.Forge` builds must fail as `ErrSealedAuthentication`, leaving no run of 8 consecutive key bytes in the destination. Unmeasured for a `PublicKey` provider without `Forge`; not run for one that declares neither. |
 | Protect and Unprotect refuse a context that has already ended | per-operation | Already-canceled and already-expired contexts; error must match that context's error, not `ErrSealedAuthentication`; the destination must hold no run of 8 consecutive key bytes; the next call still works. |
 | Protect and Unprotect are safe for concurrent use | per-operation | 8 goroutines released together, each running 4 round trips with keys of its own on one provider; every call must succeed and recover its own key. Not run once a spy caught writes into a returned destination, which would race with it. |
-| no copy of the key is findable in the process after Unprotect returns | per-operation | Residue sweep for the whole 32-byte key (Linux; unmeasured is `ErrNotMeasured` unless skipped with a reason; limits below) |
+| no copy of the key is findable in the process after Unprotect returns | per-operation | Residue sweep for the whole 32-byte key and each 16-byte half (Linux; unmeasured is `ErrNotMeasured` unless skipped with a reason; limits below) |
 | UnsealRoot writes a root across the whole destination | root-key | Not a placeholder (not all-zero, not constant) |
-| UnsealRoot does not retain the caller's destination | root-key | Spy (needs a second call) |
+| UnsealRoot does not retain the caller's destination | root-key | Spy with control (the first call wrote a non-zero root): a later call does not overwrite or zero an earlier destination, nor write one the caller wiped (needs a second and a third call) |
 | UnsealRoot refuses a context that has already ended, and consumes nothing | root-key | Ended contexts must fail with that context's error; the destination must hold no run of 8 consecutive bytes of the root a later live call returns; that later call must succeed |
 
 ## Contract versus evidence
@@ -75,8 +75,15 @@ heuristic in places, so a pass is weaker than the contract:
   writable mapping (private or shared, file-backed or `/dev/zero`), and memfd,
   `/dev/shm`, SysV and unlinked (`(deleted)`) mappings whatever their
   permissions. It skips unreadable mappings and read-only views of files still
-  on disk (program text and rodata), stops scanning a mapping at the first read
-  error. It cannot see a partial copy that holds neither half whole, or a copy
+  on disk (program text and rodata), and never reads `[vvar]` or `[vsyscall]`
+  (`kernelMapping`). An `EIO` on a page marked as a guard region is stepped
+  over (`skipGuard`). Any other read error ends the whole sweep with an
+  `*UnreadableMappingError`
+  ([internal/memscan](../../internal/memscan/memscan_linux.go)); the sweep is
+  relisted from `/proc/self/maps` and retried a bounded number of times, a hit
+  any attempt made is still a finding, and if every attempt fails the property
+  is recorded as not measured ([residue.go](../../providertest/residue.go)),
+  not passed. It cannot see a partial copy that holds neither half whole, or a copy
   in another form (encoded, reversed, interleaved). A copy kept in a heap slice,
   map value, `sync.Pool`, channel buffer, string, a parked goroutine's stack,
   an anonymous private or shared mapping, or a second memory enclave is found;
@@ -172,6 +179,12 @@ must catch), so a check that cannot fail is found. `make test-providertest` and
 integration suite (`test/integration/enclave/provider_test.go`) runs it against
 `SoftwareProvider` with the residue sweep required to run, and in a child with
 `RLIMIT_MEMLOCK` at zero, where the sweep must report `ErrNotMeasured`.
+`test/integration/enclave/provider_failure_test.go` runs it against defective
+providers and configurations: it checks that invalid `Config`s are refused
+before any provider runs, that each `KeyProtector` and `RootUnsealer` fault,
+a forged blob, and a missing provider or seam is reported, that an ended run
+context aborts the run without also reporting the unmeasured sweep, and that
+short locked memory is reported as not measured.
 
 ## Observability
 

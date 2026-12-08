@@ -67,6 +67,7 @@ lines=$(map_lines)
   !changed && $0 == "--changed--" { changed = 1; next }
   !changed {
     feats[++n] = $1
+    isfeat[$1] = 1
     for (i = 5; i <= NF; i++) {
       g = $i
       gsub(/[.]/, "[.]", g)
@@ -78,7 +79,8 @@ lines=$(map_lines)
   }
   {
     p = $0
-    if (split(p, a, "/") > 2 && a[1] == "docs") { emit(a[2]); next }
+    # A docs/ directory is a feature only when the map lists it.
+    if (split(p, a, "/") > 2 && a[1] == "docs") { if (a[2] in isfeat) emit(a[2]); next }
     if (p ~ /^test\/integration\// || p ~ /(^|\/)features[.]map$/) {
       for (i = 1; i <= n; i++) emit(feats[i])
       next

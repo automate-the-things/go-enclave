@@ -655,6 +655,52 @@ func TestReleaseNeverUnmapsMaterialItCouldNotWipe(t *testing.T) {
 	}
 }
 
+// TestReleaseFallbackUnmapRefusalIsLockedMemoryError checks that a refused
+// munmap in the fallback after a denied mprotect reaches the caller typed,
+// like every other refused release.
+func TestReleaseFallbackUnmapRefusalIsLockedMemoryError(t *testing.T) {
+	e, err := unpublishedCopy([]byte("material behind a refused fallback unmap"))
+	if err != nil {
+		t.Fatalf("NewMemory: %v", err)
+	}
+	t.Cleanup(func() {
+		if e.m != nil {
+			_ = e.m.release()
+		}
+	})
+
+	denied := errors.New("mprotect denied by policy")
+	unmapDenied := errors.New("munmap denied too")
+	swapSeam(t, &protectMemory, func([]byte, protection) error { return denied })
+	swapSeam(t, &unmapMemory, func([]byte) error { return unmapDenied })
+
+	rerr := e.m.release()
+
+	var ce *CleanupError
+	if !errors.As(rerr, &ce) {
+		t.Fatalf("release = %v (%T), want a *CleanupError", rerr, rerr)
+	}
+	var lme *LockedMemoryError
+	if !errors.As(ce.Failure, &lme) {
+		t.Errorf("CleanupError.Failure = %v (%T), want a *LockedMemoryError", ce.Failure, ce.Failure)
+	}
+	if len(ce.Causes) == 0 {
+		t.Fatal("CleanupError.Causes is empty, want the refused munmap")
+	}
+	for i, c := range ce.Causes {
+		var clme *LockedMemoryError
+		if !errors.As(c, &clme) {
+			t.Errorf("CleanupError.Causes[%d] = %v (%T), want a *LockedMemoryError", i, c, c)
+		}
+	}
+	if !errors.Is(rerr, unmapDenied) {
+		t.Errorf("release = %v, want the munmap denial reachable with errors.Is", rerr)
+	}
+	if !errors.Is(rerr, ErrLockedMemoryUnavailable) {
+		t.Errorf("release = %v, want it to match ErrLockedMemoryUnavailable", rerr)
+	}
+}
+
 // TestKeptMutableMappingReadsAsDestroyedOnceWiped is the mutable-mapping branch of
 // TestKeptMappingReadsAsDestroyedOnceWiped: the early wipe ran, then the mprotect
 // and the fallback munmap were both refused, and the kept mapping must still read

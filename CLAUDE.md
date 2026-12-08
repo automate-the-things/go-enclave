@@ -42,7 +42,7 @@ fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequ
   unexported.
 - Importing a package registers nothing. `main` calls `Register`.
 - The root module depends only on `golang.org/x/sys`. `backends/amdsev`,
-  `backends/tpm` and `backends/armtrustzone` are separate modules that require a released root,
+  `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` are separate modules that require a released root,
   never the reverse. No `replace` directives and no `go.work`: the Makefile
   sets `GOWORK=off`.
 - Shipped source cites no issue numbers; `make lint-gates` checks this.
@@ -86,6 +86,7 @@ providertest/               conformance suite for KeyProtector and RootUnsealer 
 backendtest/                conformance suite for backends
 backends/amdsev/            AMD SEV-SNP guest backend, Confiner (its own module);
                             integration/ is its hardware suite (amdsev tag)
+backends/inteltdx/          Intel TDX trust-domain backend, Confiner (its own module)
 backends/tpm/               TPM 2.0 KeyProtector (its own module)
 backends/armtrustzone/      OP-TEE backend and KeyProtector (its own module)
 internal/memscan/           process-memory scan the residue tests share (Linux)

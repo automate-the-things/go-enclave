@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-03
+> **Status: REFERENCE** · Last verified: 2026-12-08
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -54,9 +54,9 @@ None.
 
 ## Dependencies
 
-- Up: the root module requires only `golang.org/x/sys` v0.49.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; both nested modules require the root at v0.11.1-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
+- Up: the root module requires only `golang.org/x/sys` v0.50.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.12.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
 - Down: every layer above, from go-quicraft up, consumes the enclave interface and re-exports it through its own SDK — enclave-interface, sealing.
 - go-xkms: its `EnclaveBackend` keeps key material in `Sealed` envelopes; keys, key operations (TPM, PKCS#11, secure elements, cloud KMS) and attestation live in go-xkms, which takes over the hardware providers go-enclave is to remove — keyprotector-providers.
 - trusted-firmware: supplies the OP-TEE trusted application the TrustZone backend binds to, pinned at v0.4.2-alpha in `scripts/tool-pins.sh`; its vault trusted application holds the secure-world memory — arm-trustzone.
-- Out of tree: the confiner backends depend on go-enclave, never the reverse; `backends/amdsev` is a nested module that requires a released root, as `backends/inteltdx` is to be — confiner-tdx, confiner-cca, confiner-sgx, confiner-sev-snp.
+- Out of tree: the confiner backends depend on go-enclave, never the reverse; `backends/amdsev` and `backends/inteltdx` are nested modules that require a released root — confiner-tdx, confiner-cca, confiner-sgx, confiner-sev-snp.
 - Standards watch: none; go-enclave implements no draft standard ([reference](docs/reference/README.md)).

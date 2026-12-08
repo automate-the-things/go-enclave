@@ -1,4 +1,4 @@
-"""Tests for ci-template v1.44 (Tenant Agent ruling 887): the LAN mask.
+"""Tests for ci-template v1.44: the LAN mask.
 
 Internal addresses stay out of public repositories, and their CI logs count.
 A pool runner's environment names LAN addresses (the DEVCACHE_* package
@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.dirname(HERE)
-# v1.53 (Codex P2 on go-trusted-platform #2311): the same file runs in the
+# v1.53: the same file runs in the
 # handbook (testdata/ beside the template) and in a carrier (testdata/ at the
 # repository root), so each path is the template's, else the carrier's.
 def first(*paths):
@@ -81,7 +81,7 @@ def script_cases():
     for l in got:
         check(not any(k in l for k in ("proxy.golang.org", "direct", "::add-mask::off", "ghcr.io", "github.com")),
               f"the script masks {l}: a public host or a keyword")
-    # v1.53 (Tenant Agent on go-quicbaas #2667): every *_REGISTRY variable,
+    # v1.53: every *_REGISTRY variable,
     # a secret's copy in the mask step's env included.
     regs = dict(PATH=env["PATH"], LAN_REGISTRY="registry.lan:5005", IT_REGISTRY="10.4.4.4:5000",
                 CI_IMAGE_REGISTRY="build-node-3:5000", CI_REGISTRY_OWNER="someowner", CI_IMAGE_NAMESPACE="ghcr.io/someowner")
@@ -92,6 +92,24 @@ def script_cases():
     check(not any("someowner" in l for l in got), f"the script masks a non-host variable: {got}")
     empty = subprocess.run(["bash", SCRIPT], env={"PATH": env["PATH"]}, capture_output=True, text=True)
     check(empty.returncode == 0 and empty.stdout == "", "on a hosted runner (no pool variables) the script prints nothing")
+    # ci-mask-lan.sh v3 (cases S7 to S7e): a host name is classified
+    # case-insensitively and with its terminal dot removed; the masks keep the
+    # entry's spelling.
+    for name, var, val, want in [
+        ("S7 upper-case LAN suffix", "DEVCACHE_GO", "http://cache.INTERNAL:3000/go",
+         {"http://cache.INTERNAL:3000/go", "cache.INTERNAL:3000", "cache.INTERNAL"}),
+        ("S7b fully qualified LAN name", "CI_IMAGE_REGISTRY", "registry.lan.:5000",
+         {"registry.lan.:5000", "registry.lan."}),
+        ("S7c fully qualified, mixed case, no port", "RELEASE_REGISTRY", "Pkgs.Home.Arpa.",
+         {"Pkgs.Home.Arpa."}),
+        ("S7d fully qualified single label", "GOPROXY", "http://buildcache.:3000",
+         {"http://buildcache.:3000", "buildcache.:3000", "buildcache."}),
+        ("S7e fully qualified public host and upper-case keyword", "GOPROXY",
+         "https://Proxy.Golang.Org.,DIRECT", set()),
+    ]:
+        out = subprocess.run(["bash", SCRIPT], env={"PATH": env["PATH"], var: val}, capture_output=True, text=True)
+        got = {l[len("::add-mask::"):] for l in out.stdout.split() if l.startswith("::add-mask::")}
+        check(out.returncode == 0 and got == want, f"{name}: masks {sorted(got)}, want exactly {sorted(want)}")
     public = subprocess.run(["bash", SCRIPT], env={"PATH": env["PATH"], "GITHUB_SERVER_URL": "https://github.com"}, capture_output=True, text=True)
     check(public.returncode == 0 and public.stdout == "", f"on github.com the script masks {public.stdout!r}: want nothing")
 
@@ -313,7 +331,7 @@ def log_cases():
     check(any("artifact path" in l for l in hosted), f"M5 a hosted run received a registry: {hosted}")
     selfh = simulate_log(CONSUMER, "self-hosted")
     check(any("docker pull ***/repo/it-image:abc123" in l for l in selfh), f"M5 the self-hosted pull did not use the masked registry: {selfh}")
-    # Mutations: the #2311 head 2b940111 shape (registry from vars, add-mask
+    # Mutations: the earlier shape (registry from vars, add-mask
     # in the run body) leaks in the header; an unguarded secret reaches a
     # hosted run.
     bad = CONSUMER.replace("runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || ''", "vars.CI_IMAGE_REGISTRY")

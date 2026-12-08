@@ -59,12 +59,12 @@ skipping tests. It needs:
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
 | `make bench` | Benchmarks with allocation counts |
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
-| `make security` | gosec, govulncheck, `go mod verify` and trivy |
+| `make security` | golangci-lint, gosec and govulncheck (each of those two also built with `GOEXPERIMENT=runtimesecret`), `go mod verify` and trivy |
 | `make vuln` | govulncheck |
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates`: action pins, the feature map, changelog assembly and the scripts |
-| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint and tests on what the branch changes against `VERIFY_BASE` (default `main`) |
+| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner and the CI template's carried Python suites |
+| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` | Every gate that does not need Docker |
 | `make ci` | The full local gate. A pull request must pass it |
 | `make help` | Every target and variable |
@@ -76,7 +76,7 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
 | `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
-| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/tpm` and `backends/armtrustzone` |
+| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
 `make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
@@ -144,8 +144,8 @@ synonyms.
 
 ## Nested modules
 
-`backends/amdsev`, `backends/tpm` and `backends/armtrustzone` are Go modules
-of their own. Each
+`backends/amdsev`, `backends/inteltdx`, `backends/tpm` and
+`backends/armtrustzone` are Go modules of their own. Each
 requires a released version of the root module, and the root never requires
 them, so the root module keeps a single dependency. Do not add a `replace`
 directive or a `go.work` file; the Makefile sets `GOWORK=off`.

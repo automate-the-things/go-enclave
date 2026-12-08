@@ -1,6 +1,6 @@
 # Backend conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 The suite holds a backend to the contract in
@@ -21,6 +21,10 @@ The suite holds a backend to the contract in
 | `FindingsError{Findings []error}` | Every finding of the run, in the order found, never empty. `Unwrap() []error` returns them, so `errors.Is` and `errors.As` reach each one. `Error()` prints one finding per line. |
 | `ErrNoEndpoint`, `EndpointError{Variable}` | Never returned by `TestBackend`. A harness reports it when the environment variable that names the endpoint it reaches the backend's device through is empty, so no backend was tested ([arm-trustzone harness](#the-arm-trustzone-harness)). Text: `backendtest: no endpoint is set for the backend: $<Variable> is empty`. |
 | `ErrNoRegistration`, `RegistrationError{Backend}` | Never returned by `TestBackend`. A harness reports it when no file built into the test binary registers the backend it tests in-process, so no backend was tested ([arm-trustzone harness](#the-arm-trustzone-harness)). Text: `backendtest: no in-process registration of the backend is built in: <Backend>`. |
+| `CheckRefusal(ctx, cfg RefusalConfig) error` | For a hardware backend module, run on a host without its hardware. Checks that `New` and `Probe` refuse with the module's typed unavailable error naming the failing step, register no backend, and leave the process's locked-memory budget unchanged ([fields](#refusalconfig), [checks](#what-checkrefusal-checks)). A nil `ctx` is `context.Background()`. Returns a bare `*ConfigError` (`ErrInvalidConfig`) when `New` or `Step` is nil, nil when the module refuses cleanly, and otherwise a `*FindingsError`. It reads the process-wide registry and budget, so it must not run in parallel with a test that registers a backend or changes the budget. |
+| `RefusalConfig` | The module `CheckRefusal` checks ([fields](#refusalconfig)). |
+| `PropertyRefusalNew`, `PropertyRefusalProbe`, `PropertyRefusalTyped`, `PropertyRefusalStep`, `PropertyRefusalRegistration`, `PropertyRefusalBudget` | The `Property` of each `*PropertyError` `CheckRefusal` reports: `"refusal-new"`, `"refusal-probe"`, `"refusal-typed"`, `"refusal-step"`, `"refusal-registration"`, `"refusal-budget"`. |
+| `ErrBudgetNotMeasured`, `BudgetNotMeasuredError{When}` | Never returned by `TestBackend`. `CheckRefusal` reports it, inside a `FindingsError`, when the installed process allocator's budget cannot be read, so the budget property was not verified and the check fails closed. `When` names the snapshot: `before New`, `after New` or `after Probe`. Text: `backendtest: locked-memory budget not measured <When>`. |
 | `PropertyError{Property, Detail}` | One property of the seam the backend did not honor. Several may share a `Property`. Text: `backendtest: <Property>: <Detail>`. |
 
 ### `Config`
@@ -43,6 +47,14 @@ The suite holds a backend to the contract in
 | `Import []enclave.ImportOption` | For an `Importer`: the option set the suite imports `ImportSize` random bytes with. The case then also checks the purpose's handle contract. |
 | `ImportSize int` | Positive for an imported case. |
 | `Capabilities []enclave.Capability` | Exactly what this case's handles claim: `CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`, `CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`. |
+
+### `RefusalConfig`
+
+| Field | Contract |
+|---|---|
+| `New func() (enclave.Backend, error)` | Required. The module's constructor, such as a `Connect` over the default endpoint. On a host without the hardware it must return a nil interface and the module's typed unavailable error. |
+| `Probe func(ctx context.Context) error` | Optional. The module's probe for its hardware that needs no backend from `New`; it must refuse as `New` does. A module whose only probe is the backend's own `Prober.Probe`, run inside `New`, leaves it nil. |
+| `Step func(err error) (step string, ok bool)` | Required. Reports whether `err` is the module's typed unavailable error and, if so, the step it names as failing, such as `"open"`: the module's own `errors.As` over its error types. |
 
 ## Invariants
 
@@ -68,12 +80,15 @@ The suite holds a backend to the contract in
 
 | Error | From | Matches |
 |---|---|---|
-| `*ConfigError` | `TestBackend`, before any check | `ErrInvalidConfig`; `Field` is the field at fault (`New`, `Handles`, `Handles[i]` for a case setting both or neither of `New` and `Import`, `Handles[i].Name`, `Handles[i].ImportSize`, `Handles[i].Capabilities`, `BackendCapabilities`). |
+| `*ConfigError` | `TestBackend`, before any check | `ErrInvalidConfig`; `Field` is the field at fault (`New`, `Handles`, `Handles[i]` for a case setting both or neither of `New` and `Import`, `Handles[i].Name`, `Handles[i].ImportSize`, `Handles[i].Capabilities`, `BackendCapabilities`); from `CheckRefusal`, `New` or `Step`. |
 | `*UncheckedCapabilityError` | `TestBackend`, before any check or from a check | `ErrUncheckedCapability`. |
-| `*FindingsError` | `TestBackend` | Itself; unwraps to each finding. |
+| `*FindingsError` | `TestBackend`, `CheckRefusal` | Itself; unwraps to each finding. |
 | `*PropertyError` | A check | Itself, by `errors.As`; `Property` is the bold name in [What it checks](#what-it-checks). |
 | `*NotMeasuredError` | The residue check | `ErrNotMeasured`. |
-| `*AbortedError` | `TestBackend`, last | `ErrAborted` and the context's error. |
+| `*AbortedError` | `TestBackend`, last; `CheckRefusal`, inside its `*FindingsError` | `ErrAborted` and the context's error. |
+| `*BudgetNotMeasuredError` | `CheckRefusal`, inside its `*FindingsError` | `ErrBudgetNotMeasured`. |
+| `*EndpointError` | A harness, before any check | `ErrNoEndpoint`. |
+| `*RegistrationError` | A harness, before any check | `ErrNoRegistration`. |
 
 Match with `errors.Is` and `errors.As`, never the text.
 
@@ -160,7 +175,10 @@ of the concurrent-use goroutines.
    - **Sweeper**: under a nil and an ended `ctx`, with one handle of every
      case live, `Sweep` returns 0 and nil, every handle is destroyed as item 4
      requires (`IsAlive`, `Size` and every error-returning method), and a
-     second `Sweep` returns 0 and nil again.
+     second `Sweep` returns 0 and nil again. With a `ByteAccess` handle's
+     borrow held open, `Sweep` under a nil and an ended `ctx` returns within
+     the bound, counts the held handle, leaves its material intact, and a
+     later `Sweep` destroys it.
    - **Confiner**: `ConfinesProcess` gives the same answer every time.
    - **Prober**: `Rank` gives the same answer every time, and `Probe` gives
      one verdict, nil or an error, under the run context and a nil one,
@@ -186,9 +204,33 @@ of the concurrent-use goroutines.
    outside the needle. After `Destroy`, a second sweep must find it nowhere. A
    backend that claims `CapabilitySweep` is measured again on a fresh handle
    ended by `Sweep` instead of `Destroy`. If the platform has no sweep, the
-   control misses, the sweep fails, or the material is under 16 bytes, the
+   control misses, the sweep fails, the material is under 16 bytes, or the
+   material is one repeated byte (a needle that would match any fill), the
    result is a `*NotMeasuredError`. `SkipResidueSweep` turns this into a note
    logged through `Logf`.
+
+## What `CheckRefusal` checks
+
+Each bold name is the `Property` of the `*PropertyError` it reports. It runs
+once, in this order, and stops before `New` if `ctx` has already ended.
+
+1. **refusal-new**: `New` refuses: it returns an error and a nil interface
+   (a typed nil inside the interface is a finding), and does not panic.
+2. **refusal-probe**: if `Probe` is set and `ctx` is still live, `Probe`
+   returns an error and does not panic. A panic is a finding even after
+   `ctx` ends; any other result after `ctx` ends is the abort.
+3. **refusal-typed** and **refusal-step**: each refusal is one `Step` accepts,
+   and the step it names is not empty.
+4. **refusal-budget**: the process allocator, its limit and its reservations
+   are the same after `New`, and again after `Probe`, as before. Each call is
+   measured on its own. The baseline reads the installed allocator without
+   installing one, so the check never fixes the allocator a later
+   `SetAllocator` needs; a `New` that installs it is a finding. An installed
+   budget that cannot be read is a `*BudgetNotMeasuredError`, never a pass.
+5. **refusal-registration**: the registered backend names are the same after
+   the refusals as before.
+
+An ended `ctx` adds an `*AbortedError` to the findings.
 
 ## FIPS 140-only toolchains
 
@@ -221,7 +263,19 @@ locked-memory backend) and against well-behaved fakes, and drives the invalid
 config, unchecked capability, aborted run and residue paths.
 `backendtest/fake_test.go` holds a deliberately broken fake for each check, and
 the check must catch it;
-`errors_test.go` covers each error's text, sentinel and unwrapping.
+`errors_test.go` covers each error's text, sentinel and unwrapping, and
+`errors_contract_test.go` holds every exported error type, bare and wrapped,
+to one contract (prefixed text, exactly its own sentinels, `errors.As`,
+`Unwrap`) and fails when the package declares an error type or sentinel its
+tables lack. `refusal_test.go` drives `CheckRefusal`: a clean refusal passes,
+a nil `New` or `Step` is refused, each faulty module (one that constructs,
+panics, returns an untyped or stepless error, registers, or moves or leaks
+budget in `New` or `Probe`) is caught under its property, an unreadable
+budget is `ErrBudgetNotMeasured`, an ended context aborts, and, in a
+re-executed child, the check neither installs the process allocator nor hides
+a `New` that does. `residue_test.go` proves the residue check plants no copy
+of the material of its own, and `guardpages_test.go` that its note reports
+the kernel guard pages each sweep skipped.
 `frozenhead_unix_test.go` and `frozenhead_windows_test.go` are the
 per-platform probes of a frozen mapping's first page. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
 runs them and `make coverage-backendtest` holds the package to the coverage
@@ -248,8 +302,9 @@ it into a fresh share directory and runs the pinned checkout's
 `make optee-run OPTEE_SHARE=<dir> OPTEE_GUEST_CMD=<binary>`, in the
 [prebuilt image](#fixture-image-contract) when `OPTEE_FIXTURE_IMAGE` is set
 and on the host otherwise. The guest runs `TestBackendConformance_OnOPTEE`
-and `TestKeyProtectorConformance_OnOPTEE` with `GO_ENCLAVE_OPTEE_ENDPOINT` set (default `/dev/tee0`, the guest's TEE
-device), and `optee-run`'s status, the binary's, is the target's. It refuses
+and `TestKeyProtectorConformance_OnOPTEE`, then the `BenchmarkOpenUseClose`
+and `BenchmarkAccess` benchmarks, with `GO_ENCLAVE_OPTEE_ENDPOINT` (default
+`/dev/tee0`, the guest's TEE device) and `GO_ENCLAVE_OPTEE_SEAL` set, and `optee-run`'s status, the binary's, is the target's. It refuses
 while `TRUSTED_FIRMWARE_TAG` is empty, and the script refuses a missing
 binary.
 
@@ -292,15 +347,20 @@ binary.
   rng command (0x2). `TestKeyProtectorConformance_OnOPTEE` runs the provider
   suite (`providertest.TestProvider`, `ModePerOperation`) against
   `(*Backend).KeyProtector()`, which uses the TA's SEAL and UNSEAL commands
-  (0x3 and 0x4), on the same fixture. It skips only when SEAL answers
-  `TEE_ERROR_NOT_SUPPORTED` or `TEE_ERROR_BAD_PARAMETERS`, which means the
-  pinned TA does not implement SEAL yet. `GO_ENCLAVE_OPTEE_SEAL=required`
-  turns that skip into a failure.
+  (0x3 and 0x4), on the same fixture. No error code alone shows that a TA
+  lacks SEAL, so the fixture declares it in `GO_ENCLAVE_OPTEE_SEAL`, and the
+  test skips only when that is `absent:v0.4.2-alpha` (the pinned release
+  known to lack SEAL) and SEAL answers `TEE_ERROR_NOT_SUPPORTED` or
+  `TEE_ERROR_BAD_PARAMETERS`. Empty or `required` fails on any SEAL error,
+  and any other value fails. The target's default, empty, makes
+  `scripts/optee-fixture.sh` pass `absent:<TRUSTED_FIRMWARE_TAG>`; `required`
+  turns the skip into a failure. The decision table is in
+  [SEAL on the pinned TA](../backends/arm-trustzone-design.md#seal-on-the-pinned-ta).
 - **Fails, never skips.** An empty `GO_ENCLAVE_OPTEE_ENDPOINT` is a
   `*backendtest.EndpointError` (`ErrNoEndpoint`). A failed registration or
   lookup, or a backend without `Connect`, fails the test. A skipped run would
-  look like a pass. The `KeyProtector` test's one skip, above, is for a TA
-  without SEAL; every other failure of it fails.
+  look like a pass. The `KeyProtector` test's one skip, above, is for the
+  pinned release declared without SEAL; every other failure of it fails.
 
 ### Fixture image contract
 
