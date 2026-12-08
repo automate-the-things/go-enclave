@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -410,4 +411,96 @@ func TestKeywrapDeviceOpen_EdgePaths(t *testing.T) {
 	if err := openOnDeviceInto(k, sealed, nil, dst); err != nil || !bytes.Equal(dst, marked()) {
 		t.Fatalf("openOnDeviceInto = %v, dst %x", err, dst)
 	}
+}
+
+// sizedDeviceKey is a device key reporting the NonceSize and Overhead it is
+// given, and counting the Seal and Open calls that reach it.
+type sizedDeviceKey struct {
+	*fuzzDeviceKey
+	nonceSize, overhead int
+	seals, opens        int
+}
+
+func (k *sizedDeviceKey) NonceSize() int { return k.nonceSize }
+func (k *sizedDeviceKey) Overhead() int  { return k.overhead }
+
+func (k *sizedDeviceKey) Seal(dst, nonce, plaintext, additionalData []byte) ([]byte, error) {
+	k.seals++
+	return k.fuzzDeviceKey.Seal(dst, nonce, plaintext, additionalData)
+}
+
+func (k *sizedDeviceKey) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error) {
+	k.opens++
+	return k.fuzzDeviceKey.Open(dst, nonce, ciphertext, additionalData)
+}
+
+func TestKeywrapDevice_RefusesInvalidSizes(t *testing.T) {
+	isCapabilityAEAD := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrCapabilityUnsupported) {
+			t.Fatalf("err = %v, want ErrCapabilityUnsupported", err)
+		}
+		var ce *CapabilityError
+		if !errors.As(err, &ce) || ce.Capability != CapabilityAEAD {
+			t.Fatalf("err = %#v, want a *CapabilityError for CapabilityAEAD", err)
+		}
+	}
+	// guarded runs call and turns a panic into a test failure.
+	guarded := func(t *testing.T, call func() error) (panicked bool, err error) {
+		t.Helper()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panicked: %v", r)
+					panicked = true
+				}
+			}()
+			err = call()
+		}()
+		return panicked, err
+	}
+
+	for name, c := range map[string]struct{ nonceSize, overhead int }{
+		"negative nonce size":  {-1, 16},
+		"negative overhead":    {12, -1000},
+		"overflowing overhead": {12, math.MaxInt},
+	} {
+		t.Run("seal/"+name, func(t *testing.T) {
+			k := &sizedDeviceKey{fuzzDeviceKey: newFuzzDeviceKey(t), nonceSize: c.nonceSize, overhead: c.overhead}
+			var blob []byte
+			panicked, err := guarded(t, func() error {
+				var err error
+				blob, err = wrapKey(k, make([]byte, 32), blobKindKEK, 1)
+				return err
+			})
+			if panicked {
+				return
+			}
+			isCapabilityAEAD(t, err)
+			if blob != nil {
+				t.Errorf("wrapKey returned a blob of %d bytes", len(blob))
+			}
+			if k.seals != 0 {
+				t.Errorf("Seal ran %d times", k.seals)
+			}
+		})
+	}
+
+	t.Run("open/negative nonce size", func(t *testing.T) {
+		k := &sizedDeviceKey{fuzzDeviceKey: newFuzzDeviceKey(t), nonceSize: -1, overhead: 16}
+		blob := append(blobHeader(blobKindKEK, 1), bytes.Repeat([]byte{0xA5}, 40)...)
+		dst := bytes.Repeat([]byte{0x5A}, 32)
+		want := bytes.Clone(dst)
+		panicked, err := guarded(t, func() error { return unwrapKey(k, blob, dst) })
+		if panicked {
+			return
+		}
+		isCapabilityAEAD(t, err)
+		if !bytes.Equal(dst, want) {
+			t.Errorf("dst = %x, want it untouched", dst)
+		}
+		if k.opens != 0 {
+			t.Errorf("Open ran %d times", k.opens)
+		}
+	})
 }
