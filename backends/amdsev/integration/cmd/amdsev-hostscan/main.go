@@ -19,6 +19,9 @@ import (
 	"github.com/jeremyhahn/go-enclave/backends/amdsev/integration/hostscan"
 )
 
+// scan is the scan run calls; a test replaces it.
+var scan = hostscan.Scan
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -40,7 +43,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil || len(needle) == 0 {
 		return fail("the needle is not a non-empty even-length hex string")
 	}
-	res, err := hostscan.Scan(pid, needle)
+	res, err := scan(pid, needle)
 	for _, s := range res.Skipped {
 		_, _ = fmt.Fprintf(stderr, "amdsev-hostscan: skipped %s\n", s)
 	}
