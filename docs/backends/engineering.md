@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-07
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -269,9 +269,11 @@ checks, what it returns and how its own tests run are in
 ## arm-trustzone
 
 The nested module `backends/armtrustzone` requires the released root
-(`v0.11.1-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
+(`v0.12.0-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
 root module never requires it
-([design](arm-trustzone-design.md#a-nested-module)).
+([design](arm-trustzone-design.md#a-nested-module)). The other nested backend
+modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
+the same released root the same way.
 
 | Identifier | Contract |
 |---|---|
