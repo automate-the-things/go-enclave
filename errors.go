@@ -420,9 +420,9 @@ var (
 	ErrOpenabilityUnknown = errors.New("enclave: a shutdown sweep has run since this value was sealed and its provider reports no sealing-state health, so openability cannot be determined; open the value to find out")
 
 	// ErrInvalidProvider is returned by [NewSealer] when a provider option is
-	// given a nil or typed-nil provider, or when both [WithKeyProtector] and
-	// [WithRootUnsealer] are given. A nil provider is a lost configuration
-	// step, not a request for the software default.
+	// given a nil or typed-nil provider, or when more than one provider option
+	// ([WithKeyProtector] or [WithRootUnsealer]) is given. A nil provider is a
+	// lost configuration step, not a request for the software default.
 	ErrInvalidProvider = errors.New("enclave: a sealer takes exactly one non-nil provider, from WithKeyProtector or WithRootUnsealer")
 
 	// ErrSealerExhausted is the cause of the [SealError] a seal returns on a
