@@ -34,7 +34,7 @@ flowchart TD
   KP -- yes --> KPC["KeyProtector checks:<br/>round trip · Protect retains no slice ·<br/>no write after caller wiped dst ·<br/>no disturbance by a later call ·<br/>tampered blob refused · wrong length refused ·<br/>forged blob refused · ended context refused ·<br/>concurrent round trips · residue sweep"]
   KP -- no --> RU
   KPC --> RU{"claims ModeRootKey?"}
-  RU -- yes --> RUC["RootUnsealer checks:<br/>fills whole dst with a real root ·<br/>no disturbance by a later call ·<br/>ended context refused, nothing consumed"]
+  RU -- yes --> RUC["RootUnsealer checks:<br/>fills whole dst with a real root ·<br/>no write after caller wiped dst ·<br/>no disturbance by a later call ·<br/>ended context refused, nothing consumed"]
   RU -- no --> R
   RUC --> R["result: nil, or *FindingsError of *PropertyError<br/>and *NotMeasuredError; + *AbortedError if ctx ended"]
 ```

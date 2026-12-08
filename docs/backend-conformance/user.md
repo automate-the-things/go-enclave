@@ -145,7 +145,7 @@ config that claims what the suite cannot exercise, and inside a
 
 | Error | Cause and fix |
 |---|---|
-| `ErrInvalidConfig` (`*ConfigError`) | `Field` says which field is wrong: no `New`, no `Handles`, a case with an empty or duplicate name, a case setting both or neither of `New` and `Import`, a non-positive `ImportSize`, or a repeated capability. Fix the config. |
+| `ErrInvalidConfig` (`*ConfigError`) | `Field` says which field is wrong: no `New`, no `Handles`, a case with an empty or duplicate name, a case setting both or neither of `New` and `Import`, a non-positive `ImportSize`, a repeated capability, or a capability listed on the wrong side of the seam (a handle capability in `BackendCapabilities`, or a backend capability in a case's `Capabilities`). Fix the config. |
 | `ErrUncheckedCapability` | The suite cannot exercise a capability you declared: an unknown one, `CapabilityFreeze` without `CapabilityBytes`, `CapabilityImport` with no imported case, a signing key that is not ECDSA, RSA or Ed25519, a decryption key that is not RSA, a derived key it cannot compare, or an `Attester` without `VerifyEvidence`. `Reason` says which; add what it names or stop claiming the capability. |
 | `ErrNotMeasured` | The residue sweep could not run, or the material is under 16 bytes or one repeated byte. Fix the host, give the case random material, or set `SkipResidueSweep` with a reason. |
 | `ErrAborted` | The context ended first. Give the run a longer deadline; findings reported with it are real. |
