@@ -164,7 +164,7 @@ import "github.com/jeremyhahn/go-enclave/backends/tpm"
 
 p, err := tpm.Open("") // /dev/tpmrm0; an enclave.KeyProtector
 if err != nil {
-	log.Fatal(err) // tpm.ErrDeviceUnavailable, tpm.ErrUnsupportedPlatform off Linux
+	log.Fatal(err) // tpm.ErrDeviceUnavailable, tpm.ErrLockedMemory, tpm.ErrUnsupportedPlatform off Linux
 }
 defer p.Close() // after the last seal and open
 s, err := enclave.NewSealer(enclave.WithKeyProtector(p)) // ModePerOperation
@@ -177,7 +177,8 @@ if err := enclave.SetSealer(s); err != nil {
 ```
 
 The arm-trustzone backend module ships one: `b.KeyProtector()` seals with
-OP-TEE's trusted application in place of `tpm.Open` above (see
+OP-TEE's trusted application in place of the `p` that `tpm.Open("")` returns
+above (see
 [arm-trustzone](../backends/user.md#seal-keys-with-the-ta)).
 
 `WithKeyProtector` selects `ModePerOperation`; `WithRootUnsealer` selects
@@ -200,6 +201,9 @@ On most distributions the device belongs to the `tss` group with mode 0660:
 add the service's user to that group (or grant it through a udev rule), and
 use `/dev/tpmrm0`, not `/dev/tpm0`, which allows one user at a time. "No such
 file" means the kernel has no TPM driver loaded or the machine has no TPM 2.0.
+An error matching `tpm.ErrLockedMemory` means `Open` could not map and lock its
+response buffer, typically because `RLIMIT_MEMLOCK` is too small: raise the
+service's locked-memory limit.
 A hardware TPM is a manual check; the `swtpm`-tagged test runs the provider
 against a software TPM named by `GO_ENCLAVE_SWTPM`.
 

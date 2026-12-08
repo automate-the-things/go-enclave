@@ -601,7 +601,9 @@ process-lifetime `Sealer` (an AST guard test keeps it that way).
 - Provider behavior is checked by [provider-conformance](../provider-conformance/engineering.md),
   which `SoftwareProvider` passes in this repository's own tests.
 - The TPM provider (`backends/tpm`) runs the same conformance suite, with its
-  residue sweep, and checks its sealed blob's length against a software TPM:
+  residue sweep, checks its sealed blob's length and checks that it reclaims
+  the TPM's handles after interrupted commands
+  (`TestReclaimAfterInterrupt_OnSWTPM`) against a software TPM:
   with `swtpm` and `swtpm-tools` installed, `make integration-test-tpm` starts
   a throwaway swtpm on 127.0.0.1 (`SWTPM_PORT`, default 2321, and
   `SWTPM_CTRL_PORT`, default 2322), runs the module's swtpm-tagged tests under
