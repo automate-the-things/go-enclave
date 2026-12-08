@@ -617,9 +617,13 @@ var (
 
 	// ErrCapabilityUnsupported reports that an operation needs a capability
 	// the handle or backend it was given does not provide, such as byte access
-	// to material that never leaves its device. Nothing was attempted: a
-	// missing capability is never a panic and never a fallback to another
-	// backend. Every [CapabilityError] matches it.
+	// to material that never leaves its device. A missing capability is never
+	// a panic and never a fallback to another backend. A capability the
+	// operation can check up front is refused before anything runs. A handle
+	// a backend's [Importer.Import] returned without the capability the
+	// operation needs is refused after the import: it is destroyed, or kept
+	// for the [Sealer]'s Destroy to retry and reported as a [CleanupError],
+	// and never returned. Every [CapabilityError] matches it.
 	ErrCapabilityUnsupported = errors.New("enclave: the backend does not provide a capability this operation needs")
 
 	// ErrInvalidImport is returned by [NewImportSpec], and so by every
