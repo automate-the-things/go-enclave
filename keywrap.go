@@ -11,6 +11,7 @@ package enclave
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 )
 
 // Blob framing: a fixed header, also the wrapping's AAD, starts every wrapped-key blob.
@@ -86,10 +87,15 @@ func unwrapKey(wrapping Handle, blob, dst []byte) error {
 }
 
 // sealOnDevice is sealWithKey for a key that never leaves its device: the
-// handle's AEAD seals, under a fresh random nonce carried in front.
+// handle's AEAD seals, under a fresh random nonce carried in front. A key
+// reporting a negative NonceSize or Overhead, or sizes that overflow a
+// buffer, is refused as not providing the AEAD capability.
 func sealOnDevice(key AEAD, plaintext, aad []byte) ([]byte, error) {
-	ns := key.NonceSize()
-	out := make([]byte, ns, ns+len(plaintext)+key.Overhead())
+	ns, ov := key.NonceSize(), key.Overhead()
+	if ns < 0 || ov < 0 || ns > math.MaxInt-len(plaintext)-ov {
+		return nil, &CapabilityError{Backend: backendName(key), Capability: CapabilityAEAD}
+	}
+	out := make([]byte, ns, ns+len(plaintext)+ov)
 	var nonce []byte
 	if ns > 0 {
 		nonce = out[:ns]
@@ -105,9 +111,14 @@ func sealOnDevice(key AEAD, plaintext, aad []byte) ([]byte, error) {
 }
 
 // openOnDeviceInto is openWithKeyInto for a key that never leaves its
-// device, with the same refusal of a result that did not land in dst.
+// device, with the same refusal of a result that did not land in dst. A key
+// reporting a negative NonceSize is refused as not providing the AEAD
+// capability, with dst untouched.
 func openOnDeviceInto(key AEAD, sealed, aad, dst []byte) error {
 	ns := key.NonceSize()
+	if ns < 0 {
+		return &CapabilityError{Backend: backendName(key), Capability: CapabilityAEAD}
+	}
 	if len(sealed) <= ns || len(dst) == 0 {
 		return ErrSealedAuthentication
 	}

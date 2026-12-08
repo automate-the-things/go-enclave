@@ -1,15 +1,17 @@
 # Hardware KeyProtector providers — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. The TPM provider ships in [`backends/tpm`](../../backends/tpm): the code is canonical for it, and this document is fixed to match. The secure-element provider is not shipped; it will implement the outline below once its open questions are answered.
 > The design of the TPM and secure-element providers behind the [`KeyProtector` seam](engineering.md#provider-contract). The TPM provider is shipped; the secure-element provider is an outline with its open questions.
 
 This is the design of the hardware providers of the `keyprotector-providers`
 row ([SPEC](../SPEC.md)). go-enclave owns the protected-memory
-primitives, the sealing envelope and the `KeyProtector` seam; four providers
-sit behind it: memory (`SoftwareProvider`, shipped), TrustZone (the OP-TEE
-TA's SEAL 0x3 and UNSEAL 0x4), secure element and TPM. A TPM or secure
-element enters go-enclave only as a `KeyProtector` provider. go-enclave
+primitives, the sealing envelope and the `KeyProtector` seam; go-enclave
+ships three providers behind it: memory (`SoftwareProvider`), TrustZone
+(`Backend.KeyProtector` in `backends/armtrustzone`, the OP-TEE TA's SEAL 0x3
+and UNSEAL 0x4) and TPM (`backends/tpm`). A secure-element provider belongs
+to go-xkms ([outline](#secure-element-provider-outline)). A TPM or secure element enters go-enclave only as a
+`KeyProtector` provider. go-enclave
 protects key material at rest; it does not sign, decrypt or perform other key
 operations with a device, which belong to a crypto library above it.
 
@@ -48,7 +50,9 @@ when it is made, and releases it in `Close`. `Open("")` takes that path
 (`DefaultPath`); on Linux, `Open` also takes another device path such as
 `/dev/tpm0`, or a simulator's command socket as `unix:<path>` or
 `tcp:<host:port>` (see [Transports](#transports)). On other systems `Open`
-returns an error matching `ErrUnsupportedPlatform`. The retries of
+returns an error matching `ErrUnsupportedPlatform`. On Linux, an `Open` that
+cannot map and lock its response buffer (typically a too-small
+`RLIMIT_MEMLOCK`) returns an error matching `ErrLockedMemory`. The retries of
 [Error mapping](#error-mapping) default to 5 attempts with a 20 ms back-off
 that doubles after each attempt; `WithRetry` sets both. The resource manager gives the
 provider its own transient handle space and flushes whatever the provider
@@ -396,6 +400,13 @@ The interrupted call returns an error matching `ctx.Err()` either way.
   `Forge` hook seals a key with the same TPM under the standard storage
   template (no label), and `Unprotect` must refuse that blob with
   `ErrSealedAuthentication`: the suite thereby measures the label binding.
+  This is `TestProviderConformance_OnSWTPM`, under the `swtpm` tag.
+  `TestBlobLength_OnSWTPM` checks that a 32-byte key seals into a blob of the
+  fixed length the provider expects. `TestReclaimAfterInterrupt_OnSWTPM`
+  interrupts each handle-bearing command of `Protect` and `Unprotect`, right after it reaches
+  the TPM, more times than swtpm has transient-object and session slots; the
+  counts of transient objects and loaded sessions must end where they began,
+  and the next `Protect` and `Unprotect` must succeed.
 - **No hardware TPM in CI.** A hardware TPM is a manual check, documented in
   the provider's user doc.
 
@@ -404,7 +415,7 @@ The interrupted call returns an error matching `ctx.Err()` either way.
 A PKCS#11 provider, proposed for
 [go-xkms](https://github.com/jeremyhahn/go-xkms), not go-enclave: keys on a
 secure element belong to go-xkms only ([SPEC scope](../SPEC.md#scope)), and
-go-enclave ships no hardware key-protector provider. go-enclave gains no
+go-enclave ships no secure-element provider. go-enclave gains no
 module, dependency or code for it. Nothing here is decided beyond the shape;
 the [open questions](#open-questions) must be answered before go-xkms builds
 it.
