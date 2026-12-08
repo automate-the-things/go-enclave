@@ -498,7 +498,6 @@ var keyProtectorChecks = []func(*report, Config){
 	checkKeyProtectorRefusesAnEndedContext,
 	checkConcurrentUse,
 	checkNoResidueAfterUnprotect,
-	checkUnprotectLeavesTheBlobIntact,
 }
 
 // checkRoundTrip checks that Protect/Unprotect recover the key, Protect does
@@ -536,6 +535,7 @@ func checkRoundTrip(r *report, cfg Config) {
 			"transported as ciphertext, so this is the key in the clear")
 	}
 
+	stored := bytes.Clone(blob)
 	dst := make([]byte, keyBytes)
 	if err := p.Unprotect(r.ctx, blob, dst); err != nil {
 		r.fail(property, "Unprotect of a blob this provider's own Protect produced: %v", err)
@@ -544,38 +544,19 @@ func checkRoundTrip(r *report, cfg Config) {
 	if !bytes.Equal(dst, want) {
 		r.fail(property, "Unprotect wrote %d bytes that are not the protected key into the destination", len(dst))
 	}
+	checkUnprotectLeavesTheBlobIntact(r, p, blob, stored, want)
 }
 
 // checkUnprotectLeavesTheBlobIntact requires Unprotect to leave the blob it is
 // handed unchanged, on success and on refusal. The Sealer passes a Sealed
 // value's stored blob to Unprotect with no copy, so an Unprotect that decrypts
 // or scrubs in place corrupts the Sealed value and its next Open fails.
-func checkUnprotectLeavesTheBlobIntact(r *report, cfg Config) {
+// checkRoundTrip calls it with its own provider and blob after a successful
+// Unprotect, so the suite constructs no further provider for this property;
+// stored is the copy of blob taken before that Unprotect.
+func checkUnprotectLeavesTheBlobIntact(r *report, p enclave.KeyProtector, blob, stored, want []byte) {
 	const property = "Unprotect leaves the blob it is handed unchanged"
 
-	p, err := newProtector(cfg)
-	if err != nil {
-		r.fail(property, "%v", err)
-		return
-	}
-	key, err := randKey()
-	if err != nil {
-		r.fail(property, "%v", err)
-		return
-	}
-	want := bytes.Clone(key)
-	blob, err := p.Protect(r.ctx, key)
-	if err != nil {
-		r.fail(property, "Protect: %v", err)
-		return
-	}
-	stored := bytes.Clone(blob)
-
-	dst := make([]byte, keyBytes)
-	if err := p.Unprotect(r.ctx, blob, dst); err != nil {
-		r.fail(property, "Unprotect of a blob this provider's own Protect produced: %v", err)
-		return
-	}
 	if !bytes.Equal(blob, stored) {
 		r.fail(property, "a successful Unprotect modified the blob it was handed; a Sealer passes its stored "+
 			"blob with no copy, so the next Open of that Sealed value fails")
@@ -588,6 +569,7 @@ func checkUnprotectLeavesTheBlobIntact(r *report, cfg Config) {
 	} else if !bytes.Equal(again, want) {
 		r.fail(property, "a second Unprotect of the same blob did not recover the protected key")
 	}
+	clear(again)
 
 	if err := p.Unprotect(r.ctx, blob, make([]byte, keyBytes+1)); err == nil {
 		r.fail(property, "Unprotect accepted a %d-byte destination for a %d-byte key", keyBytes+1, keyBytes)
