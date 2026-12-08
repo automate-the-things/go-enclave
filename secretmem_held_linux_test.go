@@ -1,3 +1,5 @@
+//go:build linux && (386 || amd64 || arm64 || loong64 || riscv64 || s390x)
+
 package enclave
 
 import (
