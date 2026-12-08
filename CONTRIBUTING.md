@@ -39,7 +39,13 @@ skipping tests. It needs:
   the hard one. Raise it with `ulimit -l 2048`, or `--ulimit memlock=…` for a
   container;
 - a readable `/proc`;
-- permission to lower its own resource limits;
+- permission to lower its own resource limits, and a hard `RLIMIT_CORE` above
+  0, so the hardening test can see it lowered (`--ulimit core=…` for a
+  container; the devcontainer sets 1048576);
+- `memfd_secret` enabled and not filtered: on by default from Linux 6.5, not
+  turned off with `secretmem.enable=0`, and not blocked by seccomp or an LSM
+  (Docker's default seccomp profile allows it), with memlock headroom for its
+  pages. The integration suite needs the same `memfd_secret`;
 - Linux 6.15 or later, or a kernel with the same features backported:
   `madvise(MADV_GUARD_INSTALL)` (Linux 6.13) and the `PM_GUARD_REGION` bit in
   `/proc/self/pagemap` (Linux 6.15). The live guard-region test in

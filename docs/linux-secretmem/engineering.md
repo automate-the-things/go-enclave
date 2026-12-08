@@ -92,9 +92,11 @@ It also covers the name and rank, construction without a system call, the
 probe's `ctx` check, `Detect` keeping locked memory on each refusal and ranking
 the backend between locked memory and a rank-2 backend, `Import`'s argument
 checks, a budget refusal, the handle lifecycle, `WipeAll`, and a touch fault
-caught as a typed error. One test uses the real syscall and skips, naming the
-errno, where the host refuses it. It checks that `/proc/self/mem` cannot read
-the material.
+caught as a typed error. One test uses the real syscall and checks that
+`/proc/self/mem` cannot read the material. Where the host refuses the syscall
+it fails, naming the errno and the prerequisite: `memfd_secret` enabled, not
+filtered by seccomp or an LSM, and memlock headroom
+([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
 
 `secretmem_direct_linux_test.go` (`TestSecretmemDirect_*`) drives the system
 call helpers directly over the `memfdSecret` seam: `secretFile` sizing the
@@ -105,7 +107,7 @@ file, a refused seam, and an `ftruncate` failure closing the descriptor;
 `Sealed.OpenIn` into secretmem: it decrypts into secret pages, refuses
 tampered and forged values, honours cancellation, refuses with a typed error
 and no fallback, refuses on the budget, and opens into a real
-`memfd_secret` where the host allows it. `secretmem_open_unsupported_test.go`
+`memfd_secret`, failing with the prerequisite where the host refuses it. `secretmem_open_unsupported_test.go`
 checks that the stub refuses construction and that `OpenIn` into it is
 `ErrMemfdSecretUnavailable` with the budget untouched and the sealed value
 alive. `make test-linux-secretmem` runs these tests with the rest of the root
@@ -122,8 +124,9 @@ checks that `Detect` selects it, and checks that a handle reports it.
 secretmem, opens it with `Sealed.OpenIn` into the backend, checks that the
 handle is the backend's and holds the material, and checks that an ended
 context is `ErrOpenFailed` carrying the context's error.
-`make integration-test-linux-secretmem` runs the integration tests. Each skips
-in the parent, naming the refusal, where the host refuses `memfd_secret`.
+`make integration-test-linux-secretmem` runs the integration tests. Each checks
+`memfd_secret` in the parent and fails, naming the refusal and the
+prerequisite, where the host refuses it.
 
 ## Observability
 
