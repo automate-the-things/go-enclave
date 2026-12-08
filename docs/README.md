@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -31,7 +31,7 @@ compile and their test binaries link, and no test runs on them
 | backend-conformance | [user](backend-conformance/user.md) · [api](backend-conformance/api.md) · [architecture](backend-conformance/architecture.md) · [engineering](backend-conformance/engineering.md) | `backendtest`: the conformance suite for `Backend` and `Handle` authors |
 | backend-detection | [user](backend-detection/user.md) · [api](backend-detection/api.md) · [architecture](backend-detection/architecture.md) · [engineering](backend-detection/engineering.md) | `Detect(ctx)`: the `Prober` rank and probe, selecting the most secure usable registered backend with locked memory as the floor, and why each other was passed over |
 | linux-secretmem | [user](linux-secretmem/user.md) · [api](linux-secretmem/api.md) · [architecture](linux-secretmem/architecture.md) · [engineering](linux-secretmem/engineering.md) | `NewSecretMemory`: a Linux-only backend of rank 1 on `memfd_secret(2)` memory, out of the kernel direct map; what it adds over the memory enclave, kernel requirements, its probe and failure modes. Also covers open-in-secretmem |
-| arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, the only hardware backend, and its `KeyProtector` (to move to go-xkms). Secure-world memory storage is planned, not built: today `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so the bytes stay readable by the normal-world process and kernel |
+| arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`, and its `KeyProtector` (to move to go-xkms). Secure-world memory storage is planned, not built: today `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so the bytes stay readable by the normal-world process and kernel |
 | confiner-sev-snp | [design](backends/amd-sev-snp.md) | In progress: the nested module `backends/amdsev`, a backend claiming `Confiner` for a process inside an AMD SEV-SNP guest, with the root's locked-memory enclaves as its handles; how it detects SNP from userspace, its error contract and its hardware test plan |
 | confiner-tdx | [design](backends/intel-tdx.md) | Future: the planned nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
 
