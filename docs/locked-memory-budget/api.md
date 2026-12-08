@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -19,7 +19,7 @@ why a bottom-layer library has none).
 | Retune | `Allocator.SetLimit(n)`, `Allocator.ForceLimit(n)` | N/A |
 | Rebalance | `Allocator.TransferTo(dst, n)` | N/A |
 | Observe | `Allocator.InUse()`, `Limit()`, `Available()` | N/A |
-| Install / use the process budget | `enclave.SetAllocator(a)`, `enclave.ProcessAllocator() (Allocator, error)` | N/A |
+| Install / use the process budget | `enclave.SetAllocator(a)`, `enclave.ProcessAllocator() (Allocator, error)`, `enclave.InstalledAllocator() (Allocator, bool)` (reports the installed allocator, `(nil, false)` when none; never installs or discovers anything, so a later `SetAllocator` still succeeds) | N/A |
 | Read the ceiling | `enclave.DiscoverLockedMemoryLimit()` | N/A |
 | Cost of one enclave | `enclave.LockedSize(n)` | N/A |
 

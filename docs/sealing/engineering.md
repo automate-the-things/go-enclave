@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-31
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -17,7 +17,7 @@
 | `Sealer.Destroy() error` | Ends the sealer: later seals, opens and `Openable` report `ErrSealerDestroyed`, and a `Sealed` opens only through the sealer that sealed it, so this package cannot open its values again. `ModeRootKey` releases the root, wrapping key, current KEK, retained KEK blobs and any pending root or KEK, plus the default `SoftwareProvider` it created. `ModePerOperation` holds no key of its own and releases none. It never destroys an injected provider, so that provider's key outlives the sealer. Retries every handle a `CleanupError` reported. Idempotent. |
 | `Sealer.SealFrom(ctx, src Handle) (Sealed, error)` / `NewSealedFrom(ctx, src Handle)` | `Seal` for material already in an enclave, such as a frozen memory enclave that `Seal` refuses with `ErrSealSourceReadOnly`. Reads `src` under its own borrow and leaves it unwiped and undestroyed; the caller keeps it. `src` needs `ByteAccess` (`*CapabilityError`, `CapabilityBytes`). Nil or destroyed: `ErrEnclaveDestroyed`. |
 | `Sealed.Open(ctx) (ByteAccess, error)` | Decrypts into a **new** enclave the caller owns and must `Destroy`. Unbudgeted. |
-| `Sealed.OpenIn(ctx, b Backend) (Handle, error)` | `Open` into any backend that can hold the material; the caller owns the handle. `DefaultBackend` is `Open`; an `Allocator` from `NewAllocator` admits the destination against its budget; the secretmem backend (`NewSecretMemory`) admits it against its own budget and is decrypted into directly, its `memfd_secret` refusal an `ErrOpenFailed` with no fallback; another `Importer` receives the plaintext from a locked scratch enclave. Nil or typed-nil `b`: `ErrInvalidBackend`; not an `Importer`: `*CapabilityError` (`CapabilityImport`). Backend contract: [backends](../backends/engineering.md). |
+| `Sealed.OpenIn(ctx, b Backend) (Handle, error)` | `Open` into any backend that can hold the material; the caller owns the handle. `DefaultBackend` is `Open`; an `Allocator` from `NewAllocator` admits the destination against its budget; the secretmem backend (`NewSecretMemory`) admits it against its own budget and is decrypted into directly, its `memfd_secret` refusal an `ErrOpenFailed` with no fallback; another `Importer` receives the plaintext from a locked scratch enclave. A typed-nil allocator (a nil `*budgetAllocator`, the concrete type behind `NewAllocator`'s `Allocator`): `ErrNilAllocator`, checked before the destroyed check; any other nil or typed-nil `b`: `ErrInvalidBackend`; not an `Importer`: `*CapabilityError` (`CapabilityImport`). Backend contract: [backends](../backends/engineering.md). |
 | `Sealed.Openable() error` | Diagnostic snapshot; takes no context and calls no provider other than a `ModePerOperation` provider's `HealthReporter.Health`. |
 | `Sealed.IsAlive() bool` | Ciphertext still held — **not** "can be opened". |
 | `Sealed.Destroy() error` | Idempotent; does not wait for in-flight opens; the error is always `nil`. `%v` and `%#v` print a redacted form. |
@@ -27,7 +27,7 @@
 | `RootKeyBytes = 32` | Length of every root and of every key handed to a provider. |
 | `SoftwareProvider`, `NewSoftwareProvider() SoftwareProvider` | An interface: `KeyProtector`, `RootUnsealer` and `HealthReporter` plus `Destroy`; the implementation is internal. root generated into a locked enclave at first use. `Protect` wraps under HKDF-SHA256 of the root (info `go-enclave v1 SoftwareProvider Protect key`), never the root `UnsealRoot` exports. State is behind a pointer: a copy shares the original's root and lock. `Health` never generates a root. |
 | `SoftwareProvider.Destroy() error` | Releases the root and Protect key; later calls, on it or a copy, report `ErrSealerDestroyed`. Idempotent. |
-| `WithBackend(b Backend) SealerOption` | `ModeRootKey`: the wrapping key and every KEK are imported into `b` (`PurposeWrappingKey`, `AlgorithmAES256GCM`); a handle with `AEAD` wraps inside the device, one with only `ByteAccess` wraps here. Data keys stay in this process. In `ModePerOperation` it only answers `WithRequireKeyScheduleErasure`. Nil or typed-nil: `ErrInvalidBackend`; not an `Importer`: `*CapabilityError` (`CapabilityImport`). |
+| `WithBackend(b Backend) SealerOption` | `ModeRootKey`: the wrapping key and every KEK are imported into `b` (`PurposeWrappingKey`, `AlgorithmAES256GCM`); a handle with `AEAD` wraps inside the device, one with only `ByteAccess` wraps here. Data keys stay in this process. In `ModePerOperation` it only answers `WithRequireKeyScheduleErasure`. Nil or typed-nil: `ErrInvalidBackend`; in `ModeRootKey` only, a backend other than the locked-memory one that is not an `Importer`: `*CapabilityError` (`CapabilityImport`); in `ModePerOperation` a non-`Importer` backend is accepted. |
 | `WithRequireKeyScheduleErasure() SealerOption` | `NewSealer` refuses, with `*KeyScheduleExposedError` matching `ErrKeyScheduleExposed`, a configuration where an AES key schedule would stay on the heap: each key class must be covered by `KeyScheduleErasure()` or by a backend that is a `Confiner` confining this process. Checked once, in `NewSealer`. |
 | `KeyScheduleErasure() bool` | Whether this build erases AES key schedules (`GOEXPERIMENT=runtimesecret`, linux/amd64 or linux/arm64 (not Android)). See [Erasure under `runtime/secret`](#erasure-under-runtimesecret). |
 
@@ -263,8 +263,10 @@ envelope](#sealed-envelope) and changes nothing else in contract v1.
    crypto-period `WithKEKRotationLimit` set — then a new generation is minted
    under the wrapping key (no provider call); at most 2^31 generations, then
    seals fail with `ErrSealerExhausted`. The retired KEK's
-   enclave is destroyed; its root-wrapped blob is kept so older values still
-   open (one transient locked page per retired-generation open). A retired
+   enclave is destroyed; its root-wrapped blob is kept while a live value
+   sealed under that generation references it, so those values still open
+   (one transient locked page per retired-generation open), and is wiped and
+   deleted when the last such value is destroyed (`dropIfUnusedLocked`). A retired
    KEK whose `Destroy` the backend refuses is never dropped: the sealer keeps
    it until a `Sealer.Destroy` releases it, and the seal that rotated
    fails with a `*CleanupError`; the new generation is published, so later
@@ -491,7 +493,9 @@ refused, Windows has none, and a Linux `core_pattern` pipe ignores it.
 
 Built with `GOEXPERIMENT=runtimesecret` for `linux/amd64` or `linux/arm64` (not Android),
 every AES operation in the package (`withAEAD`), and the derivation of a
-`ModeRootKey` sealer's wrapping key from its root (`deriveWrappingKey`), runs
+`ModeRootKey` sealer's wrapping key from its root (`deriveWrappingKey`), and
+the `SoftwareProvider`'s HKDF derivation of its Protect key from its root
+(`deriveProtectKey`), runs
 under `runtime/secret.Do`, which erases the operation's registers and stack when it returns
 and its heap allocations — the key schedule included — once the garbage
 collector finds them unreachable. No `cipher.Block` or `cipher.AEAD` outlives
@@ -552,11 +556,18 @@ process-lifetime `Sealer` (an AST guard test keeps it that way).
   v1](#blob-contract-v1): `contract_v1_test.go` rebuilds every byte with a
   standard-library reference encoder written from this document and opens
   every vector, and every refusal, through the package's own paths.
-- Linux tests sweep the process's readable anonymous mappings for complete
+- Linux tests sweep the process's memory with `memscan.Find` for complete
   copies of known plaintext at chosen moments, as evidence that the tested
-  executions left plaintext only in locked pages. It is evidence, not proof:
-  the sweep skips mappings it cannot read, stops scanning a mapping at a read
-  error, looks only for whole needles, and sees only the paths and moments the
+  executions left plaintext only in locked pages. The sweep reads every
+  readable anonymous mapping, named or not, every writable mapping, and
+  memfd, `/dev/shm`, SysV and unlinked mappings whatever their write
+  permission; it leaves out only mappings without read permission and
+  read-only views of files on disk. A mapping it cannot read fails the whole
+  sweep: it relists the mappings and retries, three listings in all, and the
+  test fails if the error remains. It steps over only pages
+  `/proc/self/pagemap` marks as guard regions, and never reads `[vvar]`,
+  `[vvar_vclock]` or `[vsyscall]`. It is evidence, not proof: the sweep
+  looks only for whole needles, and sees only the paths and moments the
   tests exercise. A test pins the documented key-schedule heap exposure.
 - Package-private `resetProcessSealerForTest` exercises the one-shot install.
 - Context and lock tests never sleep or race a clock: providers block on
@@ -590,7 +601,9 @@ process-lifetime `Sealer` (an AST guard test keeps it that way).
 - Provider behavior is checked by [provider-conformance](../provider-conformance/engineering.md),
   which `SoftwareProvider` passes in this repository's own tests.
 - The TPM provider (`backends/tpm`) runs the same conformance suite, with its
-  residue sweep, and checks its sealed blob's length against a software TPM:
+  residue sweep, checks its sealed blob's length and checks that it reclaims
+  the TPM's handles after interrupted commands
+  (`TestReclaimAfterInterrupt_OnSWTPM`) against a software TPM:
   with `swtpm` and `swtpm-tools` installed, `make integration-test-tpm` starts
   a throwaway swtpm on 127.0.0.1 (`SWTPM_PORT`, default 2321, and
   `SWTPM_CTRL_PORT`, default 2322), runs the module's swtpm-tagged tests under

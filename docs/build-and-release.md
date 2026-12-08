@@ -40,13 +40,18 @@ make release-alpha|release-candidate|release VERSION=…
                  └─ scripts/release-tag.sh: read dev's release lock, refuse, signed annotated tag
                     on main's HEAD, push the tag and the lock's move atomically, leased on the lock
                       └─ release.yml on the tag (a concurrency group of its own, never cancelled)
-                           1. Verify    make release-verify; resolves the tag to its commit (build/ci/release-tag.sh);
+                           verify       make release-verify; resolves the tag to its commit (build/ci/release-tag.sh);
                                         release-version-check.sh --merged: the v* tags its commit descends from
-                           2. Gate      ci-lint, ci-build, ci-security trivy, ci-test test-fips, ci-integration
-                           3. Consumer  make consumer-check
+                           gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips
+                           integration  needs verify and gate: make ci-integration
+                           consumer     needs verify: make consumer-check
 ```
 
-Every job after Verify checks out the commit Verify resolved, never the moving
+The four jobs are `verify`, `gate`, `integration` and `consumer`. `consumer`
+needs only `verify`, so it runs beside `gate`; `integration` waits for both
+`verify` and `gate`.
+
+Every job after `verify` checks out the commit Verify resolved, never the moving
 tag. Nothing is published by the workflow: the pushed tag is what a Go
 consumer resolves, and a GitHub release, when one is wanted, is made by hand
 once the run is green. A red run says the tag must not be announced.
@@ -313,7 +318,9 @@ on the lock it read ([release order](#release-order-the-release-lock)). When
 ## Gates
 
 The repository's own checks are Go tests in `build/ci/buildgates`, a module of
-its own. Each target runs `vet-buildgates` first and selects tests by prefix.
+its own. `check-buildgates`, `check-releasability`, `check-changelog-assembly`
+and `check-scripts` run `vet-buildgates` first and select tests by prefix; the
+other `check-` targets run shell or python suites and do not depend on it.
 
 | Target | Tests | What it protects |
 |---|---|---|
@@ -324,9 +331,9 @@ its own. Each target runs `vet-buildgates` first and selects tests by prefix.
 | `make check-project-scripts` | `scripts/project-scripts_test.sh` | `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh` and `release-verify.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
-| `make check-ci-python-suites` | `testdata/ci-mask-lan-tests.py`, `testdata/job-output-handoff-tests.py`, `testdata/spec-roadmap-check-tests.py` | The CI template's carried suites, each under `python3 -I`: the LAN mask masks what it must, and every job that builds masks before its first build step and hands its outputs on as the template does; the lint job's SPEC and ROADMAP agreement step runs `scripts/spec-roadmap-check.py`, which fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree; offline |
+| `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
 | `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner` and `check-ci-python-suites`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
-| `make tidy-check` | — | `go.mod` and `go.sum` are tidy, in the root and in `build/ci/buildgates` |
+| `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
 ### Aggregates
 
@@ -376,11 +383,7 @@ parallel with the image job, and coverage split into shards; the job timeouts; t
 image builds that take no module credential; and `TEMPLATE_HARNESS_TEST`
 set to `none`, so the Template Harness job runs no wrapper (below).
 
-On github.com the Preflight job runs on a self-hosted
-`[self-hosted, linux, x64, bigdisk]` runner. The repository variable
-`CI_PREFLIGHT_RUNS_ON`, a runs-on value in JSON, overrides it: set it to
-`"ubuntu-latest"`, quotes included, while that pool is down. A value that is
-not JSON fails the run. Off github.com Preflight runs on `ubuntu-latest`.
+The Preflight job runs on `ubuntu-latest` on every event; no variable moves it.
 Preflight then picks the runner for every job that builds or runs images
 (`runner_docker`) and for CI Gate (`runner`): `ubuntu-latest` or the
 self-hosted `bigdisk` pool, whichever is less used (Runners, below); a pull
@@ -406,7 +409,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 
 | Job | Tier | Runs |
 |---|---|---|
-| Preflight | PR | One job and the first of every run, on the self-hosted pool (`CI_PREFLIGHT_RUNS_ON`) for a same-repository pull request or a push and on `ubuntu-latest` for a fork; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` off `main` and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
+| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` off `main` and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
 | Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`). A failed step does not stop the later ones. No security scan runs here: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run nightly on `main` in `scans.yml`, which `nightly.yml` calls |
 | Devcontainer image | PR | One job on the runner Preflight selects. It builds the images (`make docker-build`) and runs `make build` in the toolchain image. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
@@ -422,14 +425,20 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. It runs only when an OP-TEE path changed |
 | Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
 
-The **PR tier** and the **full tier** run on every event, a pull request
-included, so a pull request runs every stage `main` runs; the one exception
-is a `workflow_dispatch` off `main`, which is not the full tier (the
-schedule guard refuses it). The **nightly tier** runs on the schedule (weekly,
-Wednesday 04:00 UTC) and on `workflow_dispatch` on `main`. The `ci:full` label selects no
-tier: on a pull request it turns off the docs-only and Lint Gates path
-scopes, so every job runs whatever files changed. Label a PR `ci:full` when
-it changes the API or fixes the integration suite. The label takes effect on
+The **PR tier** runs on every event. The **full tier** (`CI_FULL_TIER`) runs
+on the `merge_group` run, a push to `main`, a schedule run and a
+`workflow_dispatch` on `main` or `ci/deps-bump`; a `pull_request` run is the
+PR tier only, unless the pull request carries the `ci:full` label. A
+`workflow_dispatch` on any other ref is not the full tier (the schedule guard
+refuses it). The full-tier jobs repeat `CI_FULL_TIER`'s condition in their
+`if:`, because a job-level `if:` cannot read the workflow's `env`. The
+**nightly tier** runs on the schedule (weekly, Wednesday 04:00 UTC) and on
+`workflow_dispatch` on `main`. On a pull request the `ci:full` label does two
+things: it selects the full tier, and it turns off the docs-only and Lint
+Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
+request runs the Integration job only when a changed file matches
+`INTEGRATION_PATTERN`; here the pattern is `.`, which every path matches. Label
+a PR `ci:full` when it changes the API or fixes the integration suite. The label takes effect on
 the PR's next push or update-branch, because a label change starts no run
 (`pull_request` lists only `opened`, `synchronize`, `reopened` and
 `ready_for_review`). A manual
@@ -472,9 +481,8 @@ a list short of its total picks `ubuntu-latest` with a warning naming why.
 One decision holds for every job of the run. A pull request from a fork, or
 one whose head repository is gone, always runs hosted: it runs
 every job on `ubuntu-latest` with no API call, and its Preflight runs there
-too, so no fork's code reaches a self-hosted runner. A same-repository
-pull request and a push run Preflight on the self-hosted pool
-(`CI_PREFLIGHT_RUNS_ON`). FIPS, TPM swtpm Conformance, OP-TEE and Template
+too, so no fork's code reaches a self-hosted runner. Preflight itself runs on
+`ubuntu-latest` for every pull request and every push. FIPS, TPM swtpm Conformance, OP-TEE and Template
 Harness always run on `ubuntu-latest` (Template Harness on `batch` off
 github.com); Publish CI images runs on the self-hosted `release`
 runner. Off github.com the jobs keep the forge's labels (`bigdisk`,
@@ -483,21 +491,26 @@ runs Preflight's selection step from `ci.yml` against a stub Actions API:
 forks, a deleted fork, the balance between the pools and each lookup
 failure, and the two-way overflow.
 
-A draft pull request (a `WIP:` title) runs no CI: every job but CI Gate skips,
-and CI Gate fails on a draft, so no skipped gate reads as passed. Marking the
-PR ready starts no run; push an empty commit when it leaves draft.
+A draft pull request (a `WIP:` title) runs no CI: Preflight holds the run
+(verdict `held`, with a hold reason that starts `draft`) and every job but CI
+Gate skips. Under a required merge queue (repository variable
+`CI_MERGE_QUEUE` `true`) CI Gate skips too: a draft cannot enter the queue,
+and the queue's `merge_group` run, which is never held, is the gate that
+guards `main`. Without the merge queue CI Gate runs and fails on a held run,
+so no skipped gate reads as passed. Marking the PR ready starts a run of its
+own (`ready_for_review`).
 
-A newer run of a pull request cancels its older run. On `main` the
-concurrency group is the workflow and the event (`main-push`,
-`main-workflow_dispatch`), with no commit, so a newer `main` push cancels the
-`main` push run still in progress: only the newest `main` commit finishes its
-run. A scheduled run's group is `schedule-<repository>`, so a repository has
+A newer run of a pull request cancels its older run. A push to `main` has a
+concurrency group of its own commit, `main-push-<sha>`, and other events on
+`main` use `main-<event>` (`main-workflow_dispatch`). `cancel-in-progress` is
+false on a push, on `merge_group` and on the schedule, so nothing on `main` is
+cancelled: every `main` commit finishes its run. A scheduled run's group is `schedule-<repository>`, so a repository has
 one scheduled run at a time, and it never shares a group with a push or a
 dispatch.
 
 `make coverage` is the test stage: the race suite across the CPU matrix, failing
 when any package is below `COVERAGE_THRESHOLD` (90); CI runs it as the
-Coverage job's shards. `make security` (`ci-security`'s scans and trivy) runs
+Coverage job's shards. `make security` (`lint-go`, then `ci-security`'s scans and trivy) runs
 in `scans.yml`, not in `ci.yml`. Nothing is uploaded to code scanning. The workflow passes
 the make variables `GO_BUILD_PROXY`, `IT_IMAGE`, `IT_PROJECT` and
 `GO_BUILD_TAGS`, and writes no module credential file. `IT_IMAGE` is
