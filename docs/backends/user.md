@@ -147,7 +147,8 @@ process inside an AMD SEV-SNP guest ([design](amd-sev-snp.md)). Its handles
 are the root's locked-memory enclaves, drawn on the allocator you give it;
 what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
-`CapabilityImport`. Construct it in `main` and register it:
+`CapabilityImport`. It registers under `amdsev.Name`, `"sev-snp"`, which is
+also the `Backend` field of its errors. Construct it in `main` and register it:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)
