@@ -1,6 +1,6 @@
 # Backends — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > The backend seam. The declarations in [backend.go](../../backend.go) and [errors.go](../../errors.go) are canonical; exact signatures are in [engineering.md](engineering.md#interface-signatures) and the conformance suite is [backend-conformance](../backend-conformance/architecture.md). Conflicts with this document are defects.
 
 ## Problem
@@ -551,10 +551,13 @@ trust domain. Guest memory is already private to the TD, so its handles are
 locked-memory enclaves; what it adds is attestation and confinement. It
 depends on go-enclave, never the reverse. A backend can equally be a nested
 module in this repository, as `backends/armtrustzone` is; the dependency rule
-is the same. The sketch shows the seam's mechanics only. The TDX backend
-go-enclave plans is the nested module `backends/inteltdx`
-([design](intel-tdx.md)): it claims `Confiner` inside a trust domain and, unlike
-the sketch, does not attest, because attestation is go-xkms's. Its handles
+is the same. The sketch shows the seam's mechanics only. go-enclave's TDX
+backend is the nested module `backends/inteltdx` ([design](intel-tdx.md)):
+`inteltdx.New(a)` proves a trust domain through `/dev/tdx_guest`
+(`TDX_CMD_GET_REPORT0`, a TDX report type and the `DEBUG` attribute clear) and
+returns an `Importer` that claims `Confiner`, registered as `"tdx"` and no
+`Prober`. Unlike the sketch, it does not attest, because attestation is
+go-xkms's. Its handles
 are the root's locked-memory enclaves, which inside a trust domain are
 ordinary guest memory ([why not a backend](confidential-vm.md#why-not-a-backend)).
 

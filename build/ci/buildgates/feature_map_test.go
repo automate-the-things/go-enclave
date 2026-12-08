@@ -97,7 +97,7 @@ func readFeatureMap(t *testing.T, root string) []featureLine {
 }
 
 // librarySources lists the non-test .go files of the library, repo-relative with
-// forward slashes: the root package, internal/ and providertest/ — everything
+// forward slashes: the root package, internal/, providertest/ and backendtest/ — everything
 // but the tooling and test trees, hidden directories and nested modules.
 func librarySources(t *testing.T, root string) []string {
 	t.Helper()

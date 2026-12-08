@@ -49,8 +49,9 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 // path, including failure.
 //
 // It returns [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
-// when the kernel refuses the pages (also matching [ErrReleasedWithoutWipe] if
-// the rollback had to unmap unwiped); a failure touches no other enclave. A
+// when the kernel refuses the pages (never [ErrReleasedWithoutWipe]: the
+// rollback wipes the still-writable region first); a failure touches no other
+// enclave. A
 // concurrent [WipeAll] can make a successful return an already-destroyed
 // enclave, so callers constructing during shutdown must check IsAlive.
 //
