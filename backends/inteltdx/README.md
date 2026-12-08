@@ -33,8 +33,9 @@ if err := enclave.Register(b); err != nil {
 
 A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
 matching `ErrTDXGuestUnavailable` whose `Op` names the step: `open`, `report`,
-`attributes` (its `Cause` an `*AttributesError` matching `ErrDebugTD`), or
-`platform` off Linux. The TDREPORT's MAC is not checked and the report is not
+`reporttype` (its `Cause` a `*ReportTypeError` when the report's type is not
+`0x81`), `attributes` (its `Cause` an `*AttributesError` matching
+`ErrDebugTD`), or `platform` off Linux. The TDREPORT's MAC is not checked and the report is not
 kept or returned.
 
 The backend is not an `enclave.Prober`: `Detect` never selects it, and
