@@ -96,6 +96,10 @@ type mapping struct {
 	// unlocked records that inner is not mlock'd. A retry must not unlock
 	// again: Windows' VirtualUnlock refuses unlocked pages (ERROR_NOT_LOCKED).
 	unlocked bool
+	// kernelLocked records that the kernel locks inner until munmap, as it
+	// does a secretmem mapping. Such pages are never munlock'd, so unlocked
+	// is true, yet they still count against RLIMIT_MEMLOCK until unmapped.
+	kernelLocked bool
 	// abandoned marks an empty mapping a failed construction gave up.
 	abandoned bool
 }
@@ -141,6 +145,11 @@ func mapBacked(size int, innerLen int64, back func(inner []byte) error) (*mappin
 
 	locked := false
 	if back != nil {
+		// Set before back runs: a back that mapped secretmem and then
+		// failed leaves VM_LOCKED pages, and one that failed earlier leaves
+		// anonymous pages whose charge is kept until the sweep, the
+		// fail-closed side.
+		m.kernelLocked = true
 		if err := back(m.inner); err != nil {
 			return nil, m.abandon(err, locked)
 		}
@@ -214,7 +223,7 @@ func (m *mapping) abandon(cause error, locked bool) error {
 		return report
 	}
 	m.verified, m.wiped, m.abandoned = true, true, true
-	return &pagesHeldError{err: report, locked: !m.unlocked, orphan: m}
+	return &pagesHeldError{err: report, locked: !m.unlocked || m.kernelLocked, orphan: m}
 }
 
 // freeze makes the data region read-only, so a write through a retained slice
@@ -284,7 +293,7 @@ func (m *mapping) release() error {
 			// Refused too: keep everything for a retry.
 			return &pagesHeldError{
 				err:    withCleanupFailure(&LockedMemoryError{Cause: err}, &LockedMemoryError{Cause: uerr}),
-				locked: !m.unlocked,
+				locked: !m.unlocked || m.kernelLocked,
 			}
 		}
 
@@ -340,7 +349,7 @@ func (m *mapping) forget() {
 	m.memory, m.data, m.inner = nil, nil, nil
 	m.preguard, m.postguard, m.canary = nil, nil, nil
 	m.mutable, m.corrupted, m.verified, m.unlocked = false, false, false, false
-	m.wiped, m.abandoned = false, false
+	m.wiped, m.abandoned, m.kernelLocked = false, false, false
 }
 
 // held wraps a refused unlock or unmap as a pagesHeldError, reported with any
@@ -349,5 +358,5 @@ func (m *mapping) held(err error) error {
 	if m.corrupted {
 		err = withCleanupFailure(ErrEnclaveCorrupted, err)
 	}
-	return &pagesHeldError{err: err, locked: !m.unlocked}
+	return &pagesHeldError{err: err, locked: !m.unlocked || m.kernelLocked}
 }
