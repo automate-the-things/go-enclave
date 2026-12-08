@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-03
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -95,14 +95,16 @@ The bytes cross a buffer shared between the secure world and the normal
 world: the `MEMREF` parameter. Whatever the TA holds in the secure world
 before it writes that buffer is the TA's to wipe. On the go-enclave side:
 
-- **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM`, the
-  handle's own locked, guarded pages are registered with
-  `TEE_IOC_SHM_REGISTER` and the TA writes into them. There is no copy, and
+- **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM` and
+  accepts the handle's own locked, guarded pages through
+  `TEE_IOC_SHM_REGISTER`, the TA writes into them. There is no copy, and
   the handle's own zeroization on `Destroy` wipes the bytes. Each buffer whose
   address is passed to the driver is pinned (`runtime.Pinner`) until the
   driver releases it.
-- **Driver shared memory.** Otherwise the backend allocates driver shared
-  memory (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
+- **Driver shared memory.** Otherwise, when the driver does not claim the
+  capability or refuses to register the pages (secretmem pages, for one,
+  cannot be pinned), the backend allocates driver shared memory
+  (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
   zeroes the shared buffer after each copy and before `munmap`, on every path,
   an error or a cancelled `ctx` included.
 
@@ -123,9 +125,11 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
   `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
   and refused above 4096 bytes. Any other failure, or a reported size of zero
   or above the buffer, is a `*CommandError` (`ErrCommandFailed`).
-- **UNSEAL's output.** When the driver registers memory, the TA writes into
-  the caller's `key` directly. Otherwise the plaintext lands in driver shared
-  memory, is copied into `key`, and the shared memory is wiped.
+- **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
+  registers `key`'s pages, the TA writes into the caller's `key` directly.
+  Otherwise, a registration the driver refuses included, the plaintext lands
+  in driver shared memory, is copied into `key` when its size is `len(key)`,
+  and the shared memory is wiped.
 - **Error mapping.** On UNSEAL, `TEE_ERROR_MAC_INVALID`,
   `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`), `TEE_ERROR_SHORT_BUFFER` and a
   plaintext of a length other than `len(key)` all match

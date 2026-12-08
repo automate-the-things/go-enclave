@@ -118,8 +118,9 @@ func (e *pagesHeldError) Unwrap() error { return e.err }
 
 // Locked-memory budget.
 var (
-	// ErrBudgetExhausted is returned by [Allocator.New] and
-	// [Allocator.NewSized] when an allocation would exceed the budget. Every
+	// ErrBudgetExhausted is returned by [Allocator.New], [Allocator.NewSized],
+	// [Allocator.Import], a budgeted [Backend]'s Import and [Sealed.OpenIn]
+	// when an allocation would exceed the budget. Every
 	// [BudgetError] matches it. It is returned before any locked memory is
 	// requested.
 	ErrBudgetExhausted = errors.New("enclave: locked-memory budget exhausted")
@@ -420,9 +421,9 @@ var (
 	ErrOpenabilityUnknown = errors.New("enclave: a shutdown sweep has run since this value was sealed and its provider reports no sealing-state health, so openability cannot be determined; open the value to find out")
 
 	// ErrInvalidProvider is returned by [NewSealer] when a provider option is
-	// given a nil or typed-nil provider, or when both [WithKeyProtector] and
-	// [WithRootUnsealer] are given. A nil provider is a lost configuration
-	// step, not a request for the software default.
+	// given a nil or typed-nil provider, or when more than one provider option
+	// ([WithKeyProtector] or [WithRootUnsealer]) is given. A nil provider is a
+	// lost configuration step, not a request for the software default.
 	ErrInvalidProvider = errors.New("enclave: a sealer takes exactly one non-nil provider, from WithKeyProtector or WithRootUnsealer")
 
 	// ErrSealerExhausted is the cause of the [SealError] a seal returns on a
@@ -624,9 +625,13 @@ var (
 
 	// ErrCapabilityUnsupported reports that an operation needs a capability
 	// the handle or backend it was given does not provide, such as byte access
-	// to material that never leaves its device. Nothing was attempted: a
-	// missing capability is never a panic and never a fallback to another
-	// backend. Every [CapabilityError] matches it.
+	// to material that never leaves its device. A missing capability is never
+	// a panic and never a fallback to another backend. A capability the
+	// operation can check up front is refused before anything runs. A handle
+	// a backend's [Importer.Import] returned without the capability the
+	// operation needs is refused after the import: it is destroyed, or kept
+	// for the [Sealer]'s Destroy to retry and reported as a [CleanupError],
+	// and never returned. Every [CapabilityError] matches it.
 	ErrCapabilityUnsupported = errors.New("enclave: the backend does not provide a capability this operation needs")
 
 	// ErrInvalidImport is returned by [NewImportSpec], and so by every
