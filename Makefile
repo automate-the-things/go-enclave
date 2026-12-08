@@ -733,6 +733,7 @@ check-ci-python-suites:
 	@python3 -I testdata/template-harness-tests.py
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/spec-roadmap-check-tests.py
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
