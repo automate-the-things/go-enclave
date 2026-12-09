@@ -66,7 +66,8 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 //     [WipeAll] wait for it. fn must not retain the view or call any method on
 //     the same enclave (deadlock); it may use other enclaves. A write through
 //     the view fills a sized enclave before Freeze and faults after. A nil fn
-//     is [ErrNilFunc] on an enclave that exists, and calls nothing.
+//     is [ErrNilFunc] on a live enclave and [ErrEnclaveDestroyed] once
+//     destroyed, and calls nothing.
 //   - EqualTo's timing reveals whether the lengths differ but not the
 //     contents.
 //   - Freeze returns [ErrEnclaveDestroyed] for a destroyed enclave, and
@@ -213,15 +214,14 @@ func (e *lockedRegion) WithBytes(fn func([]byte) error) error {
 	if e.unset() {
 		return ErrEnclaveDestroyed
 	}
-	if fn == nil {
-		return ErrNilFunc
-	}
-
 	e.rlock()
 	defer e.runlock()
 
 	if !e.holdsMaterial() {
 		return ErrEnclaveDestroyed
+	}
+	if fn == nil {
+		return ErrNilFunc
 	}
 
 	return fn(e.m.data)
