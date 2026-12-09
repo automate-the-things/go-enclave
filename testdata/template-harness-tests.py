@@ -72,8 +72,9 @@ def shape(text, job):
     check("needs: [preflight]\n" in job, "H0 the job needs preflight only")
     # v1.80: and, as the image job, not on a merge_group run that a green
     # pull_request run of the same tree proved (mq_skip).
-    check("if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',template-harness,') }}" in job,
-          "H0 the job runs where the image job runs (verdict run, not docs-only, not proven in the queue)")
+    # v1.84.0: and not on a pull request under the queue whose diff misses CODE_PATTERN.
+    check("if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && !contains(needs.preflight.outputs.mq_skip, ',template-harness,') }}" in job,
+          "H0 the job runs where the image job runs (verdict run, not docs-only, code_paths not false, not proven in the queue)")
     check(re.search(r"\n    env:\n      CI_REQUIRE_PYTHON3: '1'\n", job) is not None,
           "H0 CI_REQUIRE_PYTHON3=1 is set for the whole job")
     check(re.search(r"actions/setup-go@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+go-version-file: go.mod\n", job) is not None,
