@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -117,6 +117,7 @@ The published commit is then checked with
 | `make release-candidate VERSION=vX.Y.Z-rc.N` | pre-release |
 | `make release VERSION=vX.Y.Z` | production |
 | `make release-tag VERSION=…` | any of the three, after the release pull request merged |
+| `make release-bump-modules VERSION=…` | after the root tag: moves each `backends/<module>/go.mod` and `go.sum` to require the root at it, in the working tree, for the bump pull request ([the first public release](#the-first-public-release)) |
 | `make release-tag-modules VERSION=…` | after the root tag, once each `backends/<module>/go.mod` requires the root at it ([the first public release](#the-first-public-release)) |
 
 A release is two steps, because `main`'s ruleset takes a commit only through a
@@ -234,7 +235,7 @@ tagged commit again, including that it is on `main` and greater than every
 |---|---|---|
 | `make release-verify` | `TAG`, optional `MAIN_REF` | The tag agrees with `VERSION` and `CHANGELOG.md`; with `MAIN_REF`, `HEAD` is an ancestor of it |
 | `make release-tree-check` | `TAG`, `REF` | Offline, in the local clone: the tree of the published commit `REF` is byte-identical to the tree of the release tag `TAG` (SPEC release criterion 8). Refuses, naming both trees, when they differ, when either does not resolve, or when `TAG` is not a release version. Writes nothing |
-| `make consumer-check` | `TAG` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider |
+| `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
 
 `consumer-check` clears `GOFLAGS` and sets no `GOPRIVATE`,
 `GONOSUMDB` or `GOINSECURE`: resolution is whatever the runner configured.
@@ -283,14 +284,37 @@ The steps, in order:
    MAIN_REF=dev/main`, `make consumer-check TAG=vX.Y.Z-alpha` and
    `make release-tree-check TAG=vX.Y.Z-alpha REF=vX.Y.Z-alpha`: the published
    commit is the tag's commit, so the two trees are the same tree.
-4. A pull request from the maintenance branch moves each
-   `backends/<module>/go.mod` and `go.sum` to require the root at
-   `vX.Y.Z-alpha`, and merges into `main`.
+4. On a maintenance branch from `main`, `make release-bump-modules
+   VERSION=vX.Y.Z-alpha` moves each `backends/<module>/go.mod` and `go.sum`
+   to require the root at `vX.Y.Z-alpha` in the working tree
+   ([below](#what-release-bump-modulessh-does)). The maintainer commits the
+   change; its pull request merges into `main`.
 5. On that merge commit, `make release-tag-modules VERSION=vX.Y.Z-alpha` tags
    every backend module ([below](#what-release-tag-modulessh-refuses)).
 6. `release.yml` triggers on `v*` tags only, so no workflow runs for the
-   nested tags. The maintainer runs `make consumer-check` by hand for each
-   backend module at its tag.
+   nested tags. The maintainer runs `make consumer-check
+   MODULE=backends/<module> TAG=vX.Y.Z-alpha` by hand for each backend
+   module. `TAG` is the module's Go version, not the git tag name: the tag
+   `backends/tpm/vX.Y.Z-alpha` is `MODULE=backends/tpm TAG=vX.Y.Z-alpha`.
+   It resolves `github.com/jeremyhahn/go-enclave/backends/<module>` at `TAG`
+   in a fresh consumer with a fresh module cache and `GOWORK=off`, asserts
+   the build list holds that version from the cache with no replace, runs
+   `go mod verify`, builds every package of the module, and asserts the
+   build list selects the root at the version the module's `go.mod`
+   requires. A `MODULE` that is not one of `BACKEND_MODULES` is refused.
+
+### What `release-bump-modules.sh` does
+
+Run from the repository root, before the bump's pull request. It refuses a
+missing `VERSION` or one that is not a release version, an empty
+`BACKEND_MODULES` or a module in it without a `go.mod`, a dirty tree, a root
+tag `VERSION` that is not on `dev` or a `dev` it cannot query (the same check
+as `release-tag-modules.sh`), and a `VERSION` the module proxy does not
+resolve. Then, with `GOWORK=off` and `GOFLAGS` cleared, it runs
+`go get <root>@VERSION` and `go mod tidy` in each module, and checks that each
+`go.mod` passes the require check `release-tag-modules.sh` makes (both use
+`module_requires` in `scripts/lib.sh`). It commits, pushes and tags nothing,
+and prints the next step.
 
 ### What `release-tag-modules.sh` refuses
 
@@ -705,6 +729,7 @@ rules.
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
 | `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
 | `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
