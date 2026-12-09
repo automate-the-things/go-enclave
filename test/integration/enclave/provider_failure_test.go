@@ -231,6 +231,31 @@ func TestProviderConformance_KeyProtectorFaultsAreEachReported(t *testing.T) {
 	})
 }
 
+// TestProviderConformance_UnprotectThatChangesOrSpendsTheBlobIsReported runs
+// the suite against providers whose Unprotect modifies the blob it is handed,
+// or cannot open the same blob twice, and requires each to be reported under
+// the blob-intact property. A Sealer hands Unprotect its stored blob with no
+// copy, so other properties fail with it: the cases are loose.
+func TestProviderConformance_UnprotectThatChangesOrSpendsTheBlobIsReported(t *testing.T) {
+	isolated(t, childOpts{}, func(t *testing.T) {
+		runScenarios(t, []scenario{
+			{name: "a successful Unprotect zeroes the blob", provider: keysWith(scrubsTheBlobOnSuccess), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a second Unprotect of the same blob fails", provider: keysWith(opensABlobOnce(secondUseFails)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a second Unprotect of the same blob recovers something else",
+				provider: keysWith(opensABlobOnce(secondUseRecoversOther)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "an accepted Unprotect into a destination of the wrong length flips the blob",
+				provider: keysWith(flipsTheBlobOnAWrongDestination(true)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a refused Unprotect into a destination of the wrong length flips the blob",
+				provider: keysWith(flipsTheBlobOnAWrongDestination(false)), loose: true,
+				want: []string{propBlobIntact}},
+		})
+	})
+}
+
 // TestProviderConformance_RootUnsealerFaultsAreEachReported is the same for the
 // root-key half of the seam.
 func TestProviderConformance_RootUnsealerFaultsAreEachReported(t *testing.T) {
