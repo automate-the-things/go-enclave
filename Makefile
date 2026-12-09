@@ -109,13 +109,13 @@ COVERAGE_THRESHOLD := 90
 # command-line variable is recursively expanded on export, so $(shell ...) in
 # it runs inside make. raw_bind stores each unexpanded and exports it; recipes
 # read only "$$TAG" and the scripts validate the whole string. Never write
-# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(TOOL_INSTALL) or
+# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL) or
 # $(COVERAGE_THRESHOLD) in a recipe.
 #
 # Paths are raw-bound the same way. Only operator flag lists (TESTFLAGS,
 # GOSEC_FLAGS, TRIVY_FS_FLAGS, INTEGRATION_TESTFLAGS, CROSS_TARGETS) and
 # constants defined here are spliced into recipes.
-EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION TOOL_INSTALL COVERAGE_THRESHOLD
+EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD
 $(call raw_bind,$(EXTERNAL_VARS))
 
 # CI VARIABLES: ci.yml passes them, so they are
@@ -862,6 +862,13 @@ release-alpha:
 release-tag:
 	@sh scripts/release-tag.sh
 
+## release-bump-modules: After the root tag, move every BACKEND_MODULES go.mod and go.sum to require the root at VERSION in the working tree, for the bump pull request; commits, pushes and tags nothing (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-bump-modules.sh: the tree must be clean, the root tag on
+# dev and VERSION resolvable through the module proxy.
+.PHONY: release-bump-modules
+release-bump-modules:
+	@BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/release-bump-modules.sh
+
 ## release-tag-modules: After the root tag and the go.mod bump merged, tag each backends/<module>/VERSION on main's HEAD and push the tags (VERSION=vX.Y.Z[-alpha|-rc.N])
 # See scripts/release-tag-modules.sh: every backends/<module>/go.mod must
 # require the root at VERSION, and HEAD's pull request must have CI Gate success.
@@ -884,12 +891,14 @@ release-verify:
 release-tree-check:
 	@sh scripts/release-tree-check.sh "$$TAG" "$$REF"
 
-## consumer-check: TAG=vX.Y.Z[-pre] — build and run a throwaway consumer of this module at TAG (GOWORK=off)
+## consumer-check: TAG=vX.Y.Z[-pre] [MODULE=backends/<m>] — build and run a throwaway consumer of this module at TAG, or with MODULE build every package of that backend module at TAG and check it selects the root it requires (GOWORK=off)
 # Module resolution comes from the environment (GOPRIVATE, insteadOf, proxy).
+# MODULE must be one of BACKEND_MODULES; TAG is the Go version, not the git tag
+# name (TAG=v0.13.0-alpha for the tag backends/tpm/v0.13.0-alpha).
 .PHONY: consumer-check
 consumer-check:
 	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
-	sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG"
+	BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG" $${MODULE:+"$$MODULE"}
 
 ## clean: remove build/test artifacts (the pinned-tool cache stays: clean-tools)
 # Removes files, and the report directory only if empty (never rm -rf).
