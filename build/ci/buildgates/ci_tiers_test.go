@@ -150,7 +150,10 @@ const (
 	// job only when a changed file matches INTEGRATION_PATTERN. Only
 	// integrationJob takes it, and it must.
 	termIntegration = "needs.preflight.outputs.integration_paths != 'false'"
-	integrationJob  = "integration"
+	// termCodePaths (v1.84.0): under the merge queue a pull request whose
+	// diff misses CODE_PATTERN skips the code jobs and Integration.
+	termCodePaths  = "needs.preflight.outputs.code_paths != 'false'"
+	integrationJob = "integration"
 	// termDiff (v1.80) is the diff tier's term: the gitleaks job scans the
 	// PR diff, or the queue's base to head, and runs on no other event.
 	termDiff    = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
@@ -583,7 +586,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			integrationScope := term == termIntegration && t == "full" && name == integrationJob
 			// v1.80: a merge queue proof job's own skip term, and no other.
 			mqSkip := term == mqSkipTerm(name) && slices.Contains(mqProofJobs, name)
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip {
+			// v1.84.0: a code job's, and the integration job's, code path scope.
+			codePaths := term == termCodePaths && (t == "code" || name == integrationJob)
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
