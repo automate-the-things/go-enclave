@@ -39,7 +39,7 @@ case "$1 $2" in
   "images "*) out images ;;
   "image inspect")
     case $format in
-      *LastTagTime*) out "tag-$last" ;;
+      *LastTagTime*) [ ! -f "$f/tagfail-$last" ] || exit 1; out "tag-$last" ;;
       *) out "image-$last" ;;
     esac ;;
   *) echo "WRITE $*" >>"$FAKE_LOG"; exit 1 ;;
@@ -169,7 +169,7 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"inspect-x1": inspect("exited", ts(old), ts(old)),
 
 		// Images.
-		"images":               "ci-it:old\nci-it:oldtag\nci-it:retagged\nci-it:fresh\nci-it:used\nci-it:leased\nci-it:noid\nother:tag\n",
+		"images":               "ci-it:old\nci-it:oldtag\nci-it:retagged\nci-it:fresh\nci-it:used\nci-it:leased\nci-it:noid\nci-it:tagfail\nci-it:tagempty\nother:tag\n",
 		"image-ci-it:old":      "sha256:old " + ts(old) + "\n",
 		"tag-ci-it:old":        zeroTag + "\n",
 		"image-ci-it:oldtag":   "sha256:oldtag " + ts(old+time.Hour) + "\n",
@@ -185,7 +185,12 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"tag-ci-it:leased":     zeroTag + "\n",
 		"users-sha256:leased":  "lease1\n",
 		"inspect-lease1":       inspect("created", zero, ts(recent)),
-		"image-other:tag":      "sha256:other " + ts(old) + "\n",
+		// An old, unused image whose tag time cannot be read is kept: the
+		// tag inspect fails (tagfail) or prints nothing (tagempty).
+		"image-ci-it:tagfail":   "sha256:tagfail " + ts(old) + "\n",
+		"tagfail-ci-it:tagfail": "",
+		"image-ci-it:tagempty":  "sha256:tagempty " + ts(old) + "\n",
+		"image-other:tag":       "sha256:other " + ts(old) + "\n",
 	}
 	out, code, log := reapRun(t, fix, map[string]string{"REAP_IMAGE_MIN_AGE": "3600"}, "ci-", "3600")
 	if code != 0 {
@@ -220,6 +225,8 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"keep  image ci-it:used (in use: 1 container(s) on sha256:used)",
 		"keep  image ci-it:leased (in use: 1 container(s) on sha256:leased)",
 		"keep  image ci-it:noid (docker image inspect gave no id)",
+		"keep  image ci-it:tagfail (its tag time could not be read within 30s)",
+		"keep  image ci-it:tagempty (its tag time could not be read within 30s)",
 		"reaper: 1 compose project(s) and 2 image(s) would be removed for prefix 'ci-'",
 	} {
 		if !has(want) {
@@ -234,6 +241,7 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"net-b", "rm -v b1", "rm -v c1", "rm -v d1",
 		"image rm ci-it:retagged", "image rm ci-it:fresh", "image rm ci-it:used",
 		"image rm ci-it:leased", "image rm ci-it:noid",
+		"image rm ci-it:tagfail", "image rm ci-it:tagempty",
 	} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("output names %q; output:\n%s", unwanted, out)
