@@ -37,6 +37,7 @@ const (
 	propDisturb    = "a later provider call does not disturb an earlier destination"
 	propTamper     = "a blob this provider did not produce is refused"
 	propDstLength  = "a destination of the wrong length is an authentication failure"
+	propBlobIntact = "Unprotect leaves the blob it is handed unchanged"
 	propForged     = "a blob forged from the provider's public key is refused"
 	propConcurrent = "Protect and Unprotect are safe for concurrent use"
 	propEnded      = "Protect and Unprotect refuse a context that has already ended"
@@ -462,6 +463,88 @@ func misreportsAnyDestination(_ *lab, f *keyFault) {
 			return errFake
 		}
 		return f.soft.Unprotect(ctx, blob, dst)
+	}
+}
+
+// scrubsTheBlobOnSuccess: Unprotect opens the blob and then zeroes it in
+// place, as a provider that decrypts or scrubs its input would.
+func scrubsTheBlobOnSuccess(_ *lab, f *keyFault) {
+	f.unprotect = func(ctx context.Context, blob, dst []byte) error {
+		if err := f.soft.Unprotect(ctx, blob, dst); err != nil {
+			return err
+		}
+		clear(blob)
+		return nil
+	}
+}
+
+// secondUse is what a provider that only opens a blob once does when it is
+// handed it again.
+type secondUse int
+
+const (
+	secondUseFails secondUse = iota
+	secondUseRecoversOther
+)
+
+// opensABlobOnce: the first successful Unprotect of a blob is honest; every
+// later Unprotect of the same blob into a destination of the right length
+// fails or writes a constant in place of the key.
+func opensABlobOnce(mode secondUse) func(*lab, *keyFault) {
+	return func(_ *lab, f *keyFault) {
+		var (
+			mu     sync.Mutex
+			opened [][]byte
+		)
+		f.unprotect = func(ctx context.Context, blob, dst []byte) error {
+			mu.Lock()
+			seen := false
+			for _, o := range opened {
+				if bytes.Equal(o, blob) {
+					seen = true
+					break
+				}
+			}
+			mu.Unlock()
+			if !seen || len(dst) != keyLen {
+				err := f.soft.Unprotect(ctx, blob, dst)
+				if err == nil {
+					mu.Lock()
+					opened = append(opened, bytes.Clone(blob))
+					mu.Unlock()
+				}
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if mode == secondUseFails {
+				return errFake
+			}
+			fillBytes(dst, 0x5A)
+			return nil
+		}
+	}
+}
+
+// flipsTheBlobOnAWrongDestination: Unprotect handed a destination of the
+// wrong length flips a byte of the blob, then accepts the call or refuses it
+// as an authentication failure.
+func flipsTheBlobOnAWrongDestination(accept bool) func(*lab, *keyFault) {
+	return func(_ *lab, f *keyFault) {
+		f.unprotect = func(ctx context.Context, blob, dst []byte) error {
+			if len(dst) == keyLen || len(blob) == 0 {
+				return f.soft.Unprotect(ctx, blob, dst)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			blob[0] ^= 0xFF
+			if accept {
+				return nil
+			}
+			return enclave.ErrSealedAuthentication
+		}
 	}
 }
 
