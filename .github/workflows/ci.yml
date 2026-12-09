@@ -598,8 +598,8 @@
 # resolves, on some event, to anything but a standard GitHub-hosted image
 # (ubuntu-latest, ubuntu-24.04, ubuntu-22.04, their -arm forms, ubuntu-slim),
 # unless the runs-on line carries `# self-hosted: <reason>` (CUSTOMIZE: the
-# jobs that cannot fit a standard runner, 4 vCPU, 16 GB, about 14 GB of disk
-# and about 45 GB after `Free runner disk`: very large images or memory,
+# jobs that cannot fit a standard runner, 4 vCPU, 16 GB, about 87 GiB of disk
+# free on ubuntu-latest and about 106 GiB after `Free runner disk`: very large images or memory,
 # privileged devices, hardware); (d) it names a larger runner (cores, large,
 # xlarge, gpu), refused even with a reason, since a larger runner bills on a
 # public repository. Every template job already passes; a repository adopts
@@ -3202,14 +3202,6 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
       # v1.56: the SPEC/ROADMAP agreement check (handbook roadmap.md §2a),
       # from the checkout, with no token and no network. Every feature in
       # docs/SPEC.md's `## Features` table sits in the ROADMAP.md section its
@@ -3564,12 +3556,22 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
         if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       - name: Reap stale CI stacks
@@ -3749,6 +3751,12 @@ jobs:
         run: |
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
       # The builder Create the CI image builder made, removed whatever the
       # job's result (always(): after a failed step or a cancel too); on a
       # hosted runner there is none. The guard reads BUILDX_BUILDER, which
@@ -3840,14 +3848,6 @@ jobs:
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
-
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -3960,14 +3960,6 @@ jobs:
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
-
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -4103,14 +4095,6 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
 
@@ -4233,14 +4217,6 @@ jobs:
         run: |
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
-
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
 
       # A source check on the runner's shell: no make recipe runs here.
       - name: Does the Makefile define lint-gates?
@@ -4392,12 +4368,22 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
         if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       # CUSTOMIZE (go-enclave): the suites' own compose projects (go-enclave-it-*,
@@ -4521,6 +4507,12 @@ jobs:
           IT_IMAGE="$IT_IMAGE" docker compose -f build/docker/devcontainer/compose.yaml -p "$IT_PROJECT" down --volumes || true
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
       # The builder Create the CI image builder made, removed whatever the
       # job's result (always(): after a failed step or a cancel too); on a
       # hosted runner there is none. The guard reads BUILDX_BUILDER, which
@@ -4601,12 +4593,22 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
         if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       # CUSTOMIZE (go-enclave): the suites' own compose projects (go-enclave-it-*,
@@ -4737,6 +4739,12 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/soak-project"
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
 
       # The builder Create the CI image builder made, removed whatever the
       # job's result (always(): after a failed step or a cancel too); on a
@@ -5015,12 +5023,22 @@ jobs:
           echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
           sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
-      # A GitHub-hosted runner has about 14 GB free; the image build needs more.
-      # A self-hosted runner has the disk and no sudo.
-      - name: Free disk for the image build
+      # A GitHub-hosted runner starts with about 87 GiB free on /; removing
+      # the toolchains below frees about 19 GiB more and costs one to three
+      # minutes, so it runs only when / has less than FREE_DISK_NEED_GB free,
+      # the image build's need plus a margin. A self-hosted runner has the
+      # disk and no sudo.
+      - name: Free the runner's disk
         if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       - name: Reap stale CI stacks
@@ -5042,6 +5060,12 @@ jobs:
 
       - name: make test-fips (toolchain image)
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-fips
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
 
       # The builder Create the CI image builder made, removed whatever the
       # job's result (always(): after a failed step or a cancel too); on a
@@ -5204,16 +5228,25 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # A GitHub-hosted runner has about 14 GB free on /, and the fixture
-      # image alone unpacks to 27.4 GB. Remove toolchains this job never uses
-      # from / (about 25 GB) and move Docker's data root to the runner's
-      # larger /mnt filesystem, on the classic image store so every layer
-      # lands under the data root. The next step checks the room.
-      - name: Free disk for the image build
+      # A GitHub-hosted runner starts with about 87 GiB free on /, and the
+      # fixture image alone unpacks to 27.4 GB. Remove toolchains this job
+      # never uses from / (about 19 GiB, one to three minutes) only when / has
+      # less than FREE_DISK_NEED_GB free, the room check's 45 GB plus a
+      # margin. Move Docker's data root to /mnt, on the classic image store so
+      # every layer lands under the data root (on the current runner image
+      # /mnt is on the same filesystem as /). The next step checks the room.
+      - name: Free the runner's disk
         if: steps.select.outputs.run == 'true'
+        env:
+          FREE_DISK_NEED_GB: 60
         run: |
           df -h / /mnt "$(docker info --format '{{.DockerRootDir}}')"
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           sudo systemctl stop docker docker.socket
           sudo mkdir -p /etc/docker /mnt/docker
           conf=$(sudo cat /etc/docker/daemon.json 2>/dev/null || true)
@@ -5256,6 +5289,12 @@ jobs:
       - name: make integration-test-arm-trustzone (fixture image)
         if: steps.select.outputs.run == 'true'
         run: make integration-test-arm-trustzone OPTEE_FIXTURE_IMAGE="$OPTEE_FIXTURE_IMAGE"
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
 
   # The single required check (devops.md §1). Every job above must appear in
   # BOTH the needs list and the results check — a gate that can pass vacuously
