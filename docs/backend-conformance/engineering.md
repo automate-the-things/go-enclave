@@ -1,6 +1,6 @@
 # Backend conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 The suite holds a backend to the contract in
@@ -349,8 +349,8 @@ binary.
   `(*Backend).KeyProtector()`, which uses the TA's SEAL and UNSEAL commands
   (0x3 and 0x4), on the same fixture. No error code alone shows that a TA
   lacks SEAL, so the fixture declares it in `GO_ENCLAVE_OPTEE_SEAL`, and the
-  test skips only when that is `absent:v0.4.2-alpha` (the pinned release
-  known to lack SEAL) and SEAL answers `TEE_ERROR_NOT_SUPPORTED` or
+  test skips only when that is `absent:v0.4.2-alpha` (the release known
+  to lack SEAL; the pinned `v0.5.2-alpha` has it) and SEAL answers `TEE_ERROR_NOT_SUPPORTED` or
   `TEE_ERROR_BAD_PARAMETERS`. Empty or `required` fails on any SEAL error,
   and any other value fails. The target's default, empty, makes
   `scripts/optee-fixture.sh` pass `absent:<TRUSTED_FIRMWARE_TAG>`; `required`
