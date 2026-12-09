@@ -287,11 +287,11 @@ func TestReadOnly_ProbesEveryPage(t *testing.T) {
 	ps := int(pageSize)
 	b, err := sysMap(3 * ps)
 	if err != nil {
-		t.Skipf("sysMap: %v", err)
+		t.Fatalf("sysMap: %v", err)
 	}
 	defer func() { _ = sysUnmap(b) }()
 	if err := sysProtect(b[ps:2*ps], protReadOnly); err != nil {
-		t.Skipf("sysProtect: %v", err)
+		t.Fatalf("sysProtect: %v", err)
 	}
 	defer func() { _ = sysProtect(b, protReadWrite) }()
 
