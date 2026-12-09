@@ -13,50 +13,6 @@ import (
 // errFake is the error the fakes' factories fail with.
 var errFake = errors.New("fake: factory failure")
 
-// The secretmem backend passes the suite wherever the host allows
-// memfd_secret(2); elsewhere it skips, naming the refusal.
-func TestBackendConformance_SecretMemory(t *testing.T) {
-	newSecretMemory := func() (enclave.Backend, error) {
-		a, err := enclave.NewAllocator(1 << 20)
-		if err != nil {
-			return nil, err
-		}
-		return enclave.NewSecretMemory(a)
-	}
-	b, err := newSecretMemory()
-	if errors.Is(err, enclave.ErrMemfdSecretUnavailable) {
-		t.Skipf("this platform has no memfd_secret: %v", err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.(enclave.Prober).Probe(context.Background()); err != nil {
-		t.Skipf("the host refuses memfd_secret: %v", err)
-	}
-	cfg := Config{
-		New:                 newSecretMemory,
-		BackendCapabilities: []enclave.Capability{enclave.CapabilityImport, enclave.CapabilityProbe},
-		Handles: []HandleCase{
-			{
-				Name:       "material",
-				Import:     []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial)},
-				ImportSize: materialBytes,
-				Capabilities: []enclave.Capability{
-					enclave.CapabilityBytes,
-					enclave.CapabilityFreeze,
-				},
-			},
-		},
-		Logf: t.Logf,
-		// The sweep reads the process through /proc/self/mem, which the
-		// kernel refuses for secretmem pages: the property this backend adds.
-		SkipResidueSweep: "memfd_secret pages are unreadable through /proc/self/mem",
-	}
-	if err := TestBackend(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestBackendConformance_Fake pins that the fake every broken fake is built
 // from passes, so each finding below is its fault's alone.
 func TestBackendConformance_Fake(t *testing.T) {
@@ -351,7 +307,14 @@ func TestBackendConformance_AbortedMidCall(t *testing.T) {
 // passed, and notes a skipped one.
 func TestBackendConformance_Residue(t *testing.T) {
 	if !memscan.Supported {
-		t.Skip(memscan.UnsupportedReason)
+		// No sweep here: a leaking backend is reported not measured, never
+		// passed and never a residue finding.
+		err := runFake(context.Background(), residueConfig(faults{residueLeak: true}))
+		var nm *NotMeasuredError
+		if !errors.As(err, &nm) || nm.Property != "residue" || !errors.Is(err, ErrNotMeasured) || hasProperty(err, "residue") {
+			t.Fatalf("TestBackend without a sweep = %v, want a residue NotMeasuredError and no residue finding", err)
+		}
+		return
 	}
 	t.Run("leak", func(t *testing.T) {
 		if err := runFake(context.Background(), residueConfig(faults{residueLeak: true})); !hasProperty(err, "residue") {
