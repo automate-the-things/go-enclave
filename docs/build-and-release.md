@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -265,8 +265,8 @@ confirms it at the cut. There is no release candidate, no staging week, no
 - The published commit is the alpha tag's own commit on `main`; no separate
   publication commit is made.
 - Every backend module, each directory under `backends/` that holds a
-  `go.mod` (`backends/amdsev`, `backends/armtrustzone`, `backends/inteltdx`
-  and `backends/tpm`), gets a path-prefixed tag
+  `go.mod` (`backends/amdsev`, `backends/armtrustzone` and
+  `backends/inteltdx`), gets a path-prefixed tag
   `backends/<module>/vX.Y.Z-alpha`, on the `main` commit whose
   `backends/<module>/go.mod` requires the root at that alpha.
 - Nothing is announced before the tag's `release.yml` run is green.
@@ -328,7 +328,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-changelog-assembly` | `^TestChangelogAssemble` | `changelog-assemble.sh` folds fragments into the shape `release-check-tag.sh` accepts |
 | `make check-scripts` | `^TestScripts` | The release, publish, tool-resolution, feature and devcontainer scripts and the Makefile entry points, driven on scratch inputs, refuse what they must; needs `jq` |
 | `make check-buildgates` | every other test | Actions pinned to commit SHAs and images to digests; least-privilege workflow permissions; checkouts that write do not persist credentials; publish waits on every gate; the CI Gate's tiers match the jobs; every source file, integration test and docs folder belongs to one feature in `scripts/features.map`; the toolchain image's Go matches `go.mod`; shipped source cites no issue numbers; the integration image is scanned before any suite runs on it; every relative Markdown link resolves |
-| `make check-project-scripts` | `scripts/project-scripts_test.sh` | `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh` and `release-verify.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
+| `make check-project-scripts` | `scripts/project-scripts_test.sh` | `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh` and `release-verify.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
@@ -376,7 +376,7 @@ drives the runner on a stub `go`.
 
 `ci.yml` is the handbook's CI template v1.81.1, named on its first line. Where
 the repository departs from the template, the line carries a `CUSTOMIZE`
-comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
+comment: the FIPS and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
 parallel with the image job, and coverage split into shards; the job timeouts; the weekly schedule; `actions/checkout` at v7
 (the template pins v6.1.0, and an action is never moved to an older release);
@@ -409,7 +409,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 
 | Job | Tier | Runs |
 |---|---|---|
-| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` off `main` and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
+| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` off `main` and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
 | Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`). A failed step does not stop the later ones. No security scan runs here: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run nightly on `main` in `scans.yml`, which `nightly.yml` calls |
 | Devcontainer image | PR | One job on the runner Preflight selects. It builds the images (`make docker-build`) and runs `make build` in the toolchain image. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
@@ -421,7 +421,6 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | FIPS | full | `make test-fips` in the toolchain image |
 | Integration | full | `make ci-integration` on the runner Preflight selects: the user-namespace, default and FIPS strict suites, on one scanned integration image |
 | Soak | nightly | `make ci-integration` looped on the runner Preflight selects for 30 minutes, each iteration its own compose project |
-| TPM swtpm Conformance | full | `make integration-test-tpm` on the runner host, with `swtpm` from the runner's package manager and Go from `setup-go`. On a pull request it runs only when a file under `backends/tpm/`, `scripts/swtpm-fixture.sh` or `ci.yml` changed |
 | OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. It runs only when an OP-TEE path changed |
 | Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
 
@@ -482,7 +481,7 @@ One decision holds for every job of the run. A pull request from a fork, or
 one whose head repository is gone, always runs hosted: it runs
 every job on `ubuntu-latest` with no API call, and its Preflight runs there
 too, so no fork's code reaches a self-hosted runner. Preflight itself runs on
-`ubuntu-latest` for every pull request and every push. FIPS, TPM swtpm Conformance, OP-TEE and Template
+`ubuntu-latest` for every pull request and every push. FIPS, OP-TEE and Template
 Harness always run on `ubuntu-latest` (Template Harness on `batch` off
 github.com); Publish CI images runs on the self-hosted `release`
 runner. Off github.com the jobs keep the forge's labels (`bigdisk`,
@@ -595,7 +594,7 @@ security bump goes before anything else, alone.
 
 | Kind | What the pass reads | What the batch does |
 |---|---|---|
-| Go modules | `make deps-check` in the six modules (the root, `build/ci/buildgates`, `backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
+| Go modules | `make deps-check` in the five modules (the root, `build/ci/buildgates`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
 | Tool pins and the Go image | Each pin in `scripts/tool-pins.sh` against its upstream latest; `GO_IMAGE` in `build/docker/devcontainer/Dockerfile` against the latest Go patch release | Moves a pin's version and all of its hashes together; moves `GO_IMAGE` together with the `go` line of every `go.mod` |
 | Template versions | The first line of each workflow under `.github/workflows/` against the handbook template's current version | One commit per template version, with this repository's `CUSTOMIZE` lines applied again; `ciTemplateHeader`, `ciHistoryLine` and the carried `testdata/*-tests.py` suites change with it |
 | Dependabot | Open alerts and bot pull requests | Pending: its procedure is not settled yet |
@@ -708,7 +707,6 @@ rules.
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
 | `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
-| `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
 | `in-toolchain-image.sh`, `reap-stale-ci-stacks.sh`, `trim-ci-caches.sh`, `assert-build-tags.sh` | CI only, shared unchanged with other repositories that use the same CI layout: run a command in the toolchain image on a copy of the checkout; remove this repository's stale CI containers and compose stacks; bound this repository's CI cache volumes on the host; fail when a `GO_BUILD_TAGS` tag selects no file |

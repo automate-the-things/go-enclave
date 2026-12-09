@@ -1,6 +1,6 @@
 # Sealing and the provider seam — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -227,15 +227,10 @@ flowchart LR
 | Error shaping (`contextFailure`, `providerFailure`) and key cleanup (`destroyOnFailure`) | [errors.go](../../errors.go) |
 | Conformance suite for providers | [providertest](../../providertest/providertest.go) — see [provider-conformance](../provider-conformance/architecture.md) |
 
-Three providers behind the `KeyProtector` seam ship in go-enclave: memory
-(`SoftwareProvider`), TPM ([`backends/tpm`](../../backends/tpm), its own
-module) and the TrustZone host side
-([`backends/armtrustzone`](../../backends/armtrustzone), whose other half is
-the OP-TEE trusted application). The TPM and TrustZone providers are nested
-modules, so the root package gains no dependency from them. The
-secure-element provider is designed
-([hardware providers](hardware-providers.md#secure-element-provider-outline))
-and not yet built. HSM and KMS providers come from outside go-enclave and are
+One provider behind the `KeyProtector` seam ships in go-enclave: memory
+(`SoftwareProvider`). The hardware providers (TPM 2.0, TrustZone, secure
+element) live in go-xkms
+([hardware providers](hardware-providers.md)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
 `NewSealer(WithRootUnsealer(p))`, or `SetSealer`; the
 [keyprotector-providers](../SPEC.md#features) row lists them.

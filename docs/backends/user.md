@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -77,7 +77,7 @@ a type assertion, or with `enclave.As` when the value may wrap it:
 ```go
 var tz *armtrustzone.Backend
 if enclave.As(backend, &tz) {
-	kp := tz.KeyProtector() // seals with the trusted application's key
+	h, err := tz.Random(ctx, 32) // fills a handle from the trusted application
 	// …
 }
 ```
@@ -117,28 +117,8 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 `*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
 (`Random` of fewer than 1 byte) and `ErrBackendClosed`.
 
-### Seal keys with the TA
-
-`(*Backend).KeyProtector()` is an `enclave.KeyProtector` whose key never
-leaves the trusted application: `Protect` seals with the TA's SEAL command and
-`Unprotect` opens with UNSEAL. Give it to a sealer:
-
-```go
-b, err := armtrustzone.Connect("/dev/tee0")
-if err != nil {
-	return err
-}
-defer b.Close() // the sealer's calls fail with ErrBackendClosed after this
-s, err := enclave.NewSealer(enclave.WithKeyProtector(b.KeyProtector())) // ModePerOperation
-if err != nil {
-	return err
-}
-```
-
-A blob opens only on the device and TA that sealed it. The TA release the
-test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL yet; against
-a TA without them, `Connect` and `Random` work but the first seal fails with a
-`*CommandError` for command `0x3`.
+Sealing keys with the TA is a key operation: the TrustZone `KeyProtector`
+lives in go-xkms ([hardware providers](../sealing/hardware-providers.md)).
 
 ## amd-sev-snp
 
@@ -238,8 +218,6 @@ claims confinement. Attestation and confidential-VM sealing are proposed in
 | `*BackendExistsError` | The name is taken. Register each backend once, in `main`; `"locked-memory"` is always taken. |
 | `*BackendNotRegisteredError` | `Lookup` of a name nobody registered: the configuration names a backend `main` did not register. |
 | `*CapabilityError` | The handle or backend lacks what the operation needs, such as byte access to a secure element's key. Choose a backend that provides it; nothing falls back silently. |
-| `*armtrustzone.CommandError` with `Command` `0x3` (code `0xffff000a` or `0xffff0006`) from a seal | The trusted application has no SEAL command. Install a TA release that has SEAL and UNSEAL. |
-| `enclave.ErrSealedAuthentication` from an open through the arm-trustzone `KeyProtector` | The blob was sealed by another device or TA, or was altered. It cannot be opened here; re-seal from source on this device. |
 | `amdsev.ErrSNPGuestUnavailable`, `*GuestError` `Op` `open` on `/dev/sev-guest` | The device is missing (`ENOENT`: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP) or refused this process (`EACCES`: it is root-only by default). Run as root inside an SEV-SNP guest whose kernel has `CONFIG_SEV_GUEST`. `Next` carries the configfs-tsm step's refusal. |
 | `*GuestError` `Op` `report` | `SNP_GET_REPORT` failed, or the firmware answered with a non-zero status or a report of the wrong size (`ErrReportRefused`). Check the guest kernel and the host firmware. |
 | `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. |

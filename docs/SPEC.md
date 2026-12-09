@@ -1,6 +1,6 @@
 # go-enclave specification
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > What the project is and every feature it has. [ROADMAP.md](../ROADMAP.md) carries what is complete and what remains; the two agree.
 > A feature listed here, in any status, is never deleted: not its docs, code or issues. Removing or re-scoping one is a change to this file.
 
@@ -46,13 +46,14 @@ go-enclave never:
   typed error and never touches another enclave.
 - **Adds a dependency to the root module.** The root module requires only
   `golang.org/x/sys`. Device code that needs more lives in a nested module
-  (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`,
-  `backends/inteltdx`) or out of tree, which requires the
+  (`backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) or out
+  of tree, which requires the
   root and never the reverse.
 - **Holds keys, performs key operations or attests.** Keys, key operations
   on a device (signing, decryption, key wrapping) and attestation belong to
-  go-xkms ([scope](#scope)); the hardware providers and `Attester` still in
-  the tree are to be removed ([removal](#key-operation-api-removal)).
+  go-xkms ([scope](#scope)); the hardware providers are removed, and
+  `Attester`, still in the tree, is to be removed
+  ([removal](#key-operation-api-removal)).
 - **Keeps material on anything that wears out**, such as persistent
   secure-element or flash-backed storage ([design limits](#scope)).
 - **Persists or transports material.** No persistence or transport format, no
@@ -89,12 +90,13 @@ Two design limits govern every feature:
 
 ### Key-operation API removal
 
-**Planned.** The key-operation API is to be removed from go-enclave, and its
-callers move to go-xkms: the hardware `KeyProtector` providers (`backends/tpm`
-and `(*armtrustzone.Backend).KeyProtector`) and attestation (`Attester`,
-`Evidence`). No code has changed yet; the rows that remove it follow this
-scope change, and each ships its migration in
-[Upgrading](README.md#key-operation-api-removal-planned).
+**In progress.** The key-operation API is removed from go-enclave, and its
+callers move to go-xkms: the hardware `KeyProtector` providers (the TPM 2.0
+provider module and the TrustZone `KeyProtector` of `backends/armtrustzone`)
+and attestation (`Attester`, `Evidence`). The hardware providers are removed
+([keyprotector-providers](#features)), and go-xkms maintains them;
+attestation is still in the tree. Each removal ships its migration in
+[Upgrading](README.md#hardware-keyprotector-providers-moved-to-go-xkms).
 
 ## Features
 
@@ -103,7 +105,7 @@ scope change, and each ships its migration in
 | memory-enclave | shipped | The default software backend. The memory enclave (a `ByteAccess` from `NewMemory`, `NewMemoryCopy` or `NewMemorySized`) keeps material in `mlock`'d pages between guard pages with a canary, out of core dumps and `fork` children where the OS allows, read only through the `WithBytes` borrow, read-only after `Freeze` through the `Freezer` capability, and wiped before release. Every failure is a typed error that touches no other enclave. Opt-in `HardenProcess`. Compiles on every GOOS in the [platform contract](memory-enclave/engineering.md#platform-contract). | [memory-enclave/](memory-enclave/user.md) |
 | locked-memory-budget | shipped | `Allocator` admits against a budget in page-rounded locked bytes before allocating, by compare-and-swap; refunds failed constructions; discovers `RLIMIT_MEMLOCK`; retunes at runtime; one process allocator installed by the binary and drawn on by libraries. | [locked-memory-budget/](locked-memory-budget/user.md) |
 | sealing | shipped | `Sealed` holds a versioned AES-256-GCM envelope at rest and decrypts only into a fresh, frozen memory enclave on `Open`. `Sealer` (from `NewSealer`) has modes `ModeRootKey` and `ModePerOperation`, selected by the typed `KeyProtector` / `RootUnsealer` options; provider calls take a context. Works under FIPS 140-only mode; opt-in strict key-schedule erasure. | [sealing/](sealing/user.md) |
-| keyprotector-providers | in progress | The memory provider behind the `KeyProtector` seam, meeting [blob contract v1](sealing/engineering.md#blob-contract-v1): **Memory** (`SoftwareProvider`) and the seam itself ship. Hardware key-protector providers are not part of go-enclave ([scope](#scope)); the TPM provider (`backends/tpm`) and the TrustZone provider (`(*armtrustzone.Backend).KeyProtector`) still in the tree are to be removed, and their callers move to go-xkms ([removal](#key-operation-api-removal), planned). Named consumer: go-xkms's `EnclaveBackend`. [#264](../../../issues/264). | [sealing/](sealing/hardware-providers.md) |
+| keyprotector-providers | shipped | The memory provider behind the `KeyProtector` seam, meeting [blob contract v1](sealing/engineering.md#blob-contract-v1): **Memory** (`SoftwareProvider`) and the seam itself ship. Hardware key-protector providers are not part of go-enclave ([scope](#scope)): the TPM 2.0 and TrustZone providers are removed from the tree, live in go-xkms, and plug in through the seam ([removal](#key-operation-api-removal)). Named consumer: go-xkms's `EnclaveBackend`. [#264](../../../issues/264). | [sealing/](sealing/hardware-providers.md) |
 | shutdown-sweep | shipped | `WipeAll(ctx)` reclaims every live enclave and orphaned mapping, never unmapping one a reader holds, waiting only as long as `ctx` allows, then sweeps registered `Sweeper` backends; findings are one typed `*SweepError`. | [shutdown-sweep/](shutdown-sweep/user.md) |
 | provider-conformance | shipped | `providertest.TestProvider(ctx, cfg)` checks that a provider retains nothing, refuses tampered and forged blobs, honors its context and implements only the modes it claims; it fails closed where it cannot measure. | [provider-conformance/](provider-conformance/user.md) |
 | backends | shipped | A small core (`Handle`, `Backend`) plus optional capabilities found by type assertion; a named registry beside explicit injection, with nothing registered at import; a missing capability is a `*CapabilityError`, never a fallback. Sealing opens into and seals from any backend. | [backends/](backends/user.md) |
@@ -126,8 +128,7 @@ scope change, and each ships its migration in
 - **SDK**: the Go package `github.com/jeremyhahn/go-enclave` (package
   `enclave`); [documentation index](README.md), API reference on
   [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
-- **SDK, nested modules**: `backends/tpm` (package `tpm`),
-  `backends/armtrustzone` (package `armtrustzone`), `backends/amdsev`
+- **SDK, nested modules**: `backends/armtrustzone` (package `armtrustzone`), `backends/amdsev`
   (package `amdsev`) and `backends/inteltdx` (package `inteltdx`), each its
   own Go module.
 - **SDK, provider authors**: `providertest`;
@@ -161,7 +162,7 @@ when:
    and trivy, and `make consumer-check`), and `make release-tree-check`
    passes on the tag.
 7. After `backends/<module>/go.mod` requires the root at that alpha, each
-   backend module (`backends/tpm`, `backends/armtrustzone`,
+   backend module (`backends/armtrustzone`,
    `backends/amdsev`, `backends/inteltdx`) is tagged `backends/<module>/vX.Y.Z-alpha` on that
    `main` commit, and `make consumer-check` passes for each.
 8. The published commit is the alpha tag's own commit on `main`; no
