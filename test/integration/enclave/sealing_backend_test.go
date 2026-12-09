@@ -218,12 +218,31 @@ func TestSealing_ADeviceHoldsTheKeyHierarchy(t *testing.T) {
 		name  string
 		shape shape
 	}{
-		{"AEAD", shapeDefault},
+		{"AEAD", shapeCallerNonceAEAD},
 		{"AEADThatDrawsItsOwnNonce", shapeInlineAEAD},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.shape == shapeDefault && fipsOnly() {
-				t.Skip("GODEBUG=fips140=only refuses AES-GCM with a caller-chosen nonce, so a device that takes the nonce from the caller cannot be built; the inline-nonce subcase covers the rest")
+			if tc.shape == shapeCallerNonceAEAD && fipsOnly() {
+				// GODEBUG=fips140=only refuses AES-GCM with a caller-chosen
+				// nonce, so the device cannot build the wrapping key, and the
+				// sealer reports the device's refusal as a failed seal.
+				dev := newDeviceBackend()
+				dev.setShapes(tc.shape, shapeDefault)
+				s := rootSealerOn(t, dev)
+				buf := heapBytes(needleLen)
+				newNeedle(t).fill(buf)
+				v, err := s.Seal(context.Background(), buf)
+				if err == nil {
+					_ = v.Destroy()
+				}
+				var se *enclave.SealError
+				if !errors.As(err, &se) || !errors.Is(err, enclave.ErrSealFailed) || !errors.Is(err, errCallerNonceRefused) {
+					t.Fatalf("seal on a device that takes a caller-chosen nonce under fips140=only: %v, want a *SealError for ErrSealFailed carrying the device's refusal", err)
+				}
+				if dev.sealOps.Load() != 0 {
+					t.Fatalf("%d keys sealed in a device that could not build its wrapping key", dev.sealOps.Load())
+				}
+				return
 			}
 			ctx := context.Background()
 			dev := newDeviceBackend()
