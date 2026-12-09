@@ -28,7 +28,11 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
 README = HERE.parent / "README.md"
-CEILING = 480_000
+# Local: the template's ceiling is 480,000. This repository's copy carries
+# the cancelled-run guard on every `Code Review (codex)` job (the buildgates
+# code_review_cancel_test.go), about 2 KB over the template, so its ceiling
+# is 485,000; GitHub's own workflow limit is 512 KiB.
+CEILING = 485_000
 FAILS = []
 
 
