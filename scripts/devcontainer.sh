@@ -43,7 +43,13 @@
 #           a builder carries no label of ours, so the name prefix
 #           go-enclave-ci- (every CI_BUILDER in ci.yml) is the scope: a younger
 #           builder, or any container, volume or builder not so named (another
-#           repository's ci-* builders included), is never touched.
+#           repository's ci-* builders included), is never touched. Bounded
+#           as the stack reaper: every docker call runs under
+#           REAP_CMD_TIMEOUT seconds (default 30), no new item starts once
+#           REAP_BUDGET seconds (default 300) have passed, an object it
+#           cannot inspect in time is kept, and a listing that fails or
+#           does not answer is a warning: the reap exits 0 and the next
+#           job's reap takes what is left.
 #
 # Runs from the repository root, wherever it is called from.
 set -eu
@@ -244,20 +250,45 @@ case $1 in
     # the hosts are shared.
     min_age=${2:-11100}
     matches "$min_age" '^[0-9]+$' || die "min-age-seconds must be a number: $min_age"
+    cmd_timeout=${REAP_CMD_TIMEOUT:-30}
+    matches "$cmd_timeout" '^[1-9][0-9]*$' || die "REAP_CMD_TIMEOUT must be a positive number: $cmd_timeout"
+    budget=${REAP_BUDGET:-300}
+    matches "$budget" '^[0-9]+$' || die "REAP_BUDGET must be a number: $budget"
     now=$(date +%s)
     reaped=0
+    budget_spent=0
+    listed=1
     # older <RFC 3339 time>: 0 when the time is at least min_age seconds ago.
     older() {
       _t=$(date -d "$1" +%s 2>/dev/null) || return 1
       [ $((now - _t)) -ge "$min_age" ]
     }
+    # dk <args...>: docker under the per-call bound; a call that does not
+    # answer in time fails like any other failed call.
+    dk() { timeout -k 5 "$cmd_timeout" docker "$@"; }
+    # in_budget: 0 while REAP_BUDGET lasts; else a warning, once, and 1.
+    in_budget() {
+      [ $(($(date +%s) - now)) -lt "$budget" ] && return 0
+      if [ "$budget_spent" = 0 ]; then
+        echo "::warning::builder-reap: the ${budget}s budget is spent; what is left goes on the next job's reap"
+        budget_spent=1
+      fi
+      return 1
+    }
     # A docker-container builder <name> runs as buildx_buildkit_<name>0 and
     # keeps its state in the volume buildx_buildkit_<name>0_state.
-    containers=$(docker ps -a --filter "name=buildx_buildkit_$ci_builder_prefix" --format '{{.Names}}') ||
-      die "listing the buildx builder containers failed"
+    if ! containers=$(dk ps -a --filter "name=buildx_buildkit_$ci_builder_prefix" --format '{{.Names}}'); then
+      echo "::warning::builder-reap: listing the buildx builder containers failed or did not answer within ${cmd_timeout}s; every builder and state volume is kept"
+      containers=
+      listed=0
+    fi
     for c in $containers; do
       case $c in "buildx_buildkit_$ci_builder_prefix"*0) ;; *) continue ;; esac
-      created=$(docker inspect -f '{{.Created}}' "$c" 2>/dev/null) || continue
+      in_budget || break
+      if ! created=$(dk inspect -f '{{.Created}}' "$c" 2>/dev/null); then
+        echo "warn  builder container $c kept (inspect failed or did not answer within ${cmd_timeout}s)"
+        continue
+      fi
       if ! older "$created"; then
         echo "keep  builder container $c (created within ${min_age}s)"
         continue
@@ -266,25 +297,30 @@ case $1 in
       name=${name%0}
       echo "reap  builder $name"
       # The runner that made it may have left its buildx record here too.
-      if docker buildx inspect "$name" >/dev/null 2>&1; then
-        docker buildx rm "$name" >/dev/null 2>&1 || echo "warn  docker buildx rm $name failed"
+      if dk buildx inspect "$name" >/dev/null 2>&1; then
+        dk buildx rm "$name" >/dev/null 2>&1 || echo "warn  docker buildx rm $name failed"
       fi
-      if docker inspect "$c" >/dev/null 2>&1; then
-        docker rm -f "$c" >/dev/null || { echo "warn  container $c not removed"; continue; }
+      if dk inspect "$c" >/dev/null 2>&1; then
+        dk rm -f "$c" >/dev/null || { echo "warn  container $c not removed"; continue; }
       fi
-      if docker volume inspect "${c}_state" >/dev/null 2>&1; then
-        docker volume rm "${c}_state" >/dev/null || echo "warn  volume ${c}_state not removed"
+      if dk volume inspect "${c}_state" >/dev/null 2>&1; then
+        dk volume rm "${c}_state" >/dev/null || echo "warn  volume ${c}_state not removed"
       fi
       reaped=$((reaped + 1))
     done
-    # A state volume whose container is gone.
-    volumes=$(docker volume ls -q --filter "name=buildx_buildkit_$ci_builder_prefix") ||
-      die "listing the buildx builder state volumes failed"
+    # A state volume whose container is gone; none when the containers could
+    # not be listed, since its container may be live.
+    volumes=
+    if [ "$listed" = 1 ] && in_budget && ! volumes=$(dk volume ls -q --filter "name=buildx_buildkit_$ci_builder_prefix"); then
+      echo "::warning::builder-reap: listing the buildx builder state volumes failed or did not answer within ${cmd_timeout}s; every volume is kept"
+      volumes=
+    fi
     for v in $volumes; do
       case $v in "buildx_buildkit_$ci_builder_prefix"*0_state) ;; *) continue ;; esac
-      created=$(docker volume inspect -f '{{.CreatedAt}}' "$v" 2>/dev/null) || continue
+      in_budget || break
+      created=$(dk volume inspect -f '{{.CreatedAt}}' "$v" 2>/dev/null) || continue
       older "$created" || continue
-      if docker volume rm "$v" >/dev/null 2>&1; then
+      if dk volume rm "$v" >/dev/null 2>&1; then
         echo "reap  builder state volume $v"
         reaped=$((reaped + 1))
       else
