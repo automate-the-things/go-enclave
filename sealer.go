@@ -110,6 +110,8 @@ type Sealer interface {
 	// src needs [ByteAccess]; one without it is a [*CapabilityError] naming
 	// [CapabilityBytes], since material that never leaves its device cannot
 	// be sealed here. A nil or destroyed src returns [ErrEnclaveDestroyed].
+	// A src whose WithBytes lends an empty view, or returns without calling
+	// fn, is refused with [ErrEmptyEnclave].
 	// Otherwise it returns what Seal returns. A nil ctx never ends.
 	SealFrom(ctx context.Context, src Handle) (Sealed, error)
 
@@ -633,12 +635,22 @@ func (s *envelopeSealer) seal(ctx context.Context, version uint8, size int, read
 
 	// The data AEAD runs with mu released, so destroyed is re-checked after it.
 	var sealed []byte
+	lent := false
 	err = read(func(p []byte) error {
+		lent = true
+		// A source lending an empty view is refused as empty, as Seal refuses empty data.
+		if len(p) == 0 {
+			return ErrEmptyEnclave
+		}
 		var serr error
 		sealed, serr = sealWithKey(dek, p, aad)
 		size = len(p)
 		return serr
 	})
+	// A source that lends no view at all is refused as empty, as Seal refuses empty data.
+	if err == nil && !lent {
+		err = ErrEmptyEnclave
+	}
 	if err == nil {
 		err = s.usable()
 	}

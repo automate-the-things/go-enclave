@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -378,24 +379,37 @@ const refusalChildEnv = "BACKENDTEST_REFUSAL_CHILD"
 
 // TestCheckRefusalAllocatorUntouched: CheckRefusal neither installs the
 // process allocator itself nor hides a New that installs it.
+//
+// Each subtest re-executes the test binary for itself alone, with
+// refusalChildEnv naming its mode; in that child the subtest runs
+// refusalChild instead of re-executing again.
 func TestCheckRefusalAllocatorUntouched(t *testing.T) {
 	for _, mode := range []string{"installs", "leaves"} {
 		t.Run(mode, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestRefusalChild$", "-test.count=1")
+			if os.Getenv(refusalChildEnv) != "" {
+				refusalChild(t, os.Getenv(refusalChildEnv))
+				return
+			}
+			name := "TestCheckRefusalAllocatorUntouched/" + mode
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCheckRefusalAllocatorUntouched$/^"+mode+"$", "-test.count=1", "-test.v")
 			cmd.Env = append(os.Environ(), refusalChildEnv+"="+mode)
-			if out, err := cmd.CombinedOutput(); err != nil {
+			out, err := cmd.CombinedOutput()
+			if err != nil {
 				t.Fatalf("child %s: %v\n%s", mode, err, out)
+			}
+			if !strings.Contains(string(out), "--- PASS: "+name) {
+				t.Fatalf("child %s never ran %s, so it verified nothing:\n%s", mode, name, out)
 			}
 		})
 	}
 }
 
-// TestRefusalChild runs only when TestCheckRefusalAllocatorUntouched
-// re-executes the test binary.
-func TestRefusalChild(t *testing.T) {
-	switch mode := os.Getenv(refusalChildEnv); mode {
-	case "":
-		t.Skip("runs only in a re-executed test binary")
+// refusalChild is the body of a TestCheckRefusalAllocatorUntouched subtest in
+// the re-executed test binary, where nothing has touched the process
+// allocator yet.
+func refusalChild(t *testing.T, mode string) {
+	t.Helper()
+	switch mode {
 	case "installs":
 		err := CheckRefusal(context.Background(), withNew(func() (enclave.Backend, error) {
 			_, _ = enclave.ProcessAllocator()

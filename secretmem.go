@@ -34,9 +34,11 @@ type secretMemory struct {
 // a admits every handle against its budget, so one budget covers this backend
 // and locked memory; a nil or zero Allocator is [ErrNilAllocator] or
 // [ErrAllocatorNotConstructed]. Construction makes no system call: whether the
-// host allows memfd_secret is [Detect]'s question, through Probe, and an
-// [Importer.Import] the host refuses returns a [*MemfdSecretError], never a
-// memory enclave in its place. On a platform without memfd_secret it returns
+// host allows memfd_secret is [Detect]'s question, through Probe. In an
+// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch
+// is a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze
+// steps it shares with locked memory matches [ErrLockedMemoryUnavailable].
+// Neither returns a memory enclave in its place. On a platform without memfd_secret it returns
 // [ErrMemfdSecretUnavailable].
 func NewSecretMemory(a Allocator) (Backend, error) {
 	if err := secretMemorySupported(); err != nil {
@@ -58,7 +60,10 @@ func (s *secretMemory) Rank() int { return secretMemoryRank }
 // Probe checks ctx, then maps one page of memfd_secret memory, touches it and
 // releases it, leaving nothing behind. A refusal is a [*MemfdSecretError]
 // naming the call and its errno: ENOSYS (disabled or too old a kernel), EPERM
-// (filtered), EAGAIN or ENOMEM (no memory or no lock headroom).
+// (filtered), EAGAIN or ENOMEM (no memory or no lock headroom). A fault on
+// the first touch (SIGBUS where the page cannot be allocated) is a
+// [*MemfdSecretError] that names no call or errno: its Cause is the
+// recovered runtime error.
 func (s *secretMemory) Probe(ctx context.Context) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

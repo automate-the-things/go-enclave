@@ -102,8 +102,8 @@ func (e *UnwipedReleaseError) Is(target error) bool { return target == ErrReleas
 func (e *UnwipedReleaseError) Unwrap() error { return e.Cause }
 
 // pagesHeldError marks, transparently, a failure that left the pages mapped.
-// locked says they are still mlock'd, so a failed constructor keeps its
-// Allocator charge; orphan is the mapping a failed construction gives up.
+// locked says they are still locked, by mlock or, for secretmem, by the
+// kernel, so a failed constructor keeps its Allocator charge; orphan is the mapping a failed construction gives up.
 type pagesHeldError struct {
 	err    error
 	locked bool
