@@ -50,7 +50,19 @@ concurrency:
 
 jobs:
   analyze:
-    name: CodeQL (go)
+    # CUSTOMIZE (per repository): the languages GitHub's default setup
+    # scanned here; go builds with autobuild, the others need no build.
+    name: CodeQL (${{ matrix.language }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: python
+            build-mode: none
     runs-on: ubuntu-latest
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95)
     permissions:
@@ -63,13 +75,13 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@9f759ee644a3e7c15c1390abf49868036c00067b # v3.38.3
         with:
-          languages: go
-          build-mode: autobuild
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
 
       - name: Analyze
         uses: github/codeql-action/analyze@9f759ee644a3e7c15c1390abf49868036c00067b # v3.38.3
         with:
-          category: /language:go
+          category: /language:${{ matrix.language }}
 
   # v1.1 (ci-template v1.81): the workflow's ONE failure issue, opened or
   # updated by a failed weekly run and closed by a green one; never on a
