@@ -1,6 +1,6 @@
 # Integration coverage by feature
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-09
 > For shipped behavior the tests are canonical: fix this document to match them.
 
 Which integration tests exercise each feature in [docs/](../../docs/README.md).
