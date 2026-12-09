@@ -220,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the release known to lack SEAL. Fails otherwise. The pinned release, `v0.5.2-alpha`, has SEAL, so its declaration `absent:v0.5.2-alpha` never skips. A pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the release known to lack SEAL. Fails otherwise. The pinned release, `v0.5.2-alpha`, is not known to lack SEAL: its copied interface, the vault TA's ([`tfw_vault_ta.h`](../reference/tfw_vault_ta.h)), defines no SEAL, which stays on the existing TA. Its declaration `absent:v0.5.2-alpha` never skips, so a missing SEAL fails the run. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
