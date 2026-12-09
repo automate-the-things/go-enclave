@@ -17,6 +17,8 @@ Platforms: tests run on Linux only. The BSDs and Windows are build-only: they
 compile and their test binaries link, and no test runs on them
 ([test status](memory-enclave/engineering.md#test-status)).
 
+Where go-enclave sits in the stack and who consumes it: [stack](stack/architecture.md).
+
 ## Features
 
 | Feature | Pages | What it covers |
