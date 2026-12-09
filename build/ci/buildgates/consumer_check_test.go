@@ -1,9 +1,13 @@
 package buildgates
 
 import (
+	"archive/zip"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -159,6 +163,126 @@ func requireCallerEnvCleared(t *testing.T, log string) string {
 		}
 	}
 	return logged
+}
+
+func TestScriptsConsumerCheck_RefusesAModuleOutsideBackendModules(t *testing.T) {
+	for _, tc := range []struct {
+		name, module, listed string
+	}{
+		{"not a listed module", "backends/nope", "backends/amdsev backends/tpm"},
+		{"a path outside backends", "../backends/tpm", "backends/amdsev backends/tpm"},
+		{"a multi-line value", "backends/tpm\nbackends/amdsev", "backends/amdsev backends/tpm"},
+		{"the root itself", ".", "backends/amdsev backends/tpm"},
+		{"no BACKEND_MODULES", "backends/tpm", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, tmp, log := consumerFakeEnv(t, map[string]string{"BACKEND_MODULES": tc.listed})
+			out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", fakeConsumerModule, fakeConsumerVersion, tc.module)
+			if ok || !strings.Contains(out, "consumer-check: MODULE '"+tc.module+"' is not one of BACKEND_MODULES") {
+				t.Fatalf("ok=%v, want the MODULE refusal:\n%s", ok, out)
+			}
+			if _, err := os.Stat(log); err == nil {
+				t.Fatalf("go ran before MODULE was refused:\n%s", readFile(t, log))
+			}
+			requireWorkRemoved(t, tmp)
+		})
+	}
+}
+
+// writeNestedModuleProxy adds the working tree's dir to proxy as the nested
+// module modulePath/dir@version, its go.mod requiring the root at rootVersion.
+func writeNestedModuleProxy(t *testing.T, proxy, root, dir, version, rootVersion string) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", dir).Output()
+	if err != nil {
+		t.Fatalf("git ls-files: %v", err)
+	}
+	gomod := readFile(t, filepath.Join(root, dir, "go.mod"))
+	re := regexp.MustCompile(`(?m)^(\s*(?:require\s+)?)` + regexp.QuoteMeta(modulePath) + ` v\S+`)
+	if n := len(re.FindAllString(gomod, -1)); n != 1 {
+		t.Fatalf("%s/go.mod requires the root %d times, want once:\n%s", dir, n, gomod)
+	}
+	gomod = re.ReplaceAllString(gomod, "${1}"+modulePath+" "+rootVersion)
+	nested := modulePath + "/" + dir
+	vdir := filepath.Join(proxy, filepath.FromSlash(nested), "@v")
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	zf, err := os.Create(filepath.Join(vdir, version+".zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	for _, f := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
+		rel := strings.TrimPrefix(f, dir+"/")
+		body := []byte(gomod)
+		if rel != "go.mod" {
+			if body, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(f))); errors.Is(err, os.ErrNotExist) {
+				continue // deleted in the working tree, not yet in the index
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		w, err := zw.Create(nested + "@" + version + "/" + rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		version + ".mod":  gomod,
+		version + ".info": fmt.Sprintf(`{"Version":%q,"Time":"2026-01-01T00:00:00Z"}`, version),
+		"list":            version + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(vdir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The backend module the backend consumer check publishes, and its version.
+const (
+	consumerBackend    = "backends/inteltdx"
+	consumerBackendVer = "v0.999.1-buildgate"
+)
+
+func TestScriptsConsumerCheck_ABackendModuleAtItsVersionBuildsAgainstTheRootItRequires(t *testing.T) {
+	root := repoRoot(t)
+	proxy := writeModuleProxy(t, root, fakeModuleVer)
+	writeNestedModuleProxy(t, proxy, root, consumerBackend, consumerBackendVer, fakeModuleVer)
+	env := mergeEnv(consumerEnv(t, proxy), map[string]string{"BACKEND_MODULES": "backends/amdsev " + consumerBackend})
+	nested := modulePath + "/" + consumerBackend
+	out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", modulePath, consumerBackendVer, consumerBackend)
+	if !ok {
+		t.Fatalf("the backend consumer of this tree failed:\n%s", out)
+	}
+	if want := "consumer-check: " + nested + "@" + consumerBackendVer + " builds every package against " + modulePath + "@" + fakeModuleVer; !strings.Contains(out, want) {
+		t.Fatalf("no success line %q:\n%s", want, out)
+	}
+	if left, err := os.ReadDir(env["TMPDIR"]); err != nil || len(left) != 0 {
+		t.Fatalf("the scratch consumer was not removed: %v %v", left, err)
+	}
+
+	t.Run("version not published", func(t *testing.T) {
+		out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", modulePath, "v0.999.2-missing", consumerBackend)
+		if ok || !strings.Contains(out, "go get "+nested+"/...@v0.999.2-missing failed") {
+			t.Fatalf("ok=%v, want the go get refusal:\n%s", ok, out)
+		}
+	})
+	t.Run("module not listed", func(t *testing.T) {
+		out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", modulePath, consumerBackendVer, "backends/tpm")
+		if ok || !strings.Contains(out, "MODULE 'backends/tpm' is not one of BACKEND_MODULES") {
+			t.Fatalf("ok=%v, want the MODULE refusal:\n%s", ok, out)
+		}
+	})
 }
 
 func TestScriptsConsumerCheck_RefusesBeforeWork(t *testing.T) {
