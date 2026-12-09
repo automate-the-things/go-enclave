@@ -63,9 +63,11 @@ func testFindPlantsNoCopy(t *testing.T, n int) {
 func runSweepChild(mode string, n int, limit time.Duration) (out string, rounds []int, code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSweepChild$", "-test.count=1",
-		"-test.cpu="+strconv.Itoa(runtime.GOMAXPROCS(0)))
-	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s %d", sweepChildEnv, mode, n))
+	// TestMain runs sweepChild before any test, so no -test flag reaches it;
+	// the child's GOMAXPROCS comes from the environment instead.
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$", "-test.count=1")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s %d", sweepChildEnv, mode, n),
+		"GOMAXPROCS="+strconv.Itoa(runtime.GOMAXPROCS(0)))
 	cmd.WaitDelay = time.Second
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
@@ -198,12 +200,12 @@ func runSweepChild(mode string, n int, limit time.Duration) (out string, rounds 
 	return out, rounds, 0, err
 }
 
-// TestSweepChild is the child process of runSweepChild; run on its own it
-// skips.
-func TestSweepChild(t *testing.T) {
+// TestMain runs the tests, or, in the child process runSweepChild starts
+// (sweepChildEnv set), only sweepChild, exiting with its code.
+func TestMain(m *testing.M) {
 	spec := os.Getenv(sweepChildEnv)
 	if spec == "" {
-		t.Skip("runs only as the child of a sweep-under-signals test")
+		os.Exit(m.Run())
 	}
 	var mode string
 	var n int
@@ -942,7 +944,7 @@ const (
 	sweepDeadline   = childReserve + 3*roundBound // three rounds under signals, then a check sweep
 	controlDeadline = childReserve + roundBound   // a child whose one round must fail
 
-	sweepChildEnv     = "MEMSCAN_SWEEP_CHILD" // "<mode> <needle length>" for TestSweepChild
+	sweepChildEnv     = "MEMSCAN_SWEEP_CHILD" // "<mode> <needle length>" for TestMain
 	roundTid          = "sweep thread "       // the child's line naming a round's sweeping thread
 	roundSignaled     = "sweep signaled "     // the child's count of compare passes a send landed in
 	roundAck          = "sweep ack "          // the child's count of sendBefore bytes it took the pass state at

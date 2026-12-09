@@ -46,7 +46,7 @@ func TestHardenProcess_CoreLimitNotLoweredAtImport(t *testing.T) {
 	}
 
 	if rl.Cur == 0 && rl.Max == 0 {
-		t.Skip("RLIMIT_CORE is already 0/0 here, so an import that lowered it could not be told apart")
+		t.Fatal("RLIMIT_CORE is already 0/0 here, so an import that lowered it could not be told apart; the unit suite needs a hard RLIMIT_CORE above 0")
 	}
 	out, err := runTestChild(t, "TestHardenProcess_CoreLimitNotLoweredAtImport", coreImportMarker, inherited)
 	if err != nil {

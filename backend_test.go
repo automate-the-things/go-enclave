@@ -138,3 +138,80 @@ func TestPurposeAndAlgorithm_NamesAreValid(t *testing.T) {
 		t.Errorf("algorithm %q is not a valid name", AlgorithmAES256GCM)
 	}
 }
+
+// asProbe is a value with its own As method. The method reads its receiver,
+// so a call on a nil *asProbe would panic, and it counts its calls in
+// asProbeCalls.
+type asProbe struct {
+	match bool
+}
+
+var asProbeCalls int
+
+func (p *asProbe) As(target any) bool {
+	asProbeCalls++
+	if !p.match {
+		return false
+	}
+	out, ok := target.(*string)
+	if !ok {
+		return false
+	}
+	*out = "matched"
+	return true
+}
+
+// TestAs_RefusesNilValuesAndNonPointerTargets pins the refusals As documents:
+// a nil or typed-nil value, a nil target, a non-pointer target and a nil
+// pointer target each return false without panicking and leave the target
+// unchanged, and a typed-nil value is refused before its own As method runs.
+// The value's As method is reached only for a live value.
+func TestAs_RefusesNilValuesAndNonPointerTargets(t *testing.T) {
+	const unset = "unset"
+	var typedNil *asProbe
+	var nilErrPtr *error
+	tests := []struct {
+		name      string
+		v         any
+		target    func(out *string) any
+		want      bool
+		wantOut   string
+		wantCalls int
+	}{
+		{name: "untyped nil value", v: nil, target: func(out *string) any { return out }, wantOut: unset},
+		{name: "typed-nil value", v: typedNil, target: func(out *string) any { return out }, wantOut: unset},
+		{name: "nil target", v: &asProbe{match: true}, target: func(*string) any { return nil }, wantOut: unset},
+		{name: "non-pointer target", v: &asProbe{match: true}, target: func(out *string) any { return *out }, wantOut: unset},
+		{name: "nil pointer target", v: &asProbe{match: true}, target: func(*string) any { return nilErrPtr }, wantOut: unset},
+		{name: "method matches", v: &asProbe{match: true}, target: func(out *string) any { return out }, want: true, wantOut: "matched", wantCalls: 1},
+		{name: "method declines", v: &asProbe{match: false}, target: func(out *string) any { return out }, wantOut: unset, wantCalls: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			asProbeCalls = 0
+			out := unset
+			target := tt.target(&out)
+			var got bool
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("As panicked: %v", r)
+					}
+				}()
+				got = As(tt.v, target)
+			}()
+			if got != tt.want {
+				t.Errorf("As = %v, want %v", got, tt.want)
+			}
+			if out != tt.wantOut {
+				t.Errorf("target = %q, want %q", out, tt.wantOut)
+			}
+			if asProbeCalls != tt.wantCalls {
+				t.Errorf("value's As method ran %d times, want %d", asProbeCalls, tt.wantCalls)
+			}
+			if nilErrPtr != nil {
+				t.Errorf("nil pointer target was replaced")
+			}
+		})
+	}
+}

@@ -206,7 +206,7 @@ func TestLinuxSecretmem_OpenInBudgetRefusal(t *testing.T) {
 func TestLinuxSecretmem_OpenInRealMemfdSecret(t *testing.T) {
 	freshProcessSealer(t)
 	b, a := newSecretMemoryForTest(t, 1<<20)
-	requireMemfdSecret(t, b)
+	mustProbeMemfdSecret(t, b)
 	s := sealForSecretmem(t, "opened into memfd_secret pages")
 
 	h, err := s.OpenIn(t.Context(), b)

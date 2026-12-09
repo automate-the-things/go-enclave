@@ -520,17 +520,37 @@ func checkImporter(r *report, cfg Config) {
 		r.fail(property, "Import did not wipe the caller's source after invalid options")
 	}
 	checkRefusedImport(r, property, "with a nil option", refused, err)
-	src = randomBytes(materialBytes - 1)
-	refused, err = imp.Import(r.ctx, src, enclave.WithPurpose(enclave.PurposeWrappingKey), enclave.WithAlgorithm(enclave.AlgorithmAES256GCM))
-	if !errors.Is(err, enclave.ErrInvalidImport) {
+	// Probe each refusal under a case the backend claims: a backend may refuse
+	// a purpose it cannot hold with a *CapabilityError before it looks at the
+	// length or the context.
+	ctxOpts, ctxSize := []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial)}, materialBytes
+	aesOpts, aesSize := []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeWrappingKey), enclave.WithAlgorithm(enclave.AlgorithmAES256GCM)}, materialBytes
+	claimedCtx, claimedAES := false, false
+	for _, hc := range cfg.Handles {
+		if hc.Import == nil {
+			continue
+		}
+		if !claimedCtx {
+			ctxOpts, ctxSize, claimedCtx = hc.Import, hc.ImportSize, true
+		}
+		if spec, serr := enclave.NewImportSpec(hc.Import...); serr == nil && !claimedAES && hc.ImportSize > 0 && spec.Algorithm == enclave.AlgorithmAES256GCM {
+			aesOpts, aesSize, claimedAES = hc.Import, hc.ImportSize, true
+		}
+	}
+	src = randomBytes(aesSize - 1)
+	refused, err = imp.Import(r.ctx, src, aesOpts...)
+	var capErr *enclave.CapabilityError
+	refusedCap := !claimedAES && errors.Is(err, enclave.ErrCapabilityUnsupported) &&
+		errors.As(err, &capErr) && capErr.Capability == enclave.CapabilityImport
+	if !errors.Is(err, enclave.ErrInvalidImport) && !refusedCap {
 		r.fail(property, "Import with an invalid AES-256-GCM key length returned %v, want ErrInvalidImport", err)
 	}
 	if !allZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after invalid material length")
 	}
 	checkRefusedImport(r, property, "with an invalid AES-256-GCM key length", refused, err)
-	src = randomBytes(materialBytes)
-	refused, err = imp.Import(canceledContext(r.ctx), src, enclave.WithPurpose(enclave.PurposeMaterial))
+	src = randomBytes(ctxSize)
+	refused, err = imp.Import(canceledContext(r.ctx), src, ctxOpts...)
 	if !errors.Is(err, context.Canceled) {
 		r.fail(property, "Import with an already-canceled context returned %v, want context.Canceled", err)
 	}
