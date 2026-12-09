@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,6 +233,66 @@ func TestMemory_WithBytes(t *testing.T) {
 	if err := e.WithBytes(func([]byte) error { return sentinel }); !errors.Is(err, sentinel) {
 		t.Errorf("WithBytes err = %v, want the fn's error", err)
 	}
+}
+
+// TestMemory_NewRefusesAReadOnlySource passes each wiping constructor the
+// read-only view a frozen enclave lends inside WithBytes: each must refuse it
+// with ErrSourceReadOnly and leave it as it was, not fault on the wipe.
+func TestMemory_NewRefusesAReadOnlySource(t *testing.T) {
+	a, err := NewAllocator(LockedSize(64))
+	if err != nil {
+		t.Fatalf("NewAllocator: %v", err)
+	}
+	want := []byte("0123456789abcdef0123456789abcdef")
+	for _, tc := range []struct {
+		name string
+		call func(b []byte) (Handle, error)
+	}{
+		{"NewMemory", func(b []byte) (Handle, error) { return NewMemory(b) }},
+		{"Allocator.New", func(b []byte) (Handle, error) { return a.New(b) }},
+		{"Allocator.Import", func(b []byte) (Handle, error) { return a.Import(t.Context(), b) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := NewMemory(bytes.Clone(want))
+			if err != nil {
+				t.Fatalf("NewMemory: %v", err)
+			}
+			defer func() { _ = src.Destroy() }()
+			var got error
+			if err := src.WithBytes(func(b []byte) error {
+				got = callWithoutFault(t, func() error {
+					h, err := tc.call(b)
+					if h != nil {
+						_ = h.Destroy()
+					}
+					return err
+				})
+				return nil
+			}); err != nil {
+				t.Fatalf("WithBytes: %v", err)
+			}
+			if !errors.Is(got, ErrSourceReadOnly) {
+				t.Errorf("%s over a frozen view = %v, want ErrSourceReadOnly", tc.name, got)
+			}
+			if eq, err := src.EqualTo(want); err != nil || !eq {
+				t.Errorf("source after the refusal: EqualTo = (%v, %v), want its bytes unchanged", eq, err)
+			}
+		})
+	}
+}
+
+// callWithoutFault runs fn with faults turned into panics, so a write to a
+// read-only page is a test failure and not a process crash.
+func callWithoutFault(t *testing.T, fn func() error) (err error) {
+	t.Helper()
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("faulted on a read-only source: %v", r)
+			err = fmt.Errorf("fault: %v", r)
+		}
+	}()
+	return fn()
 }
 
 // holds reports whether e is alive and holds exactly b.
