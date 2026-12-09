@@ -107,7 +107,7 @@ jobs:
             failed=$(grep -vxF -- "$GATE_JOB" <<<"$failed")
           fi
           open_issues=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" | jq -cs 'add // []')
-          issue=$(jq -r --arg t "$title" '[.[] | select(.pull_request == null and .title == $t) | .number][0] // empty' <<<"$open_issues")
+          issue=$(jq -r --arg t "$title" '[.[] | select(.pull_request == null and .title == $t and .user.login == "github-actions[bot]" and .user.type == "Bot") | .number][0] // empty' <<<"$open_issues")
 
           if [ -z "$failed" ]; then
             if [ -n "$unfinished" ]; then

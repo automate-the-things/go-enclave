@@ -34,7 +34,7 @@ case $rc in
   *) die "could not query dev for tag $version (git ls-remote exit $rc) — refusing to tag on an unanswered check" ;;
 esac
 
-root=$(awk '$1 == "module" { print $2; exit }' go.mod 2>/dev/null) || root=
+root=$(module_path go.mod)
 [ -n "$root" ] || die "go.mod names no module; run from the repository root"
 modules=
 for d in backends/*/; do
@@ -45,13 +45,7 @@ done
 # Each module's go.mod requires the root at this release, on one require line
 # or in a require block; a trailing comment is ignored.
 for m in $modules; do
-  required=$(awk -v mod="$root" '
-    { sub(/\/\/.*/, "") }
-    $1 == "require" && $2 == "(" { block = 1; next }
-    block && $1 == ")" { block = 0; next }
-    block && $1 == mod { print $2; exit }
-    !block && $1 == "require" && $2 == mod { print $3; exit }
-  ' "$m/go.mod")
+  required=$(module_requires "$root" "$m/go.mod")
   [ "$required" = "$version" ] || die "$m/go.mod requires $root at ${required:-no version}, not $version; merge the go.mod bump first"
 done
 
