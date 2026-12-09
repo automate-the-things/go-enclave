@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -24,14 +24,14 @@ compile and their test binaries link, and no test runs on them
 | memory-enclave | [user](memory-enclave/user.md) · [api](memory-enclave/api.md) · [architecture](memory-enclave/architecture.md) · [engineering](memory-enclave/engineering.md) | The memory enclave, held as a `ByteAccess`: constructors, borrowing, `Freeze` through `As`, `Destroy` and canary corruption, guard pages and canary, platform and core-dump matrix |
 | locked-memory-budget | [user](locked-memory-budget/user.md) · [api](locked-memory-budget/api.md) · [architecture](locked-memory-budget/architecture.md) · [engineering](locked-memory-budget/engineering.md) | `Allocator`, `RLIMIT_MEMLOCK` discovery, retuning, the process allocator, refunds for failed constructions |
 | sealing | [user](sealing/user.md) · [api](sealing/api.md) · [architecture](sealing/architecture.md) · [engineering](sealing/engineering.md) | `Sealed`, `Sealer` modes, the `KeyProtector`/`RootUnsealer` seam, contexts, `Openable`, FIPS, the key-schedule heap exposure and its erasure under `runtime/secret` |
-| keyprotector-providers | [hardware providers](sealing/hardware-providers.md) | The TPM 2.0 provider (`backends/tpm`) as shipped, now to move to go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)), and the earlier secure-element (PKCS#11) outline, out of scope. Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
+| keyprotector-providers | [hardware providers](sealing/hardware-providers.md) | Where the hardware `KeyProtector` providers went: removed from go-enclave and maintained in go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)), and the earlier secure-element (PKCS#11) outline, out of scope. Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
 | shutdown-sweep | [user](shutdown-sweep/user.md) · [api](shutdown-sweep/api.md) · [architecture](shutdown-sweep/architecture.md) · [engineering](shutdown-sweep/engineering.md) | `WipeAll(ctx)`: admission, waiting for borrows, termination, the count and `SweepError` |
 | provider-conformance | [user](provider-conformance/user.md) · [api](provider-conformance/api.md) · [architecture](provider-conformance/architecture.md) · [engineering](provider-conformance/engineering.md) | `providertest.TestProvider(ctx, cfg)` for `KeyProtector` and `RootUnsealer` authors |
 | backends | [user](backends/user.md) · [api](backends/api.md) · [architecture](backends/architecture.md) · [engineering](backends/engineering.md) | The backend seam: `Handle`, `Backend`, capabilities, the named registry, `As`, the sealing wiring (`WithBackend`, `OpenIn`, `SealFrom`) |
 | backend-conformance | [user](backend-conformance/user.md) · [api](backend-conformance/api.md) · [architecture](backend-conformance/architecture.md) · [engineering](backend-conformance/engineering.md) | `backendtest`: the conformance suite for `Backend` and `Handle` authors |
 | backend-detection | [user](backend-detection/user.md) · [api](backend-detection/api.md) · [architecture](backend-detection/architecture.md) · [engineering](backend-detection/engineering.md) | `Detect(ctx)`: the `Prober` rank and probe, selecting the most secure usable registered backend with locked memory as the floor, and why each other was passed over |
 | linux-secretmem | [user](linux-secretmem/user.md) · [api](linux-secretmem/api.md) · [architecture](linux-secretmem/architecture.md) · [engineering](linux-secretmem/engineering.md) | `NewSecretMemory`: a Linux-only backend of rank 1 on `memfd_secret(2)` memory, out of the kernel direct map; what it adds over the memory enclave, kernel requirements, its probe and failure modes. Also covers open-in-secretmem |
-| arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`, and its `KeyProtector` (to move to go-xkms). Secure-world memory storage is planned, not built: today `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so the bytes stay readable by the normal-world process and kernel |
+| arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`. Secure-world memory storage is planned, not built: today `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so the bytes stay readable by the normal-world process and kernel |
 | confiner-sev-snp | [design](backends/amd-sev-snp.md) | In progress: the nested module `backends/amdsev`, a backend claiming `Confiner` for a process inside an AMD SEV-SNP guest, with the root's locked-memory enclaves as its handles; how it detects SNP from userspace, its error contract and its hardware test plan |
 | confiner-tdx | [design](backends/intel-tdx.md) | Future: the nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
 
@@ -41,7 +41,6 @@ Each is its own Go module and requires the root module, never the reverse.
 
 | Module | Docs |
 |---|---|
-| `github.com/jeremyhahn/go-enclave/backends/tpm` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/tpm), [hardware providers](sealing/hardware-providers.md#tpm-provider) |
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/armtrustzone), [arm-trustzone design](backends/arm-trustzone-design.md) |
 | `github.com/jeremyhahn/go-enclave/backends/amdsev` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/amdsev), [AMD SEV-SNP design](backends/amd-sev-snp.md) |
 | `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/intel-tdx.md) |
@@ -79,9 +78,28 @@ with a breaking change and no section of its own is refused.
 
 ### Unreleased (from v0.12)
 
-**Nothing to change for Go callers.** No exported name or signature changes.
-Two conformance behaviors change, and a provider or backend author should
-re-run its suite:
+#### Hardware KeyProtector providers moved to go-xkms
+
+**A caller of the TPM or TrustZone `KeyProtector` moves to go-xkms.** The
+nested module `github.com/jeremyhahn/go-enclave/backends/tpm` is removed from
+this repository, and `backends/armtrustzone` no longer has
+`(*Backend).KeyProtector` or its `KeyProtector` type. Keys and key operations
+belong to [go-xkms](https://github.com/jeremyhahn/go-xkms)
+([SPEC scope](SPEC.md#scope)), which maintains the hardware providers:
+
+- Take the TPM 2.0 or TrustZone provider from go-xkms and pass it to
+  `enclave.NewSealer(enclave.WithKeyProtector(p))` as before. The
+  `KeyProtector` seam, `NewSoftwareProvider` and `providertest` are unchanged.
+- `backends/armtrustzone` keeps the `arm-trustzone` backend (`Connect`,
+  `Connector`); a caller that only allocates through it has nothing to
+  change.
+- Values sealed under the removed providers exist only in the memory of the
+  process that sealed them, so there is nothing to migrate at rest.
+
+#### Conformance
+
+No exported name or signature of the root module changes. Two conformance
+behaviors change, and a provider or backend author should re-run its suite:
 
 - `providertest.TestProvider`'s residue sweep also searches for each half of
   a recovered key, so a provider that keeps the first or the last 16 bytes

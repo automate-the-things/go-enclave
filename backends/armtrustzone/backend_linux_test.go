@@ -40,43 +40,8 @@ func TestBackendClose(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := context.Background()
-			p := b.KeyProtector()
-			blob, err := p.Protect(ctx, testKey(32))
-			if err != nil {
-				t.Fatalf("Protect before Close: %v", err)
-			}
-			seals, unseals := len(f.calls(taCmdSeal)), len(f.calls(taCmdUnseal))
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
-			}
-			got, err := p.Protect(ctx, testKey(32))
-			if !errors.Is(err, ErrBackendClosed) {
-				t.Errorf("Protect after Close = %v, want ErrBackendClosed", err)
-			}
-			if got != nil {
-				t.Errorf("Protect after Close returned a %d-byte blob", len(got))
-			}
-			key := make([]byte, 32)
-			for i := range key {
-				key[i] = 0xA5
-			}
-			err = p.Unprotect(ctx, blob, key)
-			if !errors.Is(err, ErrBackendClosed) {
-				t.Errorf("Unprotect after Close = %v, want ErrBackendClosed", err)
-			}
-			if errors.Is(err, enclave.ErrSealedAuthentication) {
-				t.Errorf("Unprotect after Close = %v, matches ErrSealedAuthentication", err)
-			}
-			for i, v := range key {
-				if v != 0 {
-					t.Fatalf("Unprotect after Close left key[%d] = %#x, want zero", i, v)
-				}
-			}
-			if n := len(f.calls(taCmdSeal)); n != seals {
-				t.Errorf("SEAL invoked %d times after Close", n-seals)
-			}
-			if n := len(f.calls(taCmdUnseal)); n != unseals {
-				t.Errorf("UNSEAL invoked %d times after Close", n-unseals)
 			}
 			if n := f.live(); n != 0 {
 				t.Errorf("%d shared memories live after Close", n)
@@ -332,5 +297,35 @@ func TestBackendRandomFailures(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// dialFake connects a Backend to f as Connect does to a device, and closes
+// it when the test ends.
+func dialFake(t *testing.T, f *fakeTEE) (*Backend, error) {
+	uuid, err := parseUUID(taUUID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := openClientOn(f, fakeEndpoint, uuid)
+	if err != nil {
+		return nil, err
+	}
+	b := &Backend{c: c}
+	t.Cleanup(func() { _ = b.Close() })
+	if err := b.Probe(context.Background()); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// forEachDriver runs fn against a driver that registers user memory and
+// against one that does not, so GET_RANDOM's output takes both paths.
+func forEachDriver(t *testing.T, fn func(t *testing.T, f *fakeTEE)) {
+	for _, tc := range []struct {
+		name   string
+		regMem bool
+	}{{"registered memory", true}, {"driver memory", false}} {
+		t.Run(tc.name, func(t *testing.T) { fn(t, newFakeTEE(t, tc.regMem)) })
 	}
 }

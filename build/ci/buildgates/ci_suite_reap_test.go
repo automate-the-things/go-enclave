@@ -26,9 +26,9 @@ var (
 
 // suiteMakeTarget reports whether a make target reaches integration-test.sh
 // or userns-test.sh: ci-integration and the integration-test targets, but not
-// the TPM and arm-trustzone suites, which start no compose project.
+// the arm-trustzone suite, which starts no compose project.
 func suiteMakeTarget(target string) bool {
-	if target == "integration-test-tpm" || target == "integration-test-arm-trustzone" {
+	if target == "integration-test-arm-trustzone" {
 		return false
 	}
 	return suiteMakeRE.MatchString(target)
@@ -172,7 +172,7 @@ func TestCISuiteReap_RefusesWhatItMustRefuse(t *testing.T) {
 			}
 		})
 	}
-	if _, err := suiteReapViolations([]byte("jobs:\n  x:\n    steps:\n      - run: make integration-test-tpm\n"), scripts); err == nil {
+	if _, err := suiteReapViolations([]byte("jobs:\n  x:\n    steps:\n      - run: make integration-test-arm-trustzone\n"), scripts); err == nil {
 		t.Error("a workflow with no suite job passed")
 	}
 }

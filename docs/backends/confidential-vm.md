@@ -1,6 +1,6 @@
 # Confidential VM support — architecture (proposal)
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-03
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-09
 > Superseded for AMD SEV-SNP by [amd-sev-snp.md](amd-sev-snp.md), the design of SPEC row `confiner-sev-snp`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
 > Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), and the other platforms are row `confiner`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
 
@@ -82,8 +82,8 @@ flowchart LR
 ```
 
 - **A nested module under `backends/`**, requiring the root module and `golang.org/x/sys`, never the reverse
-  ([Q1](#q1-where-the-module-lives)). It sits beside `backends/tpm`, which
-  likewise ships a `KeyProtector` and no backend.
+  ([Q1](#q1-where-the-module-lives)). It ships a `KeyProtector` and no
+  backend.
 - **Linux on amd64 only.** On any other target a stub compiles whose
   constructors return the typed unavailable error, so a cross-platform `main`
   that links the module builds everywhere.
@@ -381,7 +381,7 @@ below are still open.
 ### Q1: where the module lives
 
 - **A nested module under `backends/`** (recommended), beside
-  `backends/tpm` and `backends/armtrustzone`, released with the repository.
+  `backends/armtrustzone`, released with the repository.
 - **A repository of its own:** released on its own, but split from the
   conformance suites it is tested against.
 
@@ -416,7 +416,7 @@ below are still open.
 - **Support a guest under an SVSM** (recommended): reports are requested at
   `privlevel_floor`, which the report records, and the derived key for the
   guest kernel's own VMPL. The verifier's policy says which VMPL it accepts.
-  The SVSM's vTPM is a TPM, reached through `backends/tpm`.
+  The SVSM's vTPM is a TPM, reached through a TPM provider in go-xkms.
 - **VMPL0 guests only:** simpler, but refuses the deployments where an SVSM
   gives the guest a measured boot through its vTPM.
 

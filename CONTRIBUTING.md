@@ -14,7 +14,6 @@ To report a security issue, do not open an issue or a pull request. Follow
   ([test status](docs/memory-enclave/engineering.md#test-status)).
 - Docker, for the integration suite and the devcontainer targets.
 - `jq`, for `make check-scripts`.
-- `swtpm` and `swtpm-tools`, only for `make integration-test-tpm`.
 
 The analysis tools (golangci-lint, gosec, govulncheck, trivy, shellcheck,
 actionlint) are pinned with SHA-256 checksums in `scripts/tool-pins.sh`. `make`
@@ -82,7 +81,7 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
 | `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
-| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
+| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
 `make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
@@ -98,7 +97,6 @@ build tag. It never runs on the host: each target runs it in the devcontainer.
 | `make integration-test-fips` | The whole suite under FIPS 140-3 strict mode |
 | `make integration-test-<feature>` | The tests of one feature only |
 | `make integration-test-userns` | The user-namespace test, under a seccomp profile that permits `CLONE_NEWUSER` |
-| `make integration-test-tpm` | `providertest` against the TPM provider on a throwaway `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | `backendtest` and `providertest` against the arm-trustzone backend, in the guest of the pinned OP-TEE fixture image (`make optee-fixture-image` prints it) |
 | `make integration-test-amd-sev` | The `amdsev`-tagged `TestAmdSev_` tests of `backends/amdsev/integration`, as root on an AMD EPYC host with SEV: a fresh guest per mode `AMDSEV_GUESTS` lists (`sev`, `sev-es`, `snp`; default `sev sev-es`) and a plain KVM control, with the host refusal and a scan of each guest's QEMU memory for its needle. A listed mode the host cannot run fails the run |
 
@@ -150,7 +148,7 @@ synonyms.
 
 ## Nested modules
 
-`backends/amdsev`, `backends/inteltdx`, `backends/tpm` and
+`backends/amdsev`, `backends/inteltdx` and
 `backends/armtrustzone` are Go modules of their own. Each
 requires a released version of the root module, and the root never requires
 them, so the root module keeps a single dependency. Do not add a `replace`
