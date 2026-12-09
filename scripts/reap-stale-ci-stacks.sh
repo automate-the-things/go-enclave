@@ -159,7 +159,11 @@ for ref in $refs; do
   fi
   t=$(date -d "$created" +%s 2>/dev/null) || continue
   # date -d takes Go's tag time without the fraction and zone name; a never-tagged image reports the zero time.
-  tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null | sed -E 's/\.[0-9]+//; s/ [A-Z]+$//')
+  if ! tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null) || [ -z "$tagged" ]; then
+    echo "keep  image $ref (its tag time could not be read within ${cmd_timeout}s)"
+    continue
+  fi
+  tagged=$(printf '%s\n' "$tagged" | sed -E 's/\.[0-9]+//; s/ [A-Z]+$//')
   tagged=$(date -d "$tagged" +%s 2>/dev/null) || tagged=
   case $tagged in ''|*[!0-9]*) ;; *) [ "$tagged" -le "$t" ] || t=$tagged ;; esac
   if [ $((now - t)) -lt "$image_min_age" ]; then
