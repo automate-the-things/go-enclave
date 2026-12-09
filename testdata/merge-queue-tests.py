@@ -90,8 +90,8 @@ def main():
     integ = re.search(r"\n  integration:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n", text)
     out = pre and "integration_paths: ${{ steps.diff.outputs.integration_paths }}" in pre.group(1)
     check(integ is not None and integ.group(1).endswith("&& needs.preflight.outputs.integration_paths != 'false'") and out
-          and re.search(r"\n  INTEGRATION_PATTERN: '\.'\n", text) is not None,
-          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN defaults to every file")
+          and re.search(r"\n  INTEGRATION_PATTERN: '[^'\n]+'\n", text) is not None,
+          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN is a non-empty pattern (CUSTOMIZE)")
     diff = pre and re.search(r"integration_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
     check(diff is not None and diff.group(1).lstrip().startswith('if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then')
           and diff.group(1).count("integration_paths=false") == 1,

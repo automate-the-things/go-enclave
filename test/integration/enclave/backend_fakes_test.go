@@ -18,6 +18,7 @@ import (
 	"crypto/fips140"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -33,7 +34,10 @@ type shape int
 
 const (
 	// shapeDefault is an AEAD key for a key purpose and a ByteAccess handle
-	// for PurposeMaterial.
+	// for PurposeMaterial. The key takes its nonce from the caller, except
+	// under GODEBUG=fips140=only, which refuses a caller-chosen GCM nonce:
+	// there it draws its own, as shapeInlineAEAD does, so the rest of the
+	// suite runs in that mode too.
 	shapeDefault shape = iota
 	// shapeInlineAEAD is an AEAD key that draws its own nonce: NonceSize is 0
 	// and the nonce travels in the ciphertext.
@@ -42,10 +46,18 @@ const (
 	shapeOpaque
 	// shapeNil is a nil Handle and no error.
 	shapeNil
+	// shapeCallerNonceAEAD is an AEAD key that always takes its nonce from
+	// the caller. Under GODEBUG=fips140=only it cannot be built, and Import
+	// fails with errCallerNonceRefused.
+	shapeCallerNonceAEAD
 )
 
 // errDevice is the generic failure a fake device reports.
 var errDevice = errors.New("fake device: call failed")
+
+// errCallerNonceRefused wraps the error cipher.NewGCM returns when a
+// shapeCallerNonceAEAD key cannot be built.
+var errCallerNonceRefused = errors.New("fake device: AES-GCM with a caller-chosen nonce refused")
 
 // importCall records one Import.
 type importCall struct {
@@ -121,48 +133,53 @@ func (b *deviceBackend) Import(ctx context.Context, material []byte, opts ...enc
 		return nil, failure
 	}
 
-	h := b.newHandle(spec, material, keys, mat)
+	h, err := b.newHandle(spec, material, keys, mat)
+	if err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 	b.handles[call-1] = h
 	b.mu.Unlock()
 	return h, failure
 }
 
-func (b *deviceBackend) newHandle(spec enclave.ImportSpec, material []byte, keys, mat shape) enclave.Handle {
+func (b *deviceBackend) newHandle(spec enclave.ImportSpec, material []byte, keys, mat shape) (enclave.Handle, error) {
 	base := &deviceHandle{b: b, size: len(material)}
 	if spec.Purpose == enclave.PurposeMaterial {
 		switch mat {
 		case shapeNil:
-			return nil
+			return nil, nil
 		case shapeOpaque:
-			return &opaqueHandle{deviceHandle: base}
+			return &opaqueHandle{deviceHandle: base}, nil
 		}
-		return &deviceMaterial{deviceHandle: base, data: bytes.Clone(material)}
+		return &deviceMaterial{deviceHandle: base, data: bytes.Clone(material)}, nil
 	}
 	switch keys {
 	case shapeNil:
-		return nil
+		return nil, nil
 	case shapeOpaque:
-		return &opaqueHandle{deviceHandle: base}
+		return &opaqueHandle{deviceHandle: base}, nil
 	}
 	blk, err := aes.NewCipher(material)
 	if err != nil {
 		panic(err) // the sealer imports 32-byte keys
 	}
-	// FIPS 140-only mode refuses a caller-chosen GCM nonce, so there every key
-	// draws its own, as the inline shape does: a device that takes the nonce
-	// from the caller cannot be built, and fipsOnly lets a test see that.
-	inline := keys == shapeInlineAEAD || fipsOnly()
-	var g cipher.AEAD
+	// FIPS 140-only mode refuses a caller-chosen GCM nonce, so there a
+	// shapeDefault key draws its own, as the inline shape does. A
+	// shapeCallerNonceAEAD key never does: building it fails there.
+	inline := keys == shapeInlineAEAD || (keys == shapeDefault && fipsOnly())
 	if inline {
-		g, err = cipher.NewGCMWithRandomNonce(blk)
-	} else {
-		g, err = cipher.NewGCM(blk)
+		g, err := cipher.NewGCMWithRandomNonce(blk)
+		if err != nil {
+			panic(err)
+		}
+		return &deviceKey{deviceHandle: base, aead: g, inline: true}, nil
 	}
+	g, err := cipher.NewGCM(blk)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("%w: %w", errCallerNonceRefused, err)
 	}
-	return &deviceKey{deviceHandle: base, aead: g, inline: inline}
+	return &deviceKey{deviceHandle: base, aead: g}, nil
 }
 
 // fipsOnly reports whether the process runs with GODEBUG=fips140=only.
