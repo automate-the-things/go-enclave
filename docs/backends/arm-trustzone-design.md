@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -70,6 +70,26 @@ it answers any command it does not define.
 The client accepts only interface version 1 with flags 0, at `Connect` and in
 `Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
 by an older client.
+
+The same release carries a second TA, the vault, with its own header
+`tfw_vault_ta.h` ([copy at v0.5.2-alpha](../reference/tfw_vault_ta.h)). The
+client does not drive it yet ([Vault storage](#vault-storage)):
+
+| Item | Value | Parameters |
+|---|---|---|
+| UUID | `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` (RFC 9562, version 4) | – |
+| Logins | `GROUP`, `APPLICATION`, `USER_APPLICATION`, `GROUP_APPLICATION`; any other answers `TEE_ERROR_ACCESS_DENIED` | open session takes no parameter |
+| `GET_INFO` | `0x00000001` | param 0 `VALUE_OUTPUT`: `a` the interface version, `b` the flags |
+| `STORE` | `0x00000002` | param 0 `MEMREF_INPUT`: the bytes; param 1 `MEMREF_OUTPUT`: the handle |
+| `FETCH` | `0x00000003` | param 0 `MEMREF_INPUT`: the handle; param 1 `MEMREF_OUTPUT`: the bytes |
+| `WIPE` | `0x00000004` | param 0 `MEMREF_INPUT`: the handle |
+| `LIST` | `0x00000005` | param 0 `MEMREF_OUTPUT`: the caller's handles |
+| `MAINT_STATS` | `0x00000101` | param 0 `VALUE_OUTPUT`: `a` items, `b` bytes, all clients; maintenance identity only |
+| `MAINT_WIPE_ALL` | `0x00000102` | param 0 `VALUE_OUTPUT`: `a` items wiped; maintenance identity only |
+| Interface version | `1` | – |
+| Info flags | `0` | – |
+| Item size | `1` to `4096` | – |
+| Handle | 16 random bytes | – |
 
 ## Data flow
 
@@ -200,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release known to lack SEAL. Fails otherwise. A new pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the release known to lack SEAL. Fails otherwise. The pinned release, `v0.5.2-alpha`, has SEAL, so its declaration `absent:v0.5.2-alpha` never skips. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
@@ -244,42 +264,38 @@ Where it runs:
 The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
 figures and say nothing about any hardware. The SPEC's targets (thousands of
 open/use/close operations per second, microseconds per access) are for an
-i.MX 95, and no figure from one is recorded yet: the board and its operator
-are still to be named ([Decisions](#decisions)).
+i.MX 95, and no figure from one is recorded yet: they are measured on the
+FRDM-IMX95 board ([Decisions](#decisions)).
 
 ## Vault storage
 
 The SPEC plans material held in secure-world RAM by trusted-firmware's vault
-trusted application, reached over OP-TEE. No vault TA interface is
-published at the pinned release or anywhere this repository can cite, and
-go-enclave designs nothing in place of an interface trusted-firmware owns.
-The interface comes from trusted-firmware's vault TA release. The client is
-not written until that interface fixes each of these, and none has a value
-here yet:
+trusted application, reached over OP-TEE. trusted-firmware publishes the
+vault TA's interface at `v0.5.2-alpha`, the pinned release, in
+`tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), and go-enclave
+implements it as written. The client and the backend handle are not written
+yet. The interface settles what was open:
 
-| Open item | What the interface must fix |
+| Item | Published value |
 |---|---|
-| UUID | The vault TA's UUID, or that the vault commands live in the TA above |
-| Commands | The command IDs: store, use (read or operate), destroy, and any list or query |
-| Parameters | Each command's parameter types and layout, which side allocates, and how material is named (an ID the TA returns or one the caller gives) |
-| Limits | The largest item, the most items per session and per TA, and what the TA answers past them |
-| Version and flags | The `GET_INFO` interface version and flags that announce the vault, so the client keeps refusing an interface it does not know |
-| Error codes | The result codes for unknown item, full store, short buffer and bad parameters |
-| Lifetime | Whether stored material is wiped when its session closes, when the TA instance ends, or only on destroy, and what survives a client crash |
-
-When it is published, its text goes into
-[docs/reference/](../reference/README.md) with an index row, and the client,
-its fake-TEE tests and its benchmark path follow.
+| UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA above |
+| Logins | A session opens only with a group or application login; `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED` |
+| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
+| Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
+| Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |
+| Version and flags | `GET_INFO` answers interface version 1 and flags 0, the same pair as the TA above: the UUID, not the pair, tells the two apart |
+| Error codes | `TEE_ERROR_ITEM_NOT_FOUND` for a handle never handed out, wiped or another client's; `TEE_ERROR_OUT_OF_MEMORY` for a full store; `TEE_ERROR_SHORT_BUFFER`; `TEE_ERROR_BAD_PARAMETERS`; `TEE_ERROR_ACCESS_DENIED`; `TEE_ERROR_GENERIC` when the TA's random source fails |
+| Binding | An item is bound to the login and UUID of the client that stored it; `FETCH`, `WIPE` and `LIST` act on the caller's own items only |
+| Lifetime | An item lives until `WIPE`, `MAINT_WIPE_ALL`, a reboot or the end of the TA instance. The TA is one instance kept alive across sessions, so an item outlives the session that stored it and a client crash; any session of the same client identity may use its handle |
 
 ### Decisions
 
-These are settled for the vault, ahead of its interface:
+These are settled for the vault:
 
 1. **The interface comes first, from trusted-firmware.** trusted-firmware
-   publishes the vault TA interface in its vault trusted application work.
-   Every go-enclave slice of the vault (the client commands, the backend
-   handle, conformance and benchmarks) waits for that interface to be
-   released, and the open-items table above stays until then.
+   published the vault TA interface at `v0.5.2-alpha`. Every go-enclave
+   slice of the vault (the client commands, the backend handle, conformance
+   and benchmarks) builds to that header as written.
 2. **RAM only.** Items are held in secure-world RAM and never in flash: no
    RPMB and no REE file system. An item does not outlive the secure world
    that holds it.
@@ -287,15 +303,22 @@ These are settled for the vault, ahead of its interface:
    copies the item into a locked normal-world buffer for the callback, and
    wipes the buffer when the callback returns. No operation on the item runs
    in the secure world on the caller's behalf.
-4. **A TA without the vault.** When the TA does not announce the vault, the
-   vault calls return a typed error. `Random` stays as it is: its bytes are
-   held in locked normal-world pages, not in the secure world.
-5. **The fixture image comes from trusted-firmware.** trusted-firmware builds
-   and publishes the OP-TEE fixture image in its release, and go-enclave pins
-   that image by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
-6. **The hardware board is not yet named.** The i.MX 95 benchmark board and
-   its operator are still to be named, and the hardware figures
-   ([Benchmark](#benchmark)) wait for them.
+4. **The vault is its own TA.** The vault answers on its own UUID and
+   announces interface version 1 with flags 0, the pair the TA above
+   announces, so `GET_INFO` cannot tell the two apart and the client names
+   the vault by its UUID. The vault has no random command: `Random` stays on
+   the TA above, and its bytes are held in locked normal-world pages, not in
+   the secure world.
+5. **The fixture image is built from the trusted-firmware release.**
+   trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
+   repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds
+   the image from the pinned release with `scripts/optee-fixture.sh` and
+   go-enclave pins it by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
+6. **The i.MX 95 board is the FRDM-IMX95 development board on the owner's
+   workstation's USB.** The hardware figures ([Benchmark](#benchmark)) are
+   measured on it from that workstation, with the vault TA and OP-TEE that
+   trusted-firmware builds for the i.MX 95. Nothing permanent is written to
+   the board: no fuse, SRK hash, AHAB closure or enclave lifecycle change.
 
 ## Design choices
 
