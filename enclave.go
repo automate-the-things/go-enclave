@@ -46,9 +46,11 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 
 // NewMemory moves data into a new memory enclave: locked, guarded, read-only
 // pages the package maps itself. The caller's slice is wiped on every return
-// path, including failure.
+// path, including failure, except when it is read-only.
 //
-// It returns [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
+// It returns [ErrSourceReadOnly] for data this process cannot write, such as
+// a frozen enclave's view inside its WithBytes, leaving data as it was (use
+// [NewMemoryCopy]), [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
 // when the kernel refuses the pages (never [ErrReleasedWithoutWipe]: the
 // rollback wipes the still-writable region first); a failure touches no other
 // enclave. A
@@ -66,7 +68,8 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 //     [WipeAll] wait for it. fn must not retain the view or call any method on
 //     the same enclave (deadlock); it may use other enclaves. A write through
 //     the view fills a sized enclave before Freeze and faults after. A nil fn
-//     is [ErrNilFunc] on an enclave that exists, and calls nothing.
+//     is [ErrNilFunc] on a live enclave and [ErrEnclaveDestroyed] once
+//     destroyed, and calls nothing.
 //   - EqualTo's timing reveals whether the lengths differ but not the
 //     contents.
 //   - Freeze returns [ErrEnclaveDestroyed] for a destroyed enclave, and
@@ -97,6 +100,10 @@ func NewMemory(data []byte) (ByteAccess, error) {
 
 // newMemory is [NewMemory] as a *lockedRegion, for this package's own callers.
 func newMemory(data []byte) (*lockedRegion, error) {
+	// First: every path below wipes data, and wiping a frozen view faults.
+	if readOnly(data) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(data)
 	if len(data) == 0 {
 		return nil, ErrEmptyEnclave
@@ -219,15 +226,14 @@ func (e *lockedRegion) WithBytes(fn func([]byte) error) error {
 	if e.unset() {
 		return ErrEnclaveDestroyed
 	}
-	if fn == nil {
-		return ErrNilFunc
-	}
-
 	e.rlock()
 	defer e.runlock()
 
 	if !e.holdsMaterial() {
 		return ErrEnclaveDestroyed
+	}
+	if fn == nil {
+		return ErrNilFunc
 	}
 
 	return fn(e.m.data)

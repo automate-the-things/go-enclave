@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-08
+> **Status: REFERENCE** · Last verified: 2026-12-09
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -12,7 +12,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 
 ## Milestones
 
-- First public release — target kind: alpha (`vX.Y.Z-alpha`) — criteria: [SPEC release criteria](docs/SPEC.md#release-criteria)
+- First public release — shipped as `v0.13.0-alpha` with the backend alpha tags — criteria: [SPEC release criteria](docs/SPEC.md#release-criteria)
 - [v0.10.0 dev complete](../../milestone/39) — target kind: dev complete
 
 ## Complete
@@ -29,10 +29,10 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **enclave-interface** — the one public interface callers consume; constructors return it — [#138](../../issues/138) — done
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
 - **open-in-secretmem** — `Sealed.OpenIn` decrypts straight into a linux-secretmem handle's pages, with no scratch enclave or import — [#263](../../issues/263) — done
+- **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — done
 
 ## Now
 
-- **public-release** — the first public release: an alpha tag through its tag workflow, cut with `make release-alpha`, with path-prefixed alpha tags for the backend modules; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — open
 - **keyprotector-providers** — narrowed to the memory provider (`SoftwareProvider`) and the `KeyProtector` seam, both shipped; next is removing the TPM and TrustZone providers, whose callers move to go-xkms ([key-operation API removal](docs/SPEC.md#key-operation-api-removal), planned) — [#264](../../issues/264) — open
 - **arm-trustzone** — the only hardware backend, redefined as the secure-world memory backend (planned): secure-world RAM through trusted-firmware's vault trusted application, microseconds per access, for short-lived open/use/close; today the nested module `backends/armtrustzone` passes `backendtest` on an OP-TEE fixture, and `Random` fills normal-world pages from the trusted application, readable by the normal-world process and kernel; the benchmark harness records open/use/close per second and per-access latency on the OP-TEE fixture (fixture figures, not hardware figures); the vault storage waits on trusted-firmware publishing the vault trusted application's interface; next are the vault storage and the i.MX 95 figures (targets: thousands of open/use/close per second, microseconds per access); design [docs/backends/arm-trustzone-design.md](docs/backends/arm-trustzone-design.md) — [#549](../../issues/549) — open
 - **confiner-sev-snp** — the `Confiner` capability for a process inside an AMD SEV-SNP guest: the nested module `backends/amdsev`, whose handles are the root's locked-memory enclaves, refusing with a typed error outside an SNP guest; acceptance is the `amd-sev` hardware job on SEV and SEV-ES guests (`make integration-test-amd-sev`): the refusal there and on the host, and a host scan of the VMM's memory that does not find the guest's needle, with a plain KVM control that does; the SNP conformance (`backendtest` and the host scan inside an SNP guest) waits on an SEV-SNP host and the gated `amd-sev-snp` job, outside this row's acceptance; design [docs/backends/amd-sev-snp.md](docs/backends/amd-sev-snp.md) — open
