@@ -77,7 +77,7 @@ not yet released go under `### Unreleased (from <previous version>)`; the
 release commit stamps that heading with the version it releases, and a release
 with a breaking change and no section of its own is refused.
 
-### Unreleased (from v0.12)
+### v0.13.0-alpha (from v0.12)
 
 **Nothing to change for Go callers.** No exported name or signature changes.
 Two conformance behaviors change, and a provider or backend author should
