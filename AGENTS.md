@@ -21,7 +21,6 @@ rules.
 | `make lint` | gofmt, golangci-lint, actionlint, shellcheck |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates` |
 | `make integration-test` / `make integration-test-<feature>` | The integration suite in the devcontainer (needs Docker); never on the host |
-| `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
 | `make integration-test-amd-sev` | The `amdsev` backend's hardware run, as root on an AMD SEV host: a guest per mode in `AMDSEV_GUESTS` (default `sev sev-es`) and a plain KVM control |
 | `make verify-pr` | The checks a branch passes before its PR opens, on what it changes against `VERIFY_BASE` (default `main`) |
@@ -42,7 +41,7 @@ fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequ
   unexported.
 - Importing a package registers nothing. `main` calls `Register`.
 - The root module depends only on `golang.org/x/sys`. `backends/amdsev`,
-  `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` are separate modules that require a released root,
+  `backends/inteltdx` and `backends/armtrustzone` are separate modules that require a released root,
   never the reverse. No `replace` directives and no `go.work`: the Makefile
   sets `GOWORK=off`.
 - Shipped source cites no issue numbers; `make lint-gates` checks this.
@@ -69,7 +68,6 @@ empty; the Makefile refuses any other value.
 | `integration` | The integration suite, `test/integration/enclave/` |
 | `userns` | `memlock_userns_linux_test.go`, the user-namespace test (`make integration-test-userns`) |
 | `optee` | The OP-TEE conformance tests in `backends/armtrustzone` and the OP-TEE harness in the integration suite |
-| `swtpm` | The `swtpm` conformance tests in `backends/tpm` |
 | `amdsev` | The SEV, SEV-ES and SEV-SNP hardware tests in `backends/amdsev` (`make integration-test-amd-sev`) |
 | `goexperiment.runtimesecret` | Set by `GOEXPERIMENT=runtimesecret`; builds `secret_erase.go` on linux/amd64 and linux/arm64 (not Android) |
 
@@ -87,7 +85,6 @@ backendtest/                conformance suite for backends
 backends/amdsev/            AMD SEV-SNP guest backend, Confiner (its own module);
                             integration/ is its hardware suite (amdsev tag)
 backends/inteltdx/          Intel TDX trust-domain backend, Confiner (its own module)
-backends/tpm/               TPM 2.0 KeyProtector (its own module)
 backends/armtrustzone/      OP-TEE backend and KeyProtector (its own module)
 internal/memscan/           process-memory scan the residue tests share (Linux)
 testdata/fuzz/              fuzz regression corpus for the root package; go test reads it here
@@ -110,7 +107,8 @@ Unit tests live beside their source.
 - Each feature has a folder `docs/<feature>/` with `user.md`,
   `architecture.md`, `engineering.md` and `api.md`.
 - `docs/backends/` also holds the arm-trustzone design and the backend
-  proposals. `docs/sealing/hardware-providers.md` is the TPM provider design.
+  proposals. `docs/sealing/hardware-providers.md` records where the hardware
+  KeyProtector providers went.
 - `docs/build-and-release.md` covers the gates, CI and releases.
 - Pages carry a status banner (NORMATIVE or REFERENCE) and a
   `Last verified:` date. Where a page and the code disagree, the code is

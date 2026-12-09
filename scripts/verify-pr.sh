@@ -296,7 +296,7 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
     build/docker/devcontainer/run-integration-tests.sh|build/docker/devcontainer/run-integration-tests_test.sh) echo check-it-runner ;;
     build/fuzz/*) echo check-fuzz-runner ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
-    scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
+    scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
     scripts/release-verify.sh|scripts/release-check-tag.sh|scripts/release-notes.sh) echo check-project-scripts ;;
     scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
   esac
