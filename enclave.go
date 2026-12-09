@@ -175,6 +175,12 @@ func (m *mapping) loadFrozen(src []byte) (*mapping, error) {
 	// A refused freeze leaves the region writable, so release can still wipe
 	// it. A refused release hands the mapping out for the orphan ledger.
 	if ferr := m.freeze(); ferr != nil {
+		// No caller will ever hold this mapping, so a refused munlock goes
+		// on to the munmap, as for a mapping abandon gives up. Release's
+		// step 1 wipes the material before step 2 reads the flag; the flag
+		// stays set on the orphan for the sweep's retries, and forget clears
+		// it once the pages are gone.
+		m.abandoned = true
 		if rerr := m.release(); rerr != nil {
 			var held *pagesHeldError
 			if errors.As(rerr, &held) {
