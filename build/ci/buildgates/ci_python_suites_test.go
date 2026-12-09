@@ -35,6 +35,9 @@ var ciPythonSuites = []string{
 	// The SPEC and ROADMAP agreement check: the lint job's step, the script's
 	// cases on fixture trees, and this repository's own SPEC and ROADMAP.
 	"testdata/spec-roadmap-check-tests.py",
+	// The code path scope (v1.84.0): CODE_PATTERN, the ci:full scopes under
+	// the merge queue, and CI Gate's code skips.
+	"testdata/ci-v184-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
