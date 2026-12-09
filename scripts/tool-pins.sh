@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034
-# tool-pins.sh: the pin of every analysis tool, read by the Makefile and install-tools.sh; NAME=value lines only, comments on their own lines.
+# tool-pins.sh: the analysis tools' pins and the fixture and builder image pins, read by the Makefile, the scripts and the devcontainer build; NAME=value lines only, comments on their own lines.
 GOLANGCI_VERSION=v2.15.0
 # Raise with `go list -m github.com/securego/gosec/v2@latest`.
 GOSEC_VERSION=v2.30.0
@@ -41,3 +41,5 @@ TRUSTED_FIRMWARE_TAG=v0.4.2-alpha
 TRUSTED_FIRMWARE_COMMIT=e0ae83d062b45dccc0e4cf08c87bf6def80a946c
 # The OP-TEE QEMU fixture image, pinned by manifest digest; see docs/backend-conformance/engineering.md#fixture-image-contract.
 OPTEE_FIXTURE_IMAGE=ghcr.io/jeremyhahn/go-enclave-optee-fixture@sha256:107175c7463eddbe14bd9feca741e9ba6b29a18d5412cd04e92bdbf7a7d6a012
+# The BuildKit image of CI's docker-container builder (scripts/devcontainer.sh builder-create), pinned by its index digest.
+BUILDKIT_IMAGE=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c

@@ -39,7 +39,13 @@ skipping tests. It needs:
   the hard one. Raise it with `ulimit -l 2048`, or `--ulimit memlock=…` for a
   container;
 - a readable `/proc`;
-- permission to lower its own resource limits;
+- permission to lower its own resource limits, and a hard `RLIMIT_CORE` above
+  0, so the hardening test can see it lowered (`--ulimit core=…` for a
+  container; the devcontainer sets 1048576);
+- `memfd_secret` enabled and not filtered: on by default from Linux 6.5, not
+  turned off with `secretmem.enable=0`, and not blocked by seccomp or an LSM
+  (Docker's default seccomp profile allows it), with memlock headroom for its
+  pages. The integration suite needs the same `memfd_secret`;
 - Linux 6.15 or later, or a kernel with the same features backported:
   `madvise(MADV_GUARD_INSTALL)` (Linux 6.13) and the `PM_GUARD_REGION` bit in
   `/proc/self/pagemap` (Linux 6.15). The live guard-region test in
@@ -59,12 +65,12 @@ skipping tests. It needs:
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
 | `make bench` | Benchmarks with allocation counts |
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
-| `make security` | gosec, govulncheck, `go mod verify` and trivy |
+| `make security` | golangci-lint, gosec and govulncheck (each of those two also built with `GOEXPERIMENT=runtimesecret`), `go mod verify` and trivy |
 | `make vuln` | govulncheck |
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates`: action pins, the feature map, changelog assembly and the scripts |
-| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint and tests on what the branch changes against `VERIFY_BASE` (default `main`) |
+| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner and the CI template's carried Python suites |
+| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` | Every gate that does not need Docker |
 | `make ci` | The full local gate. A pull request must pass it |
 | `make help` | Every target and variable |
@@ -76,7 +82,7 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
 | `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
-| `make test-backends` | The unit tests of `backends/tpm` and `backends/armtrustzone` |
+| `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
 `make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
@@ -94,6 +100,7 @@ build tag. It never runs on the host: each target runs it in the devcontainer.
 | `make integration-test-userns` | The user-namespace test, under a seccomp profile that permits `CLONE_NEWUSER` |
 | `make integration-test-tpm` | `providertest` against the TPM provider on a throwaway `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | `backendtest` and `providertest` against the arm-trustzone backend, in the guest of the pinned OP-TEE fixture image (`make optee-fixture-image` prints it) |
+| `make integration-test-amd-sev` | The `amdsev`-tagged `TestAmdSev_` tests of `backends/amdsev/integration`, as root on an AMD EPYC host with SEV: a fresh guest per mode `AMDSEV_GUESTS` lists (`sev`, `sev-es`, `snp`; default `sev sev-es`) and a plain KVM control, with the host refusal and a scan of each guest's QEMU memory for its needle. A listed mode the host cannot run fails the run |
 
 Every integration test is named with its feature's prefix, such as
 `TestSealing_` or `TestLinuxSecretmem_`, and `scripts/features.map` maps each
@@ -125,7 +132,11 @@ Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`,
 - Mark a breaking change under `### Changed`, start the entry with
   `**BREAKING** <feature>:`, and link the migration note in
   [docs/README.md#upgrading](docs/README.md#upgrading). The migration steps
-  live there, not in the changelog.
+  live there, not in the changelog: add them under
+  `### Unreleased (from <previous version>)` in its Upgrading section (open
+  that heading if it is not there yet). The release commit renames it to the
+  version, and a release whose section holds a **BREAKING** entry without its
+  own Upgrading heading is refused.
 - CI, workflow, lint, test-only, refactoring and docs-only changes get no
   entry, nor does anything that changes nothing for callers. A raised
   minimum Go version, a security fix, a dependency change that affects
@@ -139,7 +150,8 @@ synonyms.
 
 ## Nested modules
 
-`backends/tpm` and `backends/armtrustzone` are Go modules of their own. Each
+`backends/amdsev`, `backends/inteltdx`, `backends/tpm` and
+`backends/armtrustzone` are Go modules of their own. Each
 requires a released version of the root module, and the root never requires
 them, so the root module keeps a single dependency. Do not add a `replace`
 directive or a `go.work` file; the Makefile sets `GOWORK=off`.

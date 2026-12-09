@@ -1,4 +1,23 @@
+# nightly-template: v1.14 — the known-red and long-horizon jobs, off the push path.
+# v1.14 (2026-12-04, Tenant Agent order 12:40Z, ci-template v1.81): a
+# failed job is never silent. The new `failure-issue` job needs every other
+# job and, on every schedule or dispatch run on main on github.com, calls
+# failure-issue.yml v1: a failed run opens or updates the workflow's ONE
+# issue, listing the failed jobs, labelled `main-fix` and `task:ready`, on
+# the milestone "Dev complete"; the next green run closes it. `scans`
+# (scans.yml's deps bump and security scan) passes the scan and `security`
+# issues it wrote as its output `issue` (scans.yml v1.1.1), and the failure
+# issue links them instead of opening a second one. `issues: write` is on
+# that job only. nightly.yml has no concurrency group, so nothing cancels a
+# nightly run.
 # Slow-moving and advisory checks, nightly and on dispatch, outside every merge gate; each step is a make target.
+# nightly-template v1.13 (ci-template v1.80): the `scans` job calls the
+# reusable scans.yml on the schedule and on workflow_dispatch, on main only,
+# on github.com only. scans.yml has no cron of its own, so the security scans
+# that left the pull request pipeline (gosec, govulncheck, go mod verify and
+# trivy fs in `make security`, and `trivy image`) run once a night from here.
+# The job grants the union of the permissions scans.yml's jobs request; a
+# called workflow cannot raise them.
 
 name: Nightly
 
@@ -7,7 +26,8 @@ on:
   schedule:
     - cron: '25 5 * * *'
 
-# Read-only by default; only the Trivy job gets security-events: write.
+# Read-only by default; only the Trivy job gets security-events: write, and
+# only the scans job issues: write.
 permissions:
   contents: read
 
@@ -78,6 +98,17 @@ jobs:
           IN_IMAGE_NETWORK: none   # bridge when a sweep needs the module proxy
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make -k lint-sweeps"
 
+  # v1.13: the reusable scans.yml (deps-check, make security and trivy image
+  # on main's tree, and its ONE findings issue). A called workflow sees this
+  # run's event and ref, so its own main-only guards hold.
+  scans:
+    name: Scans
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      contents: read   # scans.yml checks out main
+      issues: write    # the scan findings issue
+    uses: ./.github/workflows/scans.yml
+
   trivy:
     name: Trivy
     runs-on: ubuntu-latest
@@ -110,4 +141,18 @@ jobs:
           sarif_file: trivy-results.sarif
           category: trivy-fs
 
-      # No trivy gate here: ci.yml's make security and release.yml run it.
+      # No trivy gate here: scans.yml's make security (the scans job above)
+      # and release.yml run it.
+
+  # v1.14 (ci-template v1.81): the workflow's ONE failure issue, listing the
+  # failed jobs, opened or updated by a failed run and closed by a green one;
+  # never on a pull request.
+  failure-issue:
+    name: Failure issue
+    needs: [lint-sweeps, scans, trivy]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}

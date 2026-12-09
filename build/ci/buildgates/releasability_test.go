@@ -142,13 +142,6 @@ type internalFileRule struct {
 	guidance string
 }
 
-// stripAtPublishRules are the agent-instruction files the publish step removes.
-var stripAtPublishRules = []internalFileRule{
-	{name: "CLAUDE.md", guidance: "agent instructions: stripped from the public tree at publish (scaffold §7)"},
-	{name: "AGENTS.md", guidance: "agent instructions: stripped from the public tree at publish (scaffold §7)"},
-	{name: ".claude", dir: true, guidance: "agent configuration: stripped from the public tree at publish (scaffold §7)"},
-}
-
 var internalFileRules = []internalFileRule{
 	{name: ".serena", dir: true, guidance: "local agent tool state: untrack it, it is in .gitignore"},
 	{name: "scheduled_tasks.lock", guidance: "agent scheduler state: untrack it, it is in .gitignore"},
@@ -229,11 +222,6 @@ func TestReleasability_TrackedTreeIsPubliclyReleasable(t *testing.T) {
 		b.WriteString("is the point -- waive the line with a `" + waiverPrefix + " <reason>` comment.\n")
 		b.WriteString("Rules and rationale: build/ci/buildgates/releasability_test.go.")
 		t.Error(b.String())
-	}
-	for _, name := range files {
-		if f, ok := stripAtPublish(name); ok {
-			t.Logf("strip-at-publish: %s -- %s", f.path, f.guidance)
-		}
 	}
 	t.Logf("scanned %d tracked file(s)", len(files))
 }
@@ -516,25 +504,68 @@ func TestReleasability_InternalFilesAreRefused(t *testing.T) {
 		if f, bad := internalFile(p); bad {
 			t.Errorf("%s refused as internal: %v", p, f)
 		}
-		if f, strip := stripAtPublish(p); strip {
-			t.Errorf("%s reported as strip-at-publish: %v", p, f)
-		}
 	}
 }
 
-// The agent-instruction files are reported for stripping, not refused.
-func TestReleasability_AgentInstructionsAreStrippedAtPublish(t *testing.T) {
-	for _, p := range []string{"CLAUDE.md", "providertest/CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/agents/x.md"} {
-		if _, strip := stripAtPublish(p); !strip {
-			t.Errorf("%s is not reported as strip-at-publish", p)
-		}
-		if f, bad := internalFile(p); bad {
-			t.Errorf("%s is refused as internal although the publish step strips it: %v", p, f)
-		}
+// The agent-instruction files ship in the tree, so the gate scans them like
+// any tracked file: a planted value is a finding, and only a waiver with a
+// reason clears it.
+func TestReleasability_AgentInstructionsAreScanned(t *testing.T) {
+	addr := plant("192.168", ".0.50")
+	agentFiles := []string{"CLAUDE.md", "providertest/CLAUDE.md", "AGENTS.md", ".claude/x.md"}
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"planted value", "notes on " + addr + "\n", true},
+		{"waived with a reason", "notes on " + addr + " <!-- " + waiverPrefix + " synthetic fixture -->\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range agentFiles {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("git", "-C", root, "init", "-q")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+			cmd = exec.Command("git", "-C", root, "add", ".")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git add: %v\n%s", err, out)
+			}
+			files, err := trackedFiles(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings, err := scanTree(root, files, siteRules(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			flagged := make(map[string]bool)
+			for _, f := range findings {
+				if f.class != classLabAddress || f.line != 1 || f.match != addr {
+					t.Errorf("unexpected finding %s", f)
+					continue
+				}
+				flagged[f.path] = true
+			}
+			for _, name := range agentFiles {
+				if flagged[name] != tc.want {
+					t.Errorf("%s flagged = %v, want %v (findings %v)", name, flagged[name], tc.want, findings)
+				}
+			}
+		})
 	}
 }
 
-// End to end against a real index: tracked leaks fail, untracked and strip-at-publish files do not.
+// End to end against a real index: tracked leaks fail, agent files included; untracked files do not.
 func TestReleasability_PlantedTreeFailsTheGate(t *testing.T) {
 	root := t.TempDir()
 	rules := siteRules(t)
@@ -587,6 +618,7 @@ func TestReleasability_PlantedTreeFailsTheGate(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%d:%s:%s", f.path, f.line, f.class, f.match))
 	}
 	want := []string{
+		"CLAUDE.md:1:" + string(classLabAddress) + ":" + addr,
 		"docs/deploy.md:1:" + string(classLabAddress) + ":" + addr,
 		"docs/runner.md:1:" + string(classLabHost) + ":gpuhost",
 		"docs/runner.md:1:" + string(classOwnerPath) + ":/home/owner",
@@ -651,9 +683,6 @@ func trackedFiles(root string) ([]string, error) {
 func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, error) {
 	var findings []leakFinding
 	for _, name := range files {
-		if _, stripped := stripAtPublish(name); stripped {
-			continue // not published, so neither refused nor scanned
-		}
 		if f, bad := internalFile(name); bad {
 			findings = append(findings, f)
 		}
@@ -693,15 +722,7 @@ func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, 
 // internalFile reports whether a tracked path is one that must not be
 // published at all.
 func internalFile(name string) (leakFinding, bool) {
-	if _, stripped := stripAtPublish(name); stripped {
-		return leakFinding{}, false
-	}
 	return matchFileRule(name, internalFileRules)
-}
-
-// stripAtPublish reports whether a path is stripped at publish.
-func stripAtPublish(name string) (leakFinding, bool) {
-	return matchFileRule(name, stripAtPublishRules)
 }
 
 func matchFileRule(name string, rules []internalFileRule) (leakFinding, bool) {

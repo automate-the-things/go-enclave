@@ -1,7 +1,7 @@
 #!/bin/sh
 # devcontainer.sh — build, run and name the devcontainer images.
 #
-# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command]
+# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]
 #
 #   tag     print the toolchain image's content-addressed reference,
 #           go-enclave-toolchain:<12 hex> (`make toolchain-image`; lane-verify's
@@ -25,6 +25,25 @@
 #           offline, as the invoking user (`make docker-run CMD='make lint'`);
 #           the command is one string, run by bash -c. Without one, the
 #           image's default command.
+#   builder-create <name>
+#           create a buildx builder with the docker-container driver, its
+#           BuildKit container under the cgroup CI_CGROUP_PARENT (default
+#           ci.slice, as scripts/in-toolchain-image.sh). CI selects it with
+#           BUILDX_BUILDER on a self-hosted runner, so its image builds are
+#           charged to the CI slice; `build` then loads each result.
+#   builder-rm <name>
+#           remove that builder; nothing to do when it does not exist.
+#   builder-reap [min-age-seconds]
+#           remove the builders go-enclave's CI left behind when a runner was
+#           killed: each buildx_buildkit_go-enclave-ci-*0 container, its _state
+#           volume and its buildx record, created at least min-age-seconds ago
+#           (default 11100, as scripts/reap-stale-ci-stacks.sh: at least the
+#           longest timeout of a job that reaps, plus five minutes). The
+#           runner hosts are shared, and
+#           a builder carries no label of ours, so the name prefix
+#           go-enclave-ci- (every CI_BUILDER in ci.yml) is the scope: a younger
+#           builder, or any container, volume or builder not so named (another
+#           repository's ci-* builders included), is never touched.
 #
 # Runs from the repository root, wherever it is called from.
 set -eu
@@ -37,6 +56,10 @@ dockerfile=build/docker/devcontainer/Dockerfile
 compose=build/docker/devcontainer/compose.yaml
 project=go-enclave-devcontainer
 repo=go-enclave-toolchain
+# Every buildx builder go-enclave's CI creates is named with this prefix
+# (CI_BUILDER in ci.yml); builder-reap removes no builder without it.
+# build/ci/buildgates holds ci.yml's names and the reap to it.
+ci_builder_prefix=go-enclave-ci-
 
 # Every file a COPY in the Dockerfile's tools and toolchain stages reads, plus
 # the Dockerfile and its context allowlist. build/ci/buildgates holds this list to
@@ -51,6 +74,8 @@ inputs() {
     build/ci/buildgates/go.sum \
     backends/amdsev/go.mod \
     backends/amdsev/go.sum \
+    backends/inteltdx/go.mod \
+    backends/inteltdx/go.sum \
     backends/armtrustzone/go.mod \
     backends/armtrustzone/go.sum \
     backends/tpm/go.mod \
@@ -106,7 +131,7 @@ held() {
   docker image inspect "$1" >/dev/null 2>&1
 }
 
-[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command]"
+[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]"
 case $1 in
   tag)
     [ $# -eq 1 ] || die "usage: $0 tag"
@@ -133,6 +158,10 @@ case $1 in
     if [ -n "${GO_BUILD_PROXY:-}" ]; then
       set -- "$@" --secret id=goproxy,env=GO_BUILD_PROXY
     fi
+    # A selected buildx builder (BUILDX_BUILDER: CI's docker-container builder
+    # on a self-hosted runner, `builder-create`) keeps its result in its own
+    # store unless the build loads it into the daemon's.
+    if [ -n "${BUILDX_BUILDER:-}" ]; then set -- "$@" --load; fi
     if held "$ref"; then
       docker tag "$ref" "$repo:latest"
       echo "$ref is already held; tagged $repo:latest"
@@ -141,13 +170,17 @@ case $1 in
       docker tag "$ref" "$repo:latest"
       echo "$ref was built by another job meanwhile; tagged $repo:latest"
     fi
+    held "$ref" || die "$ref was built but is not in the daemon's image store"
     if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
+    # compose build loads its result into the image store with any builder;
+    # the check after it holds it to that.
     if held "$it"; then
       echo "$it is already held"
     elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
       held "$it" || die "building $it failed"
       echo "$it was built by another job meanwhile"
     fi
+    held "$it" || die "$it was built but is not in the daemon's image store"
     echo "built $ref ($repo:latest) and $it"
     ;;
   run)
@@ -166,7 +199,101 @@ case $1 in
       docker compose -f "$compose" -p "$project" run --rm toolchain
     fi
     ;;
+  builder-create)
+    [ $# -eq 2 ] || die "usage: $0 builder-create <name>"
+    docker_ok builder-create
+    matches "$2" '^[A-Za-z0-9][A-Za-z0-9_.-]*$' || die "the builder name must be letters, digits, '_', '.' and '-': $2"
+    # The cgroup the builder's BuildKit container runs under, as
+    # scripts/in-toolchain-image.sh names it: CI_CGROUP_PARENT, default
+    # ci.slice; empty for none.
+    cgroup_parent=${CI_CGROUP_PARENT-ci.slice}
+    if [ -n "$cgroup_parent" ] && ! matches "$cgroup_parent" '^[A-Za-z0-9][A-Za-z0-9_.@:/-]*$'; then
+      die "CI_CGROUP_PARENT must be a cgroup name such as ci.slice, or empty: $cgroup_parent"
+    fi
+    # The builder's BuildKit image, pinned by digest in scripts/tool-pins.sh,
+    # never the moby/buildkit tag buildx defaults to.
+    # shellcheck source=tool-pins.sh
+    BUILDKIT_IMAGE=$(. ./scripts/tool-pins.sh && printf '%s' "${BUILDKIT_IMAGE-}")
+    matches "$BUILDKIT_IMAGE" '^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$' ||
+      die "BUILDKIT_IMAGE in scripts/tool-pins.sh must be <image>:<tag>@sha256:<64 hex>: '$BUILDKIT_IMAGE'"
+    name=$2
+    set -- --name "$name" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
+    if [ -n "$cgroup_parent" ]; then set -- "$@" --driver-opt "cgroup-parent=$cgroup_parent"; fi
+    docker buildx create "$@" --bootstrap >/dev/null || die "creating the buildx builder $name failed"
+    echo "created the buildx builder $name (docker-container, BuildKit $BUILDKIT_IMAGE, cgroup parent ${cgroup_parent:-none})"
+    ;;
+  builder-rm)
+    [ $# -eq 2 ] || die "usage: $0 builder-rm <name>"
+    docker_ok builder-rm
+    if docker buildx inspect "$2" >/dev/null 2>&1; then
+      docker buildx rm "$2" || die "removing the buildx builder $2 failed"
+    else
+      echo "no buildx builder $2; nothing to remove"
+    fi
+    ;;
+  builder-reap)
+    [ $# -le 2 ] || die "usage: $0 builder-reap [min-age-seconds]"
+    docker_ok builder-reap
+    # The age bound is scripts/reap-stale-ci-stacks.sh's, and at least the
+    # longest timeout-minutes of any workflow job that runs builder-create or
+    # builder-reap plus five minutes, so no live job's builder is ever old
+    # enough. Two buildgates tests fail when it is not:
+    # ci_builder_reap_test.go holds it to the stack reaper's bound, and
+    # ci_builder_reap_bound_test.go to the longest job timeout. Only
+    # go-enclave's own builders, named $ci_builder_prefix*, are candidates;
+    # the hosts are shared.
+    min_age=${2:-11100}
+    matches "$min_age" '^[0-9]+$' || die "min-age-seconds must be a number: $min_age"
+    now=$(date +%s)
+    reaped=0
+    # older <RFC 3339 time>: 0 when the time is at least min_age seconds ago.
+    older() {
+      _t=$(date -d "$1" +%s 2>/dev/null) || return 1
+      [ $((now - _t)) -ge "$min_age" ]
+    }
+    # A docker-container builder <name> runs as buildx_buildkit_<name>0 and
+    # keeps its state in the volume buildx_buildkit_<name>0_state.
+    containers=$(docker ps -a --filter "name=buildx_buildkit_$ci_builder_prefix" --format '{{.Names}}') ||
+      die "listing the buildx builder containers failed"
+    for c in $containers; do
+      case $c in "buildx_buildkit_$ci_builder_prefix"*0) ;; *) continue ;; esac
+      created=$(docker inspect -f '{{.Created}}' "$c" 2>/dev/null) || continue
+      if ! older "$created"; then
+        echo "keep  builder container $c (created within ${min_age}s)"
+        continue
+      fi
+      name=${c#buildx_buildkit_}
+      name=${name%0}
+      echo "reap  builder $name"
+      # The runner that made it may have left its buildx record here too.
+      if docker buildx inspect "$name" >/dev/null 2>&1; then
+        docker buildx rm "$name" >/dev/null 2>&1 || echo "warn  docker buildx rm $name failed"
+      fi
+      if docker inspect "$c" >/dev/null 2>&1; then
+        docker rm -f "$c" >/dev/null || { echo "warn  container $c not removed"; continue; }
+      fi
+      if docker volume inspect "${c}_state" >/dev/null 2>&1; then
+        docker volume rm "${c}_state" >/dev/null || echo "warn  volume ${c}_state not removed"
+      fi
+      reaped=$((reaped + 1))
+    done
+    # A state volume whose container is gone.
+    volumes=$(docker volume ls -q --filter "name=buildx_buildkit_$ci_builder_prefix") ||
+      die "listing the buildx builder state volumes failed"
+    for v in $volumes; do
+      case $v in "buildx_buildkit_$ci_builder_prefix"*0_state) ;; *) continue ;; esac
+      created=$(docker volume inspect -f '{{.CreatedAt}}' "$v" 2>/dev/null) || continue
+      older "$created" || continue
+      if docker volume rm "$v" >/dev/null 2>&1; then
+        echo "reap  builder state volume $v"
+        reaped=$((reaped + 1))
+      else
+        echo "keep  builder state volume $v (in use)"
+      fi
+    done
+    echo "reaped $reaped stale $ci_builder_prefix* buildx builder(s) or volume(s) older than ${min_age}s"
+    ;;
   *)
-    die "unknown command '$1' (tag, it-tag, inputs, build, run)"
+    die "unknown command '$1' (tag, it-tag, inputs, build, run, builder-create, builder-rm, builder-reap)"
     ;;
 esac

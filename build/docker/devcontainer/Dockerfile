@@ -102,7 +102,7 @@
 # the toolchain's content tag (scripts/devcontainer.sh inputs); build/ci/buildgates
 # fails when the two disagree.
 
-ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 
 # The module proxy is the BuildKit secret `goproxy` (docker build --secret
 # id=goproxy,env=GO_BUILD_PROXY), never a build argument: Docker records a
@@ -231,6 +231,14 @@ RUN --mount=type=secret,id=goproxy set -eu; \
     find /gomodcache/cache -type d -exec chmod a+w {} +
 WORKDIR /build/backends/amdsev
 COPY backends/amdsev/go.mod backends/amdsev/go.sum ./
+RUN --mount=type=secret,id=goproxy set -eu; \
+    proxy=https://proxy.golang.org; [ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); \
+    n=0; until GOPROXY="$proxy" GONOSUMDB=github.com/jeremyhahn/go-enclave go mod download; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
+    GONOSUMDB=github.com/jeremyhahn/go-enclave go mod verify; \
+    chmod -R a+rX /gomodcache; \
+    find /gomodcache/cache -type d -exec chmod a+w {} +
+WORKDIR /build/backends/inteltdx
+COPY backends/inteltdx/go.mod backends/inteltdx/go.sum ./
 RUN --mount=type=secret,id=goproxy set -eu; \
     proxy=https://proxy.golang.org; [ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); \
     n=0; until GOPROXY="$proxy" GONOSUMDB=github.com/jeremyhahn/go-enclave go mod download; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \

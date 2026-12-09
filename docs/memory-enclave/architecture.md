@@ -1,6 +1,6 @@
 # Locked-memory enclaves — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -14,7 +14,8 @@ allocation*, never another caller's live key.
 ## Shape chosen
 
 One memory enclave owns one guarded mapping, built by this package over
-`golang.org/x/sys` with one system call per primitive. There is no global
+`golang.org/x/sys` with one system call per primitive (the one exception,
+`sysDisableCoreDumps` on Unix, reads the core limit back after setting it). There is no global
 coordinator on the access path: an enclave's own `sync.RWMutex` is the whole of
 its concurrency story, and a shutdown ledger (see
 [shutdown-sweep](../shutdown-sweep/architecture.md)) is touched only on
@@ -178,7 +179,8 @@ flowchart TD
 3. **Borrowed.** `WithBytes` takes the enclave's read lock and passes the data
    region itself to the function, not a copy: the bytes are readable only inside
    the call, and the lock holds `Destroy` off for its duration. A nil function is
-   `ErrNilFunc`; a destroyed enclave is `ErrEnclaveDestroyed`.
+   `ErrNilFunc`, checked first, so on a destroyed enclave too; otherwise a
+   destroyed enclave is `ErrEnclaveDestroyed`.
 4. **Frozen.** `Freeze` takes the write lock, so it cannot land mid-borrow, and
    makes the data region read-only for good.
 5. **Out.** `Destroy` takes the write lock and runs the

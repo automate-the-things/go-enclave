@@ -44,8 +44,8 @@ var (
 //
 // It fails closed: a swept mapping it cannot read returns an
 // *UnreadableMappingError (ErrUnreadableMapping), and a sweep that read nothing
-// returns ErrEmptySweep. Only the kernel's own [vvar] and [vsyscall] regions,
-// and guard pages that /proc/self/pagemap reports as guard regions, are
+// returns ErrEmptySweep. Only the kernel's own [vvar], [vvar_vclock] and
+// [vsyscall] regions, and guard pages that /proc/self/pagemap reports as guard regions, are
 // excused. Callers must not discard these errors. A hit is never dropped:
 // one seen before an unreadable mapping is returned without error.
 //
@@ -97,7 +97,9 @@ func openProc() (procMem, func(), error) {
 // sweepAttempts bounds how many maps listings one sweep reads.
 const sweepAttempts = 3
 
-// resweep relists and rereads after a mapping vanishes, up to sweepAttempts; a hit is always kept.
+// resweep relists and rereads after any ErrUnreadableMapping, whatever made the
+// mapping unreadable (a mapping that vanished between listing and read is the
+// case it exists for), up to sweepAttempts listings in all; a hit is always kept.
 func resweep(readMaps func() (string, error), mem io.ReaderAt, needle []byte, home uintptr, buf []byte) (Result, error) {
 	var res Result
 	seen := map[string]bool{}
@@ -152,7 +154,8 @@ func sweep(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte
 		if !ok || hi <= lo {
 			continue
 		}
-		if home >= lo && home < hi {
+		// Home 0 excludes nothing, so a mapping at address 0 is swept.
+		if home != 0 && home >= lo && home < hi {
 			continue
 		}
 		if kernelMapping(strings.Join(fields[5:], " ")) {
@@ -176,7 +179,7 @@ func sweep(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte
 	return r, nil
 }
 
-// kernelMapping reports whether a mapping is [vvar] or [vsyscall], the only mappings left unread.
+// kernelMapping reports whether a mapping is [vvar], [vvar_vclock] or [vsyscall], the only mappings left unread.
 func kernelMapping(path string) bool {
 	switch path {
 	case "[vvar]", "[vvar_vclock]", "[vsyscall]":

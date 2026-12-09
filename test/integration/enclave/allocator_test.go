@@ -687,6 +687,82 @@ func TestLockedMemoryBudget_OnlyAConstructedAllocatorIsAccepted(t *testing.T) {
 	})
 }
 
+// TestLockedMemoryBudget_ARefusedCeilingReadInstallsNothing makes the kernel
+// refuse the RLIMIT_MEMLOCK read with seccomp. Discovery,
+// NewAllocatorWithinRLimit and ProcessAllocator fail with
+// ErrLimitDiscoveryFailed, the failure installs nothing, and SetAllocator is
+// still available afterwards.
+func TestLockedMemoryBudget_ARefusedCeilingReadInstallsNothing(t *testing.T) {
+	page := enclave.LockedSize(1)
+	isolated(t, childOpts{}, func(t *testing.T) {
+		// x/sys reads the limit with getrlimit on amd64 and prlimit64 on arm64.
+		installErrnoFilter(t, unix.SYS_GETRLIMIT, 0, unix.RLIMIT_MEMLOCK, unix.EPERM)
+		installErrnoFilter(t, unix.SYS_PRLIMIT64, 1, unix.RLIMIT_MEMLOCK, unix.EPERM)
+
+		limit, err := enclave.DiscoverLockedMemoryLimit()
+		if !errors.Is(err, enclave.ErrLimitDiscoveryFailed) || !errors.Is(err, unix.EPERM) {
+			t.Fatalf("DiscoverLockedMemoryLimit: err = %v, want ErrLimitDiscoveryFailed wrapping EPERM", err)
+		}
+		var de *enclave.LimitDiscoveryError
+		if !errors.As(err, &de) {
+			t.Fatalf("DiscoverLockedMemoryLimit: err = %T, want *LimitDiscoveryError", err)
+		}
+		if limit != (enclave.LockedMemoryLimit{}) {
+			t.Fatalf("DiscoverLockedMemoryLimit = %+v on failure, want the zero LockedMemoryLimit", limit)
+		}
+
+		within, err := enclave.NewAllocatorWithinRLimit(page)
+		if !errors.Is(err, enclave.ErrLimitDiscoveryFailed) || within != nil {
+			t.Fatalf("NewAllocatorWithinRLimit = (%v, %v), want (nil, ErrLimitDiscoveryFailed)", within, err)
+		}
+
+		if a, ok := enclave.InstalledAllocator(); a != nil || ok {
+			t.Fatalf("InstalledAllocator = (%v, %t) before ProcessAllocator, want (nil, false)", a, ok)
+		}
+		a, err := enclave.ProcessAllocator()
+		if !errors.Is(err, enclave.ErrLimitDiscoveryFailed) || !errors.Is(err, unix.EPERM) {
+			t.Fatalf("ProcessAllocator: err = %v, want ErrLimitDiscoveryFailed wrapping EPERM", err)
+		}
+		if a != nil {
+			t.Fatalf("ProcessAllocator = %#v on failure, want a nil interface", a)
+		}
+		if a, ok := enclave.InstalledAllocator(); a != nil || ok {
+			t.Fatalf("InstalledAllocator = (%v, %t) after a failed ProcessAllocator, want (nil, false)", a, ok)
+		}
+
+		b, err := enclave.NewAllocator(4 * page)
+		if err != nil {
+			t.Fatalf("NewAllocator: %v", err)
+		}
+		if err := enclave.SetAllocator(b); err != nil {
+			t.Fatalf("SetAllocator after a failed discovery: %v", err)
+		}
+		if got, ok := enclave.InstalledAllocator(); got != b || !ok {
+			t.Fatalf("InstalledAllocator = (%p, %t), want (%p, true)", got, ok, b)
+		}
+		if got, err := enclave.ProcessAllocator(); got != b || err != nil {
+			t.Fatalf("ProcessAllocator = (%p, %v), want the installed allocator %p", got, err, b)
+		}
+
+		e, err := b.NewSized(1)
+		if err != nil {
+			t.Fatalf("NewSized(1): %v", err)
+		}
+		if got := vmLck(t); got != page {
+			t.Fatalf("VmLck = %d with one live enclave, want %d", got, page)
+		}
+		if err := e.Destroy(); err != nil {
+			t.Fatalf("Destroy: %v", err)
+		}
+		if n, err := enclave.WipeAll(context.Background()); n != 0 || err != nil {
+			t.Fatalf("WipeAll = (%d, %v), want (0, nil)", n, err)
+		}
+		if got := vmLck(t); got != 0 {
+			t.Fatalf("VmLck = %d after Destroy and WipeAll, want 0", got)
+		}
+	})
+}
+
 // foreignAllocator is an Allocator this package did not build. It forwards
 // to a constructed one, so every method answers, but it is another type.
 type foreignAllocator struct{ enclave.Allocator }

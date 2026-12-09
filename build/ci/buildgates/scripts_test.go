@@ -2169,6 +2169,8 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 		{"release-verify TAG", "release-verify", "TAG", nil, false, ""},
 		{"release-verify MAIN_REF", "release-verify", "MAIN_REF", map[string]string{"TAG": "v0.0.1"}, false, ""},
 		{"consumer-check TAG", "consumer-check", "TAG", nil, false, ""},
+		{"consumer-check MODULE", "consumer-check", "MODULE", map[string]string{"TAG": "v0.0.1"}, false, ""},
+		{"release-bump-modules VERSION", "release-bump-modules", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release VERSION", "release", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-candidate VERSION", "release-candidate", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-alpha VERSION", "release-alpha", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},

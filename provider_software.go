@@ -23,8 +23,8 @@ const softwareProtectLimit = 1 << 31
 // under to its one use, so it is never the root UnsealRoot exports.
 const softwareProtectKeyInfo = "go-enclave v1 SoftwareProvider Protect key"
 
-// SoftwareProvider is the pure-software provider, and the only one go-enclave
-// ships. It implements [RootUnsealer] (the default for [ModeRootKey]),
+// SoftwareProvider is the pure-software provider, and the only pure-software
+// one go-enclave ships. It implements [RootUnsealer] (the default for [ModeRootKey]),
 // [KeyProtector] (AES-GCM under a key derived from the root, for tests and
 // development of [ModePerOperation]) and [HealthReporter]. Its root is
 // generated into a memory enclave at first use, and the Protect key,
@@ -211,7 +211,8 @@ func swept(err error) error {
 // Protect key derived from the provider root, with the blob's frame bound as
 // AAD.
 //
-// It returns ctx.Err() if ctx has already ended, [ErrProviderMessageLimit]
+// It returns ctx.Err() if ctx has already ended; a nil ctx never ends. It
+// returns [ErrProviderMessageLimit]
 // once the key's encryption budget is spent, [ErrSealerWiped] after a
 // shutdown sweep, and [ErrLockedMemoryUnavailable] if the root or the Protect
 // key cannot be created on first use. A refused call charges nothing to the
@@ -221,7 +222,7 @@ func (p *softwareProvider) Protect(ctx context.Context, key []byte) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := orBackground(ctx).Err(); err != nil {
 		return nil, err
 	}
 
@@ -249,13 +250,13 @@ func (p *softwareProvider) Protect(ctx context.Context, key []byte) ([]byte, err
 // into key, refusing with [ErrSealedAuthentication] anything its own Protect
 // did not produce: tampered, truncated, misframed, or wrapped by a different
 // provider instance. A context already ended is refused with ctx.Err()
-// before the blob is examined.
+// before the blob is examined; a nil ctx never ends.
 func (p *softwareProvider) Unprotect(ctx context.Context, blob, key []byte) error {
 	s, err := p.state()
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := orBackground(ctx).Err(); err != nil {
 		return err
 	}
 
@@ -281,7 +282,8 @@ func (p *softwareProvider) Unprotect(ctx context.Context, blob, key []byte) erro
 // UnsealRoot implements [RootUnsealer]: it copies the provider root,
 // generated at first use, into dst, which must be exactly [RootKeyBytes]
 // long; any other length is [ErrInvalidSize]. A context already ended is
-// refused with ctx.Err() before the root is generated or copied. The root
+// refused with ctx.Err() before the root is generated or copied; a nil ctx
+// never ends. The root
 // then exists in two locked enclaves, the provider's and the Sealer's, and a
 // shutdown sweep destroys both. The root is never the key Protect uses.
 func (p *softwareProvider) UnsealRoot(ctx context.Context, dst []byte) error {
@@ -292,7 +294,7 @@ func (p *softwareProvider) UnsealRoot(ctx context.Context, dst []byte) error {
 	if len(dst) != RootKeyBytes {
 		return ErrInvalidSize
 	}
-	if err := ctx.Err(); err != nil {
+	if err := orBackground(ctx).Err(); err != nil {
 		return err
 	}
 

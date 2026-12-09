@@ -47,7 +47,7 @@ include scripts/tool-pins.sh
 # version and toolchain). TOOL_INSTALL=0 (CI) installs nothing: a missing or
 # mismatched tool fails closed, with no fallback install. actionlint alone
 # ignores TOOL_INSTALL=0: a verified PATH copy is used, else it is built into
-# TOOLS_DIR at its pin (#146).
+# TOOLS_DIR at its pin.
 TOOL_INSTALL ?= 1
 TOOLS_DIR    := $(CURDIR)/bin/tools
 # TOOLS_DIR derives from the checkout path, so it is raw-bound.
@@ -75,7 +75,7 @@ tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 #     gosec from v2.30.0 descends into them from `./...`, where go list does
 #     not; golangci-lint's gosec scans each backend module, and trivy and
 #     govulncheck still cover buildgates.
-#   SARIF for code scanning, plus text on stdout for Gitea logs.
+#   SARIF for code scanning, plus text on stdout for the CI log.
 #   No -exclude rules: fix the finding or annotate `#nosec G### -- why`.
 GOSEC_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=^test/ \
 	-exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates \
@@ -109,19 +109,19 @@ COVERAGE_THRESHOLD := 90
 # command-line variable is recursively expanded on export, so $(shell ...) in
 # it runs inside make. raw_bind stores each unexpanded and exports it; recipes
 # read only "$$TAG" and the scripts validate the whole string. Never write
-# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(TOOL_INSTALL) or
+# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL) or
 # $(COVERAGE_THRESHOLD) in a recipe.
 #
 # Paths are raw-bound the same way. Only operator flag lists (TESTFLAGS,
 # GOSEC_FLAGS, TRIVY_FS_FLAGS, INTEGRATION_TESTFLAGS, CROSS_TARGETS) and
 # constants defined here are spliced into recipes.
-EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION TOOL_INSTALL COVERAGE_THRESHOLD
+EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD
 $(call raw_bind,$(EXTERNAL_VARS))
 
 # CI VARIABLES: ci.yml passes them, so they are
 # data from a workflow and raw-bound like EXTERNAL_VARS.
 ## MODULE_ENV_FILE=<file>: integration-test: the forge module variables; never read here or printed
-## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset, #293); default the Dockerfile's public proxy
+## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset); default the Dockerfile's public proxy
 ## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
 ## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
@@ -155,12 +155,12 @@ PKGDIR_backendtest  := ./backendtest
 PKGDIR_memscan      := ./internal/memscan
 
 # BACKEND MODULES: hardware backends, each its own module at backends/<name>
-# requiring a released root (#206), so the root never depends on them. lint-go,
+# requiring a released root, so the root never depends on them. lint-go,
 # tidy-check, govulncheck, test and cross-build run in each, as for
 # build/ci/buildgates. coverage runs their unit tests too, with -race, after
 # the root packages; the floor measures the root packages only (their device
 # paths need the device).
-BACKEND_MODULES := backends/amdsev backends/armtrustzone backends/tpm
+BACKEND_MODULES := backends/amdsev backends/armtrustzone backends/inteltdx backends/tpm
 
 # FEATURE MAPPING. A feature is a directory
 # docs/<feature>/, mapped in scripts/features.map to its package, its
@@ -214,7 +214,7 @@ vet: lint-go
 tidy:
 	"$$GOCMD" mod tidy
 
-## tidy-check: fail if go.mod/go.sum (root or build/ci/buildgates) are not tidy
+## tidy-check: fail if go.mod/go.sum (root, build/ci/buildgates and each BACKEND_MODULES module) are not tidy
 # Reports the diff and changes nothing: a gate must not repair what it checks.
 .PHONY: tidy-check
 tidy-check:
@@ -275,7 +275,7 @@ gosec:
 govulncheck:
 	@bin=$(call tool,govulncheck,GOVULNCHECK) && SCAN_MODULES=". build/ci/buildgates $(BACKEND_MODULES)" sh scripts/scan.sh govulncheck "a vulnerability (a CVE)" "$$bin" $(PKG)
 
-## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go (#136)
+## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go
 # The default build never compiles the key-erasure file, so no other lint sees it.
 # The experiment needs the module's own toolchain, so it runs on that go.
 .PHONY: lint-runtimesecret
@@ -319,7 +319,7 @@ trivy-sarif:
 	@$(call trivy_fs,--scanners vuln$(,)secret --exit-code 0 --format sarif --output trivy-results.sarif)
 
 ## security: the security stage — golangci-lint's gosec, gosec and govulncheck (default and runtimesecret builds), modverify, trivy fs
-# ci-security's scans are folded in, so CI's stage (#217) and this target are
+# ci-security's scans are folded in, so CI's stage and this target are
 # one list; release.yml still calls ci-security and trivy.
 .PHONY: security
 security: lint-go gosec gosec-runtimesecret govulncheck govulncheck-runtimesecret modverify trivy
@@ -347,11 +347,11 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
-test: $(TEST_TARGETS) test-backends
+test: $(TEST_TARGETS) test-backend-modules
 
-## test-backends: unit tests of each backend module (BACKEND_MODULES)
-.PHONY: test-backends
-test-backends:
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+.PHONY: test-backend-modules
+test-backend-modules:
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
@@ -371,9 +371,9 @@ $(COVERAGE_TARGETS): coverage-%: coverage-profile-%
 $(BENCH_TARGETS): bench-%:
 	"$$GOCMD" test -run '^$$' -bench . -benchmem $(PKGDIR_$*)
 
-## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backends
+## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
-coverage: $(COVERAGE_TARGETS) test-backends
+coverage: $(COVERAGE_TARGETS) test-backend-modules
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -402,7 +402,7 @@ test-fips:
 	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" build $(PKG)
 	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG)
 
-## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure, #98)
+## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure)
 # See scripts/test-runtimesecret.sh.
 .PHONY: test-runtimesecret
 test-runtimesecret:
@@ -540,7 +540,7 @@ integration-test-arm-trustzone: docker-build
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
 # in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backends builds a test that needs the hardware.
+# root module nor make test-backend-modules builds a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:
@@ -552,7 +552,7 @@ SWTPM_PORT      ?= 2321
 SWTPM_CTRL_PORT ?= 2322
 $(call raw_bind,SWTPM_PORT SWTPM_CTRL_PORT)
 
-## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance and blob-length tests, under -race, on the host (swtpm and swtpm-tools installed)
+## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance, blob-length and reclaim tests (TestReclaimAfterInterrupt_OnSWTPM), under -race, on the host (swtpm and swtpm-tools installed)
 # scripts/swtpm-fixture.sh starts swtpm on loopback TCP with its state in a
 # temporary directory, runs the tests with the host's Go against
 # GO_ENCLAVE_SWTPM=tcp:127.0.0.1:$(SWTPM_PORT), and stops swtpm and removes
@@ -603,8 +603,10 @@ docker-build-toolchain:
 	@ref=$$(sh scripts/devcontainer.sh tag) && repo=$${ref%%:*} && \
 	set -- -f build/docker/devcontainer/Dockerfile --target toolchain -t "$$ref" -t "$$repo:latest" && \
 	if [ -n "$${GO_BUILD_PROXY:-}" ]; then set -- "$$@" --secret id=goproxy,env=GO_BUILD_PROXY; fi && \
+	if [ -n "$${BUILDX_BUILDER:-}" ]; then set -- "$$@" --load; fi && \
 	if docker image inspect "$$ref" >/dev/null 2>&1; then docker tag "$$ref" "$$repo:latest" && echo "$$ref is already held; tagged $$repo:latest"; \
-	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi
+	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi && \
+	{ docker image inspect "$$ref" >/dev/null 2>&1 || { echo "$$ref was built but is not in the daemon's image store" >&2; exit 1; }; }
 
 ## it-image: Print the integration image's content-addressed tag, go-enclave-ci-it:<hash> of the build context (ci.yml's IT_IMAGE)
 .PHONY: it-image
@@ -713,7 +715,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -726,8 +728,12 @@ check-ci-python-suites:
 	@python3 -I testdata/ci-gate-cancel-tests.py
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py
+	@python3 -I -B testdata/ci-v181-tests.py
 	@python3 -I testdata/main-proof-tests.py
 	@python3 -I testdata/template-harness-tests.py
+	@python3 -I testdata/merge-queue-proof-tests.py
+	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/spec-roadmap-check-tests.py
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
@@ -743,6 +749,12 @@ check-ci-python-suites:
 	@python3 -I -B testdata/code-review-v5144-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5145-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5147-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5150-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5152-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5160-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5161-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5162-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
 
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
@@ -850,6 +862,20 @@ release-alpha:
 release-tag:
 	@sh scripts/release-tag.sh
 
+## release-bump-modules: After the root tag, move every BACKEND_MODULES go.mod and go.sum to require the root at VERSION in the working tree, for the bump pull request; commits, pushes and tags nothing (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-bump-modules.sh: the tree must be clean, the root tag on
+# dev and VERSION resolvable through the module proxy.
+.PHONY: release-bump-modules
+release-bump-modules:
+	@BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/release-bump-modules.sh
+
+## release-tag-modules: After the root tag and the go.mod bump merged, tag each backends/<module>/VERSION on main's HEAD and push the tags (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-tag-modules.sh: every backends/<module>/go.mod must
+# require the root at VERSION, and HEAD's pull request must have CI Gate success.
+.PHONY: release-tag-modules
+release-tag-modules:
+	@sh scripts/release-tag-modules.sh
+
 # RELEASE TARGETS: release.yml calls these, never the scripts directly. Each
 # takes TAG=vX.Y.Z[-pre].
 
@@ -865,12 +891,14 @@ release-verify:
 release-tree-check:
 	@sh scripts/release-tree-check.sh "$$TAG" "$$REF"
 
-## consumer-check: TAG=vX.Y.Z[-pre] — build and run a throwaway consumer of this module at TAG (GOWORK=off)
+## consumer-check: TAG=vX.Y.Z[-pre] [MODULE=backends/<m>] — build and run a throwaway consumer of this module at TAG, or with MODULE build every package of that backend module at TAG and check it selects the root it requires (GOWORK=off)
 # Module resolution comes from the environment (GOPRIVATE, insteadOf, proxy).
+# MODULE must be one of BACKEND_MODULES; TAG is the Go version, not the git tag
+# name (TAG=v0.13.0-alpha for the tag backends/tpm/v0.13.0-alpha).
 .PHONY: consumer-check
 consumer-check:
 	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
-	sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG"
+	BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG" $${MODULE:+"$$MODULE"}
 
 ## clean: remove build/test artifacts (the pinned-tool cache stays: clean-tools)
 # Removes files, and the report directory only if empty (never rm -rf).

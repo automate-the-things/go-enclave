@@ -29,14 +29,17 @@ func newSecretMemory() (enclave.Backend, error) {
 	return enclave.NewSecretMemory(a)
 }
 
-// requireSecretMemory returns the secretmem backend, or skips naming why this
-// host cannot run it. It runs in the parent process: a skip inside an isolated
-// child fails the parent.
-func requireSecretMemory(t *testing.T) enclave.Backend {
+// mustSecretMemory returns the secretmem backend, or fails naming why this
+// host cannot run it and the prerequisite the integration suite needs:
+// memfd_secret enabled (on by default from Linux 6.5, not
+// secretmem.enable=0), not filtered by a seccomp profile or an LSM, and
+// RLIMIT_MEMLOCK headroom. It runs in the parent process, so the refusal is
+// reported there rather than as an isolated child's failure.
+func mustSecretMemory(t *testing.T) enclave.Backend {
 	t.Helper()
 	b, err := newSecretMemory()
 	if errors.Is(err, enclave.ErrMemfdSecretUnavailable) {
-		t.Skipf("this platform has no memfd_secret: %v", err)
+		t.Fatalf("this platform has no memfd_secret (%v); the integration suite needs Linux with memfd_secret enabled", err)
 	}
 	if err != nil {
 		t.Fatalf("NewSecretMemory: %v", err)
@@ -45,13 +48,13 @@ func requireSecretMemory(t *testing.T) enclave.Backend {
 		if !errors.Is(err, enclave.ErrMemfdSecretUnavailable) {
 			t.Fatalf("Probe = %v, want a refusal matching ErrMemfdSecretUnavailable", err)
 		}
-		t.Skipf("the host refuses memfd_secret: %v", err)
+		t.Fatalf("the host refuses memfd_secret (%v); the integration suite needs memfd_secret enabled (not secretmem.enable=0), not filtered by seccomp or an LSM, and RLIMIT_MEMLOCK headroom", err)
 	}
 	return b
 }
 
 func TestLinuxSecretmem_PassesBackendConformance(t *testing.T) {
-	requireSecretMemory(t)
+	mustSecretMemory(t)
 	cfg := backendtest.Config{
 		New:                 newSecretMemory,
 		BackendCapabilities: []enclave.Capability{enclave.CapabilityImport, enclave.CapabilityProbe},
@@ -72,7 +75,7 @@ func TestLinuxSecretmem_PassesBackendConformance(t *testing.T) {
 }
 
 func TestLinuxSecretmem_DetectSelectsItAboveLockedMemory(t *testing.T) {
-	requireSecretMemory(t)
+	mustSecretMemory(t)
 	// Registration is for the life of the process, so it happens in a child.
 	isolated(t, childOpts{}, func(t *testing.T) {
 		b, err := newSecretMemory()
@@ -109,7 +112,7 @@ func TestLinuxSecretmem_DetectSelectsItAboveLockedMemory(t *testing.T) {
 }
 
 func TestLinuxSecretmem_OpenInDecryptsIntoSecretmem(t *testing.T) {
-	requireSecretMemory(t)
+	mustSecretMemory(t)
 	b, err := newSecretMemory()
 	if err != nil {
 		t.Fatalf("NewSecretMemory: %v", err)

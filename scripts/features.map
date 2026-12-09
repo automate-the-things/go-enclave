@@ -18,6 +18,10 @@
 # build/ci/buildgates fails when a docs/<feature>/ directory has no line, when
 # a source file matches no glob or two features' globs, when a glob matches
 # nothing, and when an integration test does not carry a feature's prefix.
+# It exempts docs/reference/ and docs/plans/, which hold no feature.
+# It also fails when a line names a feature with no docs/<feature>/ directory.
+# It fails when no integration test carries a line's test prefix.
+# It fails when a line's suite is not a directory under test/integration/.
 memory-enclave        enclave      enclave TestMemoryEnclave_        constanttime.go doc.go enclave.go errors.go harden*.go madvise*.go mapping.go nocopy.go osmem*.go secret_erase.go secret_noerase.go internal/memscan/*.go
 locked-memory-budget  enclave      enclave TestLockedMemoryBudget_   allocator.go memlock.go memlock_*.go singleton.go
 sealing               enclave      enclave TestSealing_              aead.go hierarchy.go keywrap.go provider.go sealed.go sealer.go

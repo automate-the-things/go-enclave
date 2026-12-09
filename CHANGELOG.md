@@ -17,6 +17,37 @@ notes are in the git tags and the
 
 ## [Unreleased]
 
+## [v0.13.0-alpha] - 2026-12-09
+
+### Changed
+
+- **backend-conformance**: `backendtest.TestBackend` now checks that a Sweeper's `Sweep` under a nil or ended context does not wait on a handle with an open borrow and counts it held.
+
+- **confiner-tdx**: GuestError's text names the device path once: when Cause is an *os.PathError for the same path, the quoted path is left out; the Path field is still set.
+
+### Fixed
+
+- **backend-conformance**: `backendtest`'s Importer check no longer fails a backend that refuses, with a `*CapabilityError` naming `CapabilityImport`, a purpose it holds no import case for: the canceled-context probe imports under the first claimed import case, and the short AES-256-GCM key probe imports under a claimed AES-256-GCM case, or, when none is claimed, also accepts that `*CapabilityError`.
+
+- **linux-secretmem**: A secretmem `Import` or `OpenIn` whose rollback munmap is refused now keeps its `Allocator` charge until `WipeAll` releases the pages, instead of refunding it while the kernel still counts the pages as locked.
+
+- **memory-enclave**: A refused munmap in release's fallback after a denied mprotect is now a `*LockedMemoryError` in the `CleanupError` (matching `ErrLockedMemoryUnavailable`), like every other refused release.
+
+- **provider-conformance**: `providertest`'s residue sweep now also searches for each half of the key, so a provider that keeps only the first or the last 16 bytes of a recovered key is reported; it looked only for the whole key before (#348).
+- **provider-conformance**: the residue sweep no longer reports itself not measured when the runtime unmaps a mapping between reading `/proc/self/maps` and reading that mapping: it reads the mappings again, up to three listings in all, and still fails closed on a mapping that stays unreadable.
+- **provider-conformance**: `providertest.FindingsError` with no findings renders `providertest: no findings` instead of an empty message (#368).
+
+- **sealing**: `NewSealed`, `NewSealedFrom`, `Sealer.Seal`, `Sealer.SealFrom`, `Sealed.Open`, `Sealed.OpenIn` and the `SoftwareProvider`'s `Protect`, `Unprotect` and `UnsealRoot` treat a nil ctx as one that never ends instead of panicking. `NewSealed` given a nil ctx now wipes its source as on every other path.
+- **sealing**: `Sealer.SealFrom` and `NewSealedFrom` now refuse with `ErrEmptyEnclave` a source whose `WithBytes` lends an empty view or never calls its function, instead of returning a `Sealed` that cannot be opened.
+- **sealing**: sealing or opening under a device-held key whose AEAD reports a negative `NonceSize` or `Overhead`, or an `Overhead` that overflows the buffer size, returns a `*CapabilityError` for `CapabilityAEAD` instead of panicking.
+
+### Added
+
+- **confiner-sev-snp**: A new module, backends/amdsev, whose New(a) returns an enclave.Backend named "sev-snp" only inside an AMD SEV-SNP guest on Linux whose attestation report has the POLICY DEBUG bit clear: an enclave.Confiner whose ConfinesProcess is true and an enclave.Importer whose handles are locked-memory enclaves admitted through the Allocator a. On the host, in a plain KVM guest, in an SEV or SEV-ES guest without SNP and in an SNP guest launched with DEBUG set (its Cause a *PolicyError matching ErrDebugPolicy), New returns a *GuestError naming the refused step and matching ErrSNPGuestUnavailable, and claims nothing, as it does off Linux, and nothing registers at import.
+
+- **confiner-tdx**: A new module, backends/inteltdx, whose New(a) returns an enclave.Backend named "tdx" only inside an Intel TDX trust domain on Linux whose TDREPORT has the TDINFO.ATTRIBUTES DEBUG bit clear: an enclave.Confiner whose ConfinesProcess is true and an enclave.Importer whose handles are locked-memory enclaves admitted through the Allocator a. On the host, in a plain KVM guest, in an AMD guest, for a process /dev/tdx_guest refuses and in a TD launched with DEBUG set (its Cause an *AttributesError matching ErrDebugTD), New returns a *GuestError naming the refused step and matching ErrTDXGuestUnavailable, and claims nothing, as it does off Linux, and nothing registers at import.
+- **confiner-tdx**: New refuses a TDREPORT whose REPORTMACSTRUCT.REPORTTYPE.TYPE is not 0x81 (TDX) with a *GuestError at the "reporttype" step, its Cause a new *ReportTypeError carrying the TYPE byte; SUBTYPE and VERSION are not checked.
+
 ## [v0.12.0-alpha] - 2026-11-16
 
 ### Added
@@ -101,5 +132,6 @@ notes are in the git tags and the
 
 - **public-release**: [Upgrading](docs/README.md#upgrading) covers v0.10.0-alpha, v0.11.0-alpha, v0.11.1-alpha and the next release, with the next release's Go 1.27.4 minimum and how to require the nested `backends/armtrustzone` and `backends/tpm` modules. Documentation only; nothing changes for Go callers.
 
-[Unreleased]: https://github.com/jeremyhahn/go-enclave/compare/v0.12.0-alpha...HEAD
+[Unreleased]: https://github.com/jeremyhahn/go-enclave/compare/v0.13.0-alpha...HEAD
+[v0.13.0-alpha]: https://github.com/jeremyhahn/go-enclave/compare/v0.12.0-alpha...v0.13.0-alpha
 [v0.12.0-alpha]: https://github.com/jeremyhahn/go-enclave/compare/v0.11.1-alpha...v0.12.0-alpha

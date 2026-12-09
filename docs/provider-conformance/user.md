@@ -1,6 +1,6 @@
 # Provider conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-09
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For authors of a `KeyProtector` and/or `RootUnsealer` — a TPM, HSM or cloud-KMS
@@ -80,7 +80,8 @@ records why.
 var pe *providertest.PropertyError
 switch {
 case errors.Is(err, providertest.ErrInvalidConfig):
-	// Your Config is wrong (New nil, Modes empty or invalid).
+	// Your Config is wrong (New nil, Modes empty or invalid, or
+	// PublicKey or Forge set without ModePerOperation in Modes).
 case errors.Is(err, providertest.ErrAborted):
 	// The context ended first; the run is incomplete. Raise the deadline.
 case errors.Is(err, providertest.ErrNotMeasured):
@@ -103,13 +104,13 @@ case errors.As(err, &pe):
 | `SkipForgery: "<reason>"` | A public-key provider whose forgery refusal is proved elsewhere, e.g. the device's own test suite | Whether `Unprotect` opens a blob built from your public key is unmeasured; the reason is logged. Without it, `PublicKey` without `Forge` returns `ErrNotMeasured`. |
 | `SingleUseRoot: "<reason>"` | `UnsealRoot` consumes a one-shot handle or session on success | The full-width-write proof and the root-destination spy, which need a second call; the reason is logged. |
 
-Never set either to silence a failure you have not explained.
+Never set any of them to silence a failure you have not explained.
 
 ## Troubleshooting
 
 | Failure | Usual cause |
 |---|---|
-| mode/interface pairing — "ACCEPTED … which Config.Modes does not claim" | The type has a method of the other interface (often a stub `UnsealRoot`). Remove it, or claim and implement the mode. |
+| mode/interface pairing — "the provider implements … so a caller can select …, which Config.Modes does not claim" | The type has a method of the other interface (often a stub `UnsealRoot`). Remove it, or claim and implement the mode. |
 | a blob this provider did not produce is refused | `Unprotect` decrypts without authenticating, or returns an infrastructure error instead of `ErrSealedAuthentication` for a bad blob. |
 | a blob forged from the provider's public key is refused | `Unprotect` opens a public-key wrap without verifying a signature or MAC an attacker cannot make. |
 | Protect and Unprotect are safe for concurrent use | Shared, unsynchronized state: a scratch buffer, a session or a handle that concurrent calls overwrite. |
@@ -120,7 +121,7 @@ Never set either to silence a failure you have not explained.
 | UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), or a partial write. |
 | Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call that never returns. |
 | `ErrNotMeasured` — forged-blob check not run | `PublicKey` is set without `Forge`. Set `Forge`, or `SkipForgery` with the reason. |
-| `ErrNotMeasured` — residue sweep not run | Not Linux, `RLIMIT_MEMLOCK` too low for two locked pages, or `/proc/self/mem` unreadable. Fix the host, or set `SkipResidueSweep` with the reason. |
+| `ErrNotMeasured` — residue sweep not run | Not Linux, `RLIMIT_MEMLOCK` too low for two locked pages, `/proc/self/mem` unreadable, a blind sweep (with the key deliberately resident in a second locked mapping, it found no match outside the needle's own mapping), or a sweep that failed after its control succeeded. Fix the host, or set `SkipResidueSweep` with the reason. |
 
 ## Upgrading
 

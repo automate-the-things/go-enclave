@@ -49,8 +49,9 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 // path, including failure.
 //
 // It returns [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
-// when the kernel refuses the pages (also matching [ErrReleasedWithoutWipe] if
-// the rollback had to unmap unwiped); a failure touches no other enclave. A
+// when the kernel refuses the pages (never [ErrReleasedWithoutWipe]: the
+// rollback wipes the still-writable region first); a failure touches no other
+// enclave. A
 // concurrent [WipeAll] can make a successful return an already-destroyed
 // enclave, so callers constructing during shutdown must check IsAlive.
 //
@@ -310,7 +311,8 @@ func pagesHeld(err error) bool {
 	return errors.As(err, &held)
 }
 
-// lockedPagesHeld reports whether err left pages that are still mlock'd.
+// lockedPagesHeld reports whether err left pages that are still locked, by
+// mlock or, for secretmem, by the kernel.
 func lockedPagesHeld(err error) bool {
 	var held *pagesHeldError
 	return errors.As(err, &held) && held.locked

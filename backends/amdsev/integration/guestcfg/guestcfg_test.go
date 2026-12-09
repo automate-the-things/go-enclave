@@ -2,6 +2,7 @@ package guestcfg
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -39,11 +40,31 @@ func TestAmdSev_ParseRefuses(t *testing.T) {
 }
 
 func TestAmdSev_DefaultRunSelectsByMode(t *testing.T) {
-	if DefaultRun(ModeSNP) == DefaultRun(ModePlain) {
-		t.Fatal("snp and plain select the same in-guest tests")
+	// An SEV-SNP guest runs the conformance, the non-root refusal and the
+	// needle held in a handle from the backend, and never the refusal of a
+	// guest that is not SNP.
+	snp := regexp.MustCompile(DefaultRun(ModeSNP))
+	for _, name := range []string{"TestAmdSev_GuestConformance", "TestAmdSev_GuestNonRootRefusal", "TestAmdSev_GuestHoldNeedle"} {
+		if !snp.MatchString(name) {
+			t.Errorf("DefaultRun(%s) = %q does not select %s", ModeSNP, DefaultRun(ModeSNP), name)
+		}
+	}
+	if snp.MatchString("TestAmdSev_GuestRefusal") {
+		t.Errorf("DefaultRun(%s) = %q selects TestAmdSev_GuestRefusal", ModeSNP, DefaultRun(ModeSNP))
 	}
 	// SEV and SEV-ES guests are not SEV-SNP guests: the backend refuses in
 	// them as in a plain guest, so they run the refusal, not conformance.
+	plain := regexp.MustCompile(DefaultRun(ModePlain))
+	for _, name := range []string{"TestAmdSev_GuestRefusal", "TestAmdSev_GuestHoldNeedle"} {
+		if !plain.MatchString(name) {
+			t.Errorf("DefaultRun(%s) = %q does not select %s", ModePlain, DefaultRun(ModePlain), name)
+		}
+	}
+	for _, name := range []string{"TestAmdSev_GuestConformance", "TestAmdSev_GuestNonRootRefusal"} {
+		if plain.MatchString(name) {
+			t.Errorf("DefaultRun(%s) = %q selects %s, which runs only in an SEV-SNP guest", ModePlain, DefaultRun(ModePlain), name)
+		}
+	}
 	for _, m := range []string{ModeSEV, ModeSEVES} {
 		if got := DefaultRun(m); got != DefaultRun(ModePlain) {
 			t.Errorf("DefaultRun(%s) = %q; want the refusal run %q", m, got, DefaultRun(ModePlain))

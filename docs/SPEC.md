@@ -1,6 +1,6 @@
 # go-enclave specification
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > What the project is and every feature it has. [ROADMAP.md](../ROADMAP.md) carries what is complete and what remains; the two agree.
 > A feature listed here, in any status, is never deleted: not its docs, code or issues. Removing or re-scoping one is a change to this file.
 
@@ -46,7 +46,8 @@ go-enclave never:
   typed error and never touches another enclave.
 - **Adds a dependency to the root module.** The root module requires only
   `golang.org/x/sys`. Device code that needs more lives in a nested module
-  (`backends/tpm`, `backends/armtrustzone`) or out of tree, which requires the
+  (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`,
+  `backends/inteltdx`) or out of tree, which requires the
   root and never the reverse.
 - **Holds keys, performs key operations or attests.** Keys, key operations
   on a device (signing, decryption, key wrapping) and attestation belong to
@@ -110,11 +111,13 @@ scope change, and each ships its migration in
 | build-and-release | shipped | Every gate is a Makefile target that passes offline in the devcontainer, with pinned, checksum-verified tools. A change callers can see adds a changelog fragment. `make release`, `make release-candidate` and `make release-alpha` each cut one kind of release from `main`; the tag's workflow runs the full gate (FIPS and trivy included) and a consumer check, and the commit and tag are signed. [build and release](build-and-release.md). | none |
 | enclave-interface | shipped | The one public interface callers consume: the handle plus capabilities. Constructors return it; concrete types are backend-internal. [#138](../../../issues/138). | none |
 | backend-detection | shipped | `Detect` runs only on an explicit call from `main`, over only the backends the binary registered; probing the host is each backend's own code. Each backend reports its rank, and go-enclave fixes no ranking of its own. It selects the most secure usable backend, the memory enclave when nothing else is usable, and reports why each other was passed over. [#190](../../../issues/190). | [backend-detection/](backend-detection/user.md) |
-| public-release | in progress | The first public release is a plain `vX.Y.Z` tag cut from `main` with `make release`, after a release candidate has passed its tag workflow and staging. The published tree is the tag's tree and names no private host (`make check-releasability`). From that release on, a breaking change ships with its migration in [Upgrading](README.md#upgrading). [#548](../../../issues/548). | [build and release](build-and-release.md) |
+| public-release | in progress | The first public release is an alpha `vX.Y.Z-alpha` tag cut from `main` with `make release-alpha`; its tag's release workflow passes. The backend modules get path-prefixed alpha tags `backends/<module>/vX.Y.Z-alpha`. The published tree is the tag's tree and names no private host (`make check-releasability`). From that release on, a breaking change ships with its migration in [Upgrading](README.md#upgrading). [#548](../../../issues/548). | [build and release](build-and-release.md) |
 | linux-secretmem | shipped | A Linux-only software backend (`NewSecretMemory`) holding material in `memfd_secret(2)` memory, which is locked, out of core dumps and the kernel direct map, and refuses `/proc/<pid>/mem`, `process_vm_readv` and other GUP access. It passes `backendtest` and reports rank 1, above the memory enclave and below every hardware backend. On a host that refuses `memfd_secret` (`ENOSYS`, `EPERM`, `ENOMEM`) detection keeps the memory enclave and reports why. Off Linux it is a build-only stub. [#261](../../../issues/261). | [linux-secretmem/](linux-secretmem/user.md) |
 | open-in-secretmem | shipped | `Sealed.OpenIn` into a linux-secretmem backend decrypts straight into the new handle's `memfd_secret(2)` pages, admitted against that backend's budget first: no scratch enclave, import or heap buffer holds the plaintext. A tampered value is refused with `ErrSealedAuthentication` and a cancelled context with `ErrOpenFailed`. A refused `memfd_secret` fails the open; it never falls back to a weaker destination. [#263](../../../issues/263). | [linux-secretmem/](linux-secretmem/user.md) |
 | arm-trustzone | in progress | The only hardware backend, to become the secure-world memory backend. **Planned**: material lives in secure-world RAM, reached through trusted-firmware's vault trusted application over OP-TEE, at microseconds per access. It is for short-lived open/use/close of secrets, not hot bulk buffers. It is the nested module `backends/armtrustzone`, pure Go over the Linux TEE driver (`/dev/tee0`) with the GlobalPlatform TEE Client API's semantics, at rank 2, and passes `backendtest` on an OP-TEE fixture (`make integration-test-arm-trustzone`). **Bench targets**: a benchmark on the i.MX 95 measures open/use/close operations per second (target: thousands per second) and per-access latency (target: microseconds); the measured figures are to be recorded by the benchmark. **Today** the backend probes the trusted application and `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application's random-number command, so the bytes stay readable by the normal-world process and kernel: no hardware isolation of the stored bytes yet. The benchmark harness ships: `BenchmarkOpenUseClose` and `BenchmarkAccess` record ops/s and ns/access over the commands the trusted application has today, on the OP-TEE fixture on QEMU, whose figures are fixture figures, not hardware figures. The vault storage waits on trusted-firmware publishing the vault trusted application's interface ([open items](backends/arm-trustzone-design.md#vault-storage)); the vault storage and the i.MX 95 figures remain. [Design](backends/arm-trustzone-design.md), [engineering](backends/engineering.md#arm-trustzone). [#549](../../../issues/549). | [backends/](backends/user.md#arm-trustzone) |
-| confiner | future | The `Confiner` capability (`ConfinesProcess`): the process or VM runs inside the protected environment, at RAM speed, so its ordinary memory is the platform's protected memory. The Confiner covers Intel SGX, Intel TDX and Arm CCA; AMD SEV-SNP is its own row, confiner-sev-snp. each platform's backend implements the backend seam and `Confiner` and passes `backendtest` ([out-of-tree backend](backends/architecture.md#an-out-of-tree-backend)). Attestation of the environment is go-xkms's ([scope](#scope)). Testing needs the hardware: SGX needs a Xeon Scalable CPU (Ice Lake-SP or newer) with Flexible Launch Control, and client CPUs no longer have SGX. [#550](../../../issues/550). | [backends/](backends/api.md) |
+| confiner-tdx | future | The `Confiner` capability (`ConfinesProcess`) for a process inside an Intel TDX trust domain: the process runs inside the protected environment, at RAM speed, so its ordinary memory is the platform's protected memory. It is the nested module `backends/inteltdx` (its own `go.mod`), which requires a released root and never the reverse, implements the backend seam and `Confiner`, and passes `backendtest` on the hardware ([out-of-tree backend](backends/architecture.md#an-out-of-tree-backend)). `ConfinesProcess()` is true only inside a trust domain whose attributes have debugging off; on the host, in a plain KVM guest and in a debuggable trust domain, construction refuses with a typed error and claims nothing. Attestation of the trust domain is go-xkms's ([scope](#scope)). Testing needs the hardware: a 5th Gen Xeon Scalable or Xeon 6 CPU with TDX on. [Design](backends/intel-tdx.md). [#550](../../../issues/550). | [backends/](backends/api.md) |
+| confiner-cca | future | The `Confiner` capability (`ConfinesProcess`) for a process inside an Arm CCA Realm: the process runs inside the protected environment, at RAM speed, so its ordinary memory is the platform's protected memory. Its backend implements the backend seam and `Confiner` and passes `backendtest` on the hardware ([out-of-tree backend](backends/architecture.md#an-out-of-tree-backend)). `ConfinesProcess()` is true only inside a Realm with debugging off; elsewhere construction refuses with a typed error and claims nothing. Attestation of the Realm is go-xkms's ([scope](#scope)). Testing needs the hardware: an Armv9-A host with the Realm Management Extension (RME); no emulator stands in for it. [#550](../../../issues/550). | [backends/](backends/api.md) |
+| confiner-sgx | future | The `Confiner` capability (`ConfinesProcess`) for a process inside an Intel SGX enclave under a library OS: the process runs inside the protected environment, at RAM speed, so its ordinary memory is the platform's protected memory. Its backend implements the backend seam and `Confiner` and passes `backendtest` on the hardware ([out-of-tree backend](backends/architecture.md#an-out-of-tree-backend)). `ConfinesProcess()` is true only inside a production (non-debug) enclave; elsewhere construction refuses with a typed error and claims nothing. Attestation of the enclave is go-xkms's ([scope](#scope)). Testing needs the hardware: a Xeon Scalable CPU (Ice Lake-SP or newer) with Flexible Launch Control; client CPUs no longer have SGX. [#550](../../../issues/550). | [backends/](backends/api.md) |
 | confiner-sev-snp | in progress | The `Confiner` capability for a process inside an AMD SEV-SNP guest. It is the nested module `backends/amdsev` (its own `go.mod`), which requires a released root and never the reverse, implements the backend seam and `Confiner` (`ConfinesProcess`), and passes `backendtest` ([out-of-tree backend](backends/architecture.md#an-out-of-tree-backend)). Inside an SEV-SNP guest `ConfinesProcess()` is true and `CapabilityConfine` is claimed, and the backend's handles are the root's locked-memory enclaves, whose pages SNP encrypts against the host. On the host, in a plain KVM guest and in an SEV or SEV-ES guest without SNP, construction refuses with a typed error and claims nothing. **Acceptance** is what the `amd-sev` hardware job (`make integration-test-amd-sev` for `sev sev-es`, on the self-hosted SEV host) checks today: in an SEV guest and an SEV-ES guest booted from the same image, and on the host, construction refuses with the step named and claims nothing; and a needle each of those guests holds is not found by a root scan of its VMM process's memory on the host, while the control, the same image booted as a plain KVM guest, is found. The SNP conformance, `backendtest.TestBackend` and the host scan inside an SNP guest with the plain KVM control, waits on an SEV-SNP host and the gated `amd-sev-snp` job, and is not part of this row's acceptance. Attestation of the guest and hardware key protectors are go-xkms's ([scope](#scope)). [Design](backends/amd-sev-snp.md). [#523](../../../issues/523). | [backends/](backends/amd-sev-snp.md) |
 | maintenance | in progress | The standing maintenance row. Dependency updates (dependabot and manual bumps) and CI configuration (`ci.yml` template adoptions, workflow fixes) land from its standing row branch. The row never closes and gates no release. Acceptance: no dependency or CI branch lives outside this row. [#551](../../../issues/551). | [build and release](build-and-release.md) |
 
@@ -123,8 +126,10 @@ scope change, and each ships its migration in
 - **SDK**: the Go package `github.com/jeremyhahn/go-enclave` (package
   `enclave`); [documentation index](README.md), API reference on
   [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
-- **SDK, nested modules**: `backends/tpm` (package `tpm`) and
-  `backends/armtrustzone` (package `armtrustzone`), each its own Go module.
+- **SDK, nested modules**: `backends/tpm` (package `tpm`),
+  `backends/armtrustzone` (package `armtrustzone`), `backends/amdsev`
+  (package `amdsev`) and `backends/inteltdx` (package `inteltdx`), each its
+  own Go module.
 - **SDK, provider authors**: `providertest`;
   [provider-conformance](provider-conformance/api.md).
 - **SDK, backend authors**: `backendtest`;
@@ -137,8 +142,9 @@ scope change, and each ships its migration in
 The next release is the first public release (public-release). It is cut
 when:
 
-1. Every feature marked shipped holds on `main`. The confiner and
-   confiner-sev-snp rows and the arm-trustzone vault storage are not part of it.
+1. Every feature marked shipped holds on `main`. The confiner-tdx,
+   confiner-cca, confiner-sgx and confiner-sev-snp rows and the arm-trustzone
+   vault storage are not part of it.
    The maintenance row is standing and gates no release.
 2. Every change since the last release passed CI and one review.
 3. CI runs build, unit, integration, security and dependency checks
@@ -146,13 +152,17 @@ when:
    `make deps-check`), all in the project devcontainer image.
 4. Every module's dependencies are at their latest release (`make deps-check`).
 5. `make check-releasability` passes on `main`: no tracked file names a
-   private host, address or workstation path.
-6. A release candidate is cut from `main` with
-   `make release-candidate VERSION=vX.Y.Z-rc.N`, its tag's release workflow
-   passes (`make release-verify`, the full gate with FIPS and trivy, and
-   `make consumer-check`), and it stays one week in staging with every
-   integration suite green.
-7. A maintainer confirms the version, and `make release VERSION=vX.Y.Z` cuts
-   it from `main`; its tag's release workflow passes.
-8. The release is published to GitHub as one commit whose tree is
-   byte-identical to the tag's tree.
+   private host, address or workstation path. The agent instruction files
+   (`CLAUDE.md`, `AGENTS.md`, `.claude/`) are in the published tree and are
+   scanned like any tracked file.
+6. A maintainer confirms the version, and
+   `make release-alpha VERSION=vX.Y.Z-alpha` cuts it from `main`; its tag's
+   release workflow passes (`make release-verify`, the full gate with FIPS
+   and trivy, and `make consumer-check`), and `make release-tree-check`
+   passes on the tag.
+7. After `backends/<module>/go.mod` requires the root at that alpha, each
+   backend module (`backends/tpm`, `backends/armtrustzone`,
+   `backends/amdsev`, `backends/inteltdx`) is tagged `backends/<module>/vX.Y.Z-alpha` on that
+   `main` commit, and `make consumer-check` passes for each.
+8. The published commit is the alpha tag's own commit on `main`; no
+   separate publication commit is made.

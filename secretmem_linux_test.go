@@ -339,7 +339,7 @@ func TestLinuxSecretmem_TouchFaultIsTyped(t *testing.T) {
 	// A shared mapping past the end of an empty memfd faults with SIGBUS on first touch.
 	fd, err := unix.MemfdCreate("secretmem-fault", unix.MFD_CLOEXEC)
 	if err != nil {
-		t.Skipf("memfd_create refused (%v): the fault stand-in needs it", err)
+		t.Fatalf("memfd_create refused (%v): the fault stand-in needs it, and the unit suite's kernel prerequisite (Linux 3.17+) includes it", err)
 	}
 	defer unix.Close(fd)
 	p, err := unix.Mmap(fd, 0, int(pageSize), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
@@ -355,17 +355,20 @@ func TestLinuxSecretmem_TouchFaultIsTyped(t *testing.T) {
 	}
 }
 
-// requireMemfdSecret skips where this host refuses memfd_secret, saying why.
-func requireMemfdSecret(t *testing.T, b *secretMemory) {
+// mustProbeMemfdSecret fails the test where this host refuses memfd_secret,
+// naming the refusal and the prerequisite the unit suite needs: memfd_secret
+// enabled (Linux 5.14+, on by default from 6.5, not secretmem.enable=0), not
+// filtered by a seccomp profile or an LSM, and RLIMIT_MEMLOCK headroom.
+func mustProbeMemfdSecret(t *testing.T, b *secretMemory) {
 	t.Helper()
 	if err := b.Probe(context.Background()); err != nil {
 		switch {
 		case errors.Is(err, unix.ENOSYS):
-			t.Skipf("memfd_secret is disabled, absent or filtered here (ENOSYS: secretmem.enable=0, a kernel before 5.14, or a seccomp profile): %v", err)
+			t.Fatalf("memfd_secret is disabled, absent or filtered here (ENOSYS: secretmem.enable=0, a kernel before 5.14, or a seccomp profile); the unit suite needs memfd_secret enabled and not filtered: %v", err)
 		case errors.Is(err, unix.EPERM):
-			t.Skipf("memfd_secret is filtered here (EPERM: a seccomp profile or LSM): %v", err)
+			t.Fatalf("memfd_secret is filtered here (EPERM: a seccomp profile or LSM); the unit suite needs memfd_secret not filtered by seccomp or an LSM: %v", err)
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.ENOMEM):
-			t.Skipf("memfd_secret has no memory or lock headroom here: %v", err)
+			t.Fatalf("memfd_secret has no memory or lock headroom here; the unit suite needs RLIMIT_MEMLOCK headroom for memfd_secret: %v", err)
 		}
 		t.Fatalf("Probe = %v", err)
 	}
@@ -373,7 +376,7 @@ func requireMemfdSecret(t *testing.T, b *secretMemory) {
 
 func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 	b, a := newSecretMemoryForTest(t, 1<<20)
-	requireMemfdSecret(t, b)
+	mustProbeMemfdSecret(t, b)
 	want := []byte("held in memfd_secret pages")
 	h := checkSecretHandle(t, b, a, want)
 	defer func() {
@@ -396,7 +399,7 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 	}
 	mem, err := os.Open("/proc/self/mem")
 	if err != nil {
-		t.Skipf("/proc/self/mem is not readable here (%v)", err)
+		t.Fatalf("/proc/self/mem is not readable here (%v); the unit suite needs a readable /proc", err)
 	}
 	defer mem.Close()
 	got := make([]byte, len(want))

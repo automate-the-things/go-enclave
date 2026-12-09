@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -95,14 +95,16 @@ The bytes cross a buffer shared between the secure world and the normal
 world: the `MEMREF` parameter. Whatever the TA holds in the secure world
 before it writes that buffer is the TA's to wipe. On the go-enclave side:
 
-- **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM`, the
-  handle's own locked, guarded pages are registered with
-  `TEE_IOC_SHM_REGISTER` and the TA writes into them. There is no copy, and
+- **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM` and
+  accepts the handle's own locked, guarded pages through
+  `TEE_IOC_SHM_REGISTER`, the TA writes into them. There is no copy, and
   the handle's own zeroization on `Destroy` wipes the bytes. Each buffer whose
   address is passed to the driver is pinned (`runtime.Pinner`) until the
   driver releases it.
-- **Driver shared memory.** Otherwise the backend allocates driver shared
-  memory (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
+- **Driver shared memory.** Otherwise, when the driver does not claim the
+  capability or refuses to register the pages (secretmem pages, for one,
+  cannot be pinned), the backend allocates driver shared memory
+  (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
   zeroes the shared buffer after each copy and before `munmap`, on every path,
   an error or a cancelled `ctx` included.
 
@@ -123,9 +125,11 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
   `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
   and refused above 4096 bytes. Any other failure, or a reported size of zero
   or above the buffer, is a `*CommandError` (`ErrCommandFailed`).
-- **UNSEAL's output.** When the driver registers memory, the TA writes into
-  the caller's `key` directly. Otherwise the plaintext lands in driver shared
-  memory, is copied into `key`, and the shared memory is wiped.
+- **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
+  registers `key`'s pages, the TA writes into the caller's `key` directly.
+  Otherwise, a registration the driver refuses included, the plaintext lands
+  in driver shared memory, is copied into `key` when its size is `len(key)`,
+  and the shared memory is wiped.
 - **Error mapping.** On UNSEAL, `TEE_ERROR_MAC_INVALID`,
   `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`), `TEE_ERROR_SHORT_BUFFER` and a
   plaintext of a length other than `len(key)` all match
@@ -240,7 +244,8 @@ Where it runs:
 The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
 figures and say nothing about any hardware. The SPEC's targets (thousands of
 open/use/close operations per second, microseconds per access) are for an
-i.MX 95, and no figure from one is recorded yet.
+i.MX 95, and no figure from one is recorded yet: the board and its operator
+are still to be named ([Decisions](#decisions)).
 
 ## Vault storage
 
@@ -248,8 +253,9 @@ The SPEC plans material held in secure-world RAM by trusted-firmware's vault
 trusted application, reached over OP-TEE. No vault TA interface is
 published at the pinned release or anywhere this repository can cite, and
 go-enclave designs nothing in place of an interface trusted-firmware owns.
-The client is not written until that interface fixes each of these, and
-none has a value here yet:
+The interface comes from trusted-firmware's vault TA release. The client is
+not written until that interface fixes each of these, and none has a value
+here yet:
 
 | Open item | What the interface must fix |
 |---|---|
@@ -264,6 +270,32 @@ none has a value here yet:
 When it is published, its text goes into
 [docs/reference/](../reference/README.md) with an index row, and the client,
 its fake-TEE tests and its benchmark path follow.
+
+### Decisions
+
+These are settled for the vault, ahead of its interface:
+
+1. **The interface comes first, from trusted-firmware.** trusted-firmware
+   publishes the vault TA interface in its vault trusted application work.
+   Every go-enclave slice of the vault (the client commands, the backend
+   handle, conformance and benchmarks) waits for that interface to be
+   released, and the open-items table above stays until then.
+2. **RAM only.** Items are held in secure-world RAM and never in flash: no
+   RPMB and no REE file system. An item does not outlive the secure world
+   that holds it.
+3. **Use is a read.** Using an item reads it out: `ByteAccess.WithBytes`
+   copies the item into a locked normal-world buffer for the callback, and
+   wipes the buffer when the callback returns. No operation on the item runs
+   in the secure world on the caller's behalf.
+4. **A TA without the vault.** When the TA does not announce the vault, the
+   vault calls return a typed error. `Random` stays as it is: its bytes are
+   held in locked normal-world pages, not in the secure world.
+5. **The fixture image comes from trusted-firmware.** trusted-firmware builds
+   and publishes the OP-TEE fixture image in its release, and go-enclave pins
+   that image by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
+6. **The hardware board is not yet named.** The i.MX 95 benchmark board and
+   its operator are still to be named, and the hardware figures
+   ([Benchmark](#benchmark)) wait for them.
 
 ## Design choices
 
@@ -304,9 +336,10 @@ types, `TEEC_UUID`). It does not use cgo over OP-TEE's `libteec`.
 ### The fixture runs in its own image
 
 The `optee` CI job runs in a prebuilt OP-TEE QEMU fixture image, not in
-go-enclave's toolchain image. The fixture's host packages belong to the
-fixture; copying them into the toolchain image would grow every other job's
-image and drift from the pin. A local run without `OPTEE_FIXTURE_IMAGE` builds
+go-enclave's toolchain image. trusted-firmware builds and publishes that
+image in its release, and go-enclave pins it by digest. The fixture's host
+packages belong to the fixture; copying them into the toolchain image would
+grow every other job's image and drift from the pin. A local run without `OPTEE_FIXTURE_IMAGE` builds
 the stack on the host instead, which fetches and builds several GB on its
 first run.
 
@@ -319,7 +352,9 @@ first run.
   `*PlatformError` before any I/O.
 - Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
 - Store material in secure-world RAM: the vault TA interface is not yet
-  published ([Vault storage](#vault-storage)).
+  released by trusted-firmware ([Vault storage](#vault-storage)). When it
+  is, items stay in RAM and are never written to flash, RPMB or the REE file
+  system ([Decisions](#decisions)).
 
 ## References
 

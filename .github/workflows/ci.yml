@@ -1,4 +1,76 @@
-# ci-template: v1.79 — canonical CI for all first-party Go repos.
+# ci-template: v1.81.1 — canonical CI for all first-party Go repos.
+# v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on
+# trusted-firmware #1388, #1400 and #1402): ci.yml's pull_request trigger
+# never takes `labeled` or `unlabeled`, and CI Gate's `name:` is the literal
+# `CI Gate`, never an expression. trusted-firmware kept v1.70's `unlabeled`
+# customization (the type, an `unlabeled` clause in the preflight,
+# Signatures and CI Gate `if:`s and the concurrency group, and the gate
+# named `CI Gate` or `CI Gate (not run)` by an expression). Removing any
+# label but needs-owner started a run that skipped every job; a skipped job
+# never evaluates its name expression, so the newest run on the head carried
+# no `CI Gate` check and the merge queue said "Required status check CI Gate
+# is expected". A held run restarts by a re-run (v1.67 (1)). The template's
+# workflow text is unchanged; testdata/ci-trigger-gate-name-tests.py now
+# refuses either form, in the template and, given a path, in a
+# repository's own ci.yml.
+# v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to
+# the lint job on a pull request whose diff changes a go.mod or go.sum (the
+# v1.74 step, restored): step `govulncheck (go.mod or go.sum changed,
+# v1.81)`, on a pull_request run when preflight's `gomod` is true (a diff
+# that cannot be read counts as a change), with the network
+# (IN_IMAGE_NETWORK=bridge) for the vulnerability database. A finding exits
+# non-zero and fails the lint job, so CI Gate. Every other pull request
+# skips it and stays hermetic; the nightly scans.yml still covers main.
+# (2) A failed scheduled run is never silent: the new job `failure-issue`
+# (after CI Gate, not in it; it needs every job, `if: always()`) calls
+# failure-issue.yml v1 (ships beside this file) on every schedule run on
+# github.com. A failed run opens or updates the workflow's ONE issue,
+# `[failure-issue] CI failed on main`, listing the failed jobs, labelled
+# `main-fix` and `task:ready`, on the milestone "Dev complete" (without it,
+# and saying so, where it does not exist); the next green schedule run
+# closes it. It uses this run's GITHUB_TOKEN (`issues: write` on that job
+# only). nightly.yml v1.14, fuzz.yml v3, codeql.yml v1.1 and
+# toolchain-image.yml v2 take the same job. It never runs on pull_request
+# or merge_group.
+# (3) cancel-in-progress is an expression, true on a pull request only:
+# false on a push, on merge_group and on schedule. A superseded pull
+# request run is still cancelled (its group is its ref, refs/pull/<n>/merge);
+# a push to main, a queue run or a schedule run is never cancelled even if a
+# second run joins its group (a cancelled schedule run would open no failure
+# issue). code-review.yml v5.14.9 and signatures.yml v2 do the same;
+# docs-ci.yml v7 gets a group; the new pr-closed.yml v1 cancels a closed
+# pull request's queued and running pull_request runs and code-review runs
+# of that pull request only. testdata/ci-v181-tests.py holds the cases.
+# v1.80 (2026-12-03): security scanning leaves
+# the pull request pipeline, and the merge queue stops repeating it.
+# (1) The lint job no longer runs `make gosec` (v1.42) or the v1.74
+# govulncheck step; it is `Lint [lint, build tags]`. gosec, govulncheck,
+# go mod verify, trivy fs and trivy image run nightly on main in
+# scans.yml (scans-template v1.1, called by nightly.yml v1.13), which fails
+# on a finding and opens or comments on one issue labelled `security`. trivy and CodeQL were already
+# off the PR (nightly.yml, codeql.yml); the toolchain image publish keeps
+# its trivy gate. preflight still exports `gomod` for a repository's own use.
+# (2) The new job `gitleaks` scans the pull request's diff only (the commits
+# it adds; on a merge_group run the queue's base to head) with a pinned
+# gitleaks release whose SHA-256 is checked, on a hosted runner. CI Gate
+# requires it on pull_request and merge_group (check class `diff`).
+# (3) Merge queue proof: on a pull_request run preflight records the tree
+# it tests (`::notice title=tested-tree::`). On a merge_group run whose
+# head ref names one pull request, preflight reads that PR's successful
+# pull_request runs of this workflow and, when one recorded this very tree
+# and has a green CI Gate, lists in `mq_skip` each of lint, image,
+# lint-gates, template-harness, integration and gitleaks that succeeded
+# there. Those jobs skip and CI Gate passes them on that run's result
+# (`mq_proof`). The tree holds the workflow too, so the proving run ran the
+# same jobs on the same files. A different tree (main moved, a group of two
+# or more PRs) or any read that fails leaves `mq_skip` empty: every job runs.
+# Integration, which a PR run skips unless labelled ci:full, still runs in
+# the queue. preflight gets `checks: read` to read the annotation.
+# (4) Unit, race and coverage stay one run: `make coverage` (-race and the
+# threshold, v1.23). A repository's CUSTOMIZE unit, race or coverage jobs
+# fold into it when they cover the same packages and tags. CUSTOMIZE
+# (go-enclave): the sharded `coverage` matrix job is that one run, split
+# by package; it stays, with its CI Gate lines.
 # v1.79 (2026-12-03, Tenant Agent order 05:45Z, owner: both pools full):
 # two-way overflow in `Balanced runner pool (ruling 1137)`, ahead of every
 # other choice, for a public repository on a pull request, a push to main
@@ -14,7 +86,6 @@
 # repository keeps the v1.62 choice (no hosted spend). Jobs already queued
 # keep their label; the rule places each new run. testdata/runner-select-tests.py
 # part W holds the cases.
-# v1.78 (2026-12-03, DS-11247, Tenant Agent order 04:47Z): the template's
 # v1.78 (2026-12-03, DS-11247, Tenant Agent order 04:47Z): the template's
 # harness scripts (testdata/*-tests.py, run through the repository's Go
 # wrappers) get a job of their own, `template-harness`, on a hosted
@@ -527,8 +598,8 @@
 # resolves, on some event, to anything but a standard GitHub-hosted image
 # (ubuntu-latest, ubuntu-24.04, ubuntu-22.04, their -arm forms, ubuntu-slim),
 # unless the runs-on line carries `# self-hosted: <reason>` (CUSTOMIZE: the
-# jobs that cannot fit a standard runner, 4 vCPU, 16 GB, about 14 GB of disk
-# and about 45 GB after `Free runner disk`: very large images or memory,
+# jobs that cannot fit a standard runner, 4 vCPU, 16 GB, about 87 GiB of disk
+# free on ubuntu-latest and about 106 GiB after `Free runner disk`: very large images or memory,
 # privileged devices, hardware); (d) it names a larger runner (cores, large,
 # xlarge, gpu), refused even with a reason, since a larger runner bills on a
 # public repository. Every template job already passes; a repository adopts
@@ -1255,6 +1326,12 @@
 # host-specific steps are guarded on github.server_url (devops.md §1).
 
 name: CI
+# v1.81 (Tenant Agent review 2026-12-04 15:00Z): a pull_request run's
+# run-name names its PR number, base and head, so pr-closed.yml cancels only
+# that PR's runs. A run's `pull_requests` list holds every open PR on its
+# head, so one branch with PRs into two bases would let closing one cancel the
+# other's CI. Every other event keeps a plain title: event and ref.
+run-name: "${{ github.event_name == 'pull_request' && format('CI: PR #{0} into {1} at {2}', github.event.pull_request.number, github.event.pull_request.base.ref, github.event.pull_request.head.sha) || format('CI: {0} on {1}', github.event_name, github.ref_name) }}"
 
 on:
   push:
@@ -1314,9 +1391,17 @@ on:
 # v1.64: a merge_group run falls to the last branch, github.ref, which is its
 # queue ref (gh-readonly-queue/main/pr-<n>-<sha>): one group per queue entry,
 # so no queue run cancels another; the queue itself removes entries.
+# v1.81 (Tenant Agent order 2026-12-04 12:40Z; schedule added on review of
+# the template): cancel-in-progress is false on a push, on merge_group and
+# on schedule, so none is ever cancelled, and true on every other event (a
+# pull request's newer head cancels the older run). A schedule run keeps
+# `schedule-{repository}`: a second one waits for the first (ruling 255)
+# instead of cancelling it. Gitea 1.27.1, which never released a run
+# under v1.22.1's expression, is retired (ruling 688); a repository still
+# running on Gitea Actions keeps v1.80's literal `true`.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'merge_group' && github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -1350,11 +1435,13 @@ env:
   CI_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
   # v1.76 (Tenant Agent order 17:34Z, item 412): a ci:full pull request runs
   # the Integration job only when a changed file matches this extended
-  # regex. CUSTOMIZE: narrow it to the paths the integration tests exercise
-  # (the packages they import, their compose files, the image inputs). The
-  # default matches every file, so every ci:full PR runs Integration. The
-  # merge_group run and main never read it: they are always the full tier.
-  INTEGRATION_PATTERN: '.'
+  # regex. CUSTOMIZE (go-enclave): the integration suite and test/internal, the
+  # root package's .go files (the userns test compiles its tests), go.mod and
+  # go.sum, the packages the suite imports, the devcontainer and compose files,
+  # the Makefile, the scripts the ci-integration target runs and this workflow; docs,
+  # Markdown, changelog fragments, other workflows and the build gates miss it.
+  # The merge_group run and main never read it: they are always the full tier.
+  INTEGRATION_PATTERN: '^((test/(integration|internal)|internal|backendtest|providertest|build/docker)/.*([^d]|[^m]d|[^.]md)$|[^/]+\.go$|go\.(mod|sum)$|Makefile$|scripts/(lib|tool|tool-pins|install-tools|in-toolchain-image|devcontainer|integration-image|integration-test|userns-test|reap-stale-ci-stacks|coverage-gate)\.sh$|\.github/workflows/ci\.yml$)'
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
@@ -1503,11 +1590,13 @@ jobs:
       actions: read
       contents: read
       pull-requests: read     # v1.67: the hold step reads the live PR
+      checks: read            # v1.80: the merge queue proof reads a PR run's tested-tree annotation
     env:
       OBJSTORE_SEAMS: ''      # CUSTOMIZE
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
+      gomod: ${{ steps.diff.outputs.gomod }}             # v1.74: the PR changes a go.mod or go.sum
       integration_paths: ${{ steps.diff.outputs.integration_paths }}   # v1.76
       # CUSTOMIZE: true when a pull request changes the TPM provider, its
       # swtpm fixture or this workflow; the tpm-swtpm job's steps read it.
@@ -1516,6 +1605,12 @@ jobs:
       optee: ${{ steps.optee.outputs.optee }}
       verdict: ${{ steps.guard.outputs.verdict }}
       proof: ${{ steps.guard.outputs.proof }}   # v1.30
+      # v1.80: the tree this run tests; on a merge_group run, the jobs a green
+      # pull_request run of the same tree proved (`,lint,image,`, empty when
+      # none) and that run's id.
+      tree: ${{ steps.tree.outputs.tree }}
+      mq_skip: ${{ steps.tree.outputs.mq_skip }}
+      mq_proof: ${{ steps.tree.outputs.mq_proof }}
       hold: ${{ steps.hold.outputs.reason }}     # v1.67: why a run is held
       # v1.48 (ruling 1024): runs-on JSON for the two hosted-capable classes,
       # read as fromJSON(needs.preflight.outputs.runner_docker) by every job
@@ -2093,7 +2188,7 @@ jobs:
             return "$rc"
           }
           tpm=false workflows=true
-          docs_only=false lint_gates=true integration_paths=true
+          docs_only=false lint_gates=true gomod=false integration_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
               found INTEGRATION_PATTERN || integration_paths=false
@@ -2111,6 +2206,11 @@ jobs:
                 if found TPM_PATTERN; then
                   tpm=true
                 fi
+                # v1.74: gomod is true on a PR whose diff changes a go.mod or
+                # go.sum, ci:full or not, and on a PR whose diff cannot be read.
+                if grep -qE '(^|/)go\.(mod|sum)$' <<< "$files"; then
+                  gomod=true
+                fi
                 if ! grep -q '^\.github/workflows/' <<< "$files"; then
                   workflows=false
                 fi
@@ -2118,18 +2218,127 @@ jobs:
               fi
             else
               tpm=true   # an unknown diff runs the TPM suite rather than skip it
+              gomod=true
             fi
           fi
-          echo "docs only: $docs_only; lint-gates: $lint_gates; workflows changed: $workflows"
+          echo "docs only: $docs_only; lint-gates: $lint_gates; workflows changed: $workflows; go.mod or go.sum changed: $gomod"
           echo "integration paths: $integration_paths"
           {
             echo "docs_only=$docs_only"
+            echo "gomod=$gomod"
             echo "integration_paths=$integration_paths"
             echo "lint_gates=$lint_gates"
             echo "workflows=$workflows"
           } >> "$GITHUB_OUTPUT"
           echo "tpm paths: $tpm"
           echo "tpm=$tpm" >> "$GITHUB_OUTPUT"
+
+      # v1.80: the merge queue runs
+      # the heavy jobs only for what the pull request run did not test. A
+      # pull_request run records the tree it tests (the merge of the PR into
+      # its base) as an annotation on this job. A merge_group run on
+      # github.com takes the PR number from its head ref
+      # (gh-readonly-queue/<base>/pr-<n>-<sha>), reads that PR's head SHA, its
+      # last 20 successful pull_request runs of this workflow on that head,
+      # and in each, newest first, this job's `tested-tree` annotation. The
+      # first run whose annotation is this commit's tree and whose CI Gate
+      # succeeded is the proof: each of MQ_PROOF_JOBS whose jobs (by name
+      # prefix, at least one) all succeeded there goes into `mq_skip`, and
+      # that job skips here. Equal trees mean equal files, the workflow
+      # included. A group of two or more PRs, or a base that moved since the
+      # PR run, gives another tree and no proof. A reply that is not 200, a
+      # field missing or a head ref that names no PR leaves `mq_skip` empty:
+      # every job runs (any doubt runs). The token reaches curl as a header
+      # from a file descriptor. It runs no repository code.
+      - name: Tested tree and merge queue proof (v1.80)
+        id: tree
+        if: ${{ steps.guard.outputs.verdict != 'held' && steps.guard.outputs.verdict == 'run' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          EVENT: ${{ github.event_name }}
+          SERVER: ${{ github.server_url }}
+          MQ_REF: ${{ github.event.merge_group.head_ref }}
+          GH_RUNS_API: ${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
+          GH_REPO_API: ${{ github.api_url }}/repos/${{ github.repository }}
+          JOB_TOKEN: ${{ github.token }}
+          # <gate check key>=<job name prefix>, one per line. CUSTOMIZE: a
+          # repository job that a green PR run of the same tree proves (an
+          # extra lint or unit job) may be added here, with the same
+          # `!contains(needs.preflight.outputs.mq_skip, ',<key>,')` in its
+          # `if:` and its check line in CI Gate.
+          MQ_PROOF_JOBS: |
+            lint=Lint [
+            image=Devcontainer image [
+            lint-gates=Lint Gates [
+            template-harness=Template Harness [
+            integration=Integration [
+            gitleaks=Gitleaks [
+        run: |
+          set -uo pipefail
+          tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || tree=
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = pull_request ]; then
+            if [ -n "$tree" ]; then
+              echo "::notice title=tested-tree::$tree"
+            else
+              echo "::warning::the tested tree could not be read: a merge_group run of this PR runs every job"
+            fi
+            exit 0
+          fi
+          get() {
+            [ "$(curl -sS --max-time 30 -o "$2" -w '%{http_code}' \
+              -H @<(printf 'Authorization: Bearer %s\n' "$JOB_TOKEN") \
+              -H 'Accept: application/vnd.github+json' "$1")" = 200 ]
+          }
+          # mq: sets SKIP and PROOF; returns 1 when a read fails.
+          mq() {
+            local pr head id pre t key prefix
+            pr=$(sed -nE 's#^(refs/heads/)?gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\2#p' <<<"$MQ_REF")
+            if [ -z "$pr" ]; then
+              echo "head ref '$MQ_REF' names no pull request"
+              return 0
+            fi
+            get "$GH_REPO_API/pulls/$pr" "$RUNNER_TEMP/mq-pr.json" || return 1
+            head=$(jq -er '.head.sha | strings' "$RUNNER_TEMP/mq-pr.json") || return 1
+            get "$GH_RUNS_API?event=pull_request&head_sha=$head&status=success&per_page=20" "$RUNNER_TEMP/mq-runs.json" || return 1
+            jq -e '.workflow_runs | type == "array"' "$RUNNER_TEMP/mq-runs.json" >/dev/null || return 1
+            while read -r id; do
+              get "$GH_REPO_API/actions/runs/$id/jobs?per_page=100" "$RUNNER_TEMP/mq-jobs.json" || return 1
+              jq -e '.jobs | map(select(.name == "CI Gate")) | length > 0 and all(.conclusion == "success")' \
+                "$RUNNER_TEMP/mq-jobs.json" >/dev/null || continue
+              pre=$(jq -r '[.jobs[] | select(.name | startswith("Preflight [")) | .id] | if length == 1 then .[0] else "" end' "$RUNNER_TEMP/mq-jobs.json")
+              [ -n "$pre" ] || continue
+              get "$GH_REPO_API/check-runs/$pre/annotations?per_page=100" "$RUNNER_TEMP/mq-ann.json" || return 1
+              t=$(jq -r '[.[]? | select(.title == "tested-tree") | .message] | if length == 1 then .[0] else "" end' "$RUNNER_TEMP/mq-ann.json")
+              [ "$t" = "$tree" ] || continue
+              PROOF=$id
+              while IFS='=' read -r key prefix; do
+                [ -n "$key" ] || continue
+                if jq -e --arg p "$prefix" '.jobs | map(select(.name | startswith($p))) | length > 0 and all(.conclusion == "success")' \
+                     "$RUNNER_TEMP/mq-jobs.json" >/dev/null; then
+                  SKIP="$SKIP$key,"
+                fi
+              done <<<"$MQ_PROOF_JOBS"
+              echo "tree $tree: pull_request run $id of PR #$pr (head $head) tested it with a green CI Gate"
+              return 0
+            done < <(jq -r --arg h "$head" '[.workflow_runs[] | select(.event == "pull_request" and .head_sha == $h and .conclusion == "success") | .id] | sort | reverse | .[]' "$RUNNER_TEMP/mq-runs.json")
+            echo "tree $tree: no green pull_request run of PR #$pr recorded it"
+          }
+          SKIP=, PROOF=
+          if [ "$SERVER" != https://github.com ]; then
+            echo "no merge queue off github.com: every job runs"
+          elif [ -z "$tree" ]; then
+            echo "::warning::this commit's tree could not be read: every job runs"
+          elif ! mq; then
+            SKIP=, PROOF=
+            echo "::warning::the merge queue proof could not be read: every job runs"
+          fi
+          [ -n "$PROOF" ] || SKIP=,
+          [ "$SKIP" != , ] || SKIP=
+          echo "merge queue proof: ${PROOF:-none}; jobs proven: ${SKIP:-none}"
+          {
+            echo "mq_skip=$SKIP"
+            echo "mq_proof=$PROOF"
+          } >> "$GITHUB_OUTPUT"
 
       # v1.38 (owner ruling 633, decision 219(d)): a job that names the
       # `release` label runs only on a push to refs/heads/main or a tag, or a
@@ -2870,6 +3079,31 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+        run: |
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
       # v1.42 (ruling 742 (1)): ci-image-cache.sh v3 scans the toolchain
       # image it built with `trivy image` (--ignore-unfixed, --skip-dirs
       # /opt/go/mod, CRITICAL and HIGH) before it pushes it, and refuses the
@@ -2882,6 +3116,15 @@ jobs:
         run: |
           scripts/ci-image-cache.sh publish GO_BUILD_PROXY="${GOPROXY:-}"   # CUSTOMIZE: no forge credential in an image build
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # v1.30 (fix 1, parallel jobs; fix 5, gosec on the PR tier): the
   # lint-class stages, moved from the image job, in a job of their own that
   # needs the toolchain image alone, so they run beside build and make
@@ -2891,12 +3134,16 @@ jobs:
   # PR is the full tier, so gosec runs only in `make security`; the job keeps
   # its name so no check context changes. v1.42 (ruling 742 (1)): `make gosec`
   # runs here again, on every event, and deps-check leaves this job for
-  # scans.yml, so every step reads only the tree.
+  # scans.yml, so every step reads only the tree. v1.80: `make gosec` and
+  # the v1.74 govulncheck step left for scans.yml (nightly on main), and the
+  # name drops gosec. Only CI Gate is a required check, so the renamed
+  # context changes no ruleset.
   lint:
-    name: Lint [lint, gosec, build tags]
+    name: Lint [lint, build tags]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     needs: preflight   # v1.34
-    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}
+    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
+    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !contains(needs.preflight.outputs.mq_skip, ',lint,') }}
     timeout-minutes: 41       # CUSTOMIZE: on a cold runner lint builds the toolchain image before make lint: ceil(1.5 x (19 + 8)) = 41
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -2932,13 +3179,38 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
+      # v1.56: the SPEC/ROADMAP agreement check (handbook roadmap.md §2a),
+      # from the checkout, with no token and no network. Every feature in
+      # docs/SPEC.md's `## Features` table sits in the ROADMAP.md section its
+      # status names, and ROADMAP.md names no other. It runs on every event,
+      # a docs-only PR included.
+      - name: SPEC and ROADMAP agree (roadmap.md §2a)
+        run: python3 -I scripts/spec-roadmap-check.py
 
       # v1.30 (fix 1): the registry cache first. A miss, or an unreachable
       # registry, falls through to the local build below.
@@ -3105,15 +3377,41 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.GO_BUILD_TAGS != '' && needs.preflight.outputs.docs_only != 'true' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "GO_BUILD_TAGS='$GO_BUILD_TAGS' sh scripts/assert-build-tags.sh"
 
-      # v1.30 (fix 5) ran `make gosec` here on the PR tier. v1.41 (ruling 742
-      # (2)): every PR is the full tier, so make security ran gosec in the
-      # image job on every event and the step went. v1.42 (ruling 742 (1)):
-      # make security left the image job, so gosec is back here, on every
-      # event but a docs-only PR, through the developers' target, with no
-      # network. It reads only the tree, so the gate stays hermetic.
-      - name: make gosec
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight.outputs.docs_only != 'true' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+      # v1.30 (fix 5) ran `make gosec` here on the PR tier; v1.42 brought it
+      # back after make security left the image job, and v1.74 added
+      # govulncheck on a PR that changes go.mod or go.sum. v1.80: both left
+      # the pull request pipeline. scans.yml runs them (make security: gosec,
+      # govulncheck, go mod verify, trivy fs) nightly on main and opens or
+      # comments on the one `security` issue on a finding. golangci-lint in
+      # `make lint` must not enable gosec; a repository whose .golangci.yml
+      # enables it removes it in the PR that adopts v1.80. CUSTOMIZE
+      # (go-enclave): the lint job's govulncheck step on every event (`make
+      # govulncheck govulncheck-runtimesecret`) left with them; scans.yml runs
+      # both targets nightly on main.
+
+      # v1.81 (Tenant Agent order 2026-12-04 12:40Z): the v1.74 step is back.
+      # govulncheck runs on a pull request only when its diff changes a go.mod
+      # or go.sum (preflight output `gomod`, true too when the diff cannot be
+      # read), so a requirement change is checked before it merges; a finding
+      # exits non-zero and fails this job. It reads the vulnerability
+      # database, so the stage gets the network. The tag list takes commas
+      # (devops.md §8).
+      - name: govulncheck (go.mod or go.sum changed, v1.81)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: |
+          tags=$(printf '%s' "$GO_BUILD_TAGS" | tr -s ' ' ',')
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck -tags '$tags' ./..."
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
       # v1.42 (ruling 742 (1)): `Base commit for deps-check (ruling 640)` and
       # `make deps-check` left this job. deps-check reads the module proxy and
@@ -3123,20 +3421,6 @@ jobs:
       # The reason-comment check on a touched fork replace or pseudo-version
       # (ruling 640) reads only the tree but runs inside deps-check, so it
       # runs on the schedule too until depscheck offers it alone (follow-up).
-
-      # CUSTOMIZE (go-enclave): govulncheck on every event, a pull_request and
-      # a merge_group included, a docs-only PR too (a new advisory needs no
-      # change to the tree). It adds to scans.yml's scheduled `make security`
-      # and does not replace it: the PR that brings in or meets a reachable
-      # known vulnerability fails here, not main after the merge. The
-      # developers' targets, the default build and the runtimesecret build,
-      # with a network for the vulnerability database and the module proxy.
-      # The lint job is `pr` in CI Gate, so no needs or results line changes.
-      - name: make govulncheck govulncheck-runtimesecret
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        env:
-          IN_IMAGE_NETWORK: bridge   # the vulnerability database and the module proxy
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make govulncheck govulncheck-runtimesecret
 
   # v1.21: every stage runs in the project's own devcontainer image and no
   # other (ci-standard.md §2, devcontainer.md §7). One image job (Tenant Agent
@@ -3156,9 +3440,8 @@ jobs:
   # image's module cache; security and deps-check get one (IN_IMAGE_NETWORK=
   # bridge) for the vulnerability databases and the module proxy. v1.42
   # (ruling 742 (1)): security and deps-check run in scans.yml, so no ci.yml
-  # stage needs the network for an advisory or a version lookup, but for the
-  # lint job's govulncheck step (CUSTOMIZE, go-enclave), which reads the vulnerability
-  # database on every event.
+  # stage needs the network for an advisory or a version lookup. v1.80: the
+  # lint job's govulncheck step (CUSTOMIZE, go-enclave) left for scans.yml.
   #
   # v1.23: lint, assert-build-tags, build and coverage are the PR tier and run
   # on every event. security and trivy image are full tier only
@@ -3205,7 +3488,8 @@ jobs:
     # v1.29.3: on a schedule run, only on the schedule guard's `run`. v1.30:
     # on every event only on `run` (not `refused`, not `proven`), and never
     # on a docs-only PR.
-    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' }}
+    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
+    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',image,') }}
     timeout-minutes: 48       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12: a slow hosted run reached the old 32, so p95 >= 32: ceil(1.5 x 32) = 48
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
@@ -3249,12 +3533,47 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
+        if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
+        run: |
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       - name: Reap stale CI stacks
@@ -3421,14 +3740,33 @@ jobs:
       # verify, trivy fs) and `trivy image (integration image)` left this job.
       # Both read an advisory database that changes with no change to the
       # tree. scans.yml runs them on a schedule and on dispatch on main, on
-      # the same images, and opens the one fix PR or issue; gosec runs in the
-      # lint job on every event. CUSTOMIZE (go-enclave): govulncheck also runs
-      # on every event, a step of the lint job.
+      # the same images, and opens the one fix PR or issue. v1.80: gosec and
+      # govulncheck left the lint job for scans.yml too. CUSTOMIZE: a
+      # repository runs its unit suite, race and coverage here as this one
+      # make coverage run; a separate unit, race or coverage job over the
+      # same packages and tags runs the suite twice and goes (v1.80).
+      # CUSTOMIZE (go-enclave): make coverage runs as the coverage job's
+      # shards, not here, and covers the same packages and tags once.
 
       - name: Tear down
         if: always()
         run: |
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # v1.27 (Tenant Agent m1192 (6), item 27): a repository's `make lint-gates`
   # (its own gates beside `make lint`: script, workflow, generated-code and
@@ -3488,13 +3826,30 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -3537,6 +3892,15 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make cross-build
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   runtimesecret:
     name: Unit tests [runtimesecret]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -3574,13 +3938,30 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -3622,10 +4003,19 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-runtimesecret
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # CUSTOMIZE (go-enclave): make coverage as parallel shards. This job
   # replaces the image job's `make coverage (unit tests and the threshold)`
   # step, which ran coverage-enclave, coverage-providertest,
-  # coverage-backendtest, coverage-memscan and test-backends one after
+  # coverage-backendtest, coverage-memscan and test-backend-modules one after
   # another and set the PR wall. Each shard runs one existing make target in the
   # toolchain image with make test's flags (-race, -cpu=1,2,8), and each
   # coverage-<pkg> target holds its package to COVERAGE_THRESHOLD exactly as
@@ -3650,7 +4040,7 @@ jobs:
           - coverage-providertest
           - coverage-backendtest
           - coverage-memscan
-          - test-backends
+          - test-backend-modules
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -3682,13 +4072,30 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -3734,6 +4141,15 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   lint-gates:
     name: Lint Gates [toolchain image]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -3741,7 +4157,8 @@ jobs:
     # v1.26: never on a draft. v1.29.3: on a schedule run, only on the
     # schedule guard's `run`. v1.30: only on `run` on every event, and on a PR
     # only when a changed file matches LINT_GATES_PATTERN (fix 3).
-    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.lint_gates != 'false' }}
+    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
+    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.lint_gates != 'false' && !contains(needs.preflight.outputs.mq_skip, ',lint-gates,') }}
     timeout-minutes: 20       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -3778,13 +4195,30 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
 
       # A source check on the runner's shell: no make recipe runs here.
       - name: Does the Makefile define lint-gates?
@@ -3847,6 +4281,15 @@ jobs:
           IN_IMAGE_NETWORK: none   # CUSTOMIZE: bridge when a gate needs the module proxy or a network
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # Integration tests run in the integration image (ci-standard.md §2), as a
   # compose stack on the runner host started by `make integration-test`. The
   # stack is named per run under the repo's prefix, the job reaps stale stacks
@@ -3865,7 +4308,7 @@ jobs:
     # the merge_group run always does. CI Gate reads it as `full`.
     # v1.76 (item 412): a ci:full PR also needs a changed file matching
     # INTEGRATION_PATTERN (preflight's integration_paths, never false off a PR).
-    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.integration_paths != 'false' }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',integration,') && needs.preflight.outputs.integration_paths != 'false' }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     timeout-minutes: 22       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     env:
@@ -3902,12 +4345,47 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
+        if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
+        run: |
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       # CUSTOMIZE (go-enclave): the suites' own compose projects (go-enclave-it-*,
@@ -4031,6 +4509,21 @@ jobs:
           IT_IMAGE="$IT_IMAGE" docker compose -f build/docker/devcontainer/compose.yaml -p "$IT_PROJECT" down --volumes || true
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # Soak (v1.23, owner item 101): the integration suite looped in the
   # integration image until SOAK_MINUTES have passed, each iteration its own
   # compose stack, torn down before the next; the first red iteration fails
@@ -4077,12 +4570,47 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # CUSTOMIZE (go-enclave): a GitHub-hosted runner has about 14 GB free;
-      # the image build needs more. Only on a GitHub-hosted runner (v1.48).
-      - name: Free runner disk
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
+      # CUSTOMIZE (go-enclave): a GitHub-hosted runner starts with about
+      # 87 GiB free on /; removing the toolchains below frees about 19 GiB
+      # more and costs one to three minutes, so it runs only when / has less
+      # than FREE_DISK_NEED_GB free, the image build's need plus a margin.
+      # Only on a GitHub-hosted runner (v1.48).
+      - name: Free the runner's disk
+        if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
+        run: |
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       # CUSTOMIZE (go-enclave): the suites' own compose projects (go-enclave-it-*,
@@ -4214,6 +4742,21 @@ jobs:
           rm -f "$RUNNER_TEMP/soak-project"
           [ -z "${IT_LEASE:-}" ] || docker rm "$IT_LEASE" >/dev/null || true
 
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
+
   # CUSTOMIZE: further stages run in the image job as steps of the same
   # shape (one `make` target in the toolchain image, `if: !cancelled()`). A
   # suite that needs its own runner or stack (tagged suites, cross-arch,
@@ -4268,7 +4811,8 @@ jobs:
     name: Template Harness [hosted, python3]
     needs: [preflight]
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}   # v1.78: hosted on every event, python3 on the runner
-    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' }}
+    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
+    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',template-harness,') }}
     timeout-minutes: 15       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     permissions:
       contents: read
@@ -4337,6 +4881,73 @@ jobs:
           fi
           echo "Template harness: $(grep -c '^--- PASS' "$log") wrapper test(s) passed with python3"
 
+  # v1.80: secret scanning stays on
+  # the pull request, on its diff only. A leaked secret cannot be taken back
+  # once it is public, and the scan takes seconds. On a pull_request run it
+  # reads the commits the PR adds (the merge commit's second parent back to
+  # its first; the event's base and head when the checkout is not a merge),
+  # on a merge_group run the commits from the queue's base to its head,
+  # merges excluded (their content is in the commits scanned). A pinned
+  # gitleaks release is downloaded and its SHA-256 checked before it runs;
+  # a mismatch fails the job. Any finding fails it, with the secret redacted
+  # in the log. A repository's .gitleaks.toml and .gitleaksignore at the
+  # root are read; a change to either is reviewed like code. Hosted on
+  # github.com, `batch` off it, with a read-only token and no credentials
+  # persisted. CI Gate checks it as `diff`: required on pull_request and
+  # merge_group, skipped on every other event.
+  gitleaks:
+    name: Gitleaks [pull request diff]
+    needs: [preflight]
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}   # v1.80: hosted, as template-harness
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !contains(needs.preflight.outputs.mq_skip, ',gitleaks,') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      # sha256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's
+      # checksums file and the release asset digest, which agree.
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7   CUSTOMIZE: newer than the template's v6.1.0; never downgraded
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/gitleaks.tar.gz" "$url"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+
+      - name: gitleaks (the diff only)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = merge_group ]; then
+            base=$MQ_BASE head=$MQ_HEAD
+          elif git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            base=$(git rev-parse 'HEAD^1') head=$(git rev-parse 'HEAD^2')
+          else
+            base=$PR_BASE head=$PR_HEAD
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null || ! git cat-file -e "${head}^{commit}" 2>/dev/null; then
+            echo "::error::the diff's commits ($base..$head) are not in the checkout, so gitleaks cannot scan it"
+            exit 1
+          fi
+          echo "gitleaks: $(git rev-list --count --no-merges "$base..$head") commit(s) in $base..$head"
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --no-banner --redact --exit-code 1 \
+            --log-opts="--no-merges $base..$head" .
+
   # v1.35.2 (Tenant Agent m2577): the commit signature gate is not a job of
   # this workflow. It is signatures.yml, on pull_request_target, so it runs
   # from the base branch and a pull request cannot edit the script that
@@ -4389,12 +5000,47 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # A GitHub-hosted runner has about 14 GB free; the image build needs more.
-      # A self-hosted runner has the disk and no sudo.
-      - name: Free disk for the image build
-        if: runner.environment == 'github-hosted'
+      # Self-hosted only: a runner killed mid-job never reaches the step that
+      # removes its builder, and the builder's BuildKit container and state
+      # volume stay on the host under a name no later run repeats. Remove
+      # go-enclave's own go-enclave-ci-* builders older than the longest job
+      # timeout (the stack reaper's bound) before this job makes its own; the
+      # host is shared, and other repositories' builders are never touched.
+      - name: Reap stale CI image builders
+        if: runner.environment != 'github-hosted'
+        run: sh scripts/devcontainer.sh builder-reap
+
+      # Self-hosted only: this job's image builds run in its own buildx
+      # builder, the docker-container driver with its BuildKit container under
+      # CI_CGROUP_PARENT (default ci.slice, as scripts/in-toolchain-image.sh),
+      # never in the daemon's default builder, which no CI bound charges.
+      # BUILDX_BUILDER selects it for docker build and compose build, and
+      # scripts/devcontainer.sh loads each result into the image store. The
+      # job's last step removes it, whatever the result.
+      - name: Create the CI image builder
+        if: runner.environment != 'github-hosted'
+        env:
+          CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          echo "BUILDX_BUILDER=$CI_BUILDER" >> "$GITHUB_ENV"
+          sh scripts/devcontainer.sh builder-create "$CI_BUILDER"
+
+      # A GitHub-hosted runner starts with about 87 GiB free on /; removing
+      # the toolchains below frees about 19 GiB more and costs one to three
+      # minutes, so it runs only when / has less than FREE_DISK_NEED_GB free,
+      # the image build's need plus a margin. A self-hosted runner has the
+      # disk and no sudo.
+      - name: Free the runner's disk
+        if: runner.environment == 'github-hosted'
+        env:
+          FREE_DISK_NEED_GB: 40
+        run: |
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           df -h /
 
       - name: Reap stale CI stacks
@@ -4416,6 +5062,21 @@ jobs:
 
       - name: make test-fips (toolchain image)
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-fips
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
+
+      # The builder Create the CI image builder made, removed whatever the
+      # job's result (always(): after a failed step or a cancel too); on a
+      # hosted runner there is none. The guard reads BUILDX_BUILDER, which
+      # the create step writes before builder-create runs, never a step
+      # output, so a create that fails half way is still removed.
+      - name: Remove the CI image builder
+        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # CUSTOMIZE (TPM provider conformance): backends/tpm's swtpm-tagged
   # tests (providertest conformance with its residue sweep, and the sealed
@@ -4569,16 +5230,25 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      # A GitHub-hosted runner has about 14 GB free on /, and the fixture
-      # image alone unpacks to 27.4 GB. Remove toolchains this job never uses
-      # from / (about 25 GB) and move Docker's data root to the runner's
-      # larger /mnt filesystem, on the classic image store so every layer
-      # lands under the data root. The next step checks the room.
-      - name: Free disk for the image build
+      # A GitHub-hosted runner starts with about 87 GiB free on /, and the
+      # fixture image alone unpacks to 27.4 GB. Remove toolchains this job
+      # never uses from / (about 19 GiB, one to three minutes) only when / has
+      # less than FREE_DISK_NEED_GB free, the room check's 45 GB plus a
+      # margin. Move Docker's data root to /mnt, on the classic image store so
+      # every layer lands under the data root (on the current runner image
+      # /mnt is on the same filesystem as /). The next step checks the room.
+      - name: Free the runner's disk
         if: steps.select.outputs.run == 'true'
+        env:
+          FREE_DISK_NEED_GB: 60
         run: |
           df -h / /mnt "$(docker info --format '{{.DockerRootDir}}')"
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          free=$(df --output=avail -B1G / | tail -n 1 | tr -dc 0-9)
+          if [ "${free:-0}" -lt "$FREE_DISK_NEED_GB" ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          else
+            echo "/ has $free GiB free (need $FREE_DISK_NEED_GB GiB): nothing removed"
+          fi
           sudo systemctl stop docker docker.socket
           sudo mkdir -p /etc/docker /mnt/docker
           conf=$(sudo cat /etc/docker/daemon.json 2>/dev/null || true)
@@ -4621,6 +5291,12 @@ jobs:
       - name: make integration-test-arm-trustzone (fixture image)
         if: steps.select.outputs.run == 'true'
         run: make integration-test-arm-trustzone OPTEE_FIXTURE_IMAGE="$OPTEE_FIXTURE_IMAGE"
+
+      # The disk / has left at the end of the job, whatever its result, so
+      # the free-disk threshold above can be checked against the peak.
+      - name: Show the disk left on /
+        if: always()
+        run: df -h /
 
   # The single required check (devops.md §1). Every job above must appear in
   # BOTH the needs list and the results check — a gate that can pass vacuously
@@ -4671,7 +5347,7 @@ jobs:
     # check line. build/ci/buildgates holds every job in needs to exactly one
     # check line and the gate to no checkout and no action.
     # CUSTOMIZE (go-enclave): coverage is make coverage's shards.
-    needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness]   # v1.34; v1.35.2 signatures.yml; v1.78 template-harness
+    needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness, gitleaks]   # v1.34; v1.35.2 signatures.yml; v1.78 template-harness; v1.80 gitleaks
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -4719,6 +5395,13 @@ jobs:
           # v1.76: false only on a ci:full PR whose diff misses INTEGRATION_PATTERN.
           INTEGRATION_SEL: ${{ needs.preflight.outputs.integration_paths != 'false' }}
           PULL: ${{ github.event_name == 'pull_request' }}
+          # v1.80: gitleaks runs on pull_request and merge_group (a `diff` job).
+          DIFF_EVENT: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+          # v1.80: on a merge_group run, the jobs a green pull_request run of
+          # the same tree proved, and that run.
+          QUEUE: ${{ github.event_name == 'merge_group' }}
+          MQ_SKIP: ${{ needs.preflight.outputs.mq_skip }}
+          MQ_PROOF: ${{ needs.preflight.outputs.mq_proof }}
         run: |
           # v1.70: a held pull request run is `Report a held run (v1.70)`'s,
           # and this step skips on it. A `held` verdict reaching this step
@@ -4729,12 +5412,23 @@ jobs:
           fi
           BAD=0
           echo "full tier selected: ${FULL_TIER}; nightly selected: ${NIGHTLY}"
-          check() { # <job> <result> <pr|code|scoped|full|nightly>
+          # v1.80: mqproven <job>: a merge_group run skipped it on a green
+          # pull_request run of the same tree.
+          mqproven() {
+            [ "${QUEUE}" = true ] && [ -n "${MQ_PROOF}" ] || return 1
+            case "${MQ_SKIP}" in *",$1,"*) return 0;; esac
+            return 1
+          }
+          check() { # <job> <result> <pr|code|scoped|full|nightly|diff>
             case "$2" in
               success) echo "OK   $1";;
               skipped)
                 if [ "${SCHEDULE_GUARD}" = proven ] && [ -n "${PROOF}" ] && [ "$3" != nightly ]; then
                   echo "SKIP $1 (tree proven by run ${PROOF})"
+                elif mqproven "$1"; then
+                  echo "SKIP $1 (tree tested by pull_request run ${MQ_PROOF})"
+                elif [ "$3" = diff ] && [ "${DIFF_EVENT}" != true ]; then
+                  echo "SKIP $1 (pull_request and merge_group only)"
                 elif [ "$3" = code ] && [ "${DOCS_ONLY}" = true ]; then
                   echo "SKIP $1 (docs-only pull request)"
                 elif [ "$3" = scoped ] && [ "${LINT_GATES_SEL}" != true ]; then
@@ -4765,6 +5459,7 @@ jobs:
           # full tier by its `if:` is marked full, one gated to schedule and
           # workflow_dispatch is nightly; every other job is pr. v1.30: a job
           # that skips on a docs-only PR is code, and lint-gates is scoped.
+          # v1.80: gitleaks runs on pull_request and merge_group, so it is diff.
           check preflight   "${{ needs.preflight.result }}" pr
           check lint        "${{ needs.lint.result }}" pr
           check image       "${{ needs.image.result }}" code
@@ -4778,4 +5473,24 @@ jobs:
           check tpm-swtpm   "${{ needs.tpm-swtpm.result }}" full
           check optee       "${{ needs.optee.result }}" full
           check template-harness "${{ needs.template-harness.result }}" code   # v1.78
+          check gitleaks    "${{ needs.gitleaks.result }}" diff   # v1.80
           exit $BAD
+
+  # v1.81 (Tenant Agent order 2026-12-04 12:40Z): a failed nightly run is
+  # never silent. On every schedule run on github.com this job calls
+  # failure-issue.yml v1: a failed run opens or updates the workflow's ONE
+  # issue listing the failed jobs (CI Gate only when no other job failed),
+  # labelled `main-fix` and `task:ready`, on the milestone "Dev complete";
+  # a green schedule run closes it. It is not in CI Gate's needs and is not
+  # a required check; it never runs on a pull_request, merge_group, push or
+  # dispatch run. CUSTOMIZE: needs lists every job above.
+  failure-issue:
+    name: Failure issue (schedule, v1.81)
+    needs: [preflight, publish-images, lint, image, cross-build, runtimesecret, coverage, lint-gates, integration, soak, template-harness, gitleaks, fips, tpm-swtpm, optee, ci-gate]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      gate-job: ci-gate

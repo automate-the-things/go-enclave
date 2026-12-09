@@ -127,8 +127,12 @@ func newKeyProtector(dev device, alloc allocator, cfg config) *KeyProtector {
 }
 
 // Protect seals key, 1 to 128 bytes, and returns the blob. It keeps no copy
-// of key: its transient is wiped before it returns, on every path.
+// of key: its transient is wiped before it returns, on every path. A nil ctx
+// never ends.
 func (p *KeyProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -173,8 +177,11 @@ func (p *KeyProtector) protect(ctx context.Context, key []byte, template tpm2.TP
 // Unprotect opens blob into key. It refuses, with an error matching
 // [enclave.ErrSealedAuthentication], a blob this provider's Protect did not
 // produce and a key whose length is not the sealed key's. key is written only
-// on success, as the last step.
+// on success, as the last step. A nil ctx never ends.
 func (p *KeyProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -596,7 +603,7 @@ var errOutOfStep = errors.New("an interrupted command left the stream out of ste
 // exchange that a context end interrupts, or that fails, leaves the stream
 // out of step until reopen.
 type streamTransport struct {
-	rw    io.ReadWriteCloser // replaced only by reopen, under mu
+	rw    io.ReadWriteCloser // replaced only by reopen, under mu; nil after a reopen whose dial failed
 	path  string
 	rsp   []byte
 	alloc allocator
@@ -690,7 +697,12 @@ func (t *streamTransport) reopen(ctx context.Context) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_ = t.rw.Close()
+	// The old stream is closed once and dropped, so neither a later reopen
+	// nor close closes it again.
+	if t.rw != nil {
+		_ = t.rw.Close()
+		t.rw = nil
+	}
 	rw, err := t.dial(ctx)
 	if err != nil {
 		return &DeviceError{Path: t.path, Op: opOpen, Err: err}
@@ -735,5 +747,8 @@ func (t *streamTransport) close() error {
 	t.wipe()
 	t.alloc.free(t.rsp)
 	t.rsp = nil
+	if t.rw == nil {
+		return nil
+	}
 	return t.rw.Close()
 }

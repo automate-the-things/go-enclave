@@ -5,7 +5,7 @@
 // tests run inside a guest the kit boots (scripts/amd-sev-snp/guest.sh, with
 // guestinit as /init); its TestAmdSev_Host tests run on the host, as root,
 // under scripts/amd-sev-snp/run.sh. A test run in the wrong place fails. The
-// amdsev build tag selects it, so make test-backends never runs it.
+// amdsev build tag selects it, so make test-backend-modules never runs it.
 package amdsev_test
 
 import (
@@ -115,6 +115,54 @@ func TestAmdSev_GuestRefusal(t *testing.T) {
 	refused(t, "a "+cfg.Mode+" guest")
 }
 
+// nonRootChildEnv marks the re-run of the test binary that
+// TestAmdSev_GuestNonRootRefusal starts as an unprivileged user.
+const nonRootChildEnv = "AMDSEV_NONROOT_CHILD"
+
+// nonRootID is the uid and gid the child runs as: nobody and nogroup.
+const nonRootID = 65534
+
+// TestAmdSev_GuestNonRootRefusal runs in an SEV-SNP guest as root and re-runs
+// this test binary as an unprivileged uid and gid. Without root the device is
+// not opened: construction refuses with the open step on /dev/sev-guest named
+// and the configfs-tsm refusal as Next, and claims nothing.
+func TestAmdSev_GuestNonRootRefusal(t *testing.T) {
+	cfg := inGuest(t, guestcfg.ModeSNP)
+	if os.Getenv(nonRootChildEnv) != "" {
+		if os.Geteuid() == 0 || os.Getegid() == 0 {
+			t.Fatalf("the non-root child runs as uid %d gid %d; want neither 0", os.Geteuid(), os.Getegid())
+		}
+		refused(t, "a non-root process in an SEV-SNP guest")
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Fatalf("this test runs as root in the %s guest and re-runs itself unprivileged; uid is %d", cfg.Mode, os.Geteuid())
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm()&0o001 == 0 {
+		t.Fatalf("%s has mode %v: uid %d cannot execute it; the guest image must pack the test binary executable by others", bin, fi.Mode().Perm(), nonRootID)
+	}
+	cmd := exec.Command(bin, "-test.run", "^TestAmdSev_GuestNonRootRefusal$", "-test.v", "-test.count=1")
+	cmd.Dir = "/"
+	cmd.Env = append(os.Environ(), nonRootChildEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: nonRootID, Gid: nonRootID, Groups: []uint32{}}}
+	out, err := cmd.CombinedOutput()
+	t.Logf("non-root child (uid %d):\n%s", nonRootID, out)
+	if err != nil {
+		t.Fatalf("the non-root child failed: %v", err)
+	}
+	if !strings.Contains(string(out), "--- PASS: TestAmdSev_GuestNonRootRefusal") {
+		t.Fatal("the non-root child exited 0 without passing TestAmdSev_GuestNonRootRefusal")
+	}
+}
+
 // TestAmdSev_HostRefusal: on the host the backend refuses.
 func TestAmdSev_HostRefusal(t *testing.T) {
 	onHost(t)
@@ -126,9 +174,28 @@ func TestAmdSev_HostRefusal(t *testing.T) {
 // destroys the enclave.
 func TestAmdSev_GuestHoldNeedle(t *testing.T) {
 	cfg := inGuest(t, "")
-	mem, err := enclave.NewMemorySized(32)
+	hold := holdInMemory
+	if cfg.Mode == guestcfg.ModeSNP {
+		hold = holdInBackend
+	}
+	needle, destroy, err := hold()
 	if err != nil {
 		t.Fatal(err)
+	}
+	fmt.Printf("%s%s\n", guestcfg.NeedleMarker, needle)
+	time.Sleep(cfg.Hold)
+	if err := releaseNeedle(os.Stdout, drainConsole, destroy); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// holdInMemory holds a random 32-byte needle in a locked-memory enclave of the
+// root module, where the guest is not an SEV-SNP guest and the backend
+// refuses. It returns the needle's hex and the enclave's Destroy.
+func holdInMemory() (string, func() error, error) {
+	mem, err := enclave.NewMemorySized(32)
+	if err != nil {
+		return "", nil, err
 	}
 	var needle string
 	if err := mem.WithBytes(func(b []byte) error {
@@ -138,13 +205,34 @@ func TestAmdSev_GuestHoldNeedle(t *testing.T) {
 		needle = hex.EncodeToString(b)
 		return nil
 	}); err != nil {
-		t.Fatal(err)
+		return "", nil, errors.Join(err, mem.Destroy())
 	}
-	fmt.Printf("%s%s\n", guestcfg.NeedleMarker, needle)
-	time.Sleep(cfg.Hold)
-	if err := releaseNeedle(os.Stdout, drainConsole, mem.Destroy); err != nil {
-		t.Fatal(err)
+	return needle, mem.Destroy, nil
+}
+
+// holdInBackend holds a random 32-byte needle in a handle the amd-sev backend
+// imports, inside an SEV-SNP guest. The hex is taken before the import, which
+// wipes the caller's slice. It returns the needle's hex and the handle's
+// Destroy.
+func holdInBackend() (string, func() error, error) {
+	b, err := newBackend()
+	if err != nil {
+		return "", nil, fmt.Errorf("the amd-sev backend inside an SEV-SNP guest: %w", err)
 	}
+	imp, ok := b.(enclave.Importer)
+	if !ok {
+		return "", nil, fmt.Errorf("the amd-sev backend (%T) is not an enclave.Importer", b)
+	}
+	material := make([]byte, 32)
+	if _, err := rand.Read(material); err != nil {
+		return "", nil, err
+	}
+	needle := hex.EncodeToString(material)
+	h, err := imp.Import(context.Background(), material, enclave.WithPurpose(enclave.PurposeMaterial))
+	if err != nil {
+		return "", nil, fmt.Errorf("import the needle through the amd-sev backend: %w", err)
+	}
+	return needle, h.Destroy, nil
 }
 
 // drainConsole waits until the guest's console has transmitted everything

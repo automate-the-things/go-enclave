@@ -30,6 +30,10 @@ const (
 	destroyAttempts = 4
 	// holdBound is how long the first borrow stays open once Destroy is called.
 	holdBound = 20 * time.Millisecond
+	// sweepBound is how long a Sweep under a nil or ended context may take
+	// while a borrow is held open; it never waits for the borrow, so this
+	// only absorbs scheduling under -race and -cpu=1.
+	sweepBound = 2 * time.Second
 )
 
 // Config describes the backend under test.

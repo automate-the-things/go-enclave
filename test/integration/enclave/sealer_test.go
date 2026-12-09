@@ -12,8 +12,12 @@ package enclave_test
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -486,6 +490,138 @@ func TestShutdownSweep_SealerIsWipedForGoodAfterASweep(t *testing.T) {
 		}
 		if got := dev.unsealAttempts.Load(); got != 1 {
 			t.Errorf("UnsealRoot attempts = %d, want 1: a wiped sealer must not ask its provider again", got)
+		}
+	})
+}
+
+// offEnclaveDevice is a KeyProtector whose key lives outside every enclave,
+// standing in for a key held in device memory: an AES-256-GCM key in an
+// ordinary Go array, which no shutdown sweep can reach. Protect seals the
+// caller's key into a blob under a random nonce; Unprotect opens the blob into
+// the caller's key slice.
+type offEnclaveDevice struct {
+	key  [32]byte
+	aead cipher.AEAD
+}
+
+func newOffEnclaveDevice(t *testing.T) *offEnclaveDevice {
+	t.Helper()
+	d := &offEnclaveDevice{}
+	if _, err := io.ReadFull(rand.Reader, d.key[:]); err != nil {
+		t.Fatalf("device key: %v", err)
+	}
+	block, err := aes.NewCipher(d.key[:])
+	if err != nil {
+		t.Fatalf("aes.NewCipher: %v", err)
+	}
+	if d.aead, err = cipher.NewGCMWithRandomNonce(block); err != nil {
+		t.Fatalf("cipher.NewGCMWithRandomNonce: %v", err)
+	}
+	return d
+}
+
+func (d *offEnclaveDevice) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return d.aead.Seal(nil, nil, key, nil), nil
+}
+
+func (d *offEnclaveDevice) Unprotect(ctx context.Context, blob []byte, key []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(blob) != len(key)+d.aead.NonceSize()+d.aead.Overhead() {
+		return fmt.Errorf("offEnclaveDevice: blob of %d bytes for a %d-byte key", len(blob), len(key))
+	}
+	if _, err := d.aead.Open(key[:0], nil, blob, nil); err != nil {
+		return fmt.Errorf("offEnclaveDevice: %w", err)
+	}
+	return nil
+}
+
+// reportingOffEnclaveDevice is offEnclaveDevice that also reports, as a
+// HealthReporter, that its key is intact.
+type reportingOffEnclaveDevice struct{ *offEnclaveDevice }
+
+func (reportingOffEnclaveDevice) Health() error { return nil }
+
+func TestShutdownSweep_ADeviceHeldPerOperationKeyKeepsValuesOpenable(t *testing.T) {
+	isolated(t, childOpts{}, func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			kp           func(*testing.T) enclave.KeyProtector
+			wantOpenable error
+		}{
+			{"without HealthReporter", func(t *testing.T) enclave.KeyProtector { return newOffEnclaveDevice(t) }, enclave.ErrOpenabilityUnknown},
+			{"with HealthReporter", func(t *testing.T) enclave.KeyProtector { return reportingOffEnclaveDevice{newOffEnclaveDevice(t)} }, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				s, err := enclave.NewSealer(enclave.WithKeyProtector(tc.kp(t)))
+				if err != nil {
+					t.Fatalf("NewSealer: %v", err)
+				}
+				if s.Mode() != enclave.ModePerOperation {
+					t.Fatalf("Mode() = %v, want ModePerOperation", s.Mode())
+				}
+				n := newNeedle(t)
+				v := sealNeedle(t, ctx, s, n)
+				before, err := v.Open(ctx)
+				if err != nil {
+					t.Fatalf("Open before the sweep: %v", err)
+				}
+
+				if c, err := enclave.WipeAll(ctx); c != 0 || err != nil {
+					t.Fatalf("WipeAll = (%d, %v)", c, err)
+				}
+
+				// The sweep still reclaims what Open returned.
+				if before.IsAlive() {
+					t.Error("the enclave opened before the sweep is alive after it")
+				}
+				if err := before.WithBytes(func([]byte) error { return nil }); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
+					t.Errorf("WithBytes on the enclave opened before the sweep = %v, want ErrEnclaveDestroyed", err)
+				}
+
+				// The value itself survives, and so does the key that opens it.
+				if !v.IsAlive() {
+					t.Fatal("the sealed value is not alive after the sweep")
+				}
+				if err := v.Openable(); !errors.Is(err, tc.wantOpenable) {
+					t.Errorf("Openable after the sweep = %v, want %v", err, tc.wantOpenable)
+				}
+				after, err := v.Open(ctx)
+				if err != nil {
+					t.Fatalf("Open after the sweep: %v", err)
+				}
+				want := heapBytes(needleLen)
+				n.fill(want)
+				same, err := after.EqualTo(want)
+				clear(want)
+				if err != nil || !same {
+					t.Errorf("EqualTo the needle after the sweep = (%t, %v), want (true, nil)", same, err)
+				}
+				if err := after.Destroy(); err != nil {
+					t.Fatalf("Destroy: %v", err)
+				}
+
+				// The sealer keeps working: a new value round-trips.
+				n2 := newNeedle(t)
+				v2 := sealNeedle(t, ctx, s, n2)
+				requireOpensTo(t, ctx, v2, n2)
+
+				for name, d := range map[string]interface{ Destroy() error }{"value": v, "second value": v2, "sealer": s} {
+					if err := d.Destroy(); err != nil {
+						t.Errorf("Destroy %s: %v", name, err)
+					}
+				}
+				if c, err := enclave.WipeAll(ctx); c != 0 || err != nil {
+					t.Fatalf("final WipeAll = (%d, %v)", c, err)
+				}
+				hits, scanned := sweep(t, n)
+				requireHitsExactly(t, "the needle sealed under a device-held key", hits, scanned)
+			})
 		}
 	})
 }
