@@ -183,6 +183,36 @@ func TestMemory_WithBytesRefusesANilFunc(t *testing.T) {
 	}
 }
 
+func TestMemory_WithBytesNilFuncOnADestroyedEnclave(t *testing.T) {
+	a, err := newBudgetAllocator(LockedSize(64))
+	if err != nil {
+		t.Fatalf("NewAllocator: %v", err)
+	}
+	makers := map[string]func() (ByteAccess, error){
+		"newMemory":      func() (ByteAccess, error) { return newMemory([]byte("destroyed then nil func")) },
+		"newMemorySized": func() (ByteAccess, error) { return newMemorySized(16) },
+		"Allocator.New":  func() (ByteAccess, error) { return a.New([]byte("destroyed then nil func")) },
+	}
+	for name, mk := range makers {
+		t.Run(name, func(t *testing.T) {
+			e, err := mk()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if err := e.Destroy(); err != nil {
+				t.Fatalf("Destroy: %v", err)
+			}
+			err = e.WithBytes(nil)
+			if !errors.Is(err, ErrEnclaveDestroyed) {
+				t.Errorf("WithBytes(nil) after Destroy = %v, want ErrEnclaveDestroyed", err)
+			}
+			if errors.Is(err, ErrNilFunc) {
+				t.Errorf("WithBytes(nil) after Destroy = %v, matches ErrNilFunc", err)
+			}
+		})
+	}
+}
+
 // TestMemory_BackendIsTheAdmittingAllocator pins the backend seam: a budgeted
 // enclave reports the *budgetAllocator that admitted it, an unbudgeted or nil one
 // the default, and no *budgetAllocator ever takes the default's registry name.
