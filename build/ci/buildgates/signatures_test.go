@@ -227,9 +227,13 @@ func (r *sigRepo) run(t *testing.T, script, event, before, head string) (string,
 	env := append([]string{}, r.env...)
 	env = append(env, "EVENT="+event, "HEAD_SHA="+head, "RUNNER_TEMP="+t.TempDir(),
 		"REPO=example/repo", "API=http://api.invalid", "GH_TOKEN=token")
-	if event == "push" {
+	switch event {
+	case "push":
 		env = append(env, "BEFORE="+before, "PR=", "BASE_SHA=")
-	} else {
+	case "merge_group":
+		// A queue entry: the queue's base commit and its head, no PR number.
+		env = append(env, "BEFORE=", "PR=", "BASE_SHA="+before, "QUEUE_REF=")
+	default:
 		env = append(env, "BEFORE=", "PR=1", "BASE_SHA="+before)
 	}
 	cmd := exec.Command("bash", "-e", "-c", script)
@@ -353,6 +357,195 @@ var sigCases = []sigCase{
 		},
 		wantFail: true, want: "FAIL no .github/allowed_signers",
 	},
+	// merge_group: a queue entry is checked as a pull request is, against
+	// the registry at the queue's base commit, every commit from the base to
+	// the queue head.
+	{
+		name:  "merge queue: a commit signed by a key the base's registry names",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return base, r.commit(t, sigAlice, sigKeyA, false, "README", "z")
+		},
+		want: "OK",
+	},
+	{
+		name:  "merge queue: the queue's commit made and verified by GitHub",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return base, r.commit(t, sigGitHub, "", true, "README", "z")
+		},
+		want: "OK   ",
+	},
+	{
+		name:  "merge queue: a GitHub commit the API does not verify",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return base, r.commit(t, sigGitHub, "", false, "README", "z")
+		},
+		wantFail: true, want: "not verified",
+	},
+	{
+		name:  "merge queue: an unsigned commit",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return base, r.commit(t, sigAlice, "", false, "README", "z")
+		},
+		wantFail: true, want: "unsigned",
+	},
+	{
+		name:  "merge queue: an earlier commit of the entry signed by an unregistered key",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			r.commit(t, sigMallory, sigKeyM, false, "README", "y")
+			return base, r.commit(t, sigAlice, sigKeyA, false, "README", "z")
+		},
+		wantFail: true, want: "signed by a key not in the registry",
+	},
+	{
+		name:  "merge queue: a key the entry adds to the registry does not pass",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return base, r.commit(t, sigMallory, sigKeyM, false, signaturesRegistry, sigRegistryA+sigRegistryM)
+		},
+		wantFail: true, want: "signed by a key not in the registry",
+	},
+	{
+		name:  "merge queue: a base with no registry fails, no head fallback",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			base := r.commit(t, sigAlice, "", false, "README", "x")
+			return base, r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+		},
+		wantFail: true, want: "FAIL no .github/allowed_signers",
+	},
+	{
+		name:  "merge queue: a run without its base fails",
+		event: "merge_group",
+		build: func(t *testing.T, r *sigRepo) (string, string) {
+			r.commit(t, sigAlice, sigKeyA, false, signaturesRegistry, sigRegistryA)
+			return "", r.commit(t, sigAlice, sigKeyA, false, "README", "z")
+		},
+		wantFail: true, want: "FAIL a merge_group run without its base or head",
+	},
+}
+
+// signaturesTriggers is the part of signatures.yml that names its events and
+// the checkout and verify inputs those events take.
+type signaturesTriggers struct {
+	On   map[string]any `yaml:"on"`
+	Jobs map[string]struct {
+		Steps []struct {
+			Name string            `yaml:"name"`
+			Uses string            `yaml:"uses"`
+			With map[string]string `yaml:"with"`
+			Env  map[string]string `yaml:"env"`
+		} `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+// signaturesTriggerViolations lists what keeps Signatures from checking a
+// merge-queue commit as it checks a pull request: the `Signatures` context
+// is required, so a queue commit without a run would wait for ever, and one
+// checked from anything but the queue's base registry would trust its head.
+func signaturesTriggerViolations(src []byte) ([]string, error) {
+	var wf signaturesTriggers
+	if err := yaml.Unmarshal(src, &wf); err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, ev := range []string{"pull_request_target", "push"} {
+		if _, ok := wf.On[ev]; !ok {
+			bad = append(bad, "no "+ev+" trigger")
+		}
+	}
+	mg, ok := wf.On["merge_group"].(map[string]any)
+	if !ok || fmt.Sprint(mg["types"]) != "[checks_requested]" {
+		bad = append(bad, "no merge_group trigger with types [checks_requested]")
+	}
+	var checkout, verify bool
+	for _, job := range wf.Jobs {
+		for _, st := range job.Steps {
+			if strings.HasPrefix(st.Uses, "actions/checkout@") {
+				checkout = true
+				if ref := st.With["ref"]; !strings.Contains(ref, "github.event_name == 'merge_group' && github.event.merge_group.base_sha") {
+					bad = append(bad, fmt.Sprintf("checkout ref %q does not take the queue's base commit on merge_group", ref))
+				}
+			}
+			if st.Name == signaturesStep {
+				verify = true
+				for k, want := range map[string]string{
+					"BASE_SHA":  "github.event.merge_group.base_sha",
+					"HEAD_SHA":  "github.event.merge_group.head_sha",
+					"QUEUE_REF": "github.event.merge_group.head_ref",
+				} {
+					if !strings.Contains(st.Env[k], want) {
+						bad = append(bad, fmt.Sprintf("verify step env %s = %q does not read %s", k, st.Env[k], want))
+					}
+				}
+			}
+		}
+	}
+	if !checkout || !verify {
+		bad = append(bad, "no checkout step or no verify step")
+	}
+	return bad, nil
+}
+
+// TestSignaturesWorkflow_RunsOnTheMergeQueue: a merge-queue commit gets its
+// Signatures run, checked out at the queue's base and verified with the
+// queue's base and head.
+func TestSignaturesWorkflow_RunsOnTheMergeQueue(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), signaturesWorkflowFile))
+	if err != nil {
+		t.Fatalf("read %s: %v", signaturesWorkflowFile, err)
+	}
+	bad, err := signaturesTriggerViolations(src)
+	if err != nil {
+		t.Fatalf("parse %s: %v", signaturesWorkflowFile, err)
+	}
+	for _, b := range bad {
+		t.Errorf("%s: %s", signaturesWorkflowFile, b)
+	}
+}
+
+// TestSignaturesWorkflow_RunsOnTheMergeQueue_RefusesWhatItMustRefuse pins
+// the check against a fixture that has the merge_group run and loses part
+// of it.
+func TestSignaturesWorkflow_RunsOnTheMergeQueue_RefusesWhatItMustRefuse(t *testing.T) {
+	good := "on:\n  pull_request_target:\n  push:\n  merge_group:\n    types: [checks_requested]\n" +
+		"jobs:\n  signatures:\n    steps:\n" +
+		"      - uses: actions/checkout@0\n        with:\n          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.sha }}\n" +
+		"      - name: " + signaturesStep + "\n        env:\n" +
+		"          BASE_SHA: ${{ github.event.merge_group.base_sha }}\n" +
+		"          HEAD_SHA: ${{ github.event.merge_group.head_sha }}\n" +
+		"          QUEUE_REF: ${{ github.event.merge_group.head_ref }}\n"
+	if bad, err := signaturesTriggerViolations([]byte(good)); err != nil || len(bad) != 0 {
+		t.Fatalf("fixture: %v %v", bad, err)
+	}
+	for _, tc := range []struct{ name, old, new string }{
+		{"no merge_group trigger", "  merge_group:\n    types: [checks_requested]\n", ""},
+		{"merge_group on another type", "[checks_requested]", "[destroyed]"},
+		{"checkout at the queue head", "github.event.merge_group.base_sha || github.sha", "github.event.merge_group.head_sha || github.sha"},
+		{"base from elsewhere", "BASE_SHA: ${{ github.event.merge_group.base_sha }}", "BASE_SHA: ${{ github.sha }}"},
+		{"head from elsewhere", "HEAD_SHA: ${{ github.event.merge_group.head_sha }}", "HEAD_SHA: ${{ github.sha }}"},
+		{"no queue ref", "          QUEUE_REF: ${{ github.event.merge_group.head_ref }}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad, err := signaturesTriggerViolations([]byte(strings.Replace(good, tc.old, tc.new, 1)))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(bad) == 0 {
+				t.Fatal("no violation; want a refusal")
+			}
+		})
+	}
 }
 
 // TestSignaturesWorkflow_AdoptsTheRegistryOnlyFromACommitThatPassesIt pins

@@ -28,12 +28,26 @@ const hostedRunner = "ubuntu-latest"
 // when the hosted pool is full; off github.com each takes its forge label.
 // A pull request from a fork runs preflight GitHub-hosted, never on the pool.
 const (
-	preflightRunner = `${{ github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '["self-hosted","linux","x64","bigdisk"]') || 'ubuntu-latest' }}`
-	dockerRunner    = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
-	gateRunner      = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
+	// preflightRunner (v1.76): ubuntu-latest on every event. The v1.66
+	// CI_RUNNER_POOL=balanced placement and the CI_PREFLIGHT_RUNS_ON
+	// fallback are withdrawn from preflight.
+	preflightRunner = `ubuntu-latest`
+	// preflightRunsOnLine is preflight's runs-on line in ci.yml.
+	preflightRunsOnLine = "    runs-on: " + preflightRunner + "   # v1.76"
+	// preflightBalancedLine is preflight's v1.66 runs-on, which v1.76
+	// withdrew: self-hosted under CI_RUNNER_POOL=balanced.
+	preflightBalancedLine = "    runs-on: ${{ vars.CI_RUNNER_POOL == 'balanced' && (github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CI_MAIN_RUNNER_LABEL && vars.CI_MAIN_RUNNER_LABEL_DOCKER && 'ubuntu-latest' || github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'merge_group') && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || 'ubuntu-latest') || 'ubuntu-latest' }}   # v1.66"
+	dockerRunner          = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
+	gateRunner            = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
 	// releaseRunner is publish-images' label list; its if runs it on
 	// github.com only when RELEASE_RUNNER is true (ci_tiers_test.go).
 	releaseRunner = "[self-hosted linux x64 release]"
+	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
+	// ubuntu-latest, which has python3, on github.com; the batch label on
+	// another forge. It is the one job a server_url choice may pick.
+	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
+	// templateHarnessJob is the v1.78 job that runs the template harness.
+	templateHarnessJob = "template-harness"
 )
 
 // templateRunners names, per workflow, the jobs that take the template's
@@ -44,6 +58,8 @@ var templateRunners = map[string]map[string]string{
 		"preflight": preflightRunner, "ci-gate": gateRunner, "publish-images": releaseRunner,
 		"lint": dockerRunner, "lint-gates": dockerRunner, "image": dockerRunner,
 		"integration": dockerRunner, "soak": dockerRunner, "fips": dockerRunner,
+		"cross-build": dockerRunner, "runtimesecret": dockerRunner, "coverage": dockerRunner,
+		templateHarnessJob: templateHarnessRunner,
 	},
 }
 
@@ -142,8 +158,11 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 	}
 	wf := string(src)
 	for _, tc := range []struct{ name, old, new string }{
-		{"preflight on a bare self-hosted label", preflightRunner, "self-hosted"},
-		{"preflight on the docker runner", preflightRunner, dockerRunner},
+		{"preflight on a bare self-hosted label", preflightRunsOnLine, "    runs-on: self-hosted"},
+		{"preflight on the docker runner", preflightRunsOnLine, "    runs-on: " + dockerRunner},
+		{"preflight self-hosted with the pool unset", preflightRunsOnLine, "    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || 'ubuntu-latest' }}"},
+		// v1.76: the v1.66 balanced runs-on is withdrawn from preflight.
+		{"preflight back on the balanced runs-on", preflightRunsOnLine, preflightBalancedLine},
 		{"image jobs on the pool", dockerRunner, poolRunner},
 		{"image jobs on a bare self-hosted label", dockerRunner, "self-hosted"},
 		{"image jobs on the hosted label", dockerRunner, hostedRunner},

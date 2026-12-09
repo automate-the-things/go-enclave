@@ -42,6 +42,12 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
+  # The merge queue: Signatures is a required context, so a queue entry
+  # with no Signatures run would wait for ever. Its commits are checked as
+  # a pull request's are: the registry at the queue's base commit, every
+  # commit from that base to the queue head, no head fallback.
+  merge_group:
+    types: [checks_requested]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -59,18 +65,20 @@ jobs:
       contents: read
     steps:
       # pull_request_target checks out the base branch by default. The ref is
-      # named anyway so no edit can point it at the pull request.
+      # named anyway so no edit can point it at the pull request. A queue
+      # entry checks out the queue's base commit, never the queue head.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.base.ref }}
+          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || github.event.pull_request.base.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify commit signatures against .github/allowed_signers
         env:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
           BEFORE: ${{ github.event.before }}
           REPO: ${{ github.repository }}
           API: ${{ github.api_url }}
@@ -88,6 +96,15 @@ jobs:
             git -c protocol.version=2 fetch -q --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pr/head" 2>/dev/null || true
             isrev "$HEAD_SHA" || git fetch -q --no-tags origin "$HEAD_SHA" 2>/dev/null || true
             isrev "$HEAD_SHA" || { echo "FAIL the head ${HEAD_SHA:0:12} cannot be read (moved on: the next synchronize run checks the new head)"; exit 1; }
+          elif [ "$EVENT" = merge_group ]; then
+            [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] || { echo "FAIL a merge_group run without its base or head"; exit 1; }
+            REG="$BASE_SHA"
+            # The queue entry's commits, as objects only, as for a pull request.
+            if [ -n "$QUEUE_REF" ]; then
+              git -c protocol.version=2 fetch -q --no-tags origin "+${QUEUE_REF}:refs/remotes/queue/head" 2>/dev/null || true
+            fi
+            isrev "$HEAD_SHA" || git fetch -q --no-tags origin "$HEAD_SHA" 2>/dev/null || true
+            isrev "$HEAD_SHA" || { echo "FAIL the queue head ${HEAD_SHA:0:12} cannot be read"; exit 1; }
           else
             REG="$BEFORE"
           fi
@@ -127,7 +144,7 @@ jobs:
           else
             echo "FAIL no .github/allowed_signers at the base ${REG:0:12}"; exit 1
           fi
-          if [ "$EVENT" = pull_request_target ]; then RANGE="$BASE_SHA..$HEAD_SHA"
+          if [ "$EVENT" = pull_request_target ] || [ "$EVENT" = merge_group ]; then RANGE="$BASE_SHA..$HEAD_SHA"
           elif isrev "$BEFORE"; then RANGE="$BEFORE..$HEAD_SHA"
           else RANGE="$HEAD_SHA -1"; fi
           # shellcheck disable=SC2086 # RANGE is one or two words on purpose

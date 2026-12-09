@@ -1,7 +1,8 @@
 #!/bin/sh
-# Tests for five scripts that decide a gate: swtpm-fixture.sh,
-# test-runtimesecret.sh, cross-build.sh, lint-integration.sh and
-# release-verify.sh. Each runs on stub tools on a temporary PATH (go, swtpm,
+# Tests for six scripts that decide a gate: swtpm-fixture.sh,
+# test-runtimesecret.sh, cross-build.sh, lint-integration.sh,
+# release-verify.sh and verify-pr.sh (its step selection, on a scratch git
+# tree with stub make, golangci-lint and go). Each runs on stub tools on a temporary PATH (go, swtpm,
 # swtpm_ioctl and sleep record every call; a knob in the environment makes one
 # fail), so no toolchain, TPM, network or Docker is needed. Per script: its
 # refusal of bad input, the success path with the exact calls (targets, tags,
@@ -376,6 +377,353 @@ check all 'rc_is 1' "says \"MAIN_REF 'nosuch' does not name a commit\""
 run "$R" "$SH" "$rv" v1.2.3 old
 what="release-verify: HEAD not on MAIN_REF fails"
 check all 'rc_is 1' 'says "is not on old"'
+
+# --- verify-pr.sh -------------------------------------------------------------
+# Stub make, golangci-lint and go in $D/vbin record "NAME DIR : ARGS"; a call
+# whose "NAME ARGS" matches STUB_FAIL exits 1, printing first the lines of
+# STUB_LOG, then a test timeout when STUB_TIMEOUT is set. go list answers example.com/m/<dir>; go test
+# -coverprofile writes one statement of that package, hit STUB_HITS times (1).
+vp="$here/verify-pr.sh"
+mkdir -p "$D/vbin"
+for t in make golangci-lint go; do
+  cat > "$D/vbin/$t" <<'STUB'
+#!/bin/sh
+. "$STUB_D/rec.sh"
+rec "$STUB_CALLS" "${0##*/} ${PWD##*/} :" "$@"
+# shellcheck disable=SC2254
+case "${0##*/} $*" in
+  ${STUB_FAIL:-no-failure})
+    [ -z "${STUB_LOG-}" ] || printf '%s\n' "$STUB_LOG"
+    [ -z "${STUB_TIMEOUT-}" ] || echo 'panic: test timed out after 2m0s'
+    exit 1 ;;
+esac
+[ "${0##*/}" = go ] || exit 0
+for a; do
+  case $a in -coverprofile=*) prof=${a#-coverprofile=} ;; esac
+  pkg=${a#./}
+done
+case $1 in
+  list) echo "example.com/m/$pkg" ;;
+  test) [ -z "${prof-}" ] || printf 'mode: atomic\nexample.com/m/%s/a.go:1.1,2.2 1 %s\n' "$pkg" "${STUB_HITS-1}" > "$prof" ;;
+esac
+STUB
+  chmod +x "$D/vbin/$t"
+done
+V="$D/vr"
+git init -q -b main "$V"
+echo 'module example.com/m' > "$V/go.mod"
+mkdir -p "$V/old" "$V/gone" "$V/backends/b" "$V/build/ci/buildgates"
+echo 'package old' > "$V/old/old.go"
+echo 'package old' > "$V/old/keep.go"
+echo 'package gone' > "$V/gone/gone.go"
+echo 'package m' > "$V/root.go"
+mkdir -p "$V/notgo" "$V/par/child"
+echo notes > "$V/notgo/README.md"
+echo 'package child' > "$V/par/child/c.go"
+echo 'module example.com/g' > "$V/build/ci/buildgates/go.mod"
+echo 'package buildgates' > "$V/build/ci/buildgates/gates.go"
+echo 'module example.com/b' > "$V/backends/b/go.mod"
+echo 'package b' > "$V/backends/b/b.go"
+mkdir -p "$V/backends/amdsev/integration/kittest"
+echo 'module example.com/a' > "$V/backends/amdsev/go.mod"
+echo 'package kittest' > "$V/backends/amdsev/integration/kittest/k.go"
+git -C "$V" add -A
+git -C "$V" commit -q -m base
+vbase=$(git -C "$V" rev-parse HEAD)
+# topic FILE...: branch topic from main, adding or changing each FILE.
+topic() {
+  git -C "$V" checkout -q -B topic main
+  for _f in "$@"; do
+    case $_f in */*) mkdir -p "$V/${_f%/*}" ;; esac
+    case $_f in *.go) _p=${_f%/*}; echo "package ${_p##*/} // $_f" ;; *) echo changed ;; esac >> "$V/$_f"
+  done
+  git -C "$V" add -A
+  git -C "$V" commit -q -m topic
+}
+vrun() { run "$V" PATH="$D/vbin:$PATH" MAKE=make GOCMD=go GOLANGCI=golangci-lint GOLANGCI_FLAGS=run \
+  COVERAGE_THRESHOLD=90 VERIFY_BASE= "$@" "$SH" "$vp"; }
+called() { grep -qxF -- "$1" "$D/calls"; }
+lint_diff="golangci-lint vr : run --new-from-rev=$vbase ./..."
+wf_make='make vr : --no-print-directory -s check-ci-python-suites check-buildgates'
+gotest_old='go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./old'
+
+topic old/old.go
+vrun
+what="verify-pr: a Go change runs fmt, the diff lint, changelog-check and the package's tests; workflows and coverage skip"
+check all 'rc_is 0' 'called "make vr : --no-print-directory -s fmt-check"' 'called "$lint_diff"' \
+  'called "make vr : --no-print-directory -s changelog-check"' '! called "$wf_make"' 'called "$gotest_old"' \
+  'says "workflows: skipped"' 'says "coverage: skipped (no new package since main)"' 'says "tests: ran go test -race on: old"' \
+  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 7 ]'
+
+for f in .github/workflows/x.yml testdata/x-tests.py; do
+  topic "$f"
+  vrun
+  what="verify-pr: a diff touching $f runs the workflow suites; no package is tested"
+  check all 'rc_is 0' 'called "$wf_make"' 'says "workflows: ran make check-ci-python-suites check-buildgates"' \
+    'says "tests: ran make check-releasability (every tracked file"' '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' \
+    '! grep -q "test -race" "$D/calls"'
+done
+
+topic docs/x.md testdata/other.txt
+vrun
+what="verify-pr: a diff outside .github/ and testdata/*-tests.* skips the workflow suites"
+check all 'rc_is 0' '! called "$wf_make"' 'says "workflows: skipped"'
+
+topic notgo/a.go par/a.go
+vrun
+what="verify-pr: a first package in a directory that held no Go file at the base is new"
+check all 'rc_is 0' 'says "coverage: ran on the new packages: notgo par"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./par"'
+
+topic root.go
+vrun
+what="verify-pr: the root package, with Go files at the base, is not new"
+check all 'rc_is 0' 'says "coverage: skipped (no new package since main)"' '! grep -q "coverprofile" "$D/calls"'
+
+topic newpkg/a.go old/old.go
+vrun
+what="verify-pr: a new package is held to the floor, and tested once"
+check all 'rc_is 0' 'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./newpkg"' \
+  'says "example.com/m/newpkg coverage: 100.00%"' 'says "coverage: ran on the new packages: newpkg"' \
+  'says "tests: ran go test -race on: old"' '[ "$(grep -c "test -race.*newpkg" "$D/calls")" -eq 1 ]' tmp_empty
+
+vrun STUB_HITS=0
+what="verify-pr: a new package below the floor fails the run before the tests"
+check all 'rc_is 1' 'says "is below the 90% floor"' 'says "coverage: FAIL (newpkg is below the 90% floor)"' '! called "$gotest_old"' tmp_empty
+
+topic old/old.go
+vrun STUB_FAIL='make*fmt-check'
+what="verify-pr: a format failure stops the run before the lint"
+check all 'rc_is 1' 'says "fmt: FAIL (make fmt-check)"' '! grep -q "^golangci-lint" "$D/calls"'
+
+vrun STUB_FAIL='golangci-lint*'
+what="verify-pr: a lint failure stops the run before changelog-check"
+check all 'rc_is 1' 'says "lint: FAIL (golangci-lint, root module)"' '! called "make vr : --no-print-directory -s changelog-check"'
+
+vrun STUB_FAIL='make*changelog-check'
+what="verify-pr: a changelog-check failure stops the run before the tests"
+check all 'rc_is 1' 'says "spec: FAIL (make changelog-check)"' '! called "$gotest_old"'
+
+vrun STUB_FAIL='go test*./old'
+what="verify-pr: a failing touched package fails the run"
+check all 'rc_is 1' 'says "tests: FAIL (go test old)"' tmp_empty
+
+vrun STUB_FAIL='go test*./old' STUB_TIMEOUT=1
+what="verify-pr: a package whose tests run past the timeout is left to CI and named"
+check all 'rc_is 0' 'says "tests: left to CI (past 120s): old"' tmp_empty
+
+# A run that fails or races and then hangs is a failure: the timeout does not
+# hide what came before it, and the log is printed.
+for l in '--- FAIL: TestA (0.00s)' '    --- FAIL: TestA/sub (0.00s)' 'WARNING: DATA RACE' \
+  'testing.go:1490: race detected during execution of test' 'panic: boom'; do
+  vrun STUB_FAIL='go test*./old' STUB_LOG="$l" STUB_TIMEOUT=1
+  what="verify-pr: a package that reports \"$l\" and then runs past the timeout fails the run"
+  check all 'rc_is 1' 'says "tests: FAIL (go test old)"' 'says "$l"' 'says "panic: test timed out after"' \
+    '! says "left to CI"' tmp_empty
+done
+
+vrun STUB_FAIL='go list*./old' STUB_LOG='go: errors parsing go.mod'
+what="verify-pr: a touched package go list cannot load fails the run, its error printed"
+check all 'rc_is 1' 'says "tests: FAIL (go list old)"' 'says "go: errors parsing go.mod"' '! called "$gotest_old"' tmp_empty
+
+vrun STUB_FAIL='go list*./old' STUB_LOG='package example.com/m/old: build constraints exclude all Go files in old'
+what="verify-pr: a touched package with no file outside build tags is passed over"
+check all 'rc_is 0' '! called "$gotest_old"' '! says "FAIL"' tmp_empty
+
+topic newpkg/a.go
+vrun STUB_FAIL='go test*./newpkg' STUB_LOG='--- FAIL: TestA (0.00s)' STUB_TIMEOUT=1
+what="verify-pr: a new package that fails and then runs past the timeout fails coverage"
+check all 'rc_is 1' 'says "coverage: FAIL (go test newpkg)"' 'says "--- FAIL: TestA"' '! says "left to CI"' tmp_empty
+
+vrun STUB_FAIL='go test*./newpkg' STUB_TIMEOUT=1
+what="verify-pr: a new package whose tests only run past the timeout is left to CI"
+check all 'rc_is 0' 'says "coverage: newpkg left to CI"' tmp_empty
+
+vrun STUB_FAIL='go list*./newpkg' STUB_LOG='go: errors parsing go.mod'
+what="verify-pr: a new package go list cannot load fails coverage, its error printed"
+check all 'rc_is 1' 'says "coverage: FAIL (go list newpkg)"' 'says "go: errors parsing go.mod"' tmp_empty
+
+vrun STUB_FAIL='go list*./newpkg' STUB_LOG='package example.com/m/newpkg: build constraints exclude all Go files in newpkg'
+what="verify-pr: a new package with no file outside build tags skips coverage"
+check all 'rc_is 0' 'says "coverage: newpkg skipped (no package without build tags)"' tmp_empty
+
+topic backends/b/b.go
+vrun
+what="verify-pr: a nested module under backends/ is linted and tested from its own go.mod"
+check all 'rc_is 0' 'called "$lint_diff"' 'called "golangci-lint b : run --new-from-rev=$vbase ./..."' \
+  'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ."' 'says "tests: ran go test -race on: backends/b"'
+
+# The floor binds the root module's packages, as make coverage does; the
+# backend modules run under test-backends without it, so a new package there
+# has its tests run in its own module and is held to no floor.
+topic backends/b/newp/a.go
+vrun STUB_HITS=0
+what="verify-pr: a new package of a backend module is tested in its module and not held to the floor"
+check all 'rc_is 0' '! grep -q "coverprofile" "$D/calls"' 'says "coverage: backends/b/newp skipped"' \
+  'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ./newp"' 'says "tests: ran go test -race on: backends/b/newp"' tmp_empty
+
+topic newpkg/a.go backends/b/newp/a.go
+vrun
+what="verify-pr: beside a new backend package, a new root-module package is still held to the floor"
+check all 'rc_is 0' 'says "coverage: ran on the new packages: newpkg"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 -covermode=atomic -coverprofile=<tmp>/cover.out ./newpkg"' \
+  '[ "$(grep -c "coverprofile" "$D/calls")" -eq 1 ]' 'called "go b : test -race -count=1 -timeout=120s -cpu=1,2,8 ./newp"' \
+  'says "tests: ran go test -race on: backends/b/newp"'
+
+vrun STUB_HITS=0
+what="verify-pr: a new root-module package below the floor fails beside a new backend package"
+check all 'rc_is 1' 'says "coverage: FAIL (newpkg is below the 90% floor)"' tmp_empty
+
+# A package with no non-test Go file has no statement to count, and
+# coverage-gate.sh rejects such a profile: its tests run in step 6.
+for f in tonly/a_test.go:vr:./tonly:tonly backends/b/tonly/a_test.go:b:./tonly:backends/b/tonly; do
+  r=$f tf=${f%%:*}
+  r=${r#*:} tm=${r%%:*}
+  r=${r#*:} tp=${r%%:*} td=${r#*:}
+  topic "$tf"
+  vrun
+  what="verify-pr: a new test-only package ($tf) is tested and not held to the floor"
+  check all 'rc_is 0' '! grep -q "coverprofile" "$D/calls"' "says \"coverage: $td skipped\"" \
+    "called \"go $tm : test -race -count=1 -timeout=120s -cpu=1,2,8 $tp\"" "says \"tests: ran go test -race on: $td\""
+done
+
+topic build/ci/buildgates/gates_test.go
+vrun
+what="verify-pr: a change only in build/ci/buildgates runs that module's make targets"
+check all 'rc_is 0' 'called "golangci-lint buildgates : run --new-from-rev=$vbase ./..."' \
+  'called "make vr : --no-print-directory -s check-buildgates check-releasability check-changelog-assembly check-scripts"' \
+  'says "tests: ran make check-buildgates check-releasability check-changelog-assembly check-scripts (build/ci/buildgates)"' \
+  '! grep -q "test -race" "$D/calls"'
+
+suites='check-(project-scripts|in-toolchain-image|scripts|changelog-assembly|ci-python-suites|it-runner|fuzz-runner)'
+lib_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
+all_suites='check-changelog-assembly check-ci-python-suites check-fuzz-runner check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
+# TestScripts reads every script under scripts/, so each of them runs
+# check-scripts beside its own suite. A script another suite's script runs
+# (release-verify.sh runs release-check-tag.sh, which runs release-notes.sh;
+# verify-pr.sh and the integration runner run coverage-gate.sh) runs that
+# suite too.
+for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
+  'scripts/project-scripts_test.sh:check-project-scripts check-scripts' \
+  'scripts/release-check-tag.sh:check-project-scripts check-scripts' \
+  'scripts/release-notes.sh:check-project-scripts check-scripts' \
+  'scripts/in-toolchain-image.sh:check-in-toolchain-image check-scripts' \
+  'scripts/in-toolchain-image_test.sh:check-in-toolchain-image check-scripts' \
+  'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \
+  'scripts/changelog-assemble.sh:check-changelog-assembly check-scripts' \
+  'scripts/ci-mask-lan.sh:check-ci-python-suites check-scripts' \
+  'scripts/coverage-gate.sh:check-it-runner check-project-scripts check-scripts' \
+  'build/docker/devcontainer/run-integration-tests.sh:check-it-runner' \
+  'build/docker/devcontainer/run-integration-tests_test.sh:check-it-runner' \
+  'build/fuzz/fuzz.sh:check-fuzz-runner' 'build/fuzz/fuzz_test.sh:check-fuzz-runner' \
+  "Makefile:$all_suites"; do
+  topic "${c%%:*}"
+  vrun
+  what="verify-pr: a diff touching ${c%%:*} runs make ${c#*:}"
+  check all 'rc_is 0' 'called "make vr : --no-print-directory -s ${c#*:}"' \
+    'says "tests: ran make ${c#*:} (the suites of the changed scripts)"' '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' \
+    '! says "tests: skipped"' '! grep -q "test -race" "$D/calls"'
+done
+
+# The kit's scripts under scripts/amd-sev-snp/ source scripts/lib.sh, and
+# backends/amdsev/integration/kittest drives them with go test.
+kittest='go amdsev : test -race -count=1 -timeout=120s -cpu=1,2,8 ./integration/kittest'
+topic scripts/lib.sh
+vrun
+what="verify-pr: a diff touching scripts/lib.sh runs make $lib_suites and the kit's go test"
+check all 'rc_is 0' 'called "make vr : --no-print-directory -s $lib_suites"' 'called "$kittest"' \
+  '[ "$(grep -cE "$suites" "$D/calls")" -eq 1 ]' 'says "tests: ran go test -race on: backends/amdsev/integration/kittest"'
+topic scripts/amd-sev-snp/run.sh
+vrun
+what="verify-pr: a diff touching scripts/amd-sev-snp/ runs check-scripts and the kit's go test"
+check all 'rc_is 0' 'called "make vr : --no-print-directory -s check-scripts"' 'called "$kittest"' \
+  'says "tests: ran go test -race on: backends/amdsev/integration/kittest"'
+
+# go test reads a package's testdata/ (the fuzz seed corpus included), so a
+# change there tests the package above it; module files test every package
+# of their module.
+gotest_root='go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./.'
+for c in "testdata/fuzz/FuzzOpenOnDeviceInto/seed:$gotest_root" "testdata/contract-v1/x.json:$gotest_root" \
+  "old/testdata/fuzz/FuzzOld/seed:$gotest_old" \
+  'backends/b/testdata/fuzz/FuzzB/seed:go b : test -race -count=1 -timeout=120s -cpu=1,2,8 .' \
+  'backends/b/go.sum:go b : test -race -count=1 -timeout=120s -cpu=1,2,8 .'; do
+  topic "${c%%:*}"
+  vrun
+  what="verify-pr: a diff touching only ${c%%:*} runs ${c#*:}"
+  check all 'rc_is 0' 'called "${c#*:}"' '[ "$(grep -c "test -race" "$D/calls")" -eq 1 ]' \
+    '! says "coverage: ran"'
+done
+topic notgo/testdata/x.json
+vrun
+what="verify-pr: testdata/ under a directory with no package tests nothing"
+check all 'rc_is 0' '! grep -q "test -race" "$D/calls"'
+topic go.mod go.sum
+vrun
+what="verify-pr: a diff touching the root go.mod tests every package of the root module, and no other"
+check all 'rc_is 0' 'called "$gotest_root"' 'called "$gotest_old"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./par/child"' \
+  'called "go vr : test -race -count=1 -timeout=120s -cpu=1,2,8 ./gone"' \
+  '[ "$(grep -c "test -race" "$D/calls")" -eq 4 ]' 'says "tests: ran go test -race on: . gone old par/child"'
+
+topic old/old.go
+vrun
+what="verify-pr: a diff touching only a Go package runs no script suite"
+check all 'rc_is 0' '! grep -qE "$suites" "$D/calls"'
+
+topic build/ci/buildgates/gates_test.go scripts/other.sh scripts/verify-pr.sh
+vrun
+what="verify-pr: check-scripts runs once when build/ci/buildgates and scripts/ both change"
+check all 'rc_is 0' '[ "$(grep -c "check-scripts" "$D/calls")" -eq 1 ]' \
+  'called "make vr : --no-print-directory -s check-project-scripts"'
+
+topic build/ci/buildgates/gates_test.go scripts/changelog-assemble.sh scripts/coverage-gate.sh
+vrun
+what="verify-pr: check-changelog-assembly runs once when build/ci/buildgates and changelog-assemble.sh both change"
+check all 'rc_is 0' '[ "$(grep -c "check-changelog-assembly" "$D/calls")" -eq 1 ]' \
+  'called "make vr : --no-print-directory -s check-it-runner check-project-scripts"'
+
+# The buildgates module's tests read files across the tree: the feature map
+# reads scripts/features.map, docs/, go.mod, the root module's Go files and
+# test/integration/; the markdown-link check every tracked .md; the Makefile,
+# scripts and devcontainer checks their files; check-releasability every
+# tracked file. Any change runs check-buildgates and check-releasability, once.
+tree='check-buildgates check-releasability'
+for f in scripts/features.map docs/SPEC.md ROADMAP.md changelog.d/sealing.md docs/sealing/user.md \
+  AGENTS.md CLAUDE.md CHANGELOG.md README.md go.mod Makefile scripts/lib.sh test/integration/COVERAGE.md \
+  build/docker/devcontainer/Dockerfile old/old.go; do
+  topic "$f"
+  vrun
+  what="verify-pr: a diff touching $f runs make $tree"
+  check all 'rc_is 0' 'called "make vr : --no-print-directory -s $tree"' \
+    'says "tests: ran make $tree (every tracked file is a build/ci/buildgates input)"' \
+    '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' '[ "$(grep -c "check-releasability" "$D/calls")" -eq 1 ]'
+done
+for f in build/ci/buildgates/gates_test.go .github/workflows/x.yml; do
+  topic "$f"
+  vrun
+  what="verify-pr: a diff touching $f runs check-buildgates and check-releasability once"
+  check all 'rc_is 0' '[ "$(grep -c "check-buildgates" "$D/calls")" -eq 1 ]' \
+    '[ "$(grep -c "check-releasability" "$D/calls")" -eq 1 ]'
+done
+
+git -C "$V" checkout -q -B topic main
+git -C "$V" rm -q old/keep.go gone/gone.go
+git -C "$V" commit -q -m topic
+vrun
+what="verify-pr: deleting a Go file tests its package when the package survives, and not when it is gone"
+check all 'rc_is 0' 'called "$gotest_old"' '! grep -q "test.*gone" "$D/calls"' 'says "tests: ran go test -race on: old"'
+
+topic old/old.go
+vrun VERIFY_BASE=nosuch
+what="verify-pr: a VERIFY_BASE that names no commit falls back to origin/main, then to a full lint without tests"
+check all 'rc_is 0' 'says "neither nosuch nor origin/main names a commit; linting everything"' \
+  'called "golangci-lint vr : run ./..."' 'called "$wf_make"' 'says "coverage: skipped (no base"' \
+  'says "tests: skipped (no base"' '! grep -q "test -race" "$D/calls"'
+
+git -C "$V" update-ref refs/remotes/origin/main main
+vrun VERIFY_BASE=nosuch
+what="verify-pr: origin/main is the base when VERIFY_BASE names no commit"
+check all 'rc_is 0' 'called "$lint_diff"' 'says "the diff from origin/main"' 'called "$gotest_old"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
