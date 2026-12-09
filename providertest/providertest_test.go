@@ -1008,6 +1008,14 @@ func TestSuiteCatchesAWrongLengthDestinationReportedAsSuccess(t *testing.T) {
 		"Unprotect accepted a")
 }
 
+// An Unprotect that accepts a destination of any length but never touches the
+// blob breaks the destination-length property only: the blob-intact check must
+// not report it.
+func TestSuiteReportsAnAcceptedWrongLengthDestinationOnlyUnderItsOwnProperty(t *testing.T) {
+	wantOnlyProperty(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software()}, nil }),
+		"a destination of the wrong length is an authentication failure", "Unprotect accepted a")
+}
+
 func TestSuiteCatchesASilentlyTruncatingDestination(t *testing.T) {
 	wantFail(t, perOp(func() (any, error) { return newLooseLengthProtector(), nil }),
 		"a destination of the wrong length is an authentication failure")
