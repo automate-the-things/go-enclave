@@ -1818,6 +1818,64 @@ func TestWipeAll_ReclaimsALockedOrphanWhoseUnlockStaysRefused(t *testing.T) {
 	}
 }
 
+// TestWipeAll_ReclaimsAFrozenCopyOrphanWhoseUnlockStaysRefused checks that a
+// copying constructor whose freeze and munlock are both refused leaves an
+// orphan the sweep reclaims through the munmap, which drops the lock with the
+// pages, and that the Allocator charge it kept is refunded.
+func TestWipeAll_ReclaimsAFrozenCopyOrphanWhoseUnlockStaysRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		make func(t *testing.T) (*lockedRegion, func() int64, error)
+	}{
+		{"NewMemoryCopy", func(*testing.T) (*lockedRegion, func() int64, error) {
+			r, err := newMemoryCopy([]byte("frozen copy material"))
+			return r, nil, err
+		}},
+		{"Allocator.New", func(t *testing.T) (*lockedRegion, func() int64, error) {
+			a, err := newBudgetAllocator(4 * pageSize)
+			if err != nil {
+				t.Fatalf("newBudgetAllocator: %v", err)
+			}
+			r, err := a.admitData([]byte("frozen copy material"))
+			return r, a.InUse, err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requireCleanLedger(t)
+			t.Cleanup(func() { _, _ = WipeAll(context.Background()) })
+
+			prevProtect := protectMemory
+			swapSeam(t, &protectMemory, func(b []byte, p protection) error {
+				if p == protReadOnly {
+					return errors.New("mprotect denied by policy") // the freeze
+				}
+				return prevProtect(b, p)
+			})
+			swapSeam(t, &unlockMemory, func([]byte) error { return errors.New("munlock refused") })
+
+			r, inUse, err := tc.make(t)
+			if r != nil || err == nil {
+				t.Fatalf("constructor = (%v, %v), want a nil region and an error", r, err)
+			}
+
+			// munlock stays refused; the munmap works.
+			if remaining := sweep(t); remaining != 0 {
+				t.Errorf("WipeAll = %d with munlock refused and munmap available, want 0: the "+
+					"refused copy's orphan was held at the munlock instead of unmapped", remaining)
+			}
+			if got := orphanCount(); got != 0 {
+				t.Errorf("orphan ledger holds %d after the sweep, want 0", got)
+			}
+			if inUse != nil {
+				if got := inUse(); got != 0 {
+					t.Errorf("Allocator InUse = %d after the sweep, want 0: the charge was never refunded", got)
+				}
+			}
+		})
+	}
+}
+
 // TestWipeAll_ReclaimsOrphansAddedConcurrently checks orphans from concurrent failing constructions are all reclaimed.
 func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 	requireCleanLedger(t)
