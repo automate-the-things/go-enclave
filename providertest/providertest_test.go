@@ -869,6 +869,47 @@ func TestSuiteCatchesProtectMutatingTheCallersKey(t *testing.T) {
 		"Protect MUTATED the caller's key slice")
 }
 
+// blobScrubbingProtector zeroes the blob it is handed after a successful
+// Unprotect: a Sealer passes its stored blob with no copy, so the next Open
+// of that Sealed value fails.
+type blobScrubbingProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *blobScrubbingProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+func (p *blobScrubbingProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	err := p.inner.Unprotect(ctx, blob, key)
+	if err == nil {
+		clear(blob) // THE DEFECT.
+	}
+	return err
+}
+
+// blobFlippingProtector flips a byte of the blob it is handed when it refuses
+// the call.
+type blobFlippingProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *blobFlippingProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+func (p *blobFlippingProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	err := p.inner.Unprotect(ctx, blob, key)
+	if err != nil && len(blob) > 0 {
+		blob[len(blob)-1] ^= 0x01 // THE DEFECT.
+	}
+	return err
+}
+
+func TestSuiteCatchesUnprotectScrubbingTheBlob(t *testing.T) {
+	wantFail(t, perOp(func() (any, error) { return &blobScrubbingProtector{inner: software()}, nil }),
+		"Unprotect leaves the blob it is handed unchanged", "a successful Unprotect")
+}
+
+func TestSuiteCatchesARefusedUnprotectModifyingTheBlob(t *testing.T) {
+	wantOnlyProperty(t, perOp(func() (any, error) { return &blobFlippingProtector{inner: software()}, nil }),
+		"Unprotect leaves the blob it is handed unchanged", "a refused Unprotect")
+}
+
 // looseLengthProtector treats the destination length as a truncation request
 // rather than a claim about the plaintext.
 type looseLengthProtector struct {
@@ -965,6 +1006,36 @@ func TestSuiteCatchesPlaintextLeftInAShortDestination(t *testing.T) {
 func TestSuiteCatchesAWrongLengthDestinationReportedAsSuccess(t *testing.T) {
 	wantFail(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software()}, nil }),
 		"Unprotect accepted a")
+}
+
+// An Unprotect that accepts a destination of any length but never touches the
+// blob breaks the destination-length property only: the blob-intact check must
+// not report it.
+func TestSuiteReportsAnAcceptedWrongLengthDestinationOnlyUnderItsOwnProperty(t *testing.T) {
+	wantOnlyProperty(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software()}, nil }),
+		"a destination of the wrong length is an authentication failure", "Unprotect accepted a")
+}
+
+// lengthBlobFlippingProtector accepts a wrong-length destination and, on that
+// path, flips the last byte of the blob it was handed.
+type lengthBlobFlippingProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *lengthBlobFlippingProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+func (p *lengthBlobFlippingProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	if len(key) != 32 {
+		if len(blob) > 0 {
+			blob[len(blob)-1] ^= 0x01 // THE DEFECT.
+		}
+		return nil
+	}
+	return p.inner.Unprotect(ctx, blob, key)
+}
+
+func TestSuiteCatchesAnAcceptedWrongLengthUnprotectModifyingTheBlob(t *testing.T) {
+	wantFail(t, perOp(func() (any, error) { return &lengthBlobFlippingProtector{inner: software()}, nil }),
+		"Unprotect leaves the blob it is handed unchanged", "an accepted Unprotect")
 }
 
 func TestSuiteCatchesASilentlyTruncatingDestination(t *testing.T) {
