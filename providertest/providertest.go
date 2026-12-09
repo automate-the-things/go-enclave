@@ -571,11 +571,19 @@ func checkUnprotectLeavesTheBlobIntact(r *report, p enclave.KeyProtector, blob, 
 	}
 	clear(again)
 
-	if err := p.Unprotect(r.ctx, blob, make([]byte, keyBytes+1)); err == nil {
-		r.fail(property, "Unprotect accepted a %d-byte destination for a %d-byte key", keyBytes+1, keyBytes)
-	}
+	// A wrong-length destination is the destination-length property's
+	// finding; here only the blob matters, whether the call was accepted or
+	// refused.
+	wrong := make([]byte, keyBytes+1)
+	err := p.Unprotect(r.ctx, blob, wrong)
+	clear(wrong)
 	if !bytes.Equal(blob, stored) {
-		r.fail(property, "a refused Unprotect modified the blob it was handed")
+		outcome := "an accepted"
+		if err != nil {
+			outcome = "a refused"
+		}
+		r.fail(property, "%s Unprotect with a %d-byte destination for a %d-byte key modified the blob it was handed",
+			outcome, keyBytes+1, keyBytes)
 	}
 }
 

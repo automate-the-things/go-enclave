@@ -1016,6 +1016,28 @@ func TestSuiteReportsAnAcceptedWrongLengthDestinationOnlyUnderItsOwnProperty(t *
 		"a destination of the wrong length is an authentication failure", "Unprotect accepted a")
 }
 
+// lengthBlobFlippingProtector accepts a wrong-length destination and, on that
+// path, flips the last byte of the blob it was handed.
+type lengthBlobFlippingProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *lengthBlobFlippingProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+func (p *lengthBlobFlippingProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	if len(key) != 32 {
+		if len(blob) > 0 {
+			blob[len(blob)-1] ^= 0x01 // THE DEFECT.
+		}
+		return nil
+	}
+	return p.inner.Unprotect(ctx, blob, key)
+}
+
+func TestSuiteCatchesAnAcceptedWrongLengthUnprotectModifyingTheBlob(t *testing.T) {
+	wantFail(t, perOp(func() (any, error) { return &lengthBlobFlippingProtector{inner: software()}, nil }),
+		"Unprotect leaves the blob it is handed unchanged", "an accepted Unprotect")
+}
+
 func TestSuiteCatchesASilentlyTruncatingDestination(t *testing.T) {
 	wantFail(t, perOp(func() (any, error) { return newLooseLengthProtector(), nil }),
 		"a destination of the wrong length is an authentication failure")
