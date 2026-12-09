@@ -263,7 +263,7 @@ func TestScriptsMakefile_GosecScansEveryShippedPackage(t *testing.T) {
 	}
 	slices.Sort(dirs)
 	dirs = slices.Compact(dirs)
-	for _, must := range []string{"providertest", "backendtest", "test/integration/enclave", "backends/tpm", "build/ci/buildgates"} {
+	for _, must := range []string{"providertest", "backendtest", "test/integration/enclave", "backends/armtrustzone", "build/ci/buildgates"} {
 		if !slices.Contains(dirs, must) {
 			t.Fatalf("the walk found no Go files in %s", must)
 		}
