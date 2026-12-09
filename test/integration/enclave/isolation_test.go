@@ -68,10 +68,10 @@ func isolated(t *testing.T, opts childOpts, body func(t *testing.T)) {
 		}
 		// Registered first so it runs last: the marker prints only after every
 		// other cleanup, and only if body returned normally (not FailNow,
-		// SkipNow, Goexit or panic) and the test neither failed nor skipped.
+		// Goexit or panic) and the test did not fail.
 		returned := false
 		t.Cleanup(func() {
-			if returned && !t.Failed() && !t.Skipped() {
+			if returned && !t.Failed() {
 				fmt.Println(childOKMarker + t.Name())
 			}
 		})

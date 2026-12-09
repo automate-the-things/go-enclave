@@ -39,10 +39,48 @@ func TestBackendClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			ctx := context.Background()
+			p := b.KeyProtector()
+			blob, err := p.Protect(ctx, testKey(32))
+			if err != nil {
+				t.Fatalf("Protect before Close: %v", err)
+			}
+			seals, unseals := len(f.calls(taCmdSeal)), len(f.calls(taCmdUnseal))
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
 			}
-			ctx := context.Background()
+			got, err := p.Protect(ctx, testKey(32))
+			if !errors.Is(err, ErrBackendClosed) {
+				t.Errorf("Protect after Close = %v, want ErrBackendClosed", err)
+			}
+			if got != nil {
+				t.Errorf("Protect after Close returned a %d-byte blob", len(got))
+			}
+			key := make([]byte, 32)
+			for i := range key {
+				key[i] = 0xA5
+			}
+			err = p.Unprotect(ctx, blob, key)
+			if !errors.Is(err, ErrBackendClosed) {
+				t.Errorf("Unprotect after Close = %v, want ErrBackendClosed", err)
+			}
+			if errors.Is(err, enclave.ErrSealedAuthentication) {
+				t.Errorf("Unprotect after Close = %v, matches ErrSealedAuthentication", err)
+			}
+			for i, v := range key {
+				if v != 0 {
+					t.Fatalf("Unprotect after Close left key[%d] = %#x, want zero", i, v)
+				}
+			}
+			if n := len(f.calls(taCmdSeal)); n != seals {
+				t.Errorf("SEAL invoked %d times after Close", n-seals)
+			}
+			if n := len(f.calls(taCmdUnseal)); n != unseals {
+				t.Errorf("UNSEAL invoked %d times after Close", n-unseals)
+			}
+			if n := f.live(); n != 0 {
+				t.Errorf("%d shared memories live after Close", n)
+			}
 			if err := b.Probe(ctx); !errors.Is(err, ErrBackendClosed) {
 				t.Errorf("Probe after Close = %v, want ErrBackendClosed", err)
 			}

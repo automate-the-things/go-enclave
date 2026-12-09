@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -62,6 +62,7 @@ type MemfdSecretError struct {
 | `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. `Cause` names the call and errno: `ENOSYS` disabled or too old, `EPERM` filtered, `EAGAIN` no `RLIMIT_MEMLOCK` headroom, `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
 | `*ProbeError` wrapping either | `Detect` passed the backend over. | `ErrBackendUnavailable` and the above. |
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
+| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. | `ErrLockedMemoryUnavailable`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
 
 Texts are the sentinel's, then the cause's text. Match with `errors.Is` and
@@ -91,10 +92,26 @@ It also covers the name and rank, construction without a system call, the
 probe's `ctx` check, `Detect` keeping locked memory on each refusal and ranking
 the backend between locked memory and a rank-2 backend, `Import`'s argument
 checks, a budget refusal, the handle lifecycle, `WipeAll`, and a touch fault
-caught as a typed error. One test uses the real syscall and skips, naming the
-errno, where the host refuses it. It checks that `/proc/self/mem` cannot read
-the material. `make test-linux-secretmem` runs these tests with the rest of
-the root package.
+caught as a typed error. One test uses the real syscall and checks that
+`/proc/self/mem` cannot read the material. Where the host refuses the syscall
+it fails, naming the errno and the prerequisite: `memfd_secret` enabled, not
+filtered by seccomp or an LSM, and memlock headroom
+([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+
+`secretmem_direct_linux_test.go` (`TestSecretmemDirect_*`) drives the system
+call helpers directly over the `memfdSecret` seam: `secretFile` sizing the
+file, a refused seam, and an `ftruncate` failure closing the descriptor;
+`closeSecret` on an open and on a closed descriptor; `mapSecret` over a
+`memfd_create` file, a refused seam and an unaligned length; and
+`touchSecret` on an empty range. `secretmem_open_linux_test.go` covers
+`Sealed.OpenIn` into secretmem: it decrypts into secret pages, refuses
+tampered and forged values, honours cancellation, refuses with a typed error
+and no fallback, refuses on the budget, and opens into a real
+`memfd_secret`, failing with the prerequisite where the host refuses it. `secretmem_open_unsupported_test.go`
+checks that the stub refuses construction and that `OpenIn` into it is
+`ErrMemfdSecretUnavailable` with the budget untouched and the sealed value
+alive. `make test-linux-secretmem` runs these tests with the rest of the root
+package.
 
 `backendtest`'s `TestBackendConformance_SecretMemory` and the integration
 suite's `TestLinuxSecretmem_PassesBackendConformance` run the
@@ -103,8 +120,13 @@ backend. The residue sweep is skipped, because it reads through
 `/proc/self/mem`, which secretmem refuses. In an isolated child,
 `TestLinuxSecretmem_DetectSelectsItAboveLockedMemory` registers the backend,
 checks that `Detect` selects it, and checks that a handle reports it.
-`make integration-test-linux-secretmem` runs the integration tests. Each skips
-in the parent, naming the refusal, where the host refuses `memfd_secret`.
+`TestLinuxSecretmem_OpenInDecryptsIntoSecretmem` seals material imported into
+secretmem, opens it with `Sealed.OpenIn` into the backend, checks that the
+handle is the backend's and holds the material, and checks that an ended
+context is `ErrOpenFailed` carrying the context's error.
+`make integration-test-linux-secretmem` runs the integration tests. Each checks
+`memfd_secret` in the parent and fails, naming the refusal and the
+prerequisite, where the host refuses it.
 
 ## Observability
 

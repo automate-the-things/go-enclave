@@ -1435,11 +1435,13 @@ env:
   CI_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
   # v1.76 (Tenant Agent order 17:34Z, item 412): a ci:full pull request runs
   # the Integration job only when a changed file matches this extended
-  # regex. CUSTOMIZE: narrow it to the paths the integration tests exercise
-  # (the packages they import, their compose files, the image inputs). The
-  # default matches every file, so every ci:full PR runs Integration. The
-  # merge_group run and main never read it: they are always the full tier.
-  INTEGRATION_PATTERN: '.'
+  # regex. CUSTOMIZE (go-enclave): the integration suite and test/internal, the
+  # root package's .go files (the userns test compiles its tests), go.mod and
+  # go.sum, the packages the suite imports, the devcontainer and compose files,
+  # the Makefile, the scripts the ci-integration target runs and this workflow; docs,
+  # Markdown, changelog fragments, other workflows and the build gates miss it.
+  # The merge_group run and main never read it: they are always the full tier.
+  INTEGRATION_PATTERN: '^((test/(integration|internal)|internal|backendtest|providertest|build/docker)/.*([^d]|[^m]d|[^.]md)$|[^/]+\.go$|go\.(mod|sum)$|Makefile$|scripts/(lib|tool|tool-pins|install-tools|in-toolchain-image|devcontainer|integration-image|integration-test|userns-test|reap-stale-ci-stacks|coverage-gate)\.sh$|\.github/workflows/ci\.yml$)'
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
