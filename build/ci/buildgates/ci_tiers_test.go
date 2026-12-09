@@ -774,6 +774,8 @@ func workflowTriggerViolations(file string, src []byte) ([]string, error) {
 		if _, ok := events["workflow_dispatch"]; !ok {
 			bad = append(bad, "has no workflow_dispatch: trigger; the Nightly workflow keeps its manual trigger")
 		}
+	case base == "codeql.yml":
+		// The CodeQL template's weekly scan, outside CI Gate.
 	case ok:
 		// automerge v13.7 has no schedule: its sweep went with the merge job.
 		bad = append(bad, fmt.Sprintf("has a schedule: trigger; the schedules are %s's and %s's", ciWorkflowFile, nightlyWorkflowFile))
@@ -1214,6 +1216,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"ci.yml unscheduled", "ci.yml", "on:\n  push:\njobs: {}\n", true},
 		{"ci.yml scheduled twice", "ci.yml", "on:\n  schedule:\n    - cron: '" + ciSchedule + "'\n    - cron: '0 16 * * *'\njobs: {}\n", true},
 		{"ci.yml on another cron", "ci.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs: {}\n", true},
+		{"codeql.yml on its weekly scan", "codeql.yml", "on:\n  schedule:\n    - cron: '17 4 * * 2'\njobs: {}\n", false},
+		{"another workflow on the codeql cron", "scans.yml", "on:\n  schedule:\n    - cron: '17 4 * * 2'\njobs: {}\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bad, err := workflowTriggerViolations(tc.file, []byte(tc.src))
