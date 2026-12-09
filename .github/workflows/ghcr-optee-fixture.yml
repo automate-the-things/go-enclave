@@ -22,7 +22,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/jeremyhahn/go-enclave-optee-fixture
-  TAG: v0.4.2-alpha-optee-4.11.0
+  TAG: v0.5.2-alpha-optee-4.11.0
   PLACEHOLDER_TAG: placeholder
   ARCHIVE: /fixture/fixture.tar
   # The local image ID of the archived image (its config blob digest).
