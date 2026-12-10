@@ -18,13 +18,16 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
 3. A package removed from the module is incompatible; a package added is
    compatible. Each change is logged as compatible or incompatible.
 4. With `SURFACE_FREEZE` unset, the gate passes whatever it found. With
-   `SURFACE_FREEZE=1`, an incompatible change, or a previous release it could
-   not fetch, fails it.
+   `SURFACE_FREEZE=1`, an incompatible change, or releases it could not
+   list, fetch or load, fails it. Any other value of `SURFACE_FREEZE` fails
+   it.
 
 `TestPublicSurfaceAPIDiff_Classify` drives the same code on two throwaway
 modules in both states: a compatible change passes in both, an incompatible
 change reports when unset and fails when set, and a module with no release
-is skipped with its reason.
+is skipped with its reason. `TestPublicSurfaceAPIDiff_Unreachable` shows
+that a release which cannot be listed, fetched or loaded is reported when
+unset and fails when set.
 
 The gate needs the module proxy, or a module cache that already holds the
 previous releases. The `golang.org/x/exp` and `golang.org/x/tools`

@@ -24,7 +24,7 @@ value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
 
 | Guard | Where | What makes it fail when frozen |
 |---|---|---|
-| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; a previous release that is listed but cannot be fetched |
+| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; releases that cannot be listed, fetched or loaded |
 | Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext |
 | Consumer check | `make consumer-check`, run by the release workflow for each root tag; `MODULE=backends/<m>` for a backend tag | Any package of the root or a backend module that does not build at the tag |
 
