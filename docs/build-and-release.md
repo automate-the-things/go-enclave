@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -45,6 +45,9 @@ make release-alpha|release-candidate|release VERSION=…
                            gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips
                            integration  needs verify and gate: make ci-integration
                            consumer     needs verify: make consumer-check
+make release-tag-modules VERSION=…
+  └─ release.yml on each backends/<module>/v* tag (root jobs skip: verify runs on v* tags only)
+       module-consumer  make consumer-check MODULE=backends/<module> TAG=v…
 ```
 
 The four jobs are `verify`, `gate`, `integration` and `consumer`. `consumer`
@@ -291,12 +294,12 @@ The steps, in order:
    change; its pull request merges into `main`.
 5. On that merge commit, `make release-tag-modules VERSION=vX.Y.Z-alpha` tags
    every backend module ([below](#what-release-tag-modulessh-refuses)).
-6. `release.yml` triggers on `v*` tags only, so no workflow runs for the
-   nested tags. The maintainer runs `make consumer-check
-   MODULE=backends/<module> TAG=vX.Y.Z-alpha` by hand for each backend
-   module. `TAG` is the module's Go version, not the git tag name: the tag
-   `backends/tpm/vX.Y.Z-alpha` is `MODULE=backends/tpm TAG=vX.Y.Z-alpha`.
-   It resolves `github.com/jeremyhahn/go-enclave/backends/<module>` at `TAG`
+6. Each nested tag starts its own `release.yml` run, whose only job,
+   `module-consumer`, runs `make consumer-check MODULE=backends/<module>
+   TAG=vX.Y.Z-alpha`; a failing check fails that module's release. `TAG` is
+   the module's Go version, not the git tag name: the tag
+   `backends/tpm/vX.Y.Z-alpha` is `MODULE=backends/tpm TAG=vX.Y.Z-alpha`, and
+   the job refuses a tag of any other shape. The check resolves `github.com/jeremyhahn/go-enclave/backends/<module>` at `TAG`
    in a fresh consumer with a fresh module cache and `GOWORK=off`, asserts
    the build list holds that version from the cache with no replace, runs
    `go mod verify`, builds every package of the module, and asserts the
@@ -575,7 +578,7 @@ pull request, and a run the schedule guard refused.
 | `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that carries `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
-| `release.yml` | a `v*` tag | The [release flow](#release-flow) |
+| `release.yml` | a `v*` tag; a `backends/*/v*` tag | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
