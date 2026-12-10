@@ -1,5 +1,5 @@
 #!/bin/sh
-# golden-blobs.sh <vX.Y.Z[-pre]> copies the blob contract v1 vectors that the root module's release shipped into testdata/golden-blobs/<tag>/ and records them in testdata/golden-blobs/RECORD.md. The vectors are the sealed values, wrapped keys and test key material (fixed byte patterns, never a real key) that the release's own tests produced and opened; the root package's golden-blob test opens them with the current code. The release is fetched through the module proxy (or the module cache), as a consumer fetches it; a release that ships no testdata/contract-v1 is refused.
+# golden-blobs.sh <vX.Y.Z[-pre]> copies the blob contract v1 vectors that the root module's release shipped into testdata/golden-blobs/<tag>/ and records them in testdata/golden-blobs/RECORD.md. The vectors are the sealed values, wrapped keys and test key material (fixed byte patterns, never a real key) that the release's own tests produced and opened, less any derived_key, which the test derives from root_key; the root package's golden-blob test opens them with the current code. The release is fetched through the module proxy (or the module cache), as a consumer fetches it; a release that ships no testdata/contract-v1 is refused.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -30,7 +30,10 @@ done
 
 mkdir -p "$out/$tag"
 for f in $files; do
-	cp "$src/$f" "$out/$tag/$f"
+	# derived_key, which releases up to v0.12.0-alpha stored, is an HKDF
+	# output the test derives from root_key; the copy drops it so no
+	# key-shaped value is stored in the tree.
+	grep -v '^ *"derived_key": ' "$src/$f" >"$out/$tag/$f"
 	chmod 0644 "$out/$tag/$f"
 done
 

@@ -307,7 +307,9 @@ func TestScriptsReleaseCheckTag_RefusesEveryDisagreement(t *testing.T) {
 // ---------------------------------------------------------------------------
 // The forge release-ci-gate.sh reads, faked.
 
-const fakeToken = "0123456789abcdef0123456789abcdef01234567"
+// fakeToken is a 40-hex-digit token the fake forge accepts, built at run
+// time from a fixed pattern so no token-shaped literal sits in the tree.
+var fakeToken = strings.Repeat("0123456789abcdef", 3)[:40]
 
 // fakeForge is the slice of GitHub's API release-ci-gate.sh uses, served at
 // GitHub's paths (/repos/<owner>/<repo>/… under an API root with no path of

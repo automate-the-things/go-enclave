@@ -38,8 +38,10 @@ only `golang.org/x/sys`.
 
 `testdata/golden-blobs/<release>/` holds the contract-v1 vectors that
 `<release>` shipped (`root-key.json`, `software-provider.json`), copied
-unchanged from its module zip. Each vector carries its test key material: a
-fixed byte pattern, never a real key. `testdata/golden-blobs/RECORD.md` names,
+from its module zip. Each vector carries its test key material: a fixed byte
+pattern, never a real key. No file stores the HKDF output of that material
+(`derived_key`): the test derives it from `root_key` when it runs, and the
+copy drops the field from a release that shipped it. `testdata/golden-blobs/RECORD.md` names,
 for each directory, the release and the command that produced it.
 
 `golden_blobs_test.go` opens every vector of every directory through the

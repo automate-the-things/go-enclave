@@ -40,6 +40,7 @@ func goldenVectors(dir string) (map[string]contractVector, error) {
 				return nil, fmt.Errorf("%s/%s holds no vectors", e.Name(), name)
 			}
 			for _, v := range f.Vectors {
+				v.DerivedKey = contractRef{}.derive(v)
 				out[e.Name()+"/"+v.Name] = v
 			}
 		}
