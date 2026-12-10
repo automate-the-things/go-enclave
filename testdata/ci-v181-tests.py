@@ -333,7 +333,7 @@ check("value: ${{ jobs.scans.outputs.issue }}\n" in SC,
 check(SC.count('echo "number=$issue" >> "$GITHUB_OUTPUT"') == 1, "F0 scans.yml: the issue step writes its number")
 
 FI = read("failure-issue.yml")
-check(FI.startswith("# failure-issue-template: v1 "), "F3 failure-issue.yml line 1 is v1")
+check(FI.startswith("# failure-issue-template: v1.2 "), "F3 failure-issue.yml line 1 is v1.2")
 check(re.search(r"^  workflow_call:\n", FI, re.M) is not None and not re.search(r"^  (pull_request|merge_group|push|schedule)", FI, re.M),
       "F3 failure-issue.yml is reusable only")
 fij = job_block(FI, "issue")
