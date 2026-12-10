@@ -79,4 +79,3 @@ func checkOpteeFixtureTag(tag, pinned string) string {
 	}
 	return ""
 }
-
