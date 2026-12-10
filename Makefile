@@ -122,8 +122,8 @@ $(call raw_bind,$(EXTERNAL_VARS))
 # data from a workflow and raw-bound like EXTERNAL_VARS.
 ## MODULE_ENV_FILE=<file>: integration-test: the forge module variables; never read here or printed
 ## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset); default the Dockerfile's public proxy
-## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
-## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
+## IT_IMAGE=<tag>: docker-build, docker-build-it, ci-integration: the integration image's tag (default `make -s it-image`)
+## APK_INDEX_SUM=<sum>: docker-build, docker-build-it, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build and docker-build-it pass it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
 ## GO_BUILD_TAGS=<tags>: lint, build, coverage, security: must stay empty, no package is tag-gated (userns, integration and optee are their suites' tags)
 # GO_BUILD_TAGS is refused rather than ignored: a tag that reached no target
@@ -607,6 +607,11 @@ docker-build-toolchain:
 	if docker image inspect "$$ref" >/dev/null 2>&1; then docker tag "$$ref" "$$repo:latest" && echo "$$ref is already held; tagged $$repo:latest"; \
 	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi && \
 	{ docker image inspect "$$ref" >/dev/null 2>&1 || { echo "$$ref was built but is not in the daemon's image store" >&2; exit 1; }; }
+
+## docker-build-it: Build the integration image alone, tagged IT_IMAGE (default `make -s it-image`), skipped when the tag is held; no toolchain build
+.PHONY: docker-build-it
+docker-build-it:
+	@GO_ENCLAVE_IT_IMAGE="$$IT_IMAGE" sh scripts/devcontainer.sh build-it
 
 ## it-image: Print the integration image's content-addressed tag, go-enclave-ci-it:<hash> of the build context (ci.yml's IT_IMAGE)
 .PHONY: it-image
