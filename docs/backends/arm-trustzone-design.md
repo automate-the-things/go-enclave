@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -71,7 +71,7 @@ The client accepts only interface version 1 with flags 0, at `Connect` and in
 `Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
 by an older client.
 
-The same release carries a second TA, the vault, with its own header
+trusted-firmware `v0.5.2-alpha` adds a second TA, the vault, with its own header
 `tfw_vault_ta.h` ([copy at v0.5.2-alpha](../reference/tfw_vault_ta.h)). The
 client does not drive it yet ([Vault storage](#vault-storage)):
 
@@ -220,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the release known to lack SEAL. Fails otherwise. The pinned release, `v0.5.2-alpha`, is not known to lack SEAL: its copied interface, the vault TA's ([`tfw_vault_ta.h`](../reference/tfw_vault_ta.h)), defines no SEAL, which stays on the existing TA. Its declaration `absent:v0.5.2-alpha` never skips, so a missing SEAL fails the run. A pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which lacks SEAL. Fails otherwise. trusted-firmware `v0.5.2-alpha` defines SEAL and UNSEAL in the TA's header, `optee/ta/include/tfw_ta.h`, so once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
@@ -271,7 +271,7 @@ FRDM-IMX95 board ([Decisions](#decisions)).
 
 The SPEC plans material held in secure-world RAM by trusted-firmware's vault
 trusted application, reached over OP-TEE. trusted-firmware publishes the
-vault TA's interface at `v0.5.2-alpha`, the pinned release, in
+vault TA's interface at `v0.5.2-alpha` in
 `tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), and go-enclave
 implements it as written. The client and the backend handle are not written
 yet. The interface settles what was open:
@@ -312,8 +312,12 @@ These are settled for the vault:
 5. **The fixture image is built from the trusted-firmware release.**
    trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
    repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds
-   the image from the pinned release with `scripts/optee-fixture.sh` and
+   the image from the release with `scripts/optee-fixture.sh` and
    go-enclave pins it by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
+   The fixture stays on `v0.4.2-alpha` until that image exists:
+   `TRUSTED_FIRMWARE_TAG`, `TRUSTED_FIRMWARE_COMMIT` and `OPTEE_FIXTURE_IMAGE`
+   then move to `v0.5.2-alpha` together, in the commit that carries the new
+   image's digest, and the workflow's `TAG` and `CONFIG_DIGEST` move with them.
 6. **The i.MX 95 board is the FRDM-IMX95 development board on the owner's
    workstation's USB.** The hardware figures ([Benchmark](#benchmark)) are
    measured on it from that workstation, with the vault TA and OP-TEE that
