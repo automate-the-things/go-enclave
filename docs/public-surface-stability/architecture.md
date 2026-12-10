@@ -29,7 +29,7 @@ value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
 |---|---|---|
 | Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; releases that cannot be listed, fetched or loaded |
 | Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, frozen or not |
-| Consumer check | `make consumer-check`, run by the release workflow for each root tag; `MODULE=backends/<m>` for a backend tag | Any package of the root or a backend module that does not build at the tag |
+| Consumer check | `make consumer-check`, run by the release workflow on each root tag `vX.Y.Z` (job `consumer`) and, with `MODULE=backends/<m>`, on each backend module tag `backends/<m>/vX.Y.Z` (job `module-consumer`) | Any package of the root or a backend module that does not build at the tag |
 
 The consumer check runs on a tag that already exists, so it has no unfrozen
 mode: it fails the release whenever it fails.

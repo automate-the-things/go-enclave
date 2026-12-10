@@ -67,12 +67,24 @@ builds every package of that backend module at its tag and checks that it
 selects the root release it requires. `MODULE` must be one of
 `BACKEND_MODULES`, so the check reaches every backend module.
 
-The release workflow (`.github/workflows/release.yml`, job `consumer`) runs
-it on each root tag `v*`, and its failure fails the release. The workflow is
-not triggered by the path-prefixed backend tags, so a backend module's tag is
-checked by running `make consumer-check TAG=... MODULE=backends/<m>` after
-`make release-tag-modules`; running it from the workflow on those tags is
-still to do. The check has no unfrozen mode.
+The release workflow (`.github/workflows/release.yml`) runs it on every
+release tag, and its failure fails that release:
+
+- A root tag `vX.Y.Z` runs Verify, Gate, Integration and Consumer; job
+  `consumer` runs `make consumer-check` with `TAG` set to the tag Verify
+  resolved.
+- A backend module tag `backends/<m>/vX.Y.Z`, pushed by
+  `make release-tag-modules`, runs job `module-consumer` alone. It refuses a
+  tag that is not of that shape and runs
+  `make consumer-check MODULE=backends/<m> TAG=vX.Y.Z`. There is no root
+  release to verify, so the root jobs skip.
+
+`TestReleaseWorkflow_ModuleTags` in `build/ci/buildgates` checks that both tag
+shapes start the workflow, that each job runs on exactly one of them, and that
+the root Consumer step is unchanged. `TestReleaseWorkflow_ModuleConsumerStep`
+runs the `module-consumer` step against a stand-in `make`: it must pass
+`MODULE` and `TAG` from the tag, fail when the check fails, and refuse a
+malformed tag before running `make`. The check has no unfrozen mode.
 
 ## Testing the frozen state
 

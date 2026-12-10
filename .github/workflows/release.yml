@@ -1,12 +1,13 @@
 # Release gate for a pushed v* tag: Verify, Gate (full gate on the tagged commit in the toolchain image, plus trivy and FIPS strict tests), Consumer.
 #                 Trivy is nightly-only for merges in the alpha phase (devops
 # Consumer builds a throwaway module outside the repository against the tag; nothing is published, and every job checks out the SHA Verify resolved.
+# A backend module tag backends/<m>/vX.Y.Z runs only Module consumer: make consumer-check for that module at that version.
 
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'backends/*/v*']
 
 permissions:
   contents: read
@@ -22,8 +23,10 @@ env:
   TOOL_INSTALL: ${{ github.server_url == 'https://github.com' && '1' || '0' }}
 
 jobs:
+  # Root tags only; Gate, Integration and Consumer need Verify, so a backend module tag skips them too.
   verify:
     name: Verify tag
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -235,3 +238,33 @@ jobs:
         env:
           TAG: ${{ needs.verify.outputs.tag }}
         run: make consumer-check
+
+  # A backend module tag: consumer-check builds every package of that module at
+  # its version; MODULE must be one of the Makefile's BACKEND_MODULES.
+  module-consumer:
+    name: Module consumer
+    if: startsWith(github.ref, 'refs/tags/backends/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+
+      - name: Forge resolution is configured (Gitea)
+        if: github.server_url != 'https://github.com'
+        run: sh build/ci/forge-resolution.sh
+
+      - name: Build every package of the module at the tag
+        run: |
+          set -eu
+          ref=${GITHUB_REF#refs/tags/}
+          case $ref in
+            *[!0-9A-Za-z./-]*) echo "::error::tag $ref has a character outside [0-9A-Za-z./-]"; exit 1 ;;
+            backends/*/*/v*) echo "::error::tag $ref names a nested module"; exit 1 ;;
+            backends/?*/v?*) ;;
+            *) echo "::error::tag $ref is not backends/<m>/vX.Y.Z"; exit 1 ;;
+          esac
+          MODULE=${ref%/*} TAG=${ref##*/} make consumer-check

@@ -2670,6 +2670,7 @@ func TestScriptsReleaseWorkflow_EveryJobRunsOnTheVerifiedCommit(t *testing.T) {
 		With map[string]string `yaml:"with"`
 	}
 	type job struct {
+		If    string `yaml:"if"`
 		Steps []step `yaml:"steps"`
 	}
 	var wf struct {
@@ -2689,6 +2690,9 @@ func TestScriptsReleaseWorkflow_EveryJobRunsOnTheVerifiedCommit(t *testing.T) {
 	for name, j := range wf.Jobs {
 		if name == "verify" {
 			continue // resolves the tag to the commit the others use
+		}
+		if j.If == moduleTagJobIf {
+			continue // one job checks out the module tag and runs on it; nothing follows
 		}
 		checkouts := 0
 		for _, s := range j.Steps {

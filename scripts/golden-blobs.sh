@@ -35,6 +35,7 @@ for f in $files; do
 done
 
 if ! grep -qF "| \`$tag\` |" "$out/RECORD.md"; then
+	# shellcheck disable=SC2016 # the backticks are Markdown code spans
 	printf '| `%s` | `%s@%s`, its testdata/contract-v1 vectors | `make golden-blobs TAG=%s` |\n' "$tag" "$mod" "$tag" "$tag" >>"$out/RECORD.md"
 fi
 echo "golden-blobs: testdata/golden-blobs/$tag from $mod@$tag"
