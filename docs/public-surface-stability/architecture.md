@@ -5,7 +5,7 @@
 
 ## The freeze setting
 
-One setting arms every guard: the `SURFACE_FREEZE` make variable, defined
+One setting arms the freeze: the `SURFACE_FREEZE` make variable, defined
 empty in the `Makefile` and exported to the gates and the tests. It is unset
 on `main` and stays unset until the release that cuts the platform's version 1
 release candidate, which sets it to `1` in the `Makefile` in its release
@@ -36,10 +36,11 @@ mode: it fails the release whenever it fails.
 
 ## Why one setting
 
-The surfaces are promised together, so they freeze together. A per-guard
-switch would let one guard be armed while another is not, and the release
-notes could not say what holds. The setting lives in the `Makefile` beside
-the targets that run the guards, so the release commit that cuts the
+The surfaces are promised together, so they freeze together. Only the
+exported-API diff needs a switch: before the freeze an incompatible API change
+is allowed, while a blob the current code cannot open or a release that does
+not build is a defect in any state, so those two guards are always armed. The
+setting lives in the `Makefile` beside the target that runs the diff, so the release commit that cuts the
 candidate changes one line and the diff shows it.
 
 ## What the guards do not cover

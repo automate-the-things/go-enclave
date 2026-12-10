@@ -40,9 +40,11 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
 
 ## How the promise is checked
 
-Three guards run on every change. Before the freeze each one reports what it
-finds and never fails the build; from the freeze each one fails the build on
-an incompatible change.
+Three guards check the promise. Only the exported-API diff waits for the
+freeze: before it, the diff reports what it finds and never fails the build;
+from it, the diff fails the build on an incompatible change. The golden
+sealed blobs and the consumer check fail whenever they find a break, before
+the freeze and after it.
 
 1. **Exported-API diff.** Every module's exported API is compared with its
    previous release, and each change is classed compatible or incompatible.
@@ -51,8 +53,8 @@ an incompatible change.
    expected plaintext.
 3. **Consumer check.** A release tag is fetched as a consumer would fetch
    it and built at that tag: the root through a throwaway consumer, a backend
-   module by building every one of its packages. On a root tag a failure
-   fails the release.
+   module by building every one of its packages. It runs on every root tag
+   and every backend module tag, and a failure fails that release.
 
 The [architecture](architecture.md) says how the freeze is switched on; the
 [engineering](engineering.md) page says how to run each guard.

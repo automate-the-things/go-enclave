@@ -22,11 +22,12 @@ REPO_NAME ?= go-enclave
 # Dependencies resolve from published tags; a stray go.work is ignored.
 export GOWORK := off
 
-# SURFACE_FREEZE arms the public-surface guards (docs/public-surface-stability):
-# the exported-API diff in lint-gates and the golden sealed blobs in
-# test-enclave. Empty, as on main until the release that cuts the version 1
-# release candidate sets it to 1 here, a guard reports what it finds and
-# passes; 1 fails the build on an incompatible change. Any other value fails.
+# SURFACE_FREEZE arms the exported-API diff in lint-gates, the one
+# public-surface guard it controls (docs/public-surface-stability). Empty, as
+# on main until the release that cuts the version 1 release candidate sets it
+# to 1 here, the diff reports what it finds and passes; 1 fails the build on an
+# incompatible change. Any other value fails. The golden sealed blobs in
+# test-enclave and the release consumer check fail whatever its value.
 SURFACE_FREEZE ?=
 export SURFACE_FREEZE
 

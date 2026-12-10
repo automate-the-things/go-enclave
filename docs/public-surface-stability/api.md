@@ -23,7 +23,7 @@ Versions follow [Semantic Versioning 2.0.0](../reference/semver-2.0.0.md).
 
 | Target or setting | Effect |
 |---|---|
-| `SURFACE_FREEZE=1` | Arms every guard: an incompatible change fails the build. Unset on `main` |
+| `SURFACE_FREEZE=1` | Arms the exported-API diff, the only guard it controls: an incompatible change fails `make lint-gates`. Unset on `main`. The golden sealed blobs and the consumer check fail whatever its value |
 | `make lint-gates` | Runs the exported-API diff of every module, with the other repository gates |
 | `make test-enclave` | Runs the golden sealed-blob test with the root package's unit tests |
 | `make golden-blobs TAG=vX.Y.Z[-pre]` | Copies the contract vectors that the release `TAG` shipped into `testdata/golden-blobs/TAG/` |
