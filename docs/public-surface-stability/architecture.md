@@ -11,7 +11,10 @@ on `main` and stays unset until the release that cuts the platform's version 1
 release candidate, which sets it to `1` in the `Makefile` in its release
 commit. Nobody else sets it, and nothing sets it in a workflow.
 
-| `SURFACE_FREEZE` | A guard finding an incompatible change |
+The setting governs the exported-API diff gate only. The golden sealed-blob
+test fails on any blob it cannot open in both states.
+
+| `SURFACE_FREEZE` | The exported-API diff gate finding an incompatible change |
 |---|---|
 | empty or `0` (today) | Runs, logs what it found, passes |
 | `1` | Runs, logs what it found, fails the build |
@@ -25,7 +28,7 @@ value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
 | Guard | Where | What makes it fail when frozen |
 |---|---|---|
 | Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; releases that cannot be listed, fetched or loaded |
-| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext |
+| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, frozen or not |
 | Consumer check | `make consumer-check`, run by the release workflow for each root tag; `MODULE=backends/<m>` for a backend tag | Any package of the root or a backend module that does not build at the tag |
 
 The consumer check runs on a tag that already exists, so it has no unfrozen

@@ -2,7 +2,6 @@ package enclave
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,34 +14,6 @@ import (
 // goldenBlobsDir holds, per release, the blob contract v1 vectors that release
 // shipped (scripts/golden-blobs.sh, testdata/golden-blobs/RECORD.md).
 const goldenBlobsDir = "testdata/golden-blobs"
-
-// surfaceFreezeEnv is the freeze setting the Makefile exports: empty or "0"
-// before the version 1 release-candidate freeze, "1" from it.
-const surfaceFreezeEnv = "SURFACE_FREEZE"
-
-// surfaceFrozen parses the freeze setting. Any value but "", "0" and "1" is
-// refused, so a typo cannot disarm the guard.
-func surfaceFrozen(v string) (bool, error) {
-	switch v {
-	case "", "0":
-		return false, nil
-	case "1":
-		return true, nil
-	}
-	return false, fmt.Errorf("%s=%q: want empty, 0 or 1", surfaceFreezeEnv, v)
-}
-
-// reportSurface records an incompatible change: an error when frozen, a log
-// line otherwise.
-func reportSurface(t testing.TB, frozen bool, format string, args ...any) {
-	t.Helper()
-	msg := fmt.Sprintf(format, args...)
-	if frozen {
-		t.Errorf("public surface: %s", msg)
-		return
-	}
-	t.Logf("public surface (%s unset, reported only): %s", surfaceFreezeEnv, msg)
-}
 
 // goldenVectors returns every vector under goldenBlobsDir, named
 // <release>/<vector>.
@@ -78,7 +49,9 @@ func goldenVectors(dir string) (map[string]contractVector, error) {
 
 // openGoldenVector opens v with the current code, through the path its mode
 // takes, and returns what refused or differed.
-func openGoldenVector(ctx context.Context, v contractVector) error {
+func openGoldenVector(t *testing.T, v contractVector) error {
+	t.Helper()
+	ctx := t.Context()
 	switch v.EnvelopeVersion {
 	case sealedVersionV1, sealedVersionV2:
 	default:
@@ -117,12 +90,7 @@ func openGoldenVector(ctx context.Context, v contractVector) error {
 		return openGoldenSealed(v, dek)
 	}
 
-	rootKey, err := newMemory(bytes.Clone(v.RootKey))
-	if err != nil {
-		return err
-	}
-	p := &softwareProvider{s: &softwareState{root: rootKey}}
-	defer func() { _ = p.Destroy() }()
+	p := softwareProviderFor(t, v)
 	raw := make([]byte, refKeyLen)
 	defer clear(raw)
 	if err := p.Unprotect(ctx, bytes.Clone(v.Blob), raw); err != nil {
@@ -177,57 +145,52 @@ func openGoldenSealed(v contractVector, dek *lockedRegion) error {
 	return nil
 }
 
+// goldenVectorsPerRelease is how many vectors each release holds at least:
+// root-key and software-provider envelopes, each at envelope versions 1 and 2.
+const goldenVectorsPerRelease = 4
+
 // TestGoldenBlobs_Open is the golden sealed-blob guard: the current code opens
-// every sealed value an earlier release produced to its plaintext.
+// every sealed value an earlier release produced to its plaintext. A blob it
+// cannot open fails the test whatever SURFACE_FREEZE says: the freeze setting
+// governs only the exported-API diff gate.
 func TestGoldenBlobs_Open(t *testing.T) {
-	frozen, err := surfaceFrozen(os.Getenv(surfaceFreezeEnv))
+	entries, err := os.ReadDir(goldenBlobsDir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	releases := 0
+	for _, e := range entries {
+		if e.IsDir() {
+			releases++
+		}
+	}
+	if releases == 0 {
+		t.Fatalf("%s holds no release", goldenBlobsDir)
 	}
 	vectors, err := goldenVectors(goldenBlobsDir)
 	if err != nil {
 		t.Fatalf("loading the golden blobs: %v", err)
 	}
-	if len(vectors) == 0 {
-		t.Fatalf("%s holds no release", goldenBlobsDir)
+	if len(vectors) < releases*goldenVectorsPerRelease {
+		t.Fatalf("%d vectors across %d release(s); want at least %d per release", len(vectors), releases, goldenVectorsPerRelease)
 	}
+	opened := 0
 	for name, v := range vectors {
 		t.Run(name, func(t *testing.T) {
-			if err := openGoldenVector(t.Context(), v); err != nil {
-				reportSurface(t, frozen, "%s: the current code does not open it: %v", name, err)
+			if err := openGoldenVector(t, v); err != nil {
+				t.Fatalf("the current code does not open %s: %v", name, err)
 			}
+			opened++
 		})
 	}
-}
-
-// recordingTB stands in for a test so the guard's verdict can be observed.
-type recordingTB struct {
-	testing.TB
-	errors, logs int
-}
-
-func (r *recordingTB) Helper()               {}
-func (r *recordingTB) Errorf(string, ...any) { r.errors++ }
-func (r *recordingTB) Logf(string, ...any)   { r.logs++ }
-
-func TestGoldenBlobs_FreezeSetting(t *testing.T) {
-	for _, tc := range []struct {
-		in      string
-		frozen  bool
-		refused bool
-	}{
-		{"", false, false}, {"0", false, false}, {"1", true, false},
-		{"yes", false, true}, {"true", false, true}, {" 1", false, true},
-	} {
-		frozen, err := surfaceFrozen(tc.in)
-		if frozen != tc.frozen || (err != nil) != tc.refused {
-			t.Errorf("surfaceFrozen(%q) = %v, %v", tc.in, frozen, err)
-		}
+	if opened != len(vectors) {
+		t.Errorf("opened %d of %d golden blobs", opened, len(vectors))
 	}
+	t.Logf("opened %d of %d golden blobs across %d release(s)", opened, len(vectors), releases)
 }
 
-// TestGoldenBlobs_TamperedBlob drives the guard with a blob the current code
-// cannot open: unset it reports and passes, set it fails.
+// TestGoldenBlobs_TamperedBlob shows the guard catches a blob the current code
+// cannot open.
 func TestGoldenBlobs_TamperedBlob(t *testing.T) {
 	vectors, err := goldenVectors(goldenBlobsDir)
 	if err != nil {
@@ -237,31 +200,17 @@ func TestGoldenBlobs_TamperedBlob(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			v.Sealed = bytes.Clone(v.Sealed)
 			v.Sealed[len(v.Sealed)-1] ^= 1
-			err := openGoldenVector(t.Context(), v)
-			if err == nil {
+			if err := openGoldenVector(t, v); err == nil {
 				t.Fatal("a tampered sealed value opened")
-			}
-			unset, set := &recordingTB{TB: t}, &recordingTB{TB: t}
-			reportSurface(unset, false, "%v", err)
-			reportSurface(set, true, "%v", err)
-			if unset.errors != 0 || unset.logs != 1 {
-				t.Errorf("unset: %d errors, %d logs; want a log and no error", unset.errors, unset.logs)
-			}
-			if set.errors != 1 {
-				t.Errorf("set: %d errors; want the failure", set.errors)
 			}
 		})
 	}
-
-	v := vectors[func() string {
-		for k := range vectors {
-			return k
+	for name, v := range vectors {
+		v.EnvelopeVersion = 9
+		if err := openGoldenVector(t, v); err == nil {
+			t.Errorf("%s: an envelope version outside the contract opened", name)
 		}
-		return ""
-	}()]
-	v.EnvelopeVersion = 9
-	if err := openGoldenVector(t.Context(), v); err == nil {
-		t.Error("an envelope version outside the contract opened")
+		break
 	}
 }
 

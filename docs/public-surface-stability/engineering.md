@@ -45,8 +45,8 @@ for each directory, the release and the command that produced it.
 `golden_blobs_test.go` opens every vector of every directory through the
 current code: the root-key path (`unprotectRootKey`, then the sealed value)
 and the software-provider path (`Unprotect`, then a `Sealed`'s `Open`), and
-compares the plaintext. With `SURFACE_FREEZE` unset a failure is logged; with
-`SURFACE_FREEZE=1` it fails the test.
+compares the plaintext. A blob it cannot open fails the test whatever
+`SURFACE_FREEZE` says: the freeze setting governs only the exported-API diff.
 
 To add the blobs of a new release:
 
