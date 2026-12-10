@@ -291,7 +291,7 @@ yet. The interface settles what was open:
 
 ### Decisions
 
-These are settled for the vault:
+These are settled for the vault, except what decision 4 marks open:
 
 1. **The interface comes first, from trusted-firmware.** trusted-firmware
    published the vault TA interface at `v0.5.2-alpha`. Every go-enclave
@@ -306,10 +306,13 @@ These are settled for the vault:
    in the secure world on the caller's behalf.
 4. **The vault is its own TA.** The vault answers on its own UUID and
    announces interface version 1 with flags 0, the pair the TA above
-   announces, so `GET_INFO` cannot tell the two apart and the client names
-   the vault by its UUID. The vault has no random command: `Random` stays on
-   the TA above, and its bytes are held in locked normal-world pages, not in
-   the secure world.
+   announces, so `GET_INFO` cannot tell the two apart; only the UUID does.
+   The vault has no random command: `Random` stays on the TA above, and its
+   bytes are held in locked normal-world pages, not in the secure world.
+   **Open:** how the backend holds its sessions (the TA above for `Random`
+   and the `KeyProtector`, the vault for items) and which login it opens the
+   vault with (the vault refuses `PUBLIC`, which the client uses today) are
+   not settled; the [plan](../plans/549.md) leaves both to the client slice.
 5. **The fixture image is built from the trusted-firmware release.**
    trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
    repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds
