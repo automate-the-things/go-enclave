@@ -172,8 +172,8 @@ const (
 	// merge queue proof term: it skips only when a green PR run proved both
 	// it and the integration job, and no other job takes it.
 	termIntegrationImageProven = "!(contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',integration,'))"
-	// termIntegrationImageOK: the integration job, which carries the
-	// handover terms, runs only on the integration image job's success.
+	// termIntegrationImageOK: a job that needs the integration image job
+	// (integration, soak) runs only on that job's success (v1.85.2: soak too).
 	termIntegrationImageOK = "needs.integration-image.result == 'success'"
 	// publishITJob (v1.85.0) publishes the integration image on main; like
 	// publish-images it is outside CI Gate.
@@ -188,6 +188,16 @@ var handoverTerms = []string{
 	"!" + cancelFunc,
 	"needs.preflight.result == 'success'",
 	`contains(fromJSON('["success","skipped"]'), needs.toolchain.result)`,
+}
+
+// itStatusTerms (v1.85.2) are the terms every job that needs the integration
+// image job carries: that job needs the toolchain job, which skips on a hit,
+// and Actions skips a job when any job up its needs chain skipped unless its
+// `if:` holds a status function.
+var itStatusTerms = []string{
+	"!" + cancelFunc,
+	"needs.preflight.result == 'success'",
+	termIntegrationImageOK,
 }
 
 // mqProofJobs (v1.80) skip on a merge_group run when a green PR run of the
@@ -607,6 +617,12 @@ func ciTierViolations(src []byte) ([]string, error) {
 				bad = append(bad, fmt.Sprintf("job %s: needs %s but its if (%v) lacks %q: it would skip whenever the toolchain image came from the registry (v1.85.0)", name, toolchainJob, job.If, h))
 			}
 		}
+		needsIntegrationImage := slices.Contains(job.Needs, integrationImageJob)
+		for _, h := range itStatusTerms {
+			if needsIntegrationImage && !slices.Contains(terms, h) {
+				bad = append(bad, fmt.Sprintf("job %s: needs %s but its if (%v) lacks %q: it would skip whenever the toolchain job skips on a hit (v1.85.2)", name, integrationImageJob, job.If, h))
+			}
+		}
 		if name == integrationImageJob && !slices.Contains(terms, termIntegrationImageProven) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.85.0)", name, job.If, termIntegrationImageProven))
 		}
@@ -636,7 +652,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 			// integration job's need of that job's success.
 			handover := slices.Contains(handoverTerms, term) && needsToolchain
 			itProven := term == termIntegrationImageProven && name == integrationImageJob
-			itOK := term == termIntegrationImageOK && name == integrationJob && slices.Contains(job.Needs, integrationImageJob)
+			itOK := slices.Contains(itStatusTerms, term) && needsIntegrationImage
 			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
@@ -1109,7 +1125,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const lintName = "    name: Lint [lint, build tags]\n"
 	const lintNeeds = lintName + lintRunsOn + "    needs: [preflight, toolchain]   # v1.34; v1.85.0\n"
 	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n    # v1.85.0: it waits for the toolchain job, which skips on a hit.\n" + lintIf
-	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " }}\n"
+	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " && !" + cancelFunc + " && needs.preflight.result == 'success' && " + termIntegrationImageOK + " }}\n"
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
@@ -1181,6 +1197,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job without its if", fullIf, ""},
 		{"full job with a looser if", fullIf, "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n"},
 		{"nightly job without its if", nightlyIf, ""},
+		{"soak without its status terms (v1.85.2)", nightlyIf, "    if: ${{ (" + termNightly + ") && " + termRun + " }}\n"},
 		{"nightly job on the full tier's if", nightlyIf, fullIf},
 		{"pr job needs a full job", lintNeeds, lintName + lintRunsOn + "    needs: [preflight, fips]\n"},
 		{"pr job needs a nightly job", lintNeeds, lintName + lintRunsOn + "    needs: [preflight, soak]\n"},
