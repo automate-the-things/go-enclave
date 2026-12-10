@@ -136,10 +136,10 @@ if err != nil {
 ```
 
 A blob opens only on the device and TA that sealed it. The TA release the
-test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL. No
-trusted-firmware release is yet shown to have them: the `v0.5.2-alpha`
-interface copied here, the vault's
-[`tfw_vault_ta.h`](../reference/tfw_vault_ta.h), defines no SEAL command. Against
+test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL. The
+`v0.5.2-alpha` release's [`tfw_ta.h`](../reference/tfw_ta.h) defines
+`TFW_TA_CMD_SEAL` and `TFW_TA_CMD_UNSEAL` (lines 29 and 31); a fixture run at
+`v0.5.2-alpha`, still to come, is the evidence that its TA answers them. Against
 a TA without them, `Connect` and `Random` work but the first seal fails with a
 `*CommandError` for command `0x3`.
 

@@ -220,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. No header copied in `docs/reference/` shows SEAL or UNSEAL at `v0.5.2-alpha`: its vault interface, [`docs/reference/tfw_vault_ta.h`](../reference/tfw_vault_ta.h), defines `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`, `MAINT_STATS` and `MAINT_WIPE_ALL` (`TFW_VAULT_TA_CMD_*`, lines 65 to 71) and no SEAL; a fixture run at `v0.5.2-alpha`, once its image exists, shows whether that release's TA has SEAL. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. `v0.5.2-alpha`'s [`tfw_ta.h`](../reference/tfw_ta.h) defines `TFW_TA_CMD_SEAL` (`0x3`, line 29) and `TFW_TA_CMD_UNSEAL` (`0x4`, line 31); a fixture run at `v0.5.2-alpha`, once its image exists, is the evidence that its TA answers them. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
