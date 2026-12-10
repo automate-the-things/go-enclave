@@ -154,6 +154,12 @@ const (
 	// diff misses CODE_PATTERN skips the code jobs and Integration.
 	termCodePaths  = "needs.preflight.outputs.code_paths != 'false'"
 	integrationJob = "integration"
+	// termNotCancelled and termImageHandOff (v1.84.1): integrationJob needs
+	// the image job, which hands it the integration image as an artifact, and
+	// still runs when image skips or fails (it then builds the image itself).
+	// Only integrationJob takes them.
+	termNotCancelled = "!cancelled()"
+	termImageHandOff = "needs.image.result != 'cancelled'"
 	// termDiff (v1.80) is the diff tier's term: the gitleaks job scans the
 	// PR diff, or the queue's base to head, and runs on no other event.
 	termDiff    = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
@@ -588,7 +594,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			mqSkip := term == mqSkipTerm(name) && slices.Contains(mqProofJobs, name)
 			// v1.84.0: a code job's, and the integration job's, code path scope.
 			codePaths := term == termCodePaths && (t == "code" || name == integrationJob)
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths {
+			// v1.84.1: the integration job's image hand-off, and no other job's.
+			imageHandOff := (term == termNotCancelled || term == termImageHandOff) && t == "full" && name == integrationJob
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !imageHandOff {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -1109,10 +1117,11 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
 		{"gate skips every held draft", " && " + gateDraftSkip + " }}\n", " && !startsWith(needs.preflight.outputs.hold, 'draft') }}\n"},
 		{"integration loses the path scope", " && " + termIntegration + " }}\n", " }}\n"},
+		{"lint-gates takes the image hand-off", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " && ", termNotCancelled + " && " + termImageHandOff + " && needs.preflight.outputs.verdict == 'run' && " + termScoped + " && "},
 		{"lint-gates takes the integration path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " && ", "needs.preflight.outputs.verdict == 'run' && " + termIntegration + " && " + termScoped + " && "},
 		{"lint-gates without its merge queue proof skip", scopedIf, " && " + termScoped + " }}\n"},
 		{"lint without its merge queue proof skip", lintHead, lintNeeds + "    if: " + guardedPRJobIf + "\n"},
-		{"integration without its merge queue proof skip", " && " + mqSkipTerm(integrationJob) + " && " + termIntegration, " && " + termIntegration},
+		{"integration without its merge queue proof skip", " && " + mqSkipTerm(integrationJob) + " && " + termNotCancelled + " && ", " && " + termNotCancelled + " && "},
 		{"lint-gates takes the lint job's skip", mqSkipTerm(lintGatesJob), mqSkipTerm(lintJob)},
 		{"gitleaks on every event", "    if: ${{ (" + termDiff + ") && ", "    if: ${{ "},
 		{"gate drops gitleaks's check", `needs.gitleaks.result }}" diff`, `needs.gitleaks.result }}" nightly`},
