@@ -6531,11 +6531,14 @@ jobs:
     # The guard is named here, as in fips and tpm-swtpm. Not image: a
     # docs-only PR skips image, and optee must still run its select step and
     # report, since CI Gate checks it as full.
-    needs: preflight   # v1.34; optee reports on a docs-only PR
+    needs: [preflight, toolchain]   # v1.34; optee reports on a docs-only PR; v1.85.0: the run's one toolchain image, which make integration-test-arm-trustzone compiles the test binary in
     # v1.67 (Tenant Agent order 2026-12-01 18:17Z, replacing 742 (2)): CI_FULL_TIER's
     # expression: a pull_request runs it only when labelled ci:full; the
     # merge_group run, a push to main, a schedule and a dispatch on main always do.
-    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) }}
+    permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
     runs-on: ubuntu-latest
     timeout-minutes: 180      # CUSTOMIZE: the fixture image pull and the QEMU boot
     steps:
@@ -6630,6 +6633,47 @@ jobs:
             exit 1
           fi
           echo "Docker's data root $root has $free GB free (need $NEED_GB GB)"
+
+      # v1.85.0: take the run's one toolchain image (the registry digest
+      # preflight resolved, or the toolchain job's artifact) after Docker's
+      # data root moved, so make integration-test-arm-trustzone finds it
+      # held and builds no second copy.
+      - name: Download the run's toolchain image (v1.85.0)
+        if: ${{ steps.select.outputs.run == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        if: steps.select.outputs.run == 'true'
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+          IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
+          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_ID: ${{ needs.toolchain.outputs.id }}
+        run: |
+          # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
+          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
+          # build step below does not run; a miss builds, as before.
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
+      - name: Build the toolchain image
+        if: ${{ steps.select.outputs.run == 'true' && steps.tcache.outputs.hit != 'true' }}   # v1.77
+        env:
+          HANDED_OVER: ${{ needs.preflight.outputs.toolchain_ref || needs.toolchain.outputs.artifact }}   # v1.85.0
+        run: |
+          if [ -n "$HANDED_OVER" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+            echo "::error::this run handed over the toolchain image ($HANDED_OVER) and this job could not take it; no job builds a second copy"
+            exit 1
+          fi
+          make docker-build-toolchain GO_BUILD_PROXY="${GOPROXY:-}"   # CUSTOMIZE: no forge credential in an image build
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
 
       # Fails closed: if the pin is ever emptied, this job fails here, never skips.
       - name: Require the fixture image pin
