@@ -185,7 +185,7 @@ const (
 // is skipped unless its `if:` holds a status function. A job that needs the
 // toolchain job must hold all three, and no other job may take them.
 var handoverTerms = []string{
-	"!cancelled()", //nolint:misspell // the Actions function's spelling
+	"!" + cancelFunc,
 	"needs.preflight.result == 'success'",
 	`contains(fromJSON('["success","skipped"]'), needs.toolchain.result)`,
 }
@@ -1103,7 +1103,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const fullIf = "    if: " + fullTierJobIf + "\n"
 	// lintHead is the lint job's head: a PR-tier job that needs the preflight
 	// job for its guard (v1.34; the arch-gates job before), and lintIf its if.
-	const lintIf = "    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && " + termDraft + " && " + termRun + " && " + "!contains(needs.preflight.outputs.mq_skip, ',lint,')" + " }}\n" //nolint:misspell // the Actions function cancelled()
+	const lintIf = "    if: ${{ !" + cancelFunc + " && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && " + termDraft + " && " + termRun + " && " + "!contains(needs.preflight.outputs.mq_skip, ',lint,')" + " }}\n"
 	// lintRunsOn is the lint job's runs-on line: the runner preflight picks.
 	const lintRunsOn = "    runs-on: " + dockerRunner + "   # v1.48\n"
 	const lintName = "    name: Lint [lint, build tags]\n"
@@ -1127,7 +1127,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"toolchain on a pool or a hit", " && " + termOnceMiss + " && ", " && "},
 		{"integration-image tagged pr", `needs.integration-image.result }}" code`, `needs.integration-image.result }}" pr`},
 		{"integration-image without its merge queue proof skip", " && " + termIntegrationImageProven + " }}", " }}"},
-		{"a toolchain job's need without its handover terms", "    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && !github.event.pull_request.draft", "    if: ${{ !github.event.pull_request.draft"}, //nolint:misspell // the Actions function cancelled()
+		{"a toolchain job's need without its handover terms", "    if: ${{ !" + cancelFunc + " && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && !github.event.pull_request.draft", "    if: ${{ !github.event.pull_request.draft"},
 		{"integration names the image without the handed-over sum", "          SUM: ${{ needs.integration-image.outputs.apk_index_sum }}\n", "          SUM: none\n"},
 		{"gate misses template-harness", "optee, template-harness, gitleaks]", "optee, gitleaks]"},
 		{"gate misses gitleaks", "optee, template-harness, gitleaks]", "optee, template-harness]"},
