@@ -92,8 +92,12 @@ malformed tag before running `make`. The check has no unfrozen mode.
 
 ```sh
 SURFACE_FREEZE=1 make lint-gates
-SURFACE_FREEZE=1 make test-enclave
 ```
 
-Either one fails on an incompatible change today, because the freeze has not
-come; that is the expected result, and the reason the setting stays unset.
+`make lint-gates` runs the gates module in `build/ci/buildgates`, whose
+exported-API diff (`TestPublicSurfaceAPIDiff`) is the only reader of
+`SURFACE_FREEZE`. Frozen, it fails on an incompatible change today, because
+the freeze has not come; that is the expected result, and the reason the
+setting stays unset. `make test-enclave` does not read the setting: the
+golden sealed-blob test fails on a blob it cannot open in both states, and
+the consumer check, run only by the release workflow, has no unfrozen mode.

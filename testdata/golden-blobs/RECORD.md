@@ -3,8 +3,10 @@
 > **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-10
 
 Each directory holds the blob contract v1 vectors that one release of the
-root module shipped, copied unchanged from its module zip by
-`scripts/golden-blobs.sh`. The key material in them is a fixed test pattern,
+root module shipped, copied from its module zip by
+`scripts/golden-blobs.sh`. The copy is unchanged except that the script
+removes every `derived_key` line: the test derives that HKDF output from
+`root_key` when it runs, so no file stores it. The key material in them is a fixed test pattern,
 never a real key. `golden_blobs_test.go` opens every one with the current
 code; see [docs/public-surface-stability/engineering.md](../../docs/public-surface-stability/engineering.md#golden-sealed-blobs).
 
