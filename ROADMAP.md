@@ -45,7 +45,7 @@ None.
 
 ## Later
 
-None.
+- **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff, golden sealed blobs and the consumer check — [docs/SPEC.md](docs/SPEC.md#features) — open
 
 ## Future
 
