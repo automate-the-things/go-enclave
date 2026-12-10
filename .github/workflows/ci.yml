@@ -5636,7 +5636,9 @@ jobs:
     # v1.29.3: on a schedule run, only on the schedule guard's `run`.
     needs: [preflight, integration-image]   # v1.34; v1.85.0: the run's one integration image
     # v1.30: a dispatch off main is refused, so soak runs only on `run`.
-    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.preflight.outputs.verdict == 'run' }}
+    # v1.85.2: !cancelled() and each need's success: without a status
+    # function Actions skips this job when the toolchain job skips (a hit).
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.preflight.outputs.verdict == 'run' && !cancelled() && needs.preflight.result == 'success' && needs.integration-image.result == 'success' }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     timeout-minutes: 56       # CUSTOMIZE: SOAK_MINUTES plus one iteration, at least ceil(1.5 x the 72-hour p95)
     env:
