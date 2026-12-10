@@ -382,6 +382,19 @@ var (
 	// It is refused before any key is touched or anything is decrypted.
 	ErrUnknownSealedVersion = errors.New("enclave: sealed envelope version is unknown")
 
+	// ErrUnsupportedAlgorithm reports a sealing AEAD or KEK derivation
+	// identifier outside the allowed set, given to [WithAEAD] or
+	// [WithKEKDerivation] or named by an envelope's header. An envelope is
+	// refused before any key is touched. Errors carrying it are an
+	// [*AlgorithmError].
+	ErrUnsupportedAlgorithm = errors.New("enclave: sealing algorithm is not in the allowed set")
+
+	// ErrAlgorithmUnavailable reports an allowed sealing AEAD this build does
+	// not provide (ChaCha20-Poly1305 today), or one FIPS 140-only mode
+	// refuses. Sealing and opening both refuse it before any key is touched.
+	// Errors carrying it are an [*AlgorithmError].
+	ErrAlgorithmUnavailable = errors.New("enclave: sealing algorithm is not available in this build")
+
 	// ErrPlaintextEscaped reports that the AEAD wrote recovered plaintext
 	// somewhere other than the locked destination. It is unreachable while
 	// every decryption hands crypto/cipher a destination of exact capacity,
@@ -676,6 +689,31 @@ func (e *BackendExistsError) Error() string { return nameText(ErrBackendExists, 
 
 // Is reports every BackendExistsError as [ErrBackendExists].
 func (e *BackendExistsError) Is(target error) bool { return target == ErrBackendExists }
+
+// AlgorithmError names the sealing AEAD or KEK derivation refused. Match on
+// [ErrUnsupportedAlgorithm] or [ErrAlgorithmUnavailable].
+type AlgorithmError struct {
+	// Name is the algorithm's name, or its identifier when it has none.
+	Name string
+	// Unavailable is true for an allowed algorithm this build or FIPS 140-only
+	// mode refuses ([ErrAlgorithmUnavailable]), false for one outside the
+	// allowed set ([ErrUnsupportedAlgorithm]).
+	Unavailable bool
+}
+
+func (e *AlgorithmError) sentinel() error {
+	if e.Unavailable {
+		return ErrAlgorithmUnavailable
+	}
+	return ErrUnsupportedAlgorithm
+}
+
+// Error names the sentinel and the algorithm.
+func (e *AlgorithmError) Error() string { return nameText(e.sentinel(), e.Name) }
+
+// Is reports the error as [ErrAlgorithmUnavailable] or
+// [ErrUnsupportedAlgorithm], as Unavailable says.
+func (e *AlgorithmError) Is(target error) bool { return target == e.sentinel() }
 
 // CapabilityError reports which capability an operation needed and which
 // backend's handle or backend lacked it. Match on [ErrCapabilityUnsupported].
