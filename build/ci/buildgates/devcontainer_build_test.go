@@ -177,6 +177,55 @@ func TestScriptsDevcontainer_BuildFailsWhenTheTagIsNotHeld(t *testing.T) {
 	}
 }
 
+// `devcontainer.sh build-it` (make docker-build-it) builds the integration
+// image alone: never the toolchain, held or not, and not a held integration tag.
+func TestScriptsDevcontainer_BuildITBuildsTheIntegrationImageAlone(t *testing.T) {
+	ref := toolchainRef(t)
+	for _, held := range [][]string{nil, {ref}} {
+		out, calls, ok := runDevcontainer(t, held, nil, "build-it")
+		if !ok {
+			t.Fatalf("build-it failed (held %v):\n%s", held, out)
+		}
+		tc, it, latest := builds(calls, ref)
+		if tc != 0 || latest || it != 1 {
+			t.Fatalf("held %v: toolchain=%d latest=%v integration=%d, want 0, false, 1:\n%s", held, tc, latest, it, strings.Join(calls, "\n"))
+		}
+	}
+
+	out, calls, ok := runDevcontainer(t, []string{fakeBuildITImage}, nil, "build-it")
+	if !ok {
+		t.Fatalf("build-it failed with its tag held:\n%s", out)
+	}
+	if tc, it, _ := builds(calls, ref); tc != 0 || it != 0 {
+		t.Fatalf("built with the integration tag held (toolchain=%d integration=%d):\n%s", tc, it, strings.Join(calls, "\n"))
+	}
+
+	out, _, ok = runDevcontainer(t, nil, map[string]string{"FAKE_FAIL": "1"}, "build-it")
+	if ok || !strings.Contains(out, "building "+fakeBuildITImage+" failed") {
+		t.Fatalf("a failed integration build with no held tag passed (ok=%v):\n%s", ok, out)
+	}
+}
+
+// docker-build-it runs `devcontainer.sh build-it` with IT_IMAGE as the tag,
+// and no proxy or cache address as a build argument.
+func TestMakefile_DockerBuildITRunsBuildIT(t *testing.T) {
+	mk, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(mk), "\ndocker-build-it:\n")
+	if !ok {
+		t.Fatal("Makefile: no docker-build-it target")
+	}
+	recipe, _, _ := strings.Cut(rest, "\n\n")
+	if !strings.Contains(recipe, `GO_ENCLAVE_IT_IMAGE="$$IT_IMAGE" sh scripts/devcontainer.sh build-it`) {
+		t.Errorf("Makefile docker-build-it does not run devcontainer.sh build-it with IT_IMAGE:\n%s", recipe)
+	}
+	if strings.Contains(recipe, "--build-arg") {
+		t.Errorf("Makefile docker-build-it passes a build argument:\n%s", recipe)
+	}
+}
+
 // buildCall returns the toolchain's `docker build` call.
 func buildCall(t *testing.T, calls []string) string {
 	t.Helper()

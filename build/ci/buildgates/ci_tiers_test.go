@@ -1171,7 +1171,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job's run verdict ored away", fullIf, "    if: ${{ ((" + termFull + ") && " + termDraft + ") || " + termRun + " }}\n"},
 		{"fips without the guard in needs", "    name: FIPS\n    needs: [preflight, toolchain]   # v1.34; v1.85.0: the run's one toolchain image\n", "    name: FIPS\n"},
 		{"swtpm without the guard in needs", fullIf + "    needs: preflight   # v1.34\n", fullIf + "    needs: lint\n"},
-		{"optee guarded through the image job only", "    needs: preflight   # v1.34; optee reports on a docs-only PR\n", "    needs: [image]\n"},
+		{"optee guarded through the image job only", "    needs: [preflight, toolchain]   # v1.34; optee reports on a docs-only PR; v1.85.0: the run's one toolchain image, which make integration-test-arm-trustzone compiles the test binary in\n", "    needs: [image]\n"},
 		{"lint without the guard in needs", lintHead, lintName + lintRunsOn + lintIf},
 		{"lint runs a refused dispatch", lintHead, lintNeeds + "    if: " + draftIf + "\n"},
 		{"gate does not fail on a draft", gateDraftCheck, `[ "${DRAFT}" = never ]`},

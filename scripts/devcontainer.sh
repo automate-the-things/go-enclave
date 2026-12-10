@@ -1,7 +1,7 @@
 #!/bin/sh
 # devcontainer.sh — build, run and name the devcontainer images.
 #
-# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]
+# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | build-it | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]
 #
 #   tag     print the toolchain image's content-addressed reference,
 #           go-enclave-toolchain:<12 hex> (`make toolchain-image`; lane-verify's
@@ -21,6 +21,10 @@
 #           <it-tag>). A stage whose content tag the daemon holds already
 #           is not built (the toolchain's :latest is still set), and a build
 #           that fails while another job tags the same content counts as built.
+#   build-it
+#           build the integration image alone (`make docker-build-it`), as
+#           `build` builds it. Its stage starts FROM base, so the toolchain
+#           image is neither built nor needed.
 #   run     run a command in the toolchain image with the checkout mounted,
 #           offline, as the invoking user (`make docker-run CMD='make lint'`);
 #           the command is one string, run by bash -c. Without one, the
@@ -137,7 +141,23 @@ held() {
   docker image inspect "$1" >/dev/null 2>&1
 }
 
-[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]"
+# build_it builds the integration image alone, tagged GO_ENCLAVE_IT_IMAGE when
+# set and its content tag otherwise, unless the daemon already holds that tag.
+# Its stage starts FROM base, not the toolchain image, so it needs no toolchain
+# build. compose build loads its result into the image store with any builder;
+# the check after it holds it to that. Sets it to the tag.
+build_it() {
+  if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
+  if held "$it"; then
+    echo "$it is already held"
+  elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
+    held "$it" || die "building $it failed"
+    echo "$it was built by another job meanwhile"
+  fi
+  held "$it" || die "$it was built but is not in the daemon's image store"
+}
+
+[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | build-it | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]"
 case $1 in
   tag)
     [ $# -eq 1 ] || die "usage: $0 tag"
@@ -177,17 +197,14 @@ case $1 in
       echo "$ref was built by another job meanwhile; tagged $repo:latest"
     fi
     held "$ref" || die "$ref was built but is not in the daemon's image store"
-    if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
-    # compose build loads its result into the image store with any builder;
-    # the check after it holds it to that.
-    if held "$it"; then
-      echo "$it is already held"
-    elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
-      held "$it" || die "building $it failed"
-      echo "$it was built by another job meanwhile"
-    fi
-    held "$it" || die "$it was built but is not in the daemon's image store"
+    build_it
     echo "built $ref ($repo:latest) and $it"
+    ;;
+  build-it)
+    [ $# -eq 1 ] || die "usage: $0 build-it"
+    docker_ok build-it
+    build_it
+    echo "built $it"
     ;;
   run)
     [ $# -le 2 ] || die "usage: $0 run [command]"
@@ -330,6 +347,6 @@ case $1 in
     echo "reaped $reaped stale $ci_builder_prefix* buildx builder(s) or volume(s) older than ${min_age}s"
     ;;
   *)
-    die "unknown command '$1' (tag, it-tag, inputs, build, run, builder-create, builder-rm, builder-reap)"
+    die "unknown command '$1' (tag, it-tag, inputs, build, build-it, run, builder-create, builder-rm, builder-reap)"
     ;;
 esac

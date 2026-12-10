@@ -80,9 +80,13 @@ fi
 case $endpoint in
   *[!A-Za-z0-9/._-]*) die "GO_ENCLAVE_OPTEE_ENDPOINT '$endpoint' is not a device path" ;;
 esac
-# The pinned trusted-firmware release's TA has no SEAL: an empty knob
-# declares so, as absent:<tag>, which lets the KeyProtector test skip on a
-# missing SEAL only while <tag> is the release the test knows lacks it.
+# The pinned trusted-firmware release, v0.4.2-alpha, does not have SEAL and
+# UNSEAL. v0.5.2-alpha's tfw_ta.h, copied as docs/reference/tfw_ta.h,
+# defines TFW_TA_CMD_SEAL and TFW_TA_CMD_UNSEAL (lines 29 and 31); a fixture
+# run at v0.5.2-alpha, still to come, is the evidence that its TA answers
+# them. An empty knob declares absent:<tag>, which lets
+# the KeyProtector test skip on a missing SEAL only while <tag> is
+# v0.4.2-alpha (opteeSealAbsentRelease).
 # "required" makes a missing SEAL fail.
 case $seal in
   '') seal="absent:$tag" ;;
