@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -136,7 +136,10 @@ if err != nil {
 ```
 
 A blob opens only on the device and TA that sealed it. The TA release the
-test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL yet; against
+test fixture pins (`v0.4.2-alpha`) does not have SEAL and UNSEAL. The
+`v0.5.2-alpha` release's [`tfw_ta.h`](../reference/tfw_ta.h) defines
+`TFW_TA_CMD_SEAL` and `TFW_TA_CMD_UNSEAL` (lines 29 and 31); a fixture run at
+`v0.5.2-alpha`, still to come, is the evidence that its TA answers them. Against
 a TA without them, `Connect` and `Random` work but the first seal fails with a
 `*CommandError` for command `0x3`.
 
