@@ -730,6 +730,7 @@ check-ci-python-suites:
 	@python3 -I testdata/concurrency-group-tests.py
 	@python3 -I -B testdata/ci-v181-tests.py
 	@python3 -I testdata/ci-v184-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/ci-v185-tests.py
 	@python3 -I testdata/main-proof-tests.py
 	@python3 -I testdata/template-harness-tests.py
 	@python3 -I testdata/merge-queue-proof-tests.py

@@ -32,6 +32,11 @@ case "$1 $2" in
       printf '%s\n' "$FAKE_DIGEST"
       exit 0
     fi
+    if [ "$3" = -f ]; then
+      [ "${FAKE_HAS_LOCAL:-1}" = 0 ] || exit "${FAKE_HAS_LOCAL:-1}"
+      printf 'sha256:held\n'
+      exit 0
+    fi
     exit "${FAKE_HAS_LOCAL:-1}" ;;
   "pull "*) exit "${FAKE_PULL_RC:-0}" ;;
   "manifest inspect") exit "${FAKE_MANIFEST_RC:-1}" ;;
@@ -270,18 +275,21 @@ func cacheGHCREnv() map[string]string {
 // v5: on github.com the cache is ghcr.io under the repository. A pull with no
 // GHCR_TOKEN misses without a registry call; publish runs on main only, logs
 // in with GHCR_TOKEN on stdin, and scans and checks the image before the push.
+// v6: only a pr job uses a tag the daemon already holds, and the scan runs in
+// the toolchain image, named by `make -s toolchain-image`.
 func TestImageCacheGHCR(t *testing.T) {
 	t.Run("pull with the daemon holding the tag", func(t *testing.T) {
 		env := cacheGHCREnv()
 		env["FAKE_HAS_LOCAL"] = "0"
+		env["GITHUB_EVENT_NAME"] = "pull_request"
 		r := runImageCache(t, env, "pull")
-		r.expect(t, 0, "ci-image-cache: the daemon holds "+cacheTag+"; no pull")
-		r.expectDocker(t, "image inspect "+cacheTag)
+		r.expect(t, 0, "ci-image-cache: the daemon holds "+cacheTag+"; no pull (a pr job)")
+		r.expectDocker(t, "image inspect -f {{.Id}} "+cacheTag)
 	})
 	t.Run("pull with no GHCR_TOKEN builds", func(t *testing.T) {
 		r := runImageCache(t, cacheGHCREnv(), "pull")
 		r.expect(t, 1, "ci-image-cache: no GHCR_TOKEN (the job's GITHUB_TOKEN); the job builds "+cacheTag)
-		r.expectDocker(t, "image inspect "+cacheTag)
+		r.expectDocker(t, "image inspect -f {{.Id}} "+cacheTag)
 	})
 	t.Run("no GITHUB_REPOSITORY", func(t *testing.T) {
 		env := cacheGHCREnv()
@@ -342,8 +350,8 @@ func TestImageCacheGHCR(t *testing.T) {
 			"image inspect --format {{index .RepoDigests 0}} "+cacheGHCRRef,
 			"image rm "+cacheGHCRRef)
 		expectScannedBeforePush(t, r)
-		if got := r.makeCalls(); len(got) != 2 || got[1] != "docker-build-toolchain V=1" {
-			t.Errorf("make calls %q, want the build with the extra args", got)
+		if got := r.makeCalls(); len(got) != 3 || got[1] != "docker-build-toolchain V=1" || got[2] != "-s toolchain-image" {
+			t.Errorf("make calls %q, want the build with the extra args, then the scan image's tag", got)
 		}
 		if strings.Contains(r.out, cacheToken) {
 			t.Errorf("the token appears in the output:\n%s", r.out)

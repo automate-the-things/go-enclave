@@ -38,6 +38,10 @@ var ciPythonSuites = []string{
 	// The code path scope (v1.84.0): CODE_PATTERN, the ci:full scopes under
 	// the merge queue, and CI Gate's code skips.
 	"testdata/ci-v184-tests.py",
+	// The image built at most once per run (v1.85.0): the toolchain and
+	// integration image handovers, ci-image-cache.sh v6, the hosted Go cache
+	// and the cache trust classes.
+	"testdata/ci-v185-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
