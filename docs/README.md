@@ -56,7 +56,7 @@ implemented.
 
 | Proposal | What it covers |
 |---|---|
-| [confidential-vm](backends/confidential-vm.md) | Attestation and, on SEV-SNP, a derived-key `KeyProtector` for a process in an AMD SEV-SNP or Intel TDX confidential VM. Not a backend |
+| [confidential-vm](backends/confidential-vm.md) | Superseded proposal: attestation and, on SEV-SNP, a derived-key `KeyProtector` for a process in an AMD SEV-SNP or Intel TDX confidential VM. Both are go-xkms's (its `confidential-vm-provider` feature); nothing of it is implemented here. Not a backend |
 
 ### Project
 
