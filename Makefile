@@ -517,7 +517,7 @@ ARM_TRUSTZONE_MODULE := backends/armtrustzone
 # The test binary, compiled in the toolchain image into the ignored bin/.
 ARM_TRUSTZONE_BIN := bin/optee/armtrustzone.test
 .PHONY: integration-test-arm-trustzone
-integration-test-arm-trustzone: docker-build
+integration-test-arm-trustzone: docker-build-toolchain
 	@[ -n "$$TRUSTED_FIRMWARE_TAG" ] || { echo "integration-test-arm-trustzone: TRUSTED_FIRMWARE_TAG is empty; set it to the trusted-firmware release whose make optee-run is the fixture (scripts/tool-pins.sh pins it)" >&2; exit 2; }
 	@mkdir -p $(dir $(ARM_TRUSTZONE_BIN))
 	@bash scripts/in-toolchain-image.sh "$$($(MAKE) -s toolchain-image)" 'cd $(ARM_TRUSTZONE_MODULE) && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -tags=optee -o /tmp/$(notdir $(ARM_TRUSTZONE_BIN)) . >&2 && cat /tmp/$(notdir $(ARM_TRUSTZONE_BIN))' > $(ARM_TRUSTZONE_BIN)
