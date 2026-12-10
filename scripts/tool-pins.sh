@@ -37,8 +37,8 @@ SHELLCHECK_SHA256_LINUX_ARM64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e2
 SHELLCHECK_BIN_SHA256_LINUX_AMD64=4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b
 SHELLCHECK_BIN_SHA256_LINUX_ARM64=127f13925eadd52c341bca0ebaf9ab0dbd78c6468f30a8f262a528bf8de47546
 # The OP-TEE fixture's trusted-firmware tag and the commit it peels to; raise both together.
-TRUSTED_FIRMWARE_TAG=v0.5.2-alpha
-TRUSTED_FIRMWARE_COMMIT=895d0871a947b9f553878d32f9faed203f900277
+TRUSTED_FIRMWARE_TAG=v0.4.2-alpha
+TRUSTED_FIRMWARE_COMMIT=e0ae83d062b45dccc0e4cf08c87bf6def80a946c
 # The OP-TEE QEMU fixture image, pinned by manifest digest; see docs/backend-conformance/engineering.md#fixture-image-contract.
 OPTEE_FIXTURE_IMAGE=ghcr.io/jeremyhahn/go-enclave-optee-fixture@sha256:107175c7463eddbe14bd9feca741e9ba6b29a18d5412cd04e92bdbf7a7d6a012
 # The BuildKit image of CI's docker-container builder (scripts/devcontainer.sh builder-create), pinned by its index digest.

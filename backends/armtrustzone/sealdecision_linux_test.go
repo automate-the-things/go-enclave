@@ -14,12 +14,11 @@ import (
 // pinned trusted-firmware release, lets the test skip a TA without SEAL.
 const opteeSealVar = "GO_ENCLAVE_OPTEE_SEAL"
 
-// opteeSealAbsentRelease is the trusted-firmware release whose trusted
-// application is known to have no SEAL. scripts/optee-fixture.sh declares the
-// pinned TRUSTED_FIRMWARE_TAG (scripts/tool-pins.sh) as
-// GO_ENCLAVE_OPTEE_SEAL=absent:<release>; the pinned v0.5.2-alpha is not known
-// to lack SEAL, so its declaration never skips and a missing SEAL fails. A pin
-// without SEAL must raise both.
+// opteeSealAbsentRelease is the trusted-firmware release, pinned as
+// TRUSTED_FIRMWARE_TAG in scripts/tool-pins.sh, whose trusted application is
+// known to have no SEAL. scripts/optee-fixture.sh declares it as
+// GO_ENCLAVE_OPTEE_SEAL=absent:<release>; a new pin without SEAL must raise
+// both.
 const opteeSealAbsentRelease = "v0.4.2-alpha"
 
 // sealVerdict is what the OP-TEE KeyProtector test does after a first
