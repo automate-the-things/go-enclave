@@ -131,9 +131,11 @@ $(call raw_bind,$(EXTERNAL_VARS))
 # data from a workflow and raw-bound like EXTERNAL_VARS.
 ## MODULE_ENV_FILE=<file>: integration-test: the forge module variables; never read here or printed
 ## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset); default the Dockerfile's public proxy
-## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
-## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
+## IT_IMAGE=<tag>: docker-build, docker-build-it, ci-integration: the integration image's tag (default `make -s it-image`)
+## APK_INDEX_SUM=<sum>: docker-build, docker-build-it, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build and docker-build-it pass it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
+## GO_TEST_PKGS=<patterns>: test, coverage, test-backend-modules: only these Go package patterns, space separated and relative to the repository root (./providertest ./backends/tpm/...), each in its own module; unset, every package
+## GO_LINT_PKGS=<patterns>: lint, lint-go: only these package patterns, across the root, build/ci/buildgates and the backend modules; unset, every package
 ## GO_BUILD_TAGS=<tags>: lint, build, coverage, security: must stay empty, no package is tag-gated (userns, integration and optee are their suites' tags)
 # GO_BUILD_TAGS is refused rather than ignored: a tag that reached no target
 # would read as analysed while nothing saw it. The value is never printed.
@@ -170,6 +172,30 @@ PKGDIR_memscan      := ./internal/memscan
 # the root packages; the floor measures the root packages only (their device
 # paths need the device).
 BACKEND_MODULES := backends/amdsev backends/armtrustzone backends/inteltdx backends/tpm
+
+# PACKAGE SELECTION. GO_TEST_PKGS (test, coverage, test-backend-modules) and
+# GO_LINT_PKGS (lint-go) narrow a run to Go package patterns relative to the
+# repository root, as CI's selector writes them. Unset, every package runs.
+# Set, scripts/go-pkgs.sh maps each pattern to its module and prints
+# <module>:<pattern> words it has validated; only those reach a recipe, never
+# the raw value. A module no pattern names does not run; build/ci/buildgates
+# is linted, and tested by lint-gates, not by test.
+GO_TEST_PKGS ?=
+GO_LINT_PKGS ?=
+$(call raw_bind,GO_TEST_PKGS GO_LINT_PKGS)
+# go_pkgs VAR,MODULES[,OTHER]: the selection VAR names, or a make error.
+go_pkgs = $(shell sh scripts/go-pkgs.sh $(1) "$(2)" "$(3)")$(if $(filter-out 0,$(.SHELLSTATUS)),$(error $(1): see the message above))
+# sel_pkgs SEL,MODULE: MODULE's patterns in SEL.
+sel_pkgs = $(patsubst $(2):%,%,$(filter $(2):%,$(1)))
+# sel_run SEL,MODULES,CMD: CMD over each MODULE's patterns in SEL, inside the
+# module (the root, ., in place), joined with && and ending in true.
+sel_run = $(strip $(foreach m,$(2),$(if $(call sel_pkgs,$(1),$(m)),$(if $(filter .,$(m)),$(3) $(call sel_pkgs,$(1),$(m)),(cd $(m) && $(3) $(call sel_pkgs,$(1),$(m)))) &&)) true)
+ifneq ($(strip $(GO_TEST_PKGS)),)
+TEST_SEL := $(sort $(call go_pkgs,GO_TEST_PKGS,$(BACKEND_MODULES),build/ci/buildgates))
+endif
+ifneq ($(strip $(GO_LINT_PKGS)),)
+LINT_SEL := $(sort $(call go_pkgs,GO_LINT_PKGS,build/ci/buildgates $(BACKEND_MODULES)))
+endif
 
 # FEATURE MAPPING. A feature is a directory
 # docs/<feature>/, mapped in scripts/features.map to its package, its
@@ -241,9 +267,13 @@ lint: fmt-check lint-go lint-actions lint-scripts
 # linted there too.
 .PHONY: lint-go
 lint-go:
+ifeq ($(strip $(GO_LINT_PKGS)),)
 	@bin=$(call tool,golangci-lint,GOLANGCI) && "$$bin" $(GOLANGCI_FLAGS) $(PKG) && \
 	(cd build/ci/buildgates && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) && \
 	for m in $(BACKEND_MODULES); do (cd "$$m" && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) || exit 1; done
+else
+	@bin=$(call tool,golangci-lint,GOLANGCI) && $(call sel_run,$(LINT_SEL),. build/ci/buildgates $(BACKEND_MODULES),"$$bin" $(GOLANGCI_FLAGS))
+endif
 
 ## lint-actions: actionlint (pinned) over .github/workflows, with the pinned shellcheck on every run: block
 # The pinned shellcheck is passed explicitly: actionlint silently skips shell
@@ -356,12 +386,32 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
+ifeq ($(strip $(GO_TEST_PKGS)),)
 test: $(TEST_TARGETS) test-backend-modules
+else
+test: selected-test test-backend-modules
+endif
 
-## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
+else
+	$(call sel_run,$(TEST_SEL),$(BACKEND_MODULES),"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+endif
+
+# selected-test, selected-coverage: the root module's GO_TEST_PKGS patterns in
+# one go test, with the flags, profile and floor of test-<pkg> and coverage-<pkg>.
+ifneq ($(strip $(GO_TEST_PKGS)),)
+.PHONY: selected-test selected-coverage
+selected-test:
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+
+selected-coverage: coverage-threshold
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) -covermode=atomic -coverprofile=coverage-selected.out)
+	$(if $(call sel_pkgs,$(TEST_SEL),.),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD" coverage-selected.out)
+endif
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
 .PHONY: $(TEST_TARGETS) $(COVERAGE_TARGETS) $(PROFILE_TARGETS) $(BENCH_TARGETS)
@@ -382,7 +432,11 @@ $(BENCH_TARGETS): bench-%:
 
 ## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
+ifeq ($(strip $(GO_TEST_PKGS)),)
 coverage: $(COVERAGE_TARGETS) test-backend-modules
+else
+coverage: selected-coverage test-backend-modules
+endif
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -481,7 +535,7 @@ integration-test-userns:
 ## TRUSTED_FIRMWARE_COMMIT=<sha>: optee-fixture-check, integration-test-arm-trustzone: the commit the tag peels to (pinned); a checkout at any other commit is refused
 ## TRUSTED_FIRMWARE_CACHE=<dir>: optee-fixture-check, integration-test-arm-trustzone: where the checkout lives, one directory per tag (default ~/.cache/go-enclave/trusted-firmware)
 ## GO_ENCLAVE_OPTEE_ENDPOINT=<endpoint>: integration-test-arm-trustzone: the TEE client device in the fixture's guest (default /dev/tee0)
-## GO_ENCLAVE_OPTEE_SEAL=required: integration-test-arm-trustzone: fail, rather than skip, the KeyProtector test when the trusted application has no SEAL; empty (default) makes the fixture declare absent:<TRUSTED_FIRMWARE_TAG>, the pinned release lacking SEAL, which the test skips on; any other value is refused
+## GO_ENCLAVE_OPTEE_SEAL=required: integration-test-arm-trustzone: fail, rather than skip, the KeyProtector test when the trusted application has no SEAL; empty (default) makes the fixture declare absent:<TRUSTED_FIRMWARE_TAG>, which the test skips on only for v0.4.2-alpha, the pinned release, which does not have SEAL and UNSEAL (v0.5.2-alpha's tfw_ta.h, copied in docs/reference/, defines TFW_TA_CMD_SEAL and TFW_TA_CMD_UNSEAL at lines 29 and 31; a fixture run at v0.5.2-alpha, still to come, shows its TA answers them); any other value is refused
 ## TRUSTED_FIRMWARE_URL=<url>: optee-fixture-check, integration-test-arm-trustzone: the forge's trusted-firmware clone URL; empty refuses a clone (the pinned commit, not the URL, is what is trusted)
 ## OPTEE_FIXTURE_IMAGE=<image@digest>: integration-test-arm-trustzone: run the harness in this OP-TEE fixture image, on its prebuilt stack (pinned in scripts/tool-pins.sh; empty runs it on the host); the CI optee job refuses an empty pin
 # The tag and commit come from scripts/tool-pins.sh; a command-line value
@@ -526,7 +580,7 @@ ARM_TRUSTZONE_MODULE := backends/armtrustzone
 # The test binary, compiled in the toolchain image into the ignored bin/.
 ARM_TRUSTZONE_BIN := bin/optee/armtrustzone.test
 .PHONY: integration-test-arm-trustzone
-integration-test-arm-trustzone: docker-build
+integration-test-arm-trustzone: docker-build-toolchain
 	@[ -n "$$TRUSTED_FIRMWARE_TAG" ] || { echo "integration-test-arm-trustzone: TRUSTED_FIRMWARE_TAG is empty; set it to the trusted-firmware release whose make optee-run is the fixture (scripts/tool-pins.sh pins it)" >&2; exit 2; }
 	@mkdir -p $(dir $(ARM_TRUSTZONE_BIN))
 	@bash scripts/in-toolchain-image.sh "$$($(MAKE) -s toolchain-image)" 'cd $(ARM_TRUSTZONE_MODULE) && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -tags=optee -o /tmp/$(notdir $(ARM_TRUSTZONE_BIN)) . >&2 && cat /tmp/$(notdir $(ARM_TRUSTZONE_BIN))' > $(ARM_TRUSTZONE_BIN)
@@ -616,6 +670,11 @@ docker-build-toolchain:
 	if docker image inspect "$$ref" >/dev/null 2>&1; then docker tag "$$ref" "$$repo:latest" && echo "$$ref is already held; tagged $$repo:latest"; \
 	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi && \
 	{ docker image inspect "$$ref" >/dev/null 2>&1 || { echo "$$ref was built but is not in the daemon's image store" >&2; exit 1; }; }
+
+## docker-build-it: Build the integration image alone, tagged IT_IMAGE (default `make -s it-image`), skipped when the tag is held; no toolchain build
+.PHONY: docker-build-it
+docker-build-it:
+	@GO_ENCLAVE_IT_IMAGE="$$IT_IMAGE" sh scripts/devcontainer.sh build-it
 
 ## it-image: Print the integration image's content-addressed tag, go-enclave-ci-it:<hash> of the build context (ci.yml's IT_IMAGE)
 .PHONY: it-image

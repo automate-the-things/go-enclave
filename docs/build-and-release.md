@@ -419,7 +419,11 @@ request from a fork always runs hosted. Off github.com those jobs keep their for
 
 Every stage of `ci.yml` runs in the devcontainer's toolchain image, built from the commit under test: `make
 docker-build` builds it with the integration image, and the Lint, Lint Gates, Cross-build, Unit tests [runtimesecret] and
-Coverage jobs build it alone with `make docker-build-toolchain`. On
+Coverage jobs build it alone with `make docker-build-toolchain`. `make
+docker-build-it` builds the integration image alone, under `IT_IMAGE` or its
+content tag (`make -s it-image`) and skipped when the daemon holds that tag; its
+stage starts from the base stage, not the toolchain image, so it never builds
+the toolchain. On
 github.com every job first pulls the toolchain image that `toolchain-image.yml`
 published for its content hash, and builds only when the registry lacks it.
 No job installs Go or a tool on the runner. `scripts/in-toolchain-image.sh`
