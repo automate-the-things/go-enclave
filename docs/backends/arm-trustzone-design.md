@@ -220,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which lacks SEAL. Fails otherwise. trusted-firmware `v0.5.2-alpha` defines SEAL and UNSEAL in the TA's header, `optee/ta/include/tfw_ta.h`, so once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. trusted-firmware `v0.5.2-alpha` defines both in the TA's header, `optee/ta/include/tfw_ta.h` (the vault interface, [`docs/reference/tfw_vault_ta.h`](../reference/tfw_vault_ta.h), has no SEAL command); a fixture run at `v0.5.2-alpha`, once its image exists, is the evidence. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
