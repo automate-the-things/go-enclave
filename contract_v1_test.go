@@ -71,8 +71,10 @@ type contractVector struct {
 	SealedNonce     hexBytes `json:"sealed_nonce"`
 
 	// DerivedKey is the HKDF output: the wrapping key for ModeRootKey, the
-	// Protect key for a SoftwareProvider.
-	DerivedKey hexBytes `json:"derived_key"`
+	// Protect key for a SoftwareProvider. No file stores it: a reader
+	// derives it from root_key (contractRef.derive), so the only key
+	// material in a vector file is the fixed byte patterns.
+	DerivedKey hexBytes `json:"-"`
 	KEKBlob    hexBytes `json:"kek_blob,omitempty"`
 	Blob       hexBytes `json:"blob"`
 	AAD        hexBytes `json:"aad"`
@@ -164,17 +166,25 @@ func (contractRef) hkdf(secret, salt []byte, info string) []byte {
 
 // build fills every derived field of v from its inputs.
 func (r contractRef) build(v contractVector) contractVector {
+	v.DerivedKey = r.derive(v)
 	if v.KEK == nil {
-		v.DerivedKey = r.hkdf(v.RootKey, nil, refProtectInfo)
 		v.Blob = r.wrap(v.DerivedKey, refBlobVersion, refKindProvider, 0, v.BlobNonce, v.DEK)
 	} else {
-		v.DerivedKey = r.hkdf(v.RootKey, v.WrappingSalt, refWrappingInfo)
 		v.KEKBlob = r.wrap(v.DerivedKey, refBlobVersion, refKindKEK, v.KEKGeneration, v.KEKNonce, v.KEK)
 		v.Blob = r.wrap(v.KEK, refBlobVersion, refKindDEK, v.KEKGeneration, v.BlobNonce, v.DEK)
 	}
 	v.AAD = r.aad(v.EnvelopeVersion, v.Blob)
 	v.Sealed = r.seal(v.DEK, v.SealedNonce, v.Plaintext, v.AAD)
 	return v
+}
+
+// derive is the HKDF of v's root key the document specifies: the Protect key
+// for a SoftwareProvider vector, the wrapping key for a ModeRootKey vector.
+func (r contractRef) derive(v contractVector) []byte {
+	if v.KEK == nil {
+		return r.hkdf(v.RootKey, nil, refProtectInfo)
+	}
+	return r.hkdf(v.RootKey, v.WrappingSalt, refWrappingInfo)
 }
 
 // mutate is base's blob changed as m says.
@@ -342,16 +352,11 @@ func (r contractRef) verify(t *testing.T, v contractVector) {
 			t.Errorf("%s: %s does not open to its key: %v", v.Name, what, err)
 		}
 	}
+	wrapping := r.derive(v)
 	if v.KEK == nil {
-		if !bytes.Equal(v.DerivedKey, r.hkdf(v.RootKey, nil, refProtectInfo)) {
-			t.Errorf("%s: derived_key is not the documented Protect key", v.Name)
-		}
-		unwrap("blob", v.DerivedKey, v.Blob, header(refBlobVersion, refKindProvider, 0), v.BlobNonce, v.DEK)
+		unwrap("blob", wrapping, v.Blob, header(refBlobVersion, refKindProvider, 0), v.BlobNonce, v.DEK)
 	} else {
-		if !bytes.Equal(v.DerivedKey, r.hkdf(v.RootKey, v.WrappingSalt, refWrappingInfo)) {
-			t.Errorf("%s: derived_key is not the documented wrapping key", v.Name)
-		}
-		unwrap("kek_blob", v.DerivedKey, v.KEKBlob, header(refBlobVersion, refKindKEK, v.KEKGeneration), v.KEKNonce, v.KEK)
+		unwrap("kek_blob", wrapping, v.KEKBlob, header(refBlobVersion, refKindKEK, v.KEKGeneration), v.KEKNonce, v.KEK)
 		unwrap("blob", v.KEK, v.Blob, header(refBlobVersion, refKindDEK, v.KEKGeneration), v.BlobNonce, v.DEK)
 	}
 	if !bytes.Equal(v.AAD, r.aad(v.EnvelopeVersion, v.Blob)) {
@@ -458,6 +463,7 @@ func loadContractVectors(t *testing.T) (map[string]contractVector, refusalFile) 
 			t.Fatalf("%s holds no vectors", name)
 		}
 		for _, v := range f.Vectors {
+			v.DerivedKey = contractRef{}.derive(v)
 			byName[v.Name] = v
 		}
 	}

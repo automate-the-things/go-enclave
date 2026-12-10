@@ -31,3 +31,4 @@ backend-detection     enclave      enclave TestBackendDetection_     detection.g
 backend-conformance   backendtest  enclave TestBackendConformance_   backendtest/*.go
 linux-secretmem       enclave      enclave TestLinuxSecretmem_       secretmem*.go
 provider-conformance  providertest enclave TestProviderConformance_  provider_software.go providertest/*.go
+public-surface-stability enclave  enclave TestPublicSurfaceStability_ surface.go
