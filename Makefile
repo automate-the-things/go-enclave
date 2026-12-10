@@ -22,6 +22,14 @@ REPO_NAME ?= go-enclave
 # Dependencies resolve from published tags; a stray go.work is ignored.
 export GOWORK := off
 
+# SURFACE_FREEZE arms the public-surface guards (docs/public-surface-stability):
+# the exported-API diff in lint-gates and the golden sealed blobs in
+# test-enclave. Empty, as on main until the release that cuts the version 1
+# release candidate sets it to 1 here, a guard reports what it finds and
+# passes; 1 fails the build on an incompatible change. Any other value fails.
+SURFACE_FREEZE ?=
+export SURFACE_FREEZE
+
 GOCMD    ?= go
 PKG      := ./...
 COVERAGE_PROFILE := coverage.out
@@ -902,6 +910,12 @@ release-tree-check:
 consumer-check:
 	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
 	BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG" $${MODULE:+"$$MODULE"}
+
+## golden-blobs: TAG=vX.Y.Z[-pre] — copy the blob contract v1 vectors the root release TAG shipped into testdata/golden-blobs/TAG/ and record them (needs the module proxy or a module cache holding TAG)
+.PHONY: golden-blobs
+golden-blobs:
+	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
+	@sh scripts/golden-blobs.sh "$$TAG"
 
 ## clean: remove build/test artifacts (the pinned-tool cache stays: clean-tools)
 # Removes files, and the report directory only if empty (never rm -rf).

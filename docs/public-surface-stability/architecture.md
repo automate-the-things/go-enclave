@@ -1,0 +1,45 @@
+# Public surface stability — architecture
+
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
+
+## The freeze setting
+
+One setting arms every guard: the `SURFACE_FREEZE` make variable, defined
+empty in the `Makefile` and exported to the gates and the tests. It is unset
+on `main` and stays unset until the release that cuts the platform's version 1
+release candidate, which sets it to `1` in the `Makefile` in its release
+commit. Nobody else sets it, and nothing sets it in a workflow.
+
+| `SURFACE_FREEZE` | A guard finding an incompatible change |
+|---|---|
+| empty or `0` (today) | Runs, logs what it found, passes |
+| `1` | Runs, logs what it found, fails the build |
+
+Tests set it themselves to exercise the frozen state; the setting a test
+reads is the one it is handed, never a default baked into the guard. Any
+value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
+
+## The guards
+
+| Guard | Where | What makes it fail when frozen |
+|---|---|---|
+| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; a previous release that is listed but cannot be fetched |
+| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext |
+| Consumer check | `make consumer-check`, run by the release workflow for each root tag; `MODULE=backends/<m>` for a backend tag | Any package of the root or a backend module that does not build at the tag |
+
+The consumer check runs on a tag that already exists, so it has no unfrozen
+mode: it fails the release whenever it fails.
+
+## Why one setting
+
+The surfaces are promised together, so they freeze together. A per-guard
+switch would let one guard be armed while another is not, and the release
+notes could not say what holds. The setting lives in the `Makefile` beside
+the targets that run the guards, so the release commit that cuts the
+candidate changes one line and the diff shows it.
+
+## What the guards do not cover
+
+Unexported identifiers, `internal/` packages and test files are not public.
+The integration suite and `build/ci/buildgates` are not shipped to callers.
