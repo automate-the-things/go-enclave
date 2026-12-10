@@ -53,6 +53,8 @@ func TestCheckOpteeFixtureTag(t *testing.T) {
 		ok                bool
 	}{
 		{"matching", "v0.4.2-alpha-optee-4.11.0", "v0.4.2-alpha", true},
+		{"pre-release tag", "v0.5.2-alpha-optee-4.11.0", "v0.5.2-alpha", true},
+		{"release tag", "v1.0.0-optee-4.11.0", "v1.0.0", true},
 		{"tag moved alone", "v0.5.2-alpha-optee-4.11.0", "v0.4.2-alpha", false},
 		{"pins moved alone", "v0.4.2-alpha-optee-4.11.0", "v0.5.2-alpha", false},
 		{"no OP-TEE version", "v0.4.2-alpha", "v0.4.2-alpha", false},
@@ -65,6 +67,38 @@ func TestCheckOpteeFixtureTag(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestOpteeFixtureTagMatchesPins runs the tag check on the real files: the
+// TAG of .github/workflows/ghcr-optee-fixture.yml against TRUSTED_FIRMWARE_TAG
+// in scripts/tool-pins.sh.
+func TestOpteeFixtureTagMatchesPins(t *testing.T) {
+	root := repoRoot(t)
+	tag := readSetting(t, filepath.Join(root, ".github", "workflows", "ghcr-optee-fixture.yml"), "  TAG: ")
+	pinned := readSetting(t, filepath.Join(root, "scripts", "tool-pins.sh"), "TRUSTED_FIRMWARE_TAG=")
+	if err := checkOpteeFixtureTag(tag, pinned); err != "" {
+		t.Error(err)
+	}
+}
+
+// readSetting returns the rest of the one line of path that starts with
+// prefix, and fails the test when there is not exactly one.
+func readSetting(t *testing.T, path, prefix string) string {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var values []string
+	for _, line := range strings.Split(string(src), "\n") {
+		if value, ok := strings.CutPrefix(line, prefix); ok {
+			values = append(values, strings.TrimSpace(value))
+		}
+	}
+	if len(values) != 1 {
+		t.Fatalf("%s: %d lines start with %q, want 1", path, len(values), prefix)
+	}
+	return values[0]
 }
 
 // checkOpteeFixtureTag returns why tag does not name a fixture build of the

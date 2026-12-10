@@ -220,7 +220,7 @@ call and to an unknown command alike. The fixture therefore declares it in
 | Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
 |---|---|
 | empty or `required` | Fails. |
-| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. trusted-firmware `v0.5.2-alpha` defines both in the TA's header, `optee/ta/include/tfw_ta.h` (the vault interface, [`docs/reference/tfw_vault_ta.h`](../reference/tfw_vault_ta.h), has no SEAL command); a fixture run at `v0.5.2-alpha`, once its image exists, is the evidence. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. No header copied in `docs/reference/` shows SEAL or UNSEAL at `v0.5.2-alpha`: its vault interface, [`docs/reference/tfw_vault_ta.h`](../reference/tfw_vault_ta.h), defines `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`, `MAINT_STATS` and `MAINT_WIPE_ALL` (`TFW_VAULT_TA_CMD_*`, lines 65 to 71) and no SEAL; a fixture run at `v0.5.2-alpha`, once its image exists, shows whether that release's TA has SEAL. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
 | anything else | Fails. |
 
 `make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
@@ -264,8 +264,9 @@ Where it runs:
 The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
 figures and say nothing about any hardware. The SPEC's targets (thousands of
 open/use/close operations per second, microseconds per access) are for an
-i.MX 95, and no figure from one is recorded yet: they are measured on the
-FRDM-IMX95 board ([Decisions](#decisions)).
+i.MX 95, and no figure from one is recorded: the harness has run only on
+the fake TEE and the fixture. The FRDM-IMX95 board is the i.MX 95 named for
+those figures ([Decisions](#decisions)).
 
 ## Vault storage
 
@@ -279,7 +280,7 @@ yet. The interface settles what was open:
 | Item | Published value |
 |---|---|
 | UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA above |
-| Logins | A session opens only with a group or application login; `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED` |
+| Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. Which logins the driver accepts, and how it fills the identity OP-TEE reports, is driver code no copied text shows. So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
 | Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
 | Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
 | Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |

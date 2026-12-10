@@ -16,9 +16,10 @@ const opteeSealVar = "GO_ENCLAVE_OPTEE_SEAL"
 
 // opteeSealAbsentRelease is the trusted-firmware release, pinned as
 // TRUSTED_FIRMWARE_TAG in scripts/tool-pins.sh, whose trusted application
-// does not have SEAL and UNSEAL; trusted-firmware v0.5.2-alpha defines both
-// in the TA's header, optee/ta/include/tfw_ta.h, and a fixture run at
-// v0.5.2-alpha, once its image exists, is the evidence.
+// does not have SEAL and UNSEAL. No header copied in docs/reference/ shows
+// them at v0.5.2-alpha: its vault interface, docs/reference/tfw_vault_ta.h,
+// defines no SEAL command, and a fixture run at v0.5.2-alpha, once its image
+// exists, shows whether that release's TA has SEAL.
 // scripts/optee-fixture.sh declares the pinned release as
 // GO_ENCLAVE_OPTEE_SEAL=absent:<release>; a new pin without SEAL must raise
 // both.
