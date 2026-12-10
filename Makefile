@@ -125,6 +125,8 @@ $(call raw_bind,$(EXTERNAL_VARS))
 ## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
 ## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
+## GO_TEST_PKGS=<patterns>: test, coverage, test-backend-modules: only these Go package patterns, space separated and relative to the repository root (./providertest ./backends/tpm/...), each in its own module; unset, every package
+## GO_LINT_PKGS=<patterns>: lint, lint-go: only these package patterns, across the root, build/ci/buildgates and the backend modules; unset, every package
 ## GO_BUILD_TAGS=<tags>: lint, build, coverage, security: must stay empty, no package is tag-gated (userns, integration and optee are their suites' tags)
 # GO_BUILD_TAGS is refused rather than ignored: a tag that reached no target
 # would read as analysed while nothing saw it. The value is never printed.
@@ -161,6 +163,30 @@ PKGDIR_memscan      := ./internal/memscan
 # the root packages; the floor measures the root packages only (their device
 # paths need the device).
 BACKEND_MODULES := backends/amdsev backends/armtrustzone backends/inteltdx backends/tpm
+
+# PACKAGE SELECTION. GO_TEST_PKGS (test, coverage, test-backend-modules) and
+# GO_LINT_PKGS (lint-go) narrow a run to Go package patterns relative to the
+# repository root, as CI's selector writes them. Unset, every package runs.
+# Set, scripts/go-pkgs.sh maps each pattern to its module and prints
+# <module>:<pattern> words it has validated; only those reach a recipe, never
+# the raw value. A module no pattern names does not run; build/ci/buildgates
+# is linted, and tested by lint-gates, not by test.
+GO_TEST_PKGS ?=
+GO_LINT_PKGS ?=
+$(call raw_bind,GO_TEST_PKGS GO_LINT_PKGS)
+# go_pkgs VAR,MODULES[,OTHER]: the selection VAR names, or a make error.
+go_pkgs = $(shell sh scripts/go-pkgs.sh $(1) "$(2)" "$(3)")$(if $(filter-out 0,$(.SHELLSTATUS)),$(error $(1): see the message above))
+# sel_pkgs SEL,MODULE: MODULE's patterns in SEL.
+sel_pkgs = $(patsubst $(2):%,%,$(filter $(2):%,$(1)))
+# sel_run SEL,MODULES,CMD: CMD over each MODULE's patterns in SEL, inside the
+# module (the root, ., in place), joined with && and ending in true.
+sel_run = $(strip $(foreach m,$(2),$(if $(call sel_pkgs,$(1),$(m)),$(if $(filter .,$(m)),$(3) $(call sel_pkgs,$(1),$(m)),(cd $(m) && $(3) $(call sel_pkgs,$(1),$(m)))) &&)) true)
+ifneq ($(strip $(GO_TEST_PKGS)),)
+TEST_SEL := $(sort $(call go_pkgs,GO_TEST_PKGS,$(BACKEND_MODULES),build/ci/buildgates))
+endif
+ifneq ($(strip $(GO_LINT_PKGS)),)
+LINT_SEL := $(sort $(call go_pkgs,GO_LINT_PKGS,build/ci/buildgates $(BACKEND_MODULES)))
+endif
 
 # FEATURE MAPPING. A feature is a directory
 # docs/<feature>/, mapped in scripts/features.map to its package, its
@@ -232,9 +258,13 @@ lint: fmt-check lint-go lint-actions lint-scripts
 # linted there too.
 .PHONY: lint-go
 lint-go:
+ifeq ($(strip $(GO_LINT_PKGS)),)
 	@bin=$(call tool,golangci-lint,GOLANGCI) && "$$bin" $(GOLANGCI_FLAGS) $(PKG) && \
 	(cd build/ci/buildgates && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) && \
 	for m in $(BACKEND_MODULES); do (cd "$$m" && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) || exit 1; done
+else
+	@bin=$(call tool,golangci-lint,GOLANGCI) && $(call sel_run,$(LINT_SEL),. build/ci/buildgates $(BACKEND_MODULES),"$$bin" $(GOLANGCI_FLAGS))
+endif
 
 ## lint-actions: actionlint (pinned) over .github/workflows, with the pinned shellcheck on every run: block
 # The pinned shellcheck is passed explicitly: actionlint silently skips shell
@@ -347,12 +377,32 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
+ifeq ($(strip $(GO_TEST_PKGS)),)
 test: $(TEST_TARGETS) test-backend-modules
+else
+test: selected-test test-backend-modules
+endif
 
-## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
+else
+	$(call sel_run,$(TEST_SEL),$(BACKEND_MODULES),"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+endif
+
+# selected-test, selected-coverage: the root module's GO_TEST_PKGS patterns in
+# one go test, with the flags, profile and floor of test-<pkg> and coverage-<pkg>.
+ifneq ($(strip $(GO_TEST_PKGS)),)
+.PHONY: selected-test selected-coverage
+selected-test:
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+
+selected-coverage: coverage-threshold
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) -covermode=atomic -coverprofile=coverage-selected.out)
+	$(if $(call sel_pkgs,$(TEST_SEL),.),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD" coverage-selected.out)
+endif
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
 .PHONY: $(TEST_TARGETS) $(COVERAGE_TARGETS) $(PROFILE_TARGETS) $(BENCH_TARGETS)
@@ -373,7 +423,11 @@ $(BENCH_TARGETS): bench-%:
 
 ## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
+ifeq ($(strip $(GO_TEST_PKGS)),)
 coverage: $(COVERAGE_TARGETS) test-backend-modules
+else
+coverage: selected-coverage test-backend-modules
+endif
 
 .PHONY: coverage-threshold
 coverage-threshold:
