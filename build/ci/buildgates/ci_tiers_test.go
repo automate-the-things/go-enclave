@@ -158,7 +158,37 @@ const (
 	// PR diff, or the queue's base to head, and runs on no other event.
 	termDiff    = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
 	gitleaksJob = "gitleaks"
+	// toolchainJob (v1.85.0) builds the toolchain image once, on a GitHub-
+	// hosted runner, only when preflight found no published image for the
+	// content hash and the image jobs run hosted; CI Gate checks it `once`:
+	// a skip passes, a failure fails. Its `if:` holds exactly the once terms.
+	toolchainJob        = "toolchain"
+	termOnceHosted      = "github.server_url == 'https://github.com'"
+	termOnceMiss        = "needs.preflight.outputs.toolchain_hit == 'false'"
+	termOnceHostedJobs  = "!contains(needs.preflight.outputs.runner_docker, 'self-hosted')"
+	termOnceJobsProven  = "!(contains(needs.preflight.outputs.mq_skip, ',lint,') && contains(needs.preflight.outputs.mq_skip, ',image,') && contains(needs.preflight.outputs.mq_skip, ',lint-gates,') && contains(needs.preflight.outputs.mq_skip, ',integration-image,'))"
+	integrationImageJob = "integration-image"
+	// termIntegrationImageProven (v1.85.0) is the integration-image job's
+	// merge queue proof term: it skips only when a green PR run proved both
+	// it and the integration job, and no other job takes it.
+	termIntegrationImageProven = "!(contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',integration,'))"
+	// termIntegrationImageOK: the integration job, which carries the
+	// handover terms, runs only on the integration image job's success.
+	termIntegrationImageOK = "needs.integration-image.result == 'success'"
+	// publishITJob (v1.85.0) publishes the integration image on main; like
+	// publish-images it is outside CI Gate.
+	publishITJob = "publish-integration-image"
 )
+
+// handoverTerms (v1.85.0) are the terms every job that needs the toolchain
+// job carries: the toolchain job skips on a hit, and a job whose need skips
+// is skipped unless its `if:` holds a status function. A job that needs the
+// toolchain job must hold all three, and no other job may take them.
+var handoverTerms = []string{
+	"!cancelled()", //nolint:misspell // the Actions function's spelling
+	"needs.preflight.result == 'success'",
+	`contains(fromJSON('["success","skipped"]'), needs.toolchain.result)`,
+}
 
 // mqProofJobs (v1.80) skip on a merge_group run when a green PR run of the
 // same tree proved them: each must hold its mqSkipTerm, and no other job
@@ -179,6 +209,7 @@ var tierTerms = map[string][]string{
 	"full":    {termFull, termPRFull, termDraft},
 	"nightly": {termNightly},
 	"diff":    {termDiff},
+	"once":    {termOnceHosted, termOnceMiss, termOnceHostedJobs, termOnceJobsProven},
 }
 
 // ciJobTimeouts is every ci.yml job's timeout-minutes (#277): the measured
@@ -191,6 +222,7 @@ var ciJobTimeouts = map[string]int{
 	preflightJob: 10, publishJob: 60, lintJob: 41, "image": 48, "coverage": 36, "cross-build": 36, "runtimesecret": 36,
 	lintGatesJob: 20, "fips": 11, "integration": 22, "soak": 56, ciGateJob: 5,
 	"tpm-swtpm": 30, "optee": 180, templateHarnessJob: 15, gitleaksJob: 10,
+	toolchainJob: 60, integrationImageJob: 90, publishITJob: 60,
 }
 
 // lintSteps are go-enclave's four lint steps, which v1.30 moved from the
@@ -359,7 +391,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name != ciGateJob {
 			jobs = append(jobs, name)
 		}
-		if name != ciGateJob && name != publishJob {
+		if name != ciGateJob && name != publishJob && name != publishITJob {
 			gated = append(gated, name)
 		}
 	}
@@ -456,7 +488,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 				continue
 			}
 			if _, ok := tierTerms[m[3]]; !ok {
-				bad = append(bad, fmt.Sprintf("job %s: %s is tagged %q, want pr, code, scoped, full, nightly or diff", ciGateJob, m[2], m[3]))
+				bad = append(bad, fmt.Sprintf("job %s: %s is tagged %q, want pr, code, scoped, full, nightly, diff or once", ciGateJob, m[2], m[3]))
 			}
 			tier[m[2]] = m[3]
 		}
@@ -541,7 +573,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 	for _, name := range jobs {
 		readIndex := false
 		for _, st := range wf.Jobs[name].Steps {
-			if strings.Contains(st.Run, "scripts/apk-index-sum.sh") && strings.Contains(st.Run, "APK_INDEX_SUM=") {
+			// v1.85.0: or the sum the integration-image job read and handed over.
+			handed := st.Env["SUM"] == "${{ needs.integration-image.outputs.apk_index_sum }}"
+			if (strings.Contains(st.Run, "scripts/apk-index-sum.sh") || handed) && strings.Contains(st.Run, "APK_INDEX_SUM=") {
 				readIndex = true
 			}
 			if strings.Contains(st.Run, "make -s it-image") && !readIndex {
@@ -567,6 +601,15 @@ func ciTierViolations(src []byte) ([]string, error) {
 			continue // gateCheckViolations reports the missing check line
 		}
 		terms := ifTerms(job.If)
+		needsToolchain := slices.Contains(job.Needs, toolchainJob)
+		for _, h := range handoverTerms {
+			if needsToolchain && !slices.Contains(terms, h) {
+				bad = append(bad, fmt.Sprintf("job %s: needs %s but its if (%v) lacks %q: it would skip whenever the toolchain image came from the registry (v1.85.0)", name, toolchainJob, job.If, h))
+			}
+		}
+		if name == integrationImageJob && !slices.Contains(terms, termIntegrationImageProven) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.85.0)", name, job.If, termIntegrationImageProven))
+		}
 		if name == integrationJob && !slices.Contains(terms, termIntegration) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.76)", name, job.If, termIntegration))
 		}
@@ -588,7 +631,13 @@ func ciTierViolations(src []byte) ([]string, error) {
 			mqSkip := term == mqSkipTerm(name) && slices.Contains(mqProofJobs, name)
 			// v1.84.0: a code job's, and the integration job's, code path scope.
 			codePaths := term == termCodePaths && (t == "code" || name == integrationJob)
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths {
+			// v1.85.0: the handover terms of a job that needs the toolchain
+			// job, the integration image job's own proof term, and the
+			// integration job's need of that job's success.
+			handover := slices.Contains(handoverTerms, term) && needsToolchain
+			itProven := term == termIntegrationImageProven && name == integrationImageJob
+			itOK := term == termIntegrationImageOK && name == integrationJob && slices.Contains(job.Needs, integrationImageJob)
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -1054,12 +1103,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const fullIf = "    if: " + fullTierJobIf + "\n"
 	// lintHead is the lint job's head: a PR-tier job that needs the preflight
 	// job for its guard (v1.34; the arch-gates job before), and lintIf its if.
-	const lintIf = "    if: ${{ " + termDraft + " && " + termRun + " && " + "!contains(needs.preflight.outputs.mq_skip, ',lint,')" + " }}\n"
+	const lintIf = "    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && " + termDraft + " && " + termRun + " && " + "!contains(needs.preflight.outputs.mq_skip, ',lint,')" + " }}\n"
 	// lintRunsOn is the lint job's runs-on line: the runner preflight picks.
 	const lintRunsOn = "    runs-on: " + dockerRunner + "   # v1.48\n"
 	const lintName = "    name: Lint [lint, build tags]\n"
-	const lintNeeds = lintName + lintRunsOn + "    needs: preflight   # v1.34\n"
-	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n" + lintIf
+	const lintNeeds = lintName + lintRunsOn + "    needs: [preflight, toolchain]   # v1.34; v1.85.0\n"
+	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n    # v1.85.0: it waits for the toolchain job, which skips on a hit.\n" + lintIf
 	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " }}\n"
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
@@ -1070,7 +1119,16 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job tagged nightly", `needs.fips.result }}" full`, `needs.fips.result }}" nightly`},
 		{"code job tagged pr", `needs.image.result }}" code`, `needs.image.result }}" pr`},
 		{"untagged check", `needs.image.result }}" code`, `needs.image.result }}"`},
-		{"gate misses a need", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness, gitleaks]", "needs: [preflight, lint, image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee, template-harness, gitleaks]"},
+		{"gate misses a need", "needs: [preflight, toolchain, lint, image, integration-image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, soak, tpm-swtpm, optee, template-harness, gitleaks]", "needs: [preflight, toolchain, lint, image, integration-image, coverage, cross-build, runtimesecret, lint-gates, fips, integration, tpm-swtpm, optee, template-harness, gitleaks]"},
+		{"gate misses toolchain", "needs: [preflight, toolchain, lint, image,", "needs: [preflight, lint, image,"},
+		{"gate misses integration-image", "image, integration-image, coverage,", "image, coverage,"},
+		{"gate needs publish-integration-image", "runtimesecret, lint-gates, fips,", "runtimesecret, lint-gates, publish-integration-image, fips,"},
+		{"toolchain tagged code", `needs.toolchain.result }}" once`, `needs.toolchain.result }}" code`},
+		{"toolchain on a pool or a hit", " && " + termOnceMiss + " && ", " && "},
+		{"integration-image tagged pr", `needs.integration-image.result }}" code`, `needs.integration-image.result }}" pr`},
+		{"integration-image without its merge queue proof skip", " && " + termIntegrationImageProven + " }}", " }}"},
+		{"a toolchain job's need without its handover terms", "    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result) && !github.event.pull_request.draft", "    if: ${{ !github.event.pull_request.draft"},
+		{"integration names the image without the handed-over sum", "          SUM: ${{ needs.integration-image.outputs.apk_index_sum }}\n", "          SUM: none\n"},
 		{"gate misses template-harness", "optee, template-harness, gitleaks]", "optee, gitleaks]"},
 		{"gate misses gitleaks", "optee, template-harness, gitleaks]", "optee, template-harness]"},
 		{"gate misses coverage", "image, coverage, cross-build,", "image, cross-build,"},
@@ -1095,7 +1153,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"full job runs every pull request again", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " && " + termRun + " }}\n"},
 		{"full job runs a refused dispatch", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " }}\n"},
 		{"full job's run verdict ored away", fullIf, "    if: ${{ ((" + termFull + ") && " + termDraft + ") || " + termRun + " }}\n"},
-		{"fips without the guard in needs", "    name: FIPS\n    needs: preflight   # v1.34\n", "    name: FIPS\n"},
+		{"fips without the guard in needs", "    name: FIPS\n    needs: [preflight, toolchain]   # v1.34; v1.85.0: the run's one toolchain image\n", "    name: FIPS\n"},
 		{"swtpm without the guard in needs", fullIf + "    needs: preflight   # v1.34\n", fullIf + "    needs: lint\n"},
 		{"optee guarded through the image job only", "    needs: preflight   # v1.34; optee reports on a docs-only PR\n", "    needs: [image]\n"},
 		{"lint without the guard in needs", lintHead, lintName + lintRunsOn + lintIf},
@@ -1145,7 +1203,7 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"timeout off its value", "    timeout-minutes: 56 ", "    timeout-minutes: 90 "},
 		{"job without a timeout", "    timeout-minutes: 5        # v1.30\n", ""},
 		{"failure-issue in CI Gate's needs", "template-harness, gitleaks]   # v1.34", "template-harness, gitleaks, failure-issue]   # v1.34"},
-		{"failure-issue misses a job", "    needs: [preflight, publish-images, lint,", "    needs: [preflight, lint,"},
+		{"failure-issue misses a job", "    needs: [preflight, toolchain, publish-images, lint,", "    needs: [preflight, toolchain, lint,"},
 		{"failure-issue calls another workflow", "    uses: " + failureIssueUses + "\n", "    uses: ./.github/workflows/other.yml\n"},
 		{"failure-issue on every event", "    if: " + failureIssueIf + "\n", "    if: ${{ always() }}\n"},
 		{"govulncheck step on every pull request", " && needs.preflight.outputs.gomod == 'true' }}", " }}"},

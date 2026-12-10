@@ -60,8 +60,12 @@ var templateRunners = map[string]map[string]string{
 		"lint": dockerRunner, "lint-gates": dockerRunner, "image": dockerRunner,
 		"integration": dockerRunner, "soak": dockerRunner, "fips": dockerRunner,
 		"cross-build": dockerRunner, "runtimesecret": dockerRunner, "coverage": dockerRunner,
-		templateHarnessJob: templateHarnessRunner,
-		gitleaksJob:        templateHarnessRunner, // v1.80: hosted, as template-harness
+		// v1.85: integration-image builds the integration image once on
+		// preflight's docker runner; toolchain and publish-integration-image
+		// are hosted (hostedRunner).
+		"integration-image": dockerRunner,
+		templateHarnessJob:  templateHarnessRunner,
+		gitleaksJob:         templateHarnessRunner, // v1.80: hosted, as template-harness
 	},
 }
 
