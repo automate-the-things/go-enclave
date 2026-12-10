@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -20,6 +20,9 @@
 | `Sealed.OpenIn(ctx, b Backend) (Handle, error)` | `Open` into any backend that can hold the material; the caller owns the handle. `DefaultBackend` is `Open`; an `Allocator` from `NewAllocator` admits the destination against its budget; the secretmem backend (`NewSecretMemory`) admits it against its own budget and is decrypted into directly, its `memfd_secret` refusal an `ErrOpenFailed` with no fallback; another `Importer` receives the plaintext from a locked scratch enclave. A typed-nil allocator (a nil `*budgetAllocator`, the concrete type behind `NewAllocator`'s `Allocator`): `ErrNilAllocator`, checked before the destroyed check; any other nil or typed-nil `b`: `ErrInvalidBackend`; not an `Importer`: `*CapabilityError` (`CapabilityImport`). Backend contract: [backends](../backends/engineering.md). |
 | `Sealed.Openable() error` | Diagnostic snapshot; takes no context and calls no provider other than a `ModePerOperation` provider's `HealthReporter.Health`. |
 | `Sealed.IsAlive() bool` | Ciphertext still held — **not** "can be opened". |
+| `Sealed.Parameters() SealingParameters` | The AEAD and KEK derivation that open the value: its header, or the headerless default ([Sealing parameters](#sealing-parameters)). No lock, no provider call; answers after `Destroy`; a nil value reports the zero value. |
+| `WithAEAD(a SealingAEAD) SealerOption` | The AEAD every seal uses; default `AEADAES256GCM`. Outside the allowed set: `ErrUnsupportedAlgorithm`; `AEADChaCha20Poly1305`: `ErrAlgorithmUnavailable`; both as `*AlgorithmError`. |
+| `WithKEKDerivation(d KEKDerivation) SealerOption` | `ModeRootKey` only: the wrapping key's HKDF hash, SHA-256 (default), SHA-384 or SHA-512. Any other identifier: `ErrUnsupportedAlgorithm` as `*AlgorithmError`; with `ModePerOperation`: `ErrInvalidSealerOption`. |
 | `Sealed.Destroy() error` | Idempotent; does not wait for in-flight opens; the error is always `nil`. `%v` and `%#v` print a redacted form. |
 | `KeyProtector` | `Protect(ctx, key []byte) (blob []byte, err error)`; `Unprotect(ctx, blob, key []byte) error` |
 | `RootUnsealer` | `UnsealRoot(ctx, dst []byte) error` |
@@ -86,7 +89,8 @@ with a random 96-bit nonce from `cipher.NewGCMWithRandomNonce` (`aead.go`
 | 12 | n | ciphertext; n is the plaintext length |
 | 12 + n | 16 | GCM tag |
 
-The AAD is the whole `blob`, byte for byte (version 2 prefixes it: see
+The AAD is the whole `blob`, byte for byte (versions 2 and 3 prefix it, and
+version 3 names the AEAD in its header: see
 [Envelope version](#envelope-version)). `sealedOverhead` = 12 + 16 = 28
 bytes; n is at least 1 and at most `maxSealedPlaintext` = (2^32 − 2) × 16
 bytes.
@@ -128,7 +132,8 @@ hold. The AEAD authenticates the rest.
 #### Key hierarchy (`ModeRootKey`)
 
 - **Root:** `RootKeyBytes` = 32 bytes from `RootUnsealer.UnsealRoot`.
-- **Wrapping key:** HKDF-SHA256 (RFC 5869) of the root, with a salt of
+- **Wrapping key:** HKDF-SHA256 (RFC 5869) of the root (SHA-384 or SHA-512
+  when `WithKEKDerivation` names it: see [Sealing parameters](#sealing-parameters)), with a salt of
   `wrappingSaltBytes` = 32 random bytes drawn once per sealer, info
   `wrappingKeyInfo` = `"go-enclave v1 ModeRootKey KEK-wrapping key"`, and
   output length 32 (`hierarchy.go` `deriveWrappingKey`). The salt stays in the
@@ -192,17 +197,70 @@ envelope](#sealed-envelope) and changes nothing else in contract v1.
   version byte. Its `sealed`, `blob` and AAD are exactly as in
   [contract v1](#sealed-envelope); it opens unchanged.
 - **Version 2**, `sealedVersionV2` = 2, binds the version byte into the AAD
-  ahead of the blob: AAD = `0x02` || `blob`. Nothing else changes. Every new
-  seal writes `sealedVersionCurrent` = 2.
+  ahead of the blob: AAD = `0x02` || `blob`. Nothing else changes.
+- **Version 3**, `sealedVersionV3` = 3, carries a header of three bytes,
+  version || AEAD identifier || KEK derivation identifier, and binds it into
+  the AAD ahead of the blob: AAD = `0x03` || AEAD || KEK derivation ||
+  `blob`. `sealedState` holds the identifiers as `params` beside `version`,
+  fields in memory like the version. Every new seal writes
+  `sealedVersionCurrent` = 3; see [Sealing parameters](#sealing-parameters).
+- **Versions 0 and 2 are headerless**: they open with AES-256-GCM and, in
+  `ModeRootKey`, HKDF-SHA-256, exactly as before version 3, and report those
+  parameters.
 - **One function builds the AAD** for every seal and open: `sealed.go`
+  `envelopeAAD(version, params, blob)`, which hands the headerless versions to
   `sealedAAD(version, blob)`.
-- **An unknown version**, 1 and 3 to 255 included, is refused with
+- **An unknown version**, 1 and 4 to 255 included, is refused with
   `ErrUnknownSealedVersion` before the destination is allocated or any key is
   touched.
 - **No migration.** Nothing rewrites or upgrades an existing envelope.
 - If a serialized form is ever added, the version byte leads it; that form
   is a format change under [Versioning](#versioning) ([Configuration and
   persistence](#configuration-and-persistence)).
+
+## Sealing parameters
+
+This section is normative. The design is
+[aead-parameters.md](aead-parameters.md).
+
+| Identifier | AEAD (`SealingAEAD`) | KEK derivation (`KEKDerivation`) |
+| --- | --- | --- |
+| 0 | none: refused | `KEKDerivationNone`: a `ModePerOperation` sealer, which derives no KEK |
+| 1 | `AEADAES256GCM`: AES-256-GCM (SP 800-38D), the default | `KEKDerivationHKDFSHA256`: HKDF-SHA-256 (RFC 5869), the `ModeRootKey` default |
+| 2 | `AEADChaCha20Poly1305`: ChaCha20-Poly1305 (RFC 8439), refused in this build | `KEKDerivationHKDFSHA384`: HKDF-SHA-384 |
+| 3 to 255 | outside the allowed set | 3: `KEKDerivationHKDFSHA512`: HKDF-SHA-512; 4 to 255 outside the allowed set |
+
+- **Choice.** `WithAEAD` and `WithKEKDerivation` set the sealer's parameters
+  (`sealerState.params`), checked by `NewSealer`. An identifier outside the
+  allowed set, and `KEKDerivationNone` given to `WithKEKDerivation`, is
+  `ErrUnsupportedAlgorithm`; ChaCha20-Poly1305 is `ErrAlgorithmUnavailable`;
+  both as an `*AlgorithmError` naming the algorithm. `WithKEKDerivation` with
+  `ModePerOperation` is `ErrInvalidSealerOption`.
+- **AEAD.** The value's AEAD (`sealed`) is the one the header names. The
+  [wrapped-key blobs](#wrapped-key-blob) stay AES-256-GCM: the AEAD
+  identifier does not change them.
+- **KEK derivation.** A `ModeRootKey` sealer derives its wrapping key with
+  HKDF over the named hash, with the salt, info and 32-byte output of the
+  [key hierarchy](#key-hierarchy-moderootkey) (`hierarchy.go`
+  `deriveWrappingKeyWith`). HKDF-SHA-256 gives the same key as before.
+- **ChaCha20-Poly1305** is in the allowed set outside FIPS 140 mode, but the
+  root module depends only on `golang.org/x/sys` and the standard library
+  exports no ChaCha20-Poly1305, so this build does not provide it. Sealing
+  and opening refuse it with `ErrAlgorithmUnavailable` before any key is
+  touched.
+- **Opening** (`sealer.go` `opensWith`) reads the header before the
+  destination is allocated or any key is touched: an identifier outside the
+  allowed set is `ErrUnsupportedAlgorithm`, an unavailable AEAD
+  `ErrAlgorithmUnavailable`. A KEK derivation other than the sealer's cannot
+  authenticate under its wrapping key and is `ErrSealedAuthentication`, as a
+  generation the sealer does not hold is. A tampered identifier the sealer
+  accepts changes the AAD, so the AEAD refuses it with
+  `ErrSealedAuthentication`; so does a stripped header (version 3 read as 0
+  or 2).
+- **Reporting.** `Sealed.Parameters()` returns the `SealingParameters` the
+  value opens with: its header, or for a headerless envelope AES-256-GCM and
+  HKDF-SHA-256 (`KEKDerivationNone` in `ModePerOperation`). It takes no lock
+  and answers after `Destroy`.
 
 ## Invariants
 
@@ -331,7 +389,9 @@ envelope](#sealed-envelope) and changes nothing else in contract v1.
 | `ErrSealerInstalled`, `ErrNilSealer` | `SetSealer` | One-shot install; a nil or typed-nil sealer. |
 | `ErrProviderMessageLimit` | `SoftwareProvider.Protect` | Per-key message bound reached. |
 | `ErrProviderNotConstructed` | Every `SoftwareProvider` method but `Destroy` | The provider was not built by `NewSoftwareProvider`. Only this package can meet it: the implementation is internal. |
-| `ErrUnknownSealedVersion` | `Open`, `OpenIn` | The envelope's version is neither contract v1 nor 2 ([Envelope version](#envelope-version)). Refused before any allocation or key. |
+| `ErrUnknownSealedVersion` | `Open`, `OpenIn` | The envelope's version is neither contract v1, 2 nor 3 ([Envelope version](#envelope-version)). Refused before any allocation or key. |
+| `ErrUnsupportedAlgorithm` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | An AEAD or KEK derivation identifier outside the allowed set, in an option or an envelope header ([Sealing parameters](#sealing-parameters)). An open refuses it before any allocation or key. |
+| `ErrAlgorithmUnavailable` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | An allowed AEAD this build does not provide: ChaCha20-Poly1305. An open refuses it before any allocation or key. |
 | `ErrPlaintextEscaped` | open | Defensive; unreachable while destination capacity is exact. |
 | `ErrCleanupFailed` (`*CleanupError`) | `OpenIn` into an `Importer`, seals and `Destroy` of a `WithBackend` sealer | A handle the operation no longer needed refused its `Destroy` and still holds its material; the sealer keeps it for `Sealer.Destroy` to retry ([invariant 13](#invariants)). `Failure` is the operation's own error, reachable with `errors.Is`, or nil when only the cleanup failed; `Causes` holds what each refused `Destroy` or release returned. It is also how any failure that came with a failed cleanup is reported. |
 
@@ -516,8 +576,10 @@ Three different claims, and this package makes only the first two:
 
 1. **Approved algorithms.** Every encryption is AES-256-GCM through
    `cipher.NewGCMWithRandomNonce`, and a `ModeRootKey` sealer derives its
-   wrapping key with HKDF-SHA256 (`crypto/hkdf`, a 32-byte key and salt);
-   both are approved algorithms in Go's FIPS 140-3 module. There is no
+   wrapping key with HKDF over SHA-256, SHA-384 or SHA-512 (`crypto/hkdf`,
+   a 32-byte key and salt); all are approved algorithms in Go's FIPS 140-3
+   module. ChaCha20-Poly1305, not approved, is refused for sealing and
+   opening in every build today ([Sealing parameters](#sealing-parameters)). There is no
    `NewGCM` fallback.
 2. **Strict-mode compatibility, tested.** `make test-fips` (run in CI's full tier and on
    release) builds and runs the tests under
