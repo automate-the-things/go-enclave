@@ -15,3 +15,17 @@ func TestConnectRefusesOffLinux(t *testing.T) {
 		t.Fatalf("Connect = %v, %v; want a PlatformError for %s", b, err, runtime.GOOS)
 	}
 }
+
+func TestVaultClient_RefusesOffLinux(t *testing.T) {
+	var c client
+	ctx := t.Context()
+	if _, err := c.vaultStore(ctx, []byte{1}); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatalf("vaultStore = %v; want ErrUnsupportedPlatform", err)
+	}
+	if err := c.vaultFetch(ctx, itemName{}, make([]byte, 1)); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatalf("vaultFetch = %v; want ErrUnsupportedPlatform", err)
+	}
+	if err := c.vaultWipe(ctx, itemName{}); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatalf("vaultWipe = %v; want ErrUnsupportedPlatform", err)
+	}
+}

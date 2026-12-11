@@ -28,6 +28,10 @@ const (
 // teeIOCtlLoginPublic is TEEC_LOGIN_PUBLIC (TEE_IOCTL_LOGIN_PUBLIC).
 const teeIOCtlLoginPublic = 0
 
+// teeIOCtlLoginApplication is TEEC_LOGIN_APPLICATION
+// (TEE_IOCTL_LOGIN_APPLICATION): the TEE identifies the calling application.
+const teeIOCtlLoginApplication = 4
+
 // teeIOCtlUUIDLen is TEE_IOCTL_UUID_LEN.
 const teeIOCtlUUIDLen = 16
 

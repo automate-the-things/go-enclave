@@ -31,4 +31,16 @@ func (*client) unseal(context.Context, []byte, []byte, []byte) error {
 	return &PlatformError{GOOS: runtime.GOOS}
 }
 
+func (*client) vaultStore(context.Context, []byte) (itemName, error) {
+	return itemName{}, &PlatformError{GOOS: runtime.GOOS}
+}
+
+func (*client) vaultFetch(context.Context, itemName, []byte) error {
+	return &PlatformError{GOOS: runtime.GOOS}
+}
+
+func (*client) vaultWipe(context.Context, itemName) error {
+	return &PlatformError{GOOS: runtime.GOOS}
+}
+
 func (*client) close() error { return &PlatformError{GOOS: runtime.GOOS} }
