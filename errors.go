@@ -390,8 +390,8 @@ var (
 	ErrUnsupportedAlgorithm = errors.New("enclave: sealing algorithm is not in the allowed set")
 
 	// ErrAlgorithmUnavailable reports an allowed sealing AEAD this build does
-	// not provide (ChaCha20-Poly1305 today), or one FIPS 140-only mode
-	// refuses. Sealing and opening both refuse it before any key is touched.
+	// not provide (ChaCha20-Poly1305 today). Sealing and opening both refuse
+	// it before any key is touched.
 	// Errors carrying it are an [*AlgorithmError].
 	ErrAlgorithmUnavailable = errors.New("enclave: sealing algorithm is not available in this build")
 
@@ -695,8 +695,8 @@ func (e *BackendExistsError) Is(target error) bool { return target == ErrBackend
 type AlgorithmError struct {
 	// Name is the algorithm's name, or its identifier when it has none.
 	Name string
-	// Unavailable is true for an allowed algorithm this build or FIPS 140-only
-	// mode refuses ([ErrAlgorithmUnavailable]), false for one outside the
+	// Unavailable is true for an allowed algorithm this build does not
+	// provide ([ErrAlgorithmUnavailable]), false for one outside the
 	// allowed set ([ErrUnsupportedAlgorithm]).
 	Unavailable bool
 }
