@@ -236,6 +236,84 @@ func (e *VaultGroupError) Is(target error) bool { return target == ErrVaultGroup
 // Unwrap returns the database failure, if any.
 func (e *VaultGroupError) Unwrap() error { return e.Err }
 
+// ErrVaultFull reports a store the vault TA refused because its heap holds
+// no more items (TEE_ERROR_OUT_OF_MEMORY); it kept nothing. Every
+// [VaultFullError] matches it.
+var ErrVaultFull = errors.New("armtrustzone: the vault store is full")
+
+// VaultFullError is the error behind [ErrVaultFull].
+type VaultFullError struct {
+	// Origin is the TEEC_ORIGIN_* the code came from.
+	Origin uint32
+}
+
+// Error is [ErrVaultFull]'s text with the result and its origin.
+func (e *VaultFullError) Error() string {
+	return ErrVaultFull.Error() + ": " + resultText(teecErrorOutOfMemory, e.Origin)
+}
+
+// Is reports every VaultFullError as [ErrVaultFull].
+func (e *VaultFullError) Is(target error) bool { return target == ErrVaultFull }
+
+// ErrVaultItemSize reports an item outside the vault's 1 to 4096 bytes,
+// refused before the vault TA is called. Every [VaultItemSizeError]
+// matches it.
+var ErrVaultItemSize = errors.New("armtrustzone: the vault item size is outside 1 to 4096 bytes")
+
+// VaultItemSizeError is the error behind [ErrVaultItemSize].
+type VaultItemSizeError struct {
+	// N is the refused size.
+	N int
+}
+
+// Error is [ErrVaultItemSize]'s text with the refused size.
+func (e *VaultItemSizeError) Error() string {
+	return ErrVaultItemSize.Error() + ": " + strconv.Itoa(e.N)
+}
+
+// Is reports every VaultItemSizeError as [ErrVaultItemSize].
+func (e *VaultItemSizeError) Is(target error) bool { return target == ErrVaultItemSize }
+
+// ErrVaultItemUnknown reports a fetch or wipe of an item the vault TA does
+// not hold for this client: never stored, already wiped, or stored by
+// another login (TEE_ERROR_ITEM_NOT_FOUND). Every [VaultItemUnknownError]
+// matches it.
+var ErrVaultItemUnknown = errors.New("armtrustzone: the vault holds no such item")
+
+// VaultItemUnknownError is the error behind [ErrVaultItemUnknown].
+type VaultItemUnknownError struct {
+	// Command is the vault command id, FETCH or WIPE.
+	Command uint32
+	// Origin is the TEEC_ORIGIN_* the code came from.
+	Origin uint32
+}
+
+// Error is [ErrVaultItemUnknown]'s text with the command, the result and
+// its origin.
+func (e *VaultItemUnknownError) Error() string {
+	return ErrVaultItemUnknown.Error() + ": command " + hex32(uint64(e.Command)) + ": " +
+		resultText(teecErrorItemNotFound, e.Origin)
+}
+
+// Is reports every VaultItemUnknownError as [ErrVaultItemUnknown].
+func (e *VaultItemUnknownError) Is(target error) bool { return target == ErrVaultItemUnknown }
+
+// vaultError maps the vault TA's answers that have a typed error of their
+// own; any other error is returned as it is.
+func vaultError(err error) error {
+	var ce *CommandError
+	if !errors.As(err, &ce) {
+		return err
+	}
+	switch {
+	case ce.Command == vaultCmdStore && ce.Code == teecErrorOutOfMemory:
+		return &VaultFullError{Origin: ce.Origin}
+	case ce.Code == teecErrorItemNotFound && (ce.Command == vaultCmdFetch || ce.Command == vaultCmdWipe):
+		return &VaultItemUnknownError{Command: ce.Command, Origin: ce.Origin}
+	}
+	return err
+}
+
 // ErrBackendClosed reports a call on a [Backend] after its Close.
 var ErrBackendClosed = errors.New("armtrustzone: the backend is closed")
 

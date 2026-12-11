@@ -319,7 +319,7 @@ func (c *client) unseal(ctx context.Context, blob, ad, dst []byte) error {
 // names it by.
 func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) {
 	if len(item) < vaultItemMin || len(item) > vaultItemMax {
-		return itemName{}, &SizeError{N: len(item)}
+		return itemName{}, &VaultItemSizeError{N: len(item)}
 	}
 	if err := c.lock(ctx); err != nil {
 		return itemName{}, err
@@ -334,7 +334,7 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 		{attr: teeParamAttrTypeMemrefOutput, buf: name[:]},
 	})
 	if err != nil {
-		return itemName{}, err
+		return itemName{}, vaultError(err)
 	}
 	if sizes[1] != vaultHandleSize {
 		return itemName{}, &CommandError{Command: vaultCmdStore, Code: teecErrorBadFormat, Origin: OriginAPI}
@@ -346,7 +346,7 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 // must be the item's size. On any failure dst is cleared.
 func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) error {
 	if len(dst) < vaultItemMin || len(dst) > vaultItemMax {
-		return &SizeError{N: len(dst)}
+		return &VaultItemSizeError{N: len(dst)}
 	}
 	if err := c.lock(ctx); err != nil {
 		return err
@@ -365,7 +365,7 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 	if err != nil {
 		clear(dst)
 	}
-	return err
+	return vaultError(err)
 }
 
 // vaultWipe has the vault wipe and forget the item it holds under name.
@@ -392,7 +392,7 @@ func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	_, err := c.vaultInvoke(ctx, vaultCmdWipe, []vaultSlot{
 		{attr: teeParamAttrTypeMemrefInput, buf: name[:]},
 	})
-	return err
+	return vaultError(err)
 }
 
 // vaultSlot is one memref parameter of a vault command.
