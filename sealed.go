@@ -115,6 +115,14 @@ type Sealed interface {
 	// [Sealed.Openable] for that.
 	IsAlive() bool
 
+	// Parameters reports the sealing AEAD and KEK derivation that open this
+	// value. A value sealed by this package records them in its envelope's
+	// header; an envelope without the header opens with [AEADAES256GCM] and,
+	// in [ModeRootKey], [KEKDerivationHKDFSHA256] ([KEKDerivationNone] in
+	// [ModePerOperation]), and reports those. It holds no lock and calls no
+	// provider, and still answers after [Sealed.Destroy].
+	Parameters() SealingParameters
+
 	// Openable reports whether [Sealed.Open] could still recover this
 	// material, without recovering it. It returns nil if nothing known prevents
 	// it, [ErrEnclaveDestroyed] if this value was destroyed,
@@ -169,6 +177,11 @@ type sealedState struct {
 	// read it without the lock.
 	version uint8
 
+	// params are the sealing AEAD and KEK derivation: version 3's header, or
+	// the headerless default for the sealer's mode. Written once at
+	// construction, so opens and Parameters read them without the lock.
+	params SealingParameters
+
 	// size is the plaintext length; Open sizes its destination exactly so the
 	// AEAD cannot allocate.
 	size int
@@ -192,9 +205,24 @@ const (
 	// sealedVersionV2 binds the version byte into the AAD ahead of the blob.
 	sealedVersionV2 uint8 = 2
 
+	// sealedVersionV3 carries the sealing parameters as a header, the
+	// version byte, the AEAD identifier and the KEK derivation identifier,
+	// and binds that header into the AAD ahead of the blob.
+	sealedVersionV3 uint8 = 3
+
 	// sealedVersionCurrent is the version every new seal writes.
-	sealedVersionCurrent = sealedVersionV2
+	sealedVersionCurrent = sealedVersionV3
 )
+
+// envelopeAAD returns a fresh copy of the AAD an envelope of version binds.
+// Version 3 prefixes its header, version || AEAD || KEK derivation; the
+// headerless versions are sealedAAD's and ignore p.
+func envelopeAAD(version uint8, p SealingParameters, blob []byte) ([]byte, error) {
+	if version != sealedVersionV3 {
+		return sealedAAD(version, blob)
+	}
+	return append([]byte{version, byte(p.AEAD), byte(p.KEKDerivation)}, blob...), nil
+}
 
 // sealedAAD returns a fresh copy of the AAD an envelope of version binds:
 // the blob for contract v1, the version byte then the blob from version 2
@@ -391,7 +419,7 @@ func (s *sealedValue) openImported(ctx context.Context, imp Importer) (Handle, e
 	defer s.unpin(sealer, blob, sealed)
 
 	// Left writable, never frozen: the importer wipes it.
-	scratch, err := sealer.open(ctx, s.version, blob, sealed, size, newMemorySized, false)
+	scratch, err := sealer.open(ctx, s.version, s.params, blob, sealed, size, newMemorySized, false)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +471,7 @@ func (s *sealedValue) openIn(ctx context.Context, dst func(int) (*lockedRegion, 
 	}
 	defer s.unpin(sealer, blob, sealed)
 
-	return sealer.open(ctx, s.version, blob, sealed, size, dst, true)
+	return sealer.open(ctx, s.version, s.params, blob, sealed, size, dst, true)
 }
 
 // pin registers an open in flight and returns the envelope it may read with
@@ -486,6 +514,17 @@ func (s *sealedValue) IsAlive() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.sealed != nil
+}
+
+// Parameters reports the sealing AEAD and KEK derivation that open this
+// value: the identifiers its header records, or, for an envelope without
+// the header, the default it opens with. A nil value reports the zero
+// SealingParameters.
+func (s *sealedValue) Parameters() SealingParameters {
+	if s == nil || s.sealedState == nil {
+		return SealingParameters{}
+	}
+	return s.params
 }
 
 // Openable implements [Sealed.Openable]; a nil value returns

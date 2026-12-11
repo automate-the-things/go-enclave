@@ -1,6 +1,6 @@
 # Sealing and the provider seam — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Choose the type by access pattern
@@ -154,6 +154,40 @@ default releases its root as soon as the first unseal has derived the wrapping
 key; a provider you inject is never released by the sealer. Release that with
 its own lifecycle (`SoftwareProvider.Destroy` for the software one).
 
+## Choose and read the sealing parameters
+
+Every value a sealer seals records its AEAD and its KEK derivation in its
+envelope header, and the header is authenticated with the value. The defaults
+are AES-256-GCM and HKDF-SHA-256; choose others when you construct the sealer:
+
+```go
+s, err := enclave.NewSealer(
+	enclave.WithAEAD(enclave.AEADAES256GCM),
+	enclave.WithKEKDerivation(enclave.KEKDerivationHKDFSHA384), // ModeRootKey only
+)
+if err != nil {
+	return err // *AlgorithmError, or ErrInvalidSealerOption
+}
+v, err := s.Seal(ctx, key)
+if err != nil {
+	return err
+}
+p := v.Parameters() // {AEAD: AES-256-GCM, KEKDerivation: HKDF-SHA-384}
+```
+
+`WithKEKDerivation` chooses the hash of the HKDF that derives a `ModeRootKey`
+sealer's wrapping key, so it is refused with `ErrInvalidSealerOption` together
+with `WithKeyProtector`; a `ModePerOperation` value reports
+`KEKDerivationNone`. A sealer opens only values recorded with its own KEK
+derivation. Values sealed before the header existed open as before, and
+`Parameters` reports AES-256-GCM with HKDF-SHA-256 (or none in
+`ModePerOperation`) for them.
+
+ChaCha20-Poly1305 has an identifier but is not in this build:
+`WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
+`ErrAlgorithmUnavailable`. An identifier outside the allowed set fails with
+`ErrUnsupportedAlgorithm`. Both are an `*AlgorithmError` naming the algorithm.
+
 ## Install a hardware provider
 
 Install once in `main`, before anything seals (the first `NewSealed` otherwise
@@ -236,7 +270,8 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 | `ErrSealerDestroyed` | Something called `Destroy` on this sealer (or on the `SoftwareProvider` it uses) | Destroy a sealer only after its last use; construct a new one and re-seal from source. |
 | `ErrSealerNotConstructed` from `SetSealer` | A `Sealer` not built by `NewSealer`, such as your own implementation of the interface | Construct it with `NewSealer`. |
 | `ErrSealerDestroyed` from `SetSealer` | The sealer was destroyed before it was installed | Install a live sealer. |
-| `ErrInvalidSealerOption` from `NewSealer` | A nil option | Pass only non-nil options. |
+| `ErrInvalidSealerOption` from `NewSealer` | A nil option, or `WithKEKDerivation` with `WithKeyProtector` | Pass only non-nil options; choose a KEK derivation only in `ModeRootKey`. |
+| `*AlgorithmError` from `NewSealer` | `WithAEAD` or `WithKEKDerivation` named an identifier outside the allowed set (`ErrUnsupportedAlgorithm`) or one this build does not provide, such as ChaCha20-Poly1305 (`ErrAlgorithmUnavailable`) | Choose from [the allowed set](#choose-and-read-the-sealing-parameters). |
 | `ErrInvalidBackend` from `NewSealer` or `OpenIn` | A nil or typed-nil `Backend` | Pass a backend, or `DefaultBackend()`. |
 | `*KeyScheduleExposedError` from `NewSealer` | `WithRequireKeyScheduleErasure` and a key (`Name`: `wrapping-key` or `dek`) whose AES schedule would land on the heap | Use a `runtime/secret` build or a confining backend; see [Choose the type](#choose-the-type-by-access-pattern). |
 | `ErrSealSourceReadOnly` | `Seal` or `NewSealed` was given a read-only view, such as the slice an opened enclave lends | Use `SealFrom` or `NewSealedFrom` with the handle. |

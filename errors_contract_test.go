@@ -75,6 +75,8 @@ var contractSentinels = map[string]error{
 	"ErrProviderNotConstructed":      ErrProviderNotConstructed,
 	"ErrBackendNotRegistered":        ErrBackendNotRegistered,
 	"ErrBackendExists":               ErrBackendExists,
+	"ErrUnsupportedAlgorithm":        ErrUnsupportedAlgorithm,
+	"ErrAlgorithmUnavailable":        ErrAlgorithmUnavailable,
 	"ErrInvalidBackend":              ErrInvalidBackend,
 	"ErrCapabilityUnsupported":       ErrCapabilityUnsupported,
 	"ErrInvalidImport":               ErrInvalidImport,
@@ -217,6 +219,13 @@ func contractRows() map[string]contractRow {
 			is:        []error{ErrBackendExists}, unwrap: unwrapNone,
 			marked: func(m string) error { return &BackendExistsError{Name: m} },
 			as:     asOf[*BackendExistsError](),
+		},
+		"AlgorithmError": {
+			zero: &AlgorithmError{}, zeroIs: []error{ErrUnsupportedAlgorithm},
+			populated: func(error) error { return &AlgorithmError{Name: "contract", Unavailable: true} },
+			is:        []error{ErrAlgorithmUnavailable}, unwrap: unwrapNone,
+			marked: func(m string) error { return &AlgorithmError{Name: m} },
+			as:     asOf[*AlgorithmError](),
 		},
 		"CapabilityError": {
 			zero: &CapabilityError{}, zeroIs: []error{ErrCapabilityUnsupported},
