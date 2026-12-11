@@ -1,0 +1,82 @@
+{
+ "version": 1,
+ "comment": "go-enclave's jobs for the template tests (ci-template v1.86.0, testdata/ci_data.py). The toolchain consumers include the repository's own Go jobs (cross-build, runtimesecret, coverage, fips) and the OP-TEE job; one Go cache class per Go job (lint, unit, cross, runtimesecret, coverage, fips); integration also needs toolchain (build/ci/toolchain-trivy.sh copies the pinned trivy out of it). unit_job: the Coverage matrix runs make coverage (one coverage-<package> target per shard).",
+ "consumers": [
+  "lint",
+  "image",
+  "lint-gates",
+  "integration-image",
+  "publish-integration-image",
+  "cross-build",
+  "runtimesecret",
+  "coverage",
+  "fips",
+  "optee"
+ ],
+ "go_cache_saves": 6,
+ "class_jobs": [
+  "lint",
+  "image",
+  "lint-gates",
+  "integration-image",
+  "integration",
+  "soak",
+  "cross-build",
+  "runtimesecret",
+  "coverage",
+  "fips"
+ ],
+ "pool_jobs": [
+  "lint",
+  "image",
+  "lint-gates",
+  "integration-image",
+  "integration",
+  "soak",
+  "cross-build",
+  "runtimesecret",
+  "coverage",
+  "fips"
+ ],
+ "it_needs": {
+  "integration": [
+   "preflight",
+   "toolchain",
+   "integration-image"
+  ],
+  "soak": [
+   "preflight",
+   "integration-image"
+  ]
+ },
+ "aggregators": [
+  "ci-gate",
+  "failure-issue"
+ ],
+ "audit_exempt": [
+  "affected-audit",
+  "queue-sweep"
+ ],
+ "selector_jobs": [
+  "lint",
+  "integration-image"
+ ],
+ "go_scoped_jobs": [
+  "image",
+  "integration-image"
+ ],
+ "unit_job": "coverage",
+ "it_family": true,
+ "unit_selection": false,
+ "soak": true,
+ "cache_classes": {
+  "lint": "lint",
+  "image": "unit",
+  "cross-build": "cross",
+  "runtimesecret": "runtimesecret",
+  "coverage": "coverage",
+  "lint-gates": "lint",
+  "fips": "fips"
+ },
+ "it_build_target": "docker-build-it"
+}

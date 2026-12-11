@@ -255,6 +255,7 @@ func TestScriptsLib_HelpersAreDefinedOnce(t *testing.T) {
 	templateScripts := map[string]bool{
 		"apk-index-sum.sh": true, "apk-mirror.sh": true, "ci-image-cache.sh": true,
 		"ci-image-history.sh": true, "ci-mask-lan.sh": true, "install-trivy.sh": true,
+		"ci-free-disk.sh": true, // ci-template v1.86.0
 	}
 	for _, s := range scripts {
 		body, err := os.ReadFile(s)

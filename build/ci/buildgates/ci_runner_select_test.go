@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.85.0 history entry, the line after
+	// ciHistoryLine is the start of the v1.86.0 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.85.0 (Tenant Agent order, rulings 1894 and 1901: a go-quicbaas merge"
+	ciHistoryLine = "# v1.86.0 (owner ruling 1926: ONE template update with every optimisation,"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -33,28 +33,29 @@ const (
 )
 
 // runnerSelectEnv is the step's env as v1.67 to v1.70 write it: v1.54's, the v1.62
-// overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD), the
-// v1.64 pool switch (POOL), the v1.67 queue runner label (QL) and the v1.79
-// two-way overflow wait (OW).
+// public-repository flag (PRIVATE), the v1.63 main-only labels (ML, MLD), the
+// v1.64 pool switch (POOL), the v1.67 queue runner label (QL), the v1.79
+// two-way overflow wait (OW) and v1.85.2's count of this run's
+// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone).
 var runnerSelectEnv = map[string]string{
-	"OW":         "90",
-	"SERVER":     "${{ github.server_url }}",
-	"EVENT":      "${{ github.event_name }}",
-	"HEAD_REPO":  "${{ github.event.pull_request.head.repo.full_name }}",
-	"REF":        "${{ github.ref }}",
-	"REPO":       "${{ github.repository }}",
-	"API":        "${{ github.api_url }}/repos/${{ github.repository }}/actions",
-	"RUN_ID":     "${{ github.run_id }}",
-	"JOB_TOKEN":  "${{ github.token }}",
-	"HS":         "${{ vars.CI_HOSTED_SHARE }}",
-	"C1":         "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
-	"C2":         "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
-	"PRIVATE":    "${{ github.event.repository.private }}",
-	"WAIT_LIMIT": "600",
-	"POOL":       "${{ vars.CI_RUNNER_POOL }}",
-	"ML":         "${{ vars.CI_MAIN_RUNNER_LABEL }}",
-	"MLD":        "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
-	"QL":         "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
+	"OW":        "90",
+	"SERVER":    "${{ github.server_url }}",
+	"EVENT":     "${{ github.event_name }}",
+	"HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+	"REF":       "${{ github.ref }}",
+	"REPO":      "${{ github.repository }}",
+	"API":       "${{ github.api_url }}/repos/${{ github.repository }}/actions",
+	"RUN_ID":    "${{ github.run_id }}",
+	"JOB_TOKEN": "${{ github.token }}",
+	"HS":        "${{ vars.CI_HOSTED_SHARE }}",
+	"C1":        "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
+	"C2":        "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
+	"PRIVATE":   "${{ github.event.repository.private }}",
+	"RUN_D":     "13",
+	"POOL":      "${{ vars.CI_RUNNER_POOL }}",
+	"ML":        "${{ vars.CI_MAIN_RUNNER_LABEL }}",
+	"MLD":       "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
+	"QL":        "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -98,7 +99,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.85.0 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.86.0 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -249,7 +250,7 @@ func runSelect(t *testing.T, script string, env map[string]string) (outputs, log
 		"REPO": "o/r", "API": "https://api.github.invalid/repos/o/r/actions",
 		"RUN_ID": "100", "JOB_TOKEN": "t", "HS": "12", "C1": "4", "C2": "4",
 		// This repository sets CI_RUNNER_POOL=balanced; the main-only labels are unset.
-		"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
+		"PRIVATE": "false", "RUN_D": "13", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
 	}
 	for k, v := range env {
 		base[k] = v

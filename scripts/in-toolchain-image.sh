@@ -5,6 +5,9 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
 
+# v8: the size under which a pr or mq cache volume counts as nearly empty.
+SEED_MIN_KIB=524288
+
 if [ "$#" -lt 2 ]; then
   echo "usage: $0 <image> <command...>" >&2
   exit 2
@@ -114,12 +117,12 @@ if [ "$cache" = on ] && [ -n "${CI_GO_CACHE_DIR:-}" ]; then
   fi
 elif [ "$cache" = on ]; then
   vols="${prefix}cache-${class}"
-  # A pr or mq volume that is still empty starts from main's, mounted read-only; no other class writes main's (in-toolchain v7).
+  # A pr or mq volume that is empty or nearly empty (under SEED_MIN_KIB and a quarter of main's) starts from main's, mounted read-only; no other class writes main's (in-toolchain v8).
   main="${prefix}cache-main"
   seed=
   margs=()
   if [ "$class" != main ]; then
-    seed="for k in gobuild golangci gomod; do [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ] || [ ! -d /m/\$k ] || cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
+    seed="for k in gobuild golangci gomod; do [ -d /m/\$k ] || continue; c=\$(du -sk /c/\$k 2>/dev/null | cut -f1); m=\$(du -sk /m/\$k 2>/dev/null | cut -f1); c=\${c:-0}; m=\${m:-0}; if [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ]; then [ \"\$c\" -lt $SEED_MIN_KIB ] && [ \$((c * 4)) -lt \"\$m\" ] || continue; fi; cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
     margs=(-v "$main-gobuild:/m/gobuild:ro" -v "$main-golangci:/m/golangci:ro" -v "$main-gomod:/m/gomod:ro")
   fi
   docker run --rm --network none --cap-drop ALL --cap-add CHOWN \
