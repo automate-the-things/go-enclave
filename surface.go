@@ -1,0 +1,17 @@
+// Copyright (c) 2025 Jeremy Hahn
+// Copyright (c) 2025 Automate The Things, LLC
+//
+// SPDX-License-Identifier: MIT
+//
+// This file is part of go-enclave. Use of this source code is governed by the
+// MIT license that can be found in the LICENSE file.
+
+package enclave
+
+// blobContractVersion is the version of the sealing envelope as a public
+// surface: the bytes docs/sealing/engineering.md#blob-contract-v1 fixes. The
+// envelope versions a blob carries (sealedVersionV1, sealedVersionV2) are both
+// within contract 1. A change to those bytes that an earlier release could not
+// open is a new contract, and the golden blobs in testdata/golden-blobs hold
+// the releases of this one to it.
+const blobContractVersion = 1

@@ -208,9 +208,12 @@ COPY --from=tools /out/ /usr/local/bin/
 WORKDIR /build
 COPY build/ci/buildgates/go.mod build/ci/buildgates/go.sum ./
 # The download retries: a transient proxy error must not fail the image (m850).
+# It downloads all, as the TPM backend does below: go mod tidy there loads the
+# tests of golang.org/x/exp/apidiff, whose test dependencies (go-cmp, x/tools'
+# packagestest) the bare download leaves out of the cache.
 RUN --mount=type=secret,id=goproxy set -eux; \
     proxy=https://proxy.golang.org; [ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); \
-    n=0; until GOPROXY="$proxy" go mod download -x; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
+    n=0; until GOPROXY="$proxy" go mod download -x all; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
     go mod verify; \
     chmod -R a+rX /gomodcache; \
     find /gomodcache/cache -type d -exec chmod a+w {} +
@@ -290,6 +293,7 @@ COPY --chown=root:root providertest/ providertest/
 COPY --chown=root:root internal/ internal/
 COPY --chown=root:root test/integration/ test/integration/
 COPY --chown=root:root test/internal/ test/internal/
+COPY --chown=root:root testdata/golden-blobs/ testdata/golden-blobs/
 COPY --chown=root:root scripts/lib.sh scripts/coverage-gate.sh scripts/
 COPY --chown=root:root build/docker/devcontainer/run-integration-tests.sh build/docker/devcontainer/
 

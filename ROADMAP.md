@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-09
+> **Status: REFERENCE** · Last verified: 2026-12-10
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -30,6 +30,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
 - **open-in-secretmem** — `Sealed.OpenIn` decrypts straight into a linux-secretmem handle's pages, with no scratch enclave or import — [#263](../../issues/263) — done
 - **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — done
+- **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff (armed by `SURFACE_FREEZE`), golden sealed blobs and the consumer check of every release tag — [#681](../../issues/681) — done
 
 ## Now
 
@@ -45,7 +46,6 @@ None.
 
 ## Later
 
-- **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff, golden sealed blobs and the consumer check — [docs/SPEC.md](docs/SPEC.md#features) — open
 - **enclave-aead-parameters** — the sealing AEAD and KEK derivation recorded in every sealed blob — [docs/sealing/aead-parameters.md](docs/sealing/aead-parameters.md) — open
 
 ## Future

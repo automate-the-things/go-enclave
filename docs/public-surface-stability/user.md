@@ -1,0 +1,60 @@
+# Public surface stability — user guide
+
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
+
+For callers who build on go-enclave, and for authors of out-of-tree providers
+and backends: what go-enclave promises to keep stable, from which release, and
+how each promise is checked.
+
+## The public surfaces
+
+| Surface | What it is | How its version is named |
+|---|---|---|
+| Root module | The exported API of `github.com/jeremyhahn/go-enclave` | Semantic versioning; the tag `vX.Y.Z[-pre]` |
+| `backends/amdsev` | The exported API of the AMD SEV backend module | Semantic versioning; the path-prefixed tag `backends/amdsev/vX.Y.Z[-pre]` |
+| `backends/armtrustzone` | The exported API of the OP-TEE backend module | `backends/armtrustzone/vX.Y.Z[-pre]` |
+| `backends/inteltdx` | The exported API of the Intel TDX backend module | `backends/inteltdx/vX.Y.Z[-pre]` |
+| `backends/tpm` | The exported API of the TPM 2.0 provider module | `backends/tpm/vX.Y.Z[-pre]` |
+| Sealing envelope | The bytes of a sealed value and its wrapped key | [Blob contract v1](../sealing/engineering.md#blob-contract-v1); a new contract is a new number |
+| `providertest` | The conformance suite out-of-tree `KeyProtector` and `RootUnsealer` providers build against | Ships in the root module, so it carries the root module's version |
+| `backendtest` | The conformance suite out-of-tree backends build against | Ships in the root module, so it carries the root module's version |
+
+Each module has its own tag, and a backend module's release names the root
+release it requires in its `go.mod`.
+
+## What you can rely on
+
+**Before the version 1 release-candidate freeze** (today), any surface may
+change in any release, with no compatibility or migration code. Breaking
+changes are marked **BREAKING** in the changelog and carry upgrade steps in
+[docs/README.md#upgrading](../README.md#upgrading).
+
+**From the freeze**, for every surface above:
+
+- no removal and no incompatible change within a major version;
+- additive change only;
+- a deprecation period, stated in the release notes, before anything goes in
+  the next major version;
+- an upgrade from the previous release, tested in CI.
+
+## How the promise is checked
+
+Three guards check the promise. Only the exported-API diff waits for the
+freeze: before it, the diff reports what it finds and never fails the build;
+from it, the diff fails the build on an incompatible change. The golden
+sealed blobs and the consumer check fail whenever they find a break, before
+the freeze and after it.
+
+1. **Exported-API diff.** Every module's exported API is compared with its
+   previous release, and each change is classed compatible or incompatible.
+2. **Golden sealed blobs.** Sealed values produced by earlier releases are
+   kept in the repository, and the current code must open each one to the
+   expected plaintext.
+3. **Consumer check.** A release tag is fetched as a consumer would fetch
+   it and built at that tag: the root through a throwaway consumer, a backend
+   module by building every one of its packages. It runs on every root tag
+   and every backend module tag, and a failure fails that release.
+
+The [architecture](architecture.md) says how the freeze is switched on; the
+[engineering](engineering.md) page says how to run each guard.

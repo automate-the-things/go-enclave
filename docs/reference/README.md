@@ -14,7 +14,8 @@ redistributed verbatim under the IETF Trust's legal provisions. The Linux
 TEE header carries Linaro's BSD-2-Clause notice, the SEV guest header its
 GPL-2.0-only WITH Linux-syscall-note identifier, and the TDX guest header its
 GPL-2.0 WITH Linux-syscall-note identifier, and the Intel TDX module excerpt
-Intel's MIT notice; each keeps its notice. Two
+Intel's MIT notice; each keeps its notice. Semantic Versioning is
+redistributed under CC BY 3.0. Two
 standards are pinned without a copy: one because its licence forbids one
 ([AMD SEV-SNP](#amd-sev-snp)), the other because its publisher releases it
 only to a registered reader under a licence agreement
@@ -40,6 +41,13 @@ only to a registered reader under a licence agreement
 | [TCG_TPM2_r1p59_Part2_Structures_pub.pdf](TCG_TPM2_r1p59_Part2_Structures_pub.pdf) | Trusted Platform Module Library, Part 2: Structures | Family 2.0, Level 00, Revision 01.59, November 2019; sha256 `95b27445c8a3302bffaf0eed0e729f228698d0296a91161f51320fbe4d7c5121` | `tpm`: `TPMT_PUBLIC` in `parentTemplate`, `storageTemplate` ([blob.go](../../backends/tpm/blob.go)); the format-one response codes the error mapping reads |
 | [TCG_TPM2_r1p59_Part3_Commands_pub.pdf](TCG_TPM2_r1p59_Part3_Commands_pub.pdf) | Trusted Platform Module Library, Part 3: Commands | Family 2.0, Level 00, Revision 01.59, November 2019; sha256 `d2e5e7187574d383b00ff966c33b30a96e3f5165cbfae20a4d094e5794f3b9bb` | `tpm`: `TPM2_Create` in `create` and `TPM2_Unseal` in `unseal` ([unseal.go](../../backends/tpm/unseal.go)), marshaled by the provider; `TPM2_CreatePrimary`, `TPM2_StartAuthSession`, `TPM2_Load`, `TPM2_FlushContext` in `createPrimary`, `startSession`, `load`, `flush` ([protector.go](../../backends/tpm/protector.go)); `TPM2_GetCapability` with `TPM_CAP_HANDLES`, following `moreData`, in `listType`, called by `handles` to list the transient objects and loaded sessions for handle recovery ([recover.go](../../backends/tpm/recover.go)) |
 | [TCG_EK_Credential_Profile_for_TPM_Family_2_0_Level_0_Version_2_7_Pub.pdf](TCG_EK_Credential_Profile_for_TPM_Family_2_0_Level_0_Version_2_7_Pub.pdf) | TCG EK Credential Profile for TPM Family 2.0; Level 0 | Version 2.7, March 16, 2026 (see [TCG TPM 2.0](#tcg-tpm-20)); sha256 `b021106be50d5f391064ef702ca5f98249b614a90f2672931f45b79b2f441c2f` | `tpm`: the parent's template in `parentTemplate` and `storageTemplate` ([blob.go](../../backends/tpm/blob.go)), §5.3.4 Template L-2: ECC NIST P256 (Storage), except that `userWithAuth` and `noDA` are set, `adminWithPolicy` is clear, `authPolicy` is empty and `unique.x` is set from the label ([hardware-providers.md](../sealing/hardware-providers.md#parent)) |
+| [semver-2.0.0.md](semver-2.0.0.md) | Semantic Versioning 2.0.0 | 2.0.0, file `semver.md` at tag `v2.0.0` of <https://github.com/semver/semver>; sha256 `d2b702f9e767ef75a4e0665675903a454000884b6d2171f97c1c380fef5e708a` | The version of every public surface ([public-surface-stability](../public-surface-stability/api.md#versions)): the root module's tags and each backend module's path-prefixed tags; `VERSION_RE` ([lib.sh](../../scripts/lib.sh)) and the release scripts that cut them; the exported-API diff that classes a change as compatible or incompatible (`build/ci/buildgates/public_surface_apidiff_test.go`) |
+
+## Semantic Versioning
+
+The copy is the publisher's file, unaltered. It is licensed under Creative
+Commons Attribution 3.0 (CC BY 3.0), as its closing section states, which
+permits the copy with that attribution.
 
 ## TCG TPM 2.0
 

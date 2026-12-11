@@ -1,0 +1,49 @@
+# Public surface stability — architecture
+
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
+
+## The freeze setting
+
+One setting arms the freeze: the `SURFACE_FREEZE` make variable, defined
+empty in the `Makefile` and exported to the gates and the tests. It is unset
+on `main` and stays unset until the release that cuts the platform's version 1
+release candidate, which sets it to `1` in the `Makefile` in its release
+commit. Nobody else sets it, and nothing sets it in a workflow.
+
+The setting governs the exported-API diff gate only. The golden sealed-blob
+test fails on any blob it cannot open in both states.
+
+| `SURFACE_FREEZE` | The exported-API diff gate finding an incompatible change |
+|---|---|
+| empty or `0` (today) | Runs, logs what it found, passes |
+| `1` | Runs, logs what it found, fails the build |
+
+Tests set it themselves to exercise the frozen state; the setting a test
+reads is the one it is handed, never a default baked into the guard. Any
+value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
+
+## The guards
+
+| Guard | Where | What makes it fail when frozen |
+|---|---|---|
+| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the previous release of any module; releases that cannot be listed, fetched or loaded |
+| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, frozen or not |
+| Consumer check | `make consumer-check`, run by the release workflow on each root tag `vX.Y.Z` (job `consumer`) and, with `MODULE=backends/<m>`, on each backend module tag `backends/<m>/vX.Y.Z` (job `module-consumer`) | Any package of the root or a backend module that does not build at the tag |
+
+The consumer check runs on a tag that already exists, so it has no unfrozen
+mode: it fails the release whenever it fails.
+
+## Why one setting
+
+The surfaces are promised together, so they freeze together. Only the
+exported-API diff needs a switch: before the freeze an incompatible API change
+is allowed, while a blob the current code cannot open or a release that does
+not build is a defect in any state, so those two guards are always armed. The
+setting lives in the `Makefile` beside the target that runs the diff, so the release commit that cuts the
+candidate changes one line and the diff shows it.
+
+## What the guards do not cover
+
+Unexported identifiers, `internal/` packages and test files are not public.
+The integration suite and `build/ci/buildgates` are not shipped to callers.
