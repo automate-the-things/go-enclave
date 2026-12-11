@@ -101,9 +101,11 @@
 # lint job's selector scopes `make lint` on a pull request (GO_LINT_PKGS);
 # integration-image carries the selector step too, inert while CI_IT_SHARDS
 # is empty. The image job runs `make build` alone and carries no selector,
-# and no unit job reads a selection in this port (data unit_selection
-# false): the Coverage matrix runs every package on every event; its
-# scoped make test is a later change. The toolchain job's if: and CI
+# and the Coverage matrix reads the selection (data unit_selection true):
+# on a scoped pull request each shard runs make test on its own part of
+# it and skips when the selection does not reach it; cross-build and
+# runtimesecret run there only when it reaches the root package. Every
+# other event runs them all in full. The toolchain job's if: and CI
 # Gate's once_skip_ok name every job that takes the toolchain image, this
 # repository's own Go jobs and OP-TEE included: a job a
 # pull request run never proves keeps the toolchain job running on a miss,
@@ -4576,7 +4578,8 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     needs: [preflight, toolchain]   # v1.85.0
     # v1.84.0: nor on a PR under the merge queue whose diff misses CODE_PATTERN.
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' }}
+    # v1.86.0 (go_scoped_jobs): nor on a PR under the merge queue whose files are all docs or CI_COMPONENTS files.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.go_paths != 'false' }}
     timeout-minutes: 36       # CUSTOMIZE: on a cold runner the job builds the toolchain image first: ceil(1.5 x (19 + 5)) = 36
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
@@ -4738,8 +4741,19 @@ jobs:
             ${{ steps.gocache.outputs.prefix }}
             ${{ steps.gocache.outputs.class }}
 
+      # v1.86.0: on a scoped pull request this job runs only when the
+      # selection reaches the root package (`.`); a change elsewhere leaves
+      # it to the merge queue, where it always runs in full.
+      - name: Affected packages (v1.86.0)
+        id: affected
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_MERGE_QUEUE: ${{ vars.CI_MERGE_QUEUE }}
+          CI_AFFECTED_SELECTION: ${{ vars.CI_AFFECTED_SELECTION }}   # `off` turns selection off
+        run: python3 -I scripts/ci-affected.py select --event "$EVENT" --image "$TOOLCHAIN_IMAGE" --makefile-var GO_TEST_PKGS
       - name: make cross-build
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && (steps.affected.outputs.scope != 'scoped' || contains(format(' {0} ', steps.affected.outputs.pkgs), ' . ')) }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make cross-build
 
       - name: Bound the hosted Go cache (v1.85.0)
@@ -4779,7 +4793,8 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     needs: [preflight, toolchain]   # v1.85.0
     # v1.84.0: nor on a PR under the merge queue whose diff misses CODE_PATTERN.
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' }}
+    # v1.86.0 (go_scoped_jobs): nor on a PR under the merge queue whose files are all docs or CI_COMPONENTS files.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.go_paths != 'false' }}
     timeout-minutes: 36       # CUSTOMIZE: on a cold runner the job builds the toolchain image first: ceil(1.5 x (19 + 5)) = 36
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
@@ -4940,8 +4955,19 @@ jobs:
             ${{ steps.gocache.outputs.prefix }}
             ${{ steps.gocache.outputs.class }}
 
+      # v1.86.0: on a scoped pull request this job runs only when the
+      # selection reaches the root package (`.`); a change elsewhere leaves
+      # it to the merge queue, where it always runs in full.
+      - name: Affected packages (v1.86.0)
+        id: affected
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_MERGE_QUEUE: ${{ vars.CI_MERGE_QUEUE }}
+          CI_AFFECTED_SELECTION: ${{ vars.CI_AFFECTED_SELECTION }}   # `off` turns selection off
+        run: python3 -I scripts/ci-affected.py select --event "$EVENT" --image "$TOOLCHAIN_IMAGE" --makefile-var GO_TEST_PKGS
       - name: make test-runtimesecret
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && (steps.affected.outputs.scope != 'scoped' || contains(format(' {0} ', steps.affected.outputs.pkgs), ' . ')) }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make test-runtimesecret
 
       - name: Bound the hosted Go cache (v1.85.0)
@@ -4993,7 +5019,8 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     needs: [preflight, toolchain]   # v1.85.0
     # v1.84.0: nor on a PR under the merge queue whose diff misses CODE_PATTERN.
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' }}
+    # v1.86.0 (go_scoped_jobs): nor on a PR under the merge queue whose files are all docs or CI_COMPONENTS files.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.go_paths != 'false' }}
     timeout-minutes: 36       # CUSTOMIZE: on a cold runner the job builds the toolchain image first: ceil(1.5 x (19 + 5)) = 36
     strategy:
       fail-fast: false
@@ -5167,11 +5194,64 @@ jobs:
             ${{ steps.gocache.outputs.prefix }}
             ${{ steps.gocache.outputs.class }}
 
-      - name: make ${{ matrix.shard }}
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+      # v1.86.0 (CUSTOMIZE, go-enclave: data unit_selection true): each shard
+      # runs the selector and tests its own part of a scoped selection. A
+      # pull request under the merge queue whose selection reaches none of
+      # the shard's packages runs no test here; the merge_group run, a push
+      # to main, schedule and workflow_dispatch never read a selection (the
+      # selector answers `full` off pull_request), so every shard runs make
+      # coverage with the floor there. The Makefile takes GO_TEST_PKGS.
+      - name: Affected packages (v1.86.0)
+        id: affected
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' }}
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_MERGE_QUEUE: ${{ vars.CI_MERGE_QUEUE }}
+          CI_AFFECTED_SELECTION: ${{ vars.CI_AFFECTED_SELECTION }}   # `off` turns selection off
+        run: python3 -I scripts/ci-affected.py select --event "$EVENT" --image "$TOOLCHAIN_IMAGE" --makefile-var GO_TEST_PKGS
+
+      # The shard's part of a scoped selection: the packages under its
+      # directory. The root shard (coverage-enclave) also takes any selected
+      # package no other shard names, so no selected package goes untested.
+      - name: This shard's part of the selection (v1.86.0)
+        id: shard
+        if: ${{ !cancelled() && steps.affected.outputs.scope == 'scoped' }}
         env:
           SHARD: ${{ matrix.shard }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
+          PKGS: ${{ steps.affected.outputs.pkgs }}
+        run: |
+          set -f
+          own=
+          for p in $PKGS; do
+            case $p in
+              ./providertest | ./providertest/*) s=coverage-providertest ;;
+              ./backendtest | ./backendtest/*) s=coverage-backendtest ;;
+              ./internal/memscan | ./internal/memscan/*) s=coverage-memscan ;;
+              ./backends/*) s=test-backend-modules ;;
+              *) s=coverage-enclave ;;
+            esac
+            [ "$s" != "$SHARD" ] || own="${own:+$own }$p"
+          done
+          echo "pkgs=$own" >> "$GITHUB_OUTPUT"
+          echo "$SHARD: ${own:-no selected package; the merge queue runs this shard}"
+
+      - name: make ${{ matrix.shard }}
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && steps.affected.outputs.scope != 'scoped' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # make coverage, one shard: a coverage-<package> target or test-backend-modules
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make $SHARD GO_BUILD_TAGS='$GO_BUILD_TAGS' COVERAGE_THRESHOLD=$COVERAGE_THRESHOLD"
+
+      # v1.86.0: a scoped pull request runs make test (-race across the CPU
+      # matrix) on the shard's selected packages; the coverage floor is the
+      # merge queue's.
+      - name: make test (affected packages, v1.86.0)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && steps.affected.outputs.scope == 'scoped' && steps.shard.outputs.pkgs != '' }}
+        env:
+          PKGS: ${{ steps.shard.outputs.pkgs }}
+          TAGS: ${{ steps.affected.outputs.tags }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test GO_BUILD_TAGS='$TAGS' GO_TEST_PKGS='$PKGS'"
 
       - name: Bound the hosted Go cache (v1.85.0)
         id: gobound
