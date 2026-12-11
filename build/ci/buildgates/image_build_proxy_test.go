@@ -13,10 +13,24 @@ import (
 )
 
 // Image builds use the public module proxy through GO_BUILD_PROXY, with no forge credential.
+// itBuildMakeCall builds the integration image alone (ci-template v1.85.2):
+// its stage is FROM base and fetches no module, so it takes no proxy.
 const (
 	imageBuildMakeCall     = `make docker-build GO_BUILD_PROXY="${GOPROXY:-}"`
 	toolchainBuildMakeCall = `make docker-build-toolchain GO_BUILD_PROXY="${GOPROXY:-}"`
+	itBuildMakeCall        = `make docker-build-it IT_IMAGE="$IT_IMAGE"`
+	buildProxyArg          = ` GO_BUILD_PROXY="${GOPROXY:-}"`
 )
+
+// proxyBuildCall is the proxied make call a workflow carries: both stages
+// (release.yml), or the toolchain alone (ci.yml since v1.86.0, whose
+// integration family runs itBuildMakeCall).
+func proxyBuildCall(wf string) string {
+	if strings.Contains(wf, imageBuildMakeCall) {
+		return imageBuildMakeCall
+	}
+	return toolchainBuildMakeCall
+}
 
 // hostedRunner is the runner label every job in hostedWorkflows takes unless
 // templateRunners names the job: no self-hosted label, no label list and no
@@ -299,6 +313,12 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 				bad = append(bad, fmt.Sprintf("job %s: builds the image on runs-on %v, want %s", name, job.RunsOn, want))
 			}
 			for _, line := range strings.Split(st.Run, "\n") {
+				if strings.Contains(line, "make docker-build-it") {
+					if !strings.Contains(line, itBuildMakeCall) || strings.Contains(line, "GO_BUILD_PROXY") {
+						bad = append(bad, fmt.Sprintf("job %s: %q is not the integration image build; want %s, with no GO_BUILD_PROXY", name, strings.TrimSpace(line), itBuildMakeCall))
+					}
+					continue
+				}
 				if strings.Contains(line, "make docker-build") && !strings.Contains(line, imageBuildMakeCall) && !strings.Contains(line, toolchainBuildMakeCall) {
 					bad = append(bad, fmt.Sprintf("job %s: %q does not pass GO_BUILD_PROXY; want %s or %s", name, strings.TrimSpace(line), imageBuildMakeCall, toolchainBuildMakeCall))
 				}
@@ -415,16 +435,18 @@ func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
 			t.Fatalf("read %s: %v", f, err)
 		}
 		wf := string(src)
+		call := proxyBuildCall(wf)
+		target := strings.TrimSuffix(call, buildProxyArg)
 		for _, tc := range []struct{ name, old, new string }{
 			{"gomodauth staged again", "      - name: ", "      - name: gomodauth\n        run: \"true\"\n      - name: "},
-			{"proxy from the repository variable", imageBuildMakeCall, `make docker-build GO_BUILD_PROXY="${{ vars.GO_BUILD_PROXY }}"`},
-			{"proxy from a secret", imageBuildMakeCall, `make docker-build GO_BUILD_PROXY="${{ secrets.GO_BUILD_PROXY }}"`},
+			{"proxy from the repository variable", call, target + ` GO_BUILD_PROXY="${{ vars.GO_BUILD_PROXY }}"`},
+			{"proxy from a secret", call, target + ` GO_BUILD_PROXY="${{ secrets.GO_BUILD_PROXY }}"`},
 			{"GOPROXY set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPROXY: direct\n        run: \"true\"\n      - name: "},
 			{"GOPRIVATE set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: example.com/*\n        run: \"true\"\n      - name: "},
 			{"GONOPROXY set in the shell", "      - name: ", "      - name: x\n        run: GONOPROXY=none go mod download\n      - name: "},
 			{"GONOSUMDB exported", "      - name: ", "      - name: x\n        run: export GONOSUMDB=example.com/*\n      - name: "},
 			{"url insteadOf rewrite", "      - name: ", "      - name: x\n        run: git config --global url.https://example.com/.insteadOf https://github.com/\n      - name: "},
-			{"make call drops the proxy", imageBuildMakeCall, "make docker-build"},
+			{"make call drops the proxy", call, target},
 			{"image job on a self-hosted label", "runs-on: " + wantRunsOn(templateRunners[f], "integration"), "runs-on: self-hosted"},
 			{"image job back on the server_url choice", "runs-on: " + wantRunsOn(templateRunners[f], "integration"), "runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'self-hosted' }}"},
 			{"image job on the pool", "runs-on: " + wantRunsOn(templateRunners[f], "integration"), "runs-on: " + poolRunner},

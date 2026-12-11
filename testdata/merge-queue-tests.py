@@ -89,7 +89,7 @@ def main():
     # file matches INTEGRATION_PATTERN; the output is false on no other event.
     integ = re.search(r"\n  integration:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n", text)
     out = pre and "integration_paths: ${{ steps.diff.outputs.integration_paths }}" in pre.group(1)
-    check(integ is not None and integ.group(1).endswith("&& needs.preflight.outputs.integration_paths != 'false'") and out
+    check(integ is not None and "&& needs.preflight.outputs.integration_paths != 'false'" in integ.group(1) and out
           and re.search(r"\n  INTEGRATION_PATTERN: '[^'\n]+'\n", text) is not None,
           "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN is a non-empty pattern (CUSTOMIZE)")
     diff = pre and re.search(r"integration_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
