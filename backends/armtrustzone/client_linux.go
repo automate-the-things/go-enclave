@@ -423,7 +423,7 @@ func (c *client) vaultInvoke(ctx context.Context, cmd uint32, slots []vaultSlot)
 		err := c.invoke(ctx, cmd, &params)
 		for i, s := range slots {
 			sizes[i] = params[i].B
-			if err == nil && s.attr == teeParamAttrTypeMemrefOutput && (i != item || !direct) && params[i].B == uint64(len(s.buf)) { //nolint:gosec // a buffer length, never negative
+			if err == nil && s.attr == teeParamAttrTypeMemrefOutput && (i != item || !direct) && params[i].B == uint64(len(s.buf)) {
 				copy(s.buf, shm[offs[i]:offs[i]+len(s.buf)])
 			}
 		}

@@ -151,7 +151,7 @@ func TestVaultClient_SharedMemoryWiped(t *testing.T) {
 			t.Fatal("vaultStore succeeded on a failing TA")
 		}
 
-		// A cancelled fetch still wipes what it shared.
+		// A canceled fetch still wipes what it shared.
 		entered := f.blockOn(vaultCmdFetch)
 		cctx, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
@@ -159,7 +159,7 @@ func TestVaultClient_SharedMemoryWiped(t *testing.T) {
 		<-entered
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled vaultFetch = %v; want context.Canceled", err)
+			t.Fatalf("canceled vaultFetch = %v; want context.Canceled", err)
 		}
 
 		if err := c.vaultWipe(ctx, name); err != nil {
@@ -199,16 +199,16 @@ func TestVault_Cancel(t *testing.T) {
 			select {
 			case err := <-done:
 				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("cancelled %s = %v; want context.Canceled", tc.name, err)
+					t.Fatalf("canceled %s = %v; want context.Canceled", tc.name, err)
 				}
 			case <-time.After(10 * time.Second):
-				t.Fatalf("cancelled %s never returned", tc.name)
+				t.Fatalf("canceled %s never returned", tc.name)
 			}
 		}
 		if n := f.itemCount(); n != 1 {
-			t.Fatalf("vault holds %d items after a cancelled store; want 1", n)
+			t.Fatalf("vault holds %d items after a canceled store; want 1", n)
 		}
-		// The session survives a cancelled command.
+		// The session survives a canceled command.
 		dst := make([]byte, len(item))
 		if err := c.vaultFetch(ctx, name, dst); err != nil || !bytes.Equal(dst, item) {
 			t.Fatalf("vaultFetch after cancel = %q, %v", dst, err)
