@@ -400,7 +400,7 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 // inEgroup reports whether the process is in group gid, as the kernel's
 // in_egroup_p does: its effective gid or a supplementary group.
 func inEgroup(gid uint32) bool {
-	if uint32(os.Getegid()) == gid { //nolint:gosec // a gid fits in 32 bits on Linux
+	if uint32(os.Getegid()) == gid {
 		return true
 	}
 	groups, err := os.Getgroups()
@@ -408,7 +408,7 @@ func inEgroup(gid uint32) bool {
 		return false
 	}
 	for _, g := range groups {
-		if uint32(g) == gid { //nolint:gosec // a gid fits in 32 bits on Linux
+		if uint32(g) == gid {
 			return true
 		}
 	}

@@ -306,7 +306,7 @@ func TestVaultClient_Login(t *testing.T) {
 
 // egid is the process's effective gid, the group the vault session logs in as.
 func egid() uint32 {
-	return uint32(os.Getegid()) //nolint:gosec // a gid fits in 32 bits on Linux
+	return uint32(os.Getegid())
 }
 
 func TestVaultClient_WipeBounded(t *testing.T) {
