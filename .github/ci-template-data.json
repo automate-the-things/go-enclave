@@ -1,6 +1,6 @@
 {
  "version": 1,
- "comment": "go-enclave's jobs for the template tests (ci-template v1.86.0, testdata/ci_data.py). The toolchain consumers include the repository's own Go jobs (cross-build, runtimesecret, coverage, fips) and the OP-TEE job; one Go cache class per Go job (lint, unit, cross, runtimesecret, coverage, fips); integration also needs toolchain (build/ci/toolchain-trivy.sh copies the pinned trivy out of it). unit_job: the Coverage matrix runs make coverage (one coverage-<package> target per shard).",
+ "comment": "go-enclave's jobs for the template tests (ci-template v1.86.0, testdata/ci_data.py). The toolchain consumers include the repository's own Go jobs (cross-build, runtimesecret, coverage, fips) and the OP-TEE job; one Go cache class per Go job (lint, unit, cross, runtimesecret, coverage, fips); integration also needs toolchain (build/ci/toolchain-trivy.sh copies the pinned trivy out of it). unit_job: the Coverage matrix runs make coverage (one coverage-<package> target per shard); on a scoped pull request each shard runs make test on its part of the selection, and cross-build and runtimesecret run only when the selection reaches the root package.",
  "consumers": [
   "lint",
   "image",
@@ -59,15 +59,21 @@
  ],
  "selector_jobs": [
   "lint",
-  "integration-image"
+  "integration-image",
+  "coverage",
+  "cross-build",
+  "runtimesecret"
  ],
  "go_scoped_jobs": [
   "image",
-  "integration-image"
+  "integration-image",
+  "cross-build",
+  "runtimesecret",
+  "coverage"
  ],
  "unit_job": "coverage",
  "it_family": true,
- "unit_selection": false,
+ "unit_selection": true,
  "soak": true,
  "cache_classes": {
   "lint": "lint",
