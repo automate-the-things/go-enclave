@@ -1,6 +1,6 @@
 # Backends — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-11-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -48,6 +48,17 @@ Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`),
 `ErrInvalidNonce`, `ErrAEADAuthentication`, `ErrCleanupFailed`
 (`*CleanupError`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
 backend's handles ([memory-enclave](../memory-enclave/api.md#errors)).
+
+The nested module `backends/armtrustzone` adds, beside `Connect`,
+`Connector`, `Backend.Random` and `Backend.KeyProtector`: the option
+`WithVaultGroup(gid)` (type `Option`, also `Connector.Options`), which opens
+the vault session with `GROUP` login on a dedicated group; `Backend.Import`
+and `Backend.Sweep`; and the errors `ErrVaultGroupUnset`,
+`ErrVaultGroupRefused` (`*VaultGroupError`), `ErrVaultFull`
+(`*VaultFullError`), `ErrVaultItemSize` (`*VaultItemSizeError`) and
+`ErrVaultItemUnknown` (`*VaultItemUnknownError`). The vault boundary is the
+service account: every process in the group can list and fetch its items
+([engineering.md](engineering.md#arm-trustzone)).
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error

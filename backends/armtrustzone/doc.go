@@ -16,5 +16,22 @@
 //	b, err := armtrustzone.Connect("/dev/tee0")
 //	h, err := b.Random(ctx, 32)
 //
+// With [WithVaultGroup], [Connect] also opens a session on the vault
+// trusted application with GROUP login on a dedicated group, and
+// [Backend.Import] keeps items in its secure-world RAM; each read copies the
+// item into a locked buffer for the callback only. The gid is configuration,
+// never the effective gid by default: without it no vault session opens and
+// every vault operation returns [ErrVaultGroupUnset]. Before any session
+// opens, Connect reads /etc/group and /etc/passwd and refuses with a
+// [VaultGroupError] ([ErrVaultGroupRefused]) when an account other than the
+// effective uid's is in the group, or the group or a database cannot be
+// read. The vault boundary is that service account: every process in the
+// group can list and fetch its items. Application-bound login is the end
+// state once the Linux TEE core supports it; it refuses those logins today.
+// A full store is [ErrVaultFull], an item outside 1 to 4096 bytes
+// [ErrVaultItemSize] and an item the vault does not hold
+// [ErrVaultItemUnknown]. [Backend.Sweep] never waits; [Backend.Close] wipes
+// the live items.
+//
 // The design is docs/backends/arm-trustzone-design.md.
 package armtrustzone

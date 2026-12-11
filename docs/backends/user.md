@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -116,6 +116,39 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 (the TA speaks another interface version), `*CommandError` and
 `*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
 (`Random` of fewer than 1 byte) and `ErrBackendClosed`.
+
+### Keep items in the vault
+
+With a vault group, `Import` stores material in the vault trusted
+application's secure-world RAM, and each read copies it into a locked buffer
+for the callback only. Create a dedicated group whose only member is the
+service account that runs your process, and pass its gid:
+
+```go
+b, err := armtrustzone.Connect("/dev/tee0", armtrustzone.WithVaultGroup(vaultGID))
+if err != nil {
+	return err // *VaultGroupError when another account is in the group
+}
+defer b.Close() // wipes the live items
+h, err := b.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped
+```
+
+`Connector{Options: []armtrustzone.Option{armtrustzone.WithVaultGroup(gid)}}`
+does the same when registered. The gid is never taken from the process by
+default: without the option no vault session opens and `Import` returns
+`ErrVaultGroupUnset`. `Connect` reads `/etc/group` and `/etc/passwd` first
+and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`), naming the
+group and the extra member, when any other account is in the group by its
+member list or its primary gid, or when the group or a database cannot be
+read. A full store is `ErrVaultFull`, an item outside 1 to 4096 bytes
+`ErrVaultItemSize`, and an item the vault no longer holds
+`ErrVaultItemUnknown`.
+
+The vault's boundary is the service account: every process in the group can
+list and fetch the group's items. Binding items to one executable waits on
+the Linux TEE core, which refuses the application logins today.
+`enclave.WipeAll` does not reach vault items; `Sweep` (which never waits) or
+`Close` wipes them.
 
 ### Seal keys with the TA
 
