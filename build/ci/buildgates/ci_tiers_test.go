@@ -193,8 +193,10 @@ const (
 )
 
 // goScopedJobs (ci-template v1.86.0) are the code-tier jobs that take
-// termGoPaths, and must: the image job and the integration image job.
-var goScopedJobs = []string{"image", integrationImageJob}
+// termGoPaths, and must: the image job, the integration image job, and the
+// jobs that read the package selection (cross-build, runtimesecret and the
+// Coverage matrix), as .github/ci-template-data.json's go_scoped_jobs lists.
+var goScopedJobs = []string{"image", integrationImageJob, "cross-build", "runtimesecret", "coverage"}
 
 // handoverTerms (v1.85.0) are the terms every job that needs the toolchain
 // job carries: the toolchain job skips on a hit, and a job whose need skips
