@@ -147,12 +147,17 @@ func TestSealed_EnvelopeVersions(t *testing.T) {
 				t.Fatalf("Seal: %v", err)
 			}
 			t.Cleanup(func() { _ = sealed.Destroy() })
-			v2 := sealed.(*sealedValue)
+			v3 := sealed.(*sealedValue)
 
-			t.Run("a new seal writes version 2 and round-trips", func(t *testing.T) {
-				if v2.version != sealedVersionV2 {
-					t.Fatalf("version = %d, want %d", v2.version, sealedVersionV2)
+			t.Run("a new seal writes version 3 and round-trips", func(t *testing.T) {
+				if v3.version != sealedVersionV3 {
+					t.Fatalf("version = %d, want %d", v3.version, sealedVersionV3)
 				}
+				opens(t, v3)
+			})
+
+			v2 := sealAtVersion(t, s, sealedVersionV2)
+			t.Run("a version 2 envelope opens unchanged", func(t *testing.T) {
 				opens(t, v2)
 			})
 
@@ -164,10 +169,14 @@ func TestSealed_EnvelopeVersions(t *testing.T) {
 			t.Run("each version's AAD refuses the other's envelope", func(t *testing.T) {
 				refused(t, atVersion(v2, sealedVersionV1), ErrSealedAuthentication)
 				refused(t, atVersion(v1, sealedVersionV2), ErrSealedAuthentication)
+				// Stripping version 3's header leaves an envelope that does
+				// not authenticate: the header is in the AAD.
+				refused(t, atVersion(v3, sealedVersionV2), ErrSealedAuthentication)
+				refused(t, atVersion(v3, sealedVersionV1), ErrSealedAuthentication)
 			})
 
 			t.Run("an unknown version is refused", func(t *testing.T) {
-				for _, version := range []uint8{1, 3, 255} {
+				for _, version := range []uint8{1, 4, 255} {
 					refused(t, atVersion(v2, version), ErrUnknownSealedVersion)
 				}
 				// The refusal left the envelope intact.
