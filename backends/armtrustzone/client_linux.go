@@ -43,6 +43,12 @@ func openClient(endpoint string, uuid teecUUID) (*client, error) {
 	return openClientOn(kernel{}, endpoint, uuid)
 }
 
+// openVaultClient opens the vault TA's session at endpoint with GROUP
+// login as gid.
+func openVaultClient(endpoint string, gid uint32) (*client, error) {
+	return openVaultClientOn(kernel{}, endpoint, gid)
+}
+
 // openClientOn is openClient over drv.
 func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error) {
 	return openSessionOn(drv, endpoint, uuid, teeIOCtlLoginPublic)

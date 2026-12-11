@@ -15,6 +15,11 @@ func openClient(string, teecUUID) (*client, error) {
 	return nil, &PlatformError{GOOS: runtime.GOOS}
 }
 
+// openVaultClient refuses: the Linux TEE subsystem is linux's.
+func openVaultClient(string, uint32) (*client, error) {
+	return nil, &PlatformError{GOOS: runtime.GOOS}
+}
+
 func (*client) getInfo(context.Context) (uint64, uint64, error) {
 	return 0, 0, &PlatformError{GOOS: runtime.GOOS}
 }

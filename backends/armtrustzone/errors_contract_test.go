@@ -27,6 +27,8 @@ var errorSentinels = map[string]error{
 	"ErrShortRandom":          ErrShortRandom,
 	"ErrInvalidUUID":          ErrInvalidUUID,
 	"ErrBackendClosed":        ErrBackendClosed,
+	"ErrVaultGroupUnset":      ErrVaultGroupUnset,
+	"ErrVaultGroupRefused":    ErrVaultGroupRefused,
 }
 
 // errorContractRow is the contract of one exported error type or sentinel.
@@ -106,6 +108,13 @@ func errorContractRows() []errorContractRow {
 			full: &UUIDError{Text: "not-a-uuid"},
 			is:   []string{"ErrInvalidUUID"},
 			msg:  `armtrustzone: not an RFC 9562 UUID: "not-a-uuid"`,
+		},
+		{
+			name: "VaultGroupError",
+			zero: &VaultGroupError{},
+			full: &VaultGroupError{GID: 990, Group: "enclave-vault", Member: "mallory", Primary: true},
+			is:   []string{"ErrVaultGroupRefused"},
+			msg:  `armtrustzone: the vault group is refused: account "mallory" has group "enclave-vault" (gid 990) as its primary group; its only member must be the process's own account`,
 		},
 	}
 	// Every sentinel is a row of its own: it matches itself and no other.

@@ -2,6 +2,7 @@ package armtrustzone
 
 import (
 	"context"
+	"errors"
 
 	enclave "github.com/jeremyhahn/go-enclave"
 )
@@ -30,6 +31,11 @@ const (
 // use; calls to the TA are serialized on the session.
 type Backend struct {
 	c *client
+	// vault is the vault TA's session, opened with GROUP login on the
+	// configured gid; nil without [WithVaultGroup].
+	vault *client
+	// live holds the handles not yet released, for Sweep and Close.
+	live liveSet
 }
 
 // Connect opens the TEE device at endpoint (such as "/dev/tee0"), opens a
@@ -37,12 +43,37 @@ type Backend struct {
 // GET_INFO. A missing or refusing device is a [DeviceError], a missing TA or
 // refused session a [SessionError], and an interface other than version 1 with
 // flags 0 an [InterfaceError]. Close the Backend to end the session.
-func Connect(endpoint string) (*Backend, error) {
+//
+// With [WithVaultGroup] it first checks the group database and refuses with
+// a [*VaultGroupError] before opening any session when the group has a
+// member other than the process's own account; it then also opens a
+// session with the vault TA, by its UUID, with GROUP login as that gid, and
+// checks the vault's interface the same way. Without it no vault session is
+// opened and vault operations return [ErrVaultGroupUnset].
+func Connect(endpoint string, opts ...Option) (*Backend, error) {
+	return connectWith(sessionOpener{ta: openClient, vault: openVaultClient}, endpoint, newConfig(opts))
+}
+
+// sessionOpener opens the two sessions a backend holds: the TA's and, on
+// a gid, the vault's. Tests replace it with the fake TEE.
+type sessionOpener struct {
+	ta    func(endpoint string, uuid teecUUID) (*client, error)
+	vault func(endpoint string, gid uint32) (*client, error)
+}
+
+// connectWith is [Connect] over open. The vault group is checked before
+// any session opens; without a configured gid no vault session opens.
+func connectWith(open sessionOpener, endpoint string, cfg config) (*Backend, error) {
+	if cfg.vaultGIDSet {
+		if err := checkVaultGroup(cfg.vaultGID, cfg.euid, cfg.groupPath, cfg.passwdPath); err != nil {
+			return nil, err
+		}
+	}
 	uuid, err := parseUUID(taUUID)
 	if err != nil {
 		return nil, err
 	}
-	c, err := openClient(endpoint, uuid)
+	c, err := open.ta(endpoint, uuid)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +82,25 @@ func Connect(endpoint string) (*Backend, error) {
 		_ = c.close()
 		return nil, err
 	}
+	if !cfg.vaultGIDSet {
+		return b, nil
+	}
+	v, err := open.vault(endpoint, cfg.vaultGID)
+	if err == nil {
+		var version, flags uint64
+		version, flags, err = v.getInfo(context.Background())
+		if err == nil {
+			err = checkInfo(version, flags)
+		}
+		if err != nil {
+			_ = v.close()
+		}
+	}
+	if err != nil {
+		_ = c.close()
+		return nil, err
+	}
+	b.vault = v
 	return b, nil
 }
 
@@ -99,23 +149,38 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 		}
 		return nil, err
 	}
-	return &handle{ByteAccess: mem, backend: b}, nil
+	h := &handle{ByteAccess: mem, backend: b}
+	b.live.add(h)
+	return h, nil
 }
 
-// Close ends the session and closes the device. It waits out a call in
-// flight, and is idempotent; later calls return [ErrBackendClosed].
-func (b *Backend) Close() error { return b.c.close() }
+// Close ends the TA session and the vault session, if one is open, and
+// closes the device. It waits out a call in flight, and is idempotent;
+// later calls return [ErrBackendClosed].
+func (b *Backend) Close() error {
+	var verr error
+	if b.vault != nil {
+		// Nothing but WIPE removes an item before reboot.
+		_, werr := b.sweep(true)
+		verr = errors.Join(werr, b.vault.close())
+	}
+	return errors.Join(b.c.close(), verr)
+}
 
 // Connector is the value to register with [enclave.Register]: it names the
 // backend, and its Connect makes one.
-type Connector struct{}
+type Connector struct {
+	// Options are passed to [Connect]: [WithVaultGroup] here opens the
+	// vault session for a registered backend too.
+	Options []Option
+}
 
 // Name is [Name].
 func (Connector) Name() string { return Name }
 
 // Connect is [Connect], as an [enclave.Backend].
-func (Connector) Connect(endpoint string) (enclave.Backend, error) {
-	b, err := Connect(endpoint)
+func (c Connector) Connect(endpoint string) (enclave.Backend, error) {
+	b, err := Connect(endpoint, c.Options...)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +192,17 @@ func (Connector) Connect(endpoint string) (enclave.Backend, error) {
 type handle struct {
 	enclave.ByteAccess
 	backend *Backend
+}
+
+// Destroy destroys the locked pages and leaves the backend's live set.
+func (h *handle) Destroy() error {
+	if err := h.ByteAccess.Destroy(); err != nil {
+		return err
+	}
+	if h.backend != nil {
+		h.backend.live.remove(h)
+	}
+	return nil
 }
 
 // Backend is the backend that filled the handle.
