@@ -83,6 +83,13 @@ func TestParseMapsHeader(t *testing.T) {
 			hi:     0x08049000,
 			wantOK: true,
 		},
+		{
+			name:   "an empty range, low bound equal to high bound",
+			line:   "7f0c00021000-7f0c00021000 rw-p 00000000 00:00 0",
+			lo:     0x7f0c00021000,
+			hi:     0x7f0c00021000,
+			wantOK: true,
+		},
 		{name: "empty", line: "", wantOK: false},
 		{name: "an smaps field line", line: "Size:                  4 kB", wantOK: false},
 		{name: "no range separator", line: "7f0c00000000 rw-p", wantOK: false},
