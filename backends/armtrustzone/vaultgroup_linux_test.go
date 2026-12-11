@@ -154,7 +154,6 @@ func TestBackend_SweepAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		//nolint:staticcheck // a nil context is part of the contract
 		if held, err := b.Sweep(nil); held != 0 || err != nil {
 			t.Fatalf("Sweep = %d, %v; want 0, nil", held, err)
 		}
