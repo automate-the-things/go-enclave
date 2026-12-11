@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+# ci-image-cache.sh v10 (go-enclave, Tenant CI speed order 12-11; v9 is
+# trusted-firmware's own): the hand-off's identity is the image's CONTENT,
+# its config digest, which no image store changes. `docker image inspect`'s
+# Id is the config digest on the classic store but the target (manifest or
+# index) digest on the containerd store, so a job that runs the classic
+# store (go-enclave's OP-TEE job) refused every image a containerd-store
+# builder handed over. `save` prints the config digest the saved file names
+# (manifest.json), verified against the blob's own sha256 and against the
+# daemon's id; `pull` refuses a file whose config is not IMAGE_ID before it
+# loads it, and after the load accepts the tag's id only when it is that
+# config digest (classic store) or a manifest or index in the file whose
+# verified blobs lead to that config and to no other runnable image
+# (containerd store). Different content under the same tag is refused.
 # ci-image-cache.sh v8 (ci-template v1.85.3): `save` runs
 # scripts/ci-image-history.sh (v2) on the image before it writes the hand-off
 # file, as publish does before every push: a workflow artifact of a public
@@ -23,6 +36,7 @@
 #                           lookup itself, as in v5. A handover that cannot
 #                           be taken fails, never builds.
 #   save toolchain|it <f>   writes the daemon's image to <f>, prints its id
+#                           (v10: its config digest)
 #   hash [toolchain|it]     v7 (ci-template v1.85.2): prints the content hash
 #                           alone (no trust-class suffix), the hosted Go
 #                           cache key's toolchain part; no daemon, no network
@@ -143,10 +157,92 @@ ghcr_digest() {
   printf '%s' "$digest"
 }
 
+# v10: image_content <file> <local tag> [<store id>] prints the config digest
+# (sha256:<hex>) of the one image <file>, a `docker save` archive, holds
+# under <local tag>, after it checks the config blob against its own sha256.
+# With <store id> (`docker image inspect -f '{{.Id}}'` of the tag), it also
+# requires that id to be that image on either image store: the config digest
+# (classic), or a manifest or index named in the file's index.json whose
+# verified blobs lead to that config and whose every runnable manifest has
+# it (containerd). Anything else exits 1 with the reason.
+image_content() {
+  python3 -I - "$@" <<'PY'
+import hashlib, json, re, sys, tarfile
+
+path, tag = sys.argv[1], sys.argv[2]
+store_id = sys.argv[3] if len(sys.argv) > 3 else ""
+
+
+def fail(msg):
+    sys.exit("ci-image-cache: %s %s" % (path, msg))
+
+
+try:
+    tf = tarfile.open(path, "r:")
+    members = {m.name.removeprefix("./"): m for m in tf.getmembers() if m.isfile()}
+except (OSError, tarfile.TarError) as e:
+    fail("is not a docker save archive (%s)" % e)
+
+
+def read(name, digest_hex=None):
+    m = members.get(name)
+    if m is None or m.size > (16 << 20):
+        fail("lacks %s" % name if m is None else "holds an oversized %s" % name)
+    data = tf.extractfile(m).read()
+    if digest_hex is not None and hashlib.sha256(data).hexdigest() != digest_hex:
+        fail("holds %s whose sha256 is not its name" % name)
+    return data
+
+
+def blob(digest):
+    m = re.fullmatch(r"sha256:([0-9a-f]{64})", digest or "")
+    if not m:
+        fail("names a blob that is not a sha256 digest: %r" % digest)
+    return json.loads(read("blobs/sha256/" + m.group(1), m.group(1)))
+
+
+try:
+    entries = [e for e in json.loads(read("manifest.json")) if tag in (e.get("RepoTags") or [])]
+except (ValueError, AttributeError) as e:
+    fail("has an unreadable manifest.json (%s)" % e)
+if len(entries) != 1:
+    fail("holds %d images tagged %s, not one" % (len(entries), tag))
+m = re.fullmatch(r"(?:blobs/sha256/([0-9a-f]{64}))|(?:([0-9a-f]{64})\.json)", entries[0].get("Config") or "")
+if not m:
+    fail("names no config blob for %s" % tag)
+hexd = m.group(1) or m.group(2)
+read(entries[0]["Config"], hexd)
+config = "sha256:" + hexd
+
+
+def runs(desc, depth=0):
+    """True when desc's verified blobs lead to config and to no other runnable image."""
+    if depth > 3:
+        fail("nests indexes deeper than 3")
+    doc = blob(desc.get("digest"))
+    if isinstance(doc.get("config"), dict):
+        return doc["config"].get("digest") == config
+    kids = [k for k in doc.get("manifests") or []
+            if (k.get("platform") or {}).get("os") != "unknown"
+            and (k.get("annotations") or {}).get("vnd.docker.reference.type") != "attestation-manifest"]
+    return bool(kids) and all(runs(k, depth + 1) for k in kids)
+
+
+if store_id and store_id != config:
+    try:
+        tops = [d for d in json.loads(read("index.json")).get("manifests") or [] if d.get("digest") == store_id]
+    except (ValueError, AttributeError) as e:
+        fail("has an unreadable index.json (%s)" % e)
+    if not tops or not all(runs(d) for d in tops):
+        fail("does not hold %s as the image %s with config %s" % (store_id, tag, config))
+print(config)
+PY
+}
+
 ghcr() {
   # cfg is script-level: the EXIT trap reads it after this function unwinds
   # (v7; a local cfg ended every failure in `cfg: unbound variable`).
-  local cmd=${1:-} fam=toolchain local_tag repo path hash tag ref digest want got try
+  local cmd=${1:-} fam=toolchain local_tag repo path hash tag ref digest want got loaded try
   [ $# -gt 0 ] && shift
   case ${1:-} in toolchain|it) fam=$1; shift ;; esac
   local_tag=$(make -s "$fam-image") || die "make -s $fam-image failed"
@@ -210,11 +306,18 @@ ghcr() {
       # does not arrive is never answered by a second build.
       if [ -n "${IMAGE_TAR:-}" ]; then
         [ -s "$IMAGE_TAR" ] || die "the handed-over $fam image $IMAGE_TAR is missing or empty"
-        docker load -q -i "$IMAGE_TAR" >/dev/null || die "docker load of $IMAGE_TAR failed"
-        got=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || die "$IMAGE_TAR does not hold $local_tag"
+        # v10: IMAGE_ID is the builder's config digest (`save`), the one
+        # identity both image stores share; the file must hold that config
+        # before it is loaded, and the loaded tag must be that image after.
         want=${IMAGE_ID:-}
-        [ -n "$want" ] && [ "$got" = "$want" ] || die "$local_tag loaded as $got, not the builder's ${want:-<no id>}"
-        echo "ci-image-cache: loaded $local_tag ($got), built once in this run"
+        [[ $want =~ ^sha256:[0-9a-f]{64}$ ]] || die "IMAGE_ID '${want:-<no id>}' is not the builder's config digest"
+        got=$(image_content "$IMAGE_TAR" "$local_tag") || exit 1
+        [ "$got" = "$want" ] || die "$IMAGE_TAR holds $local_tag with config $got, not the builder's $want"
+        docker load -q -i "$IMAGE_TAR" >/dev/null || die "docker load of $IMAGE_TAR failed"
+        loaded=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || die "$IMAGE_TAR does not hold $local_tag"
+        got=$(image_content "$IMAGE_TAR" "$local_tag" "$loaded") \
+          || die "$local_tag loaded as $loaded, not the builder's $want"
+        echo "ci-image-cache: loaded $local_tag ($loaded, config $got), built once in this run"
         exit 0
       fi
       if [ -n "$held" ] && [ "$class" = pr ]; then
@@ -265,7 +368,9 @@ ghcr() {
       scripts/ci-image-history.sh "$local_tag" \
         || die "$local_tag carries a private address, a runner-provided address or a credential in its history or config; refusing to save it"
       docker save -o "$1" "$local_tag" || die "docker save of $local_tag failed"
-      printf '%s\n' "$got"
+      # v10: the printed id is the saved image's config digest, which every
+      # image store reports alike; the daemon's id must be that image.
+      image_content "$1" "$local_tag" "$got" || die "the saved $1 is not the daemon's $local_tag ($got)"
       exit 0
       ;;
     publish)
