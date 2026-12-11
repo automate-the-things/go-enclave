@@ -1,0 +1,3 @@
+### Added
+
+- **backends**: arm-trustzone keeps imported items in the vault trusted application's secure-world RAM. `Connect` takes options; `WithVaultGroup(gid)` (or `Connector.Options`) opens the vault session with GROUP login on a dedicated group, after checking that the group's only member is the process's own account, and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`) otherwise or when the group or account database cannot be read. Without it no vault session opens and `Import` returns `ErrVaultGroupUnset`. `*Backend` is an `enclave.Importer` and `enclave.Sweeper`; `Close` wipes the live items. Every process in the vault group can list and fetch the group's items.
