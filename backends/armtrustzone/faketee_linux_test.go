@@ -6,7 +6,9 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"unsafe"
@@ -23,7 +25,6 @@ const (
 	fakeErrGeneric       uint32 = 0xffff0000 // TEE_ERROR_GENERIC
 	fakeErrBadParameters uint32 = 0xffff0006 // TEE_ERROR_BAD_PARAMETERS
 	fakeErrNotSupported  uint32 = 0xffff000a // TEE_ERROR_NOT_SUPPORTED
-	fakeErrItemNotFound  uint32 = 0xffff0008 // TEE_ERROR_ITEM_NOT_FOUND
 )
 
 // fakeTEE is a teeDriver that stands in for the Linux TEE driver and, behind
@@ -356,7 +357,20 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	if err != nil {
 		return err
 	}
-	f.logins = append(f.logins, fakeLogin{uuid: b.Arg.UUID, login: b.Arg.ClntLogin})
+	gid := binary.NativeEndian.Uint32(b.Arg.ClntUUID[:4])
+	f.logins = append(f.logins, fakeLogin{uuid: b.Arg.UUID, login: b.Arg.ClntLogin, gid: gid})
+	// The kernel's TEE core, before the driver: it computes a client
+	// identity for PUBLIC, USER and GROUP only, refuses any other login
+	// with EINVAL, and refuses a group the caller is not in with EPERM.
+	switch b.Arg.ClntLogin {
+	case teeIOCtlLoginPublic, teeIOCtlLoginUser:
+	case teeIOCtlLoginGroup:
+		if !inEgroup(gid) {
+			return unix.EPERM
+		}
+	default:
+		return unix.EINVAL
+	}
 	isVault := false
 	switch {
 	case b.Arg.UUID == uuid.octets() && b.Arg.ClntLogin == teeIOCtlLoginPublic:
@@ -364,14 +378,14 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 		// The vault accepts the GROUP, APPLICATION, USER_APPLICATION and
 		// GROUP_APPLICATION logins, and refuses PUBLIC and USER.
 		switch b.Arg.ClntLogin {
-		case 2, teeIOCtlLoginApplication, 5, 6:
+		case teeIOCtlLoginGroup, teeIOCtlLoginApplication, teeIOCtlLoginUserApplication, teeIOCtlLoginGroupApplication:
 			isVault = true
 		default:
 			b.Arg.Ret, b.Arg.RetOrigin = teecErrorAccessDenied, OriginTrustedApp
 			return nil
 		}
 	default:
-		b.Arg.Ret, b.Arg.RetOrigin = fakeErrItemNotFound, OriginTEE
+		b.Arg.Ret, b.Arg.RetOrigin = teecErrorItemNotFound, OriginTEE
 		return nil
 	}
 	f.nextSess++
@@ -381,6 +395,24 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	}
 	b.Arg.Session, b.Arg.Ret, b.Arg.RetOrigin = f.nextSess, teecSuccess, OriginTrustedApp
 	return nil
+}
+
+// inEgroup reports whether the process is in group gid, as the kernel's
+// in_egroup_p does: its effective gid or a supplementary group.
+func inEgroup(gid uint32) bool {
+	if uint32(os.Getegid()) == gid { //nolint:gosec // a gid fits in 32 bits on Linux
+		return true
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		return false
+	}
+	for _, g := range groups {
+		if uint32(g) == gid { //nolint:gosec // a gid fits in 32 bits on Linux
+			return true
+		}
+	}
+	return false
 }
 
 // invoke resolves the params' memrefs as the driver does, records the call
@@ -538,20 +570,21 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 type fakeLogin struct {
 	uuid  [uuidLen]byte
 	login uint32
+	gid   uint32 // clnt_uuid's first four bytes, the GROUP login's gid
 }
 
-// loginsFor returns the login methods of every OPEN_SESSION on uuid.
-func (f *fakeTEE) loginsFor(uuid string) []uint32 {
+// loginsFor returns every OPEN_SESSION on uuid, in order.
+func (f *fakeTEE) loginsFor(uuid string) []fakeLogin {
 	u, err := parseUUID(uuid)
 	if err != nil {
 		return nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []uint32
+	var out []fakeLogin
 	for _, l := range f.logins {
 		if l.uuid == u.octets() {
-			out = append(out, l.login)
+			out = append(out, l)
 		}
 	}
 	return out

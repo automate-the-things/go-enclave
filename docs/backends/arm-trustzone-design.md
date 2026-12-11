@@ -311,10 +311,17 @@ These are settled for the vault, except what decision 4 marks open:
    bytes are held in locked normal-world pages, not in the secure world.
    The backend holds two sessions: one on the TA above, for `Random` and the
    `KeyProtector`, and one on the vault, for items. Neither needs a
-   trusted-firmware change. The vault session opens with `APPLICATION`
-   login (`TEE_IOCTL_LOGIN_APPLICATION`), since the vault refuses `PUBLIC`
-   and `USER` with `TEE_ERROR_ACCESS_DENIED`. The session on the TA above
-   keeps `PUBLIC`.
+   trusted-firmware change. The session on the TA above keeps `PUBLIC`.
+   The vault refuses `PUBLIC` and `USER` with `TEE_ERROR_ACCESS_DENIED`,
+   and the Linux TEE core computes a client identity only for `PUBLIC`,
+   `USER` and `GROUP`, refusing the three application logins with `EINVAL`
+   before the driver opens a session. `GROUP` is the one login both accept,
+   so the client opens the vault with `GROUP` login as a gid the caller is
+   in (its effective gid, by default).
+   **Open (owner or architect):** under `GROUP` login every process of the
+   group is one vault client and reaches the same items. Whether that
+   trust boundary is acceptable, and which gid the backend uses, is not
+   settled.
 5. **The fixture image is built from the trusted-firmware release.**
    trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
    repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds

@@ -246,11 +246,11 @@ func TestOpenClientOnRefusals(t *testing.T) {
 	})
 	t.Run("session-refused", func(t *testing.T) {
 		d := newStubDriver(teeGenCapGP)
-		d.ret = fakeErrItemNotFound
+		d.ret = teecErrorItemNotFound
 		_, err := openClientOn(d, endpoint, teecUUID{})
 		var se *SessionError
-		if !errors.As(err, &se) || se.Code != fakeErrItemNotFound {
-			t.Fatalf("openClientOn = %v; want a SessionError %#x", err, fakeErrItemNotFound)
+		if !errors.As(err, &se) || se.Code != teecErrorItemNotFound {
+			t.Fatalf("openClientOn = %v; want a SessionError %#x", err, teecErrorItemNotFound)
 		}
 		if !d.closed[d.devFD] {
 			t.Error("fd not closed")

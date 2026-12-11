@@ -2,9 +2,11 @@ package armtrustzone
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"runtime"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -26,7 +28,13 @@ type client struct {
 	closed  bool
 
 	cancelID atomic.Uint32
+	// wipeTimeout bounds vaultWipe; zero means vaultWipeTimeout.
+	wipeTimeout time.Duration
 }
+
+// vaultWipeTimeout bounds a vault WIPE, which runs detached from the
+// caller's context.
+const vaultWipeTimeout = 30 * time.Second
 
 // openClient opens endpoint, checks it is a GlobalPlatform TEE
 // (TEEC_InitializeContext), and opens a public-login session with the TA
@@ -41,19 +49,30 @@ func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error
 }
 
 // openVaultClientOn opens a session on the vault trusted application with
-// APPLICATION login: the vault refuses PUBLIC and USER login, and the TEE
-// identifies the calling application to it.
-func openVaultClientOn(drv teeDriver, endpoint string) (*client, error) {
+// GROUP login as gid, which the caller must belong to (its effective gid,
+// by default). The vault refuses PUBLIC and USER login, and the kernel's
+// TEE core refuses the three application logins, so GROUP is the one login
+// both accept: the vault sees every process of the group as one client.
+func openVaultClientOn(drv teeDriver, endpoint string, gid uint32) (*client, error) {
 	uuid, err := parseUUID(vaultUUID)
 	if err != nil {
 		return nil, err
 	}
-	return openSessionOn(drv, endpoint, uuid, teeIOCtlLoginApplication)
+	var data [teeIOCtlUUIDLen]byte
+	binary.NativeEndian.PutUint32(data[:], gid)
+	return openSessionWith(drv, endpoint, uuid, teeIOCtlLoginGroup, data)
 }
 
 // openSessionOn opens endpoint on drv and a session on the trusted
-// application uuid with the given TEE_IOCTL_LOGIN_* method.
+// application uuid with the given TEE_IOCTL_LOGIN_* method and no
+// connection data.
 func openSessionOn(drv teeDriver, endpoint string, uuid teecUUID, login uint32) (*client, error) {
+	return openSessionWith(drv, endpoint, uuid, login, [teeIOCtlUUIDLen]byte{})
+}
+
+// openSessionWith is openSessionOn with data as clnt_uuid, the login's
+// connection data.
+func openSessionWith(drv teeDriver, endpoint string, uuid teecUUID, login uint32, data [teeIOCtlUUIDLen]byte) (*client, error) {
 	fd, err := drv.open(endpoint)
 	if err != nil {
 		return nil, &DeviceError{Endpoint: endpoint, Op: "open", Cause: os.NewSyscallError("open", err)}
@@ -74,6 +93,7 @@ func openSessionOn(drv teeDriver, endpoint string, uuid teecUUID, login uint32) 
 	var buf teeOpenSessionBuf
 	buf.Arg.UUID = uuid.octets()
 	buf.Arg.ClntLogin = login
+	buf.Arg.ClntUUID = data
 	buf.Arg.CancelID = c.cancelID.Add(1)
 	buf.Arg.NumParams = teeNumParams
 	if err := drv.ioctlBuf(fd, teeIOCOpenSession, unsafe.Pointer(&buf), unsafe.Sizeof(buf)); err != nil { //nolint:gosec // the TEE ioctl ABI passes the struct's address to the kernel
@@ -343,10 +363,19 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 }
 
 // vaultWipe has the vault wipe and forget the item it holds under name.
-// A destroy outlives the caller's context: the wipe runs to completion
-// even when ctx is already done, so no item is left behind.
+// A destroy outlives the caller's context: the wipe runs even when ctx is
+// already done, so no item is left behind, but gives up after
+// c.wipeTimeout (vaultWipeTimeout when unset) with
+// context.DeadlineExceeded.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
-	ctx = context.WithoutCancel(ctx)
+	// Detached from ctx, so a done context still wipes; bounded, so a
+	// hung TA cannot hold Close or Sweep forever.
+	limit := c.wipeTimeout
+	if limit <= 0 {
+		limit = vaultWipeTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
 	if err := c.lock(ctx); err != nil {
 		return err
 	}

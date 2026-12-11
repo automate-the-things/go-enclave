@@ -28,9 +28,18 @@ const (
 // teeIOCtlLoginPublic is TEEC_LOGIN_PUBLIC (TEE_IOCTL_LOGIN_PUBLIC).
 const teeIOCtlLoginPublic = 0
 
-// teeIOCtlLoginApplication is TEEC_LOGIN_APPLICATION
-// (TEE_IOCTL_LOGIN_APPLICATION): the TEE identifies the calling application.
-const teeIOCtlLoginApplication = 4
+// The other TEE_IOCTL_LOGIN_* methods of linux-uapi-tee.h. The kernel's TEE
+// core computes a client identity only for PUBLIC, USER and GROUP (and
+// REE_KERNEL, which user space cannot ask for); it refuses the three
+// application logins with EINVAL. For GROUP, the first bytes of clnt_uuid
+// carry the gid, in host order, and the caller must be in that group.
+const (
+	teeIOCtlLoginUser             = 1
+	teeIOCtlLoginGroup            = 2
+	teeIOCtlLoginApplication      = 4
+	teeIOCtlLoginUserApplication  = 5
+	teeIOCtlLoginGroupApplication = 6
+)
 
 // teeIOCtlUUIDLen is TEE_IOCTL_UUID_LEN.
 const teeIOCtlUUIDLen = 16
