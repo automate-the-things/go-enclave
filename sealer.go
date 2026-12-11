@@ -156,6 +156,10 @@ var _ Sealer = (*envelopeSealer)(nil)
 type sealerState struct {
 	mode Mode
 
+	// params are the AEAD every seal uses and the KEK derivation of the
+	// wrapping key, fixed at construction.
+	params SealingParameters
+
 	// Exactly one of kp / ru is non-nil, fixed at construction with the
 	// matching protect and unprotect.
 	kp KeyProtector
@@ -221,6 +225,11 @@ type sealerConfig struct {
 	kekLimit    uint64
 	kekLimitSet bool
 
+	aead    SealingAEAD
+	aeadSet bool
+	kdf     KEKDerivation
+	kdfSet  bool
+
 	backend        Backend
 	backendSet     bool
 	requireErasure bool
@@ -260,6 +269,25 @@ func WithRootUnsealer(ru RootUnsealer) SealerOption {
 // short crypto-period costs bytes per generation, not locked pages.
 func WithKEKRotationLimit(n uint64) SealerOption {
 	return func(c *sealerConfig) { c.kekLimit, c.kekLimitSet = n, true }
+}
+
+// WithAEAD selects the AEAD every seal uses; the default is [AEADAES256GCM].
+// Each envelope records it, so a value opens with the AEAD it was sealed
+// with. An identifier outside the allowed set is refused by NewSealer with
+// [ErrUnsupportedAlgorithm], and [AEADChaCha20Poly1305], which this build does
+// not provide, with [ErrAlgorithmUnavailable]; both as an [*AlgorithmError].
+func WithAEAD(a SealingAEAD) SealerOption {
+	return func(c *sealerConfig) { c.aead, c.aeadSet = a, true }
+}
+
+// WithKEKDerivation selects how a [ModeRootKey] sealer derives its
+// KEK-wrapping key from the root: [KEKDerivationHKDFSHA256] (the default),
+// [KEKDerivationHKDFSHA384] or [KEKDerivationHKDFSHA512]. Each envelope
+// records it. Any other identifier is refused by NewSealer with
+// [ErrUnsupportedAlgorithm] as an [*AlgorithmError]; with [ModePerOperation],
+// which derives no KEK, the option is [ErrInvalidSealerOption].
+func WithKEKDerivation(d KEKDerivation) SealerOption {
+	return func(c *sealerConfig) { c.kdf, c.kdfSet = d, true }
 }
 
 // WithBackend makes b hold the keys of a [ModeRootKey] sealer: its wrapping
@@ -363,6 +391,23 @@ func newEnvelopeSealer(opts ...SealerOption) (*envelopeSealer, error) {
 			return nil, ErrInvalidRotationLimit
 		}
 		s.kekLimit = cfg.kekLimit
+	}
+
+	s.params = headerlessParameters(s.mode)
+	if cfg.aeadSet {
+		if err := cfg.aead.check(); err != nil {
+			return nil, err
+		}
+		s.params.AEAD = cfg.aead
+	}
+	if cfg.kdfSet {
+		if s.mode != ModeRootKey {
+			return nil, ErrInvalidSealerOption
+		}
+		if _, err := cfg.kdf.hash(); err != nil {
+			return nil, err
+		}
+		s.params.KEKDerivation = cfg.kdf
 	}
 
 	if cfg.backendSet {
@@ -626,7 +671,13 @@ func (s *envelopeSealer) seal(ctx context.Context, version uint8, size int, read
 		return nil, err
 	}
 
-	aad, err := sealedAAD(version, blob)
+	// Only version 3 records the sealer's parameters; a headerless envelope
+	// is sealed with the default it opens with.
+	params := s.params
+	if version != sealedVersionV3 {
+		params = headerlessParameters(s.mode)
+	}
+	aad, err := envelopeAAD(version, params, blob)
 	if err != nil {
 		s.releaseBlob(blob)
 		return nil, err
@@ -661,7 +712,7 @@ func (s *envelopeSealer) seal(ctx context.Context, version uint8, size int, read
 
 	return &sealedValue{sealedState: &sealedState{
 		sealer: s, sealed: sealed, blob: blob, size: size,
-		version: version, sealedAtGen: sealedAtGen,
+		version: version, params: params, sealedAtGen: sealedAtGen,
 	}}, nil
 }
 
@@ -699,16 +750,21 @@ func rewrite(b *byte, v byte) {
 }
 
 // open recovers an envelope into a frozen enclave with no lock held, allocating the admitted destination first; a is nil for [Sealed.Open].
-func (s *envelopeSealer) open(ctx context.Context, version uint8, blob, sealed []byte, size int, dst func(int) (*lockedRegion, error), freeze bool) (*lockedRegion, error) {
+func (s *envelopeSealer) open(ctx context.Context, version uint8, params SealingParameters, blob, sealed []byte, size int, dst func(int) (*lockedRegion, error), freeze bool) (*lockedRegion, error) {
 	if err := contextFailure[OpenError](ctx, nil); err != nil {
 		return nil, err
 	}
 	if err := s.usable(); err != nil {
 		return nil, err
 	}
-	// Before the destination or any key: an unknown version allocates nothing.
-	aad, err := sealedAAD(version, blob)
+	// Before the destination or any key: an unknown version or parameter
+	// allocates nothing.
+	aad, err := envelopeAAD(version, params, blob)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.opensWith(version, params); err != nil {
+		Wipe(aad)
 		return nil, err
 	}
 	defer Wipe(aad)
@@ -754,6 +810,32 @@ func (s *envelopeSealer) open(ctx context.Context, version uint8, blob, sealed [
 		return nil, destroyOnFailure(err, out)
 	}
 	return out, nil
+}
+
+// opensWith refuses an envelope whose parameters this sealer cannot open
+// with, before any key is touched. A headerless envelope opens with the
+// default for the mode. An AEAD or KEK derivation outside the allowed set,
+// or one this build does not provide, is an [*AlgorithmError]; a KEK
+// derivation other than the one this sealer's wrapping key came from cannot
+// authenticate, and is ErrSealedAuthentication, as a generation the sealer
+// does not hold is.
+func (s *envelopeSealer) opensWith(version uint8, params SealingParameters) error {
+	if version != sealedVersionV3 {
+		params = headerlessParameters(s.mode)
+	} else {
+		if err := params.AEAD.check(); err != nil {
+			return err
+		}
+		if params.KEKDerivation != KEKDerivationNone {
+			if _, err := params.KEKDerivation.hash(); err != nil {
+				return err
+			}
+		}
+	}
+	if params.KEKDerivation != s.params.KEKDerivation {
+		return ErrSealedAuthentication
+	}
+	return nil
 }
 
 // openable reports whether the in-process key material this sealer depends on is still there.

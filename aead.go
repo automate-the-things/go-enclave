@@ -12,8 +12,116 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/sha512"
+	"hash"
 	"math"
+	"strconv"
 )
+
+// SealingAEAD identifies the AEAD that seals a value under its data key. It
+// is recorded in each envelope's header. The zero value names no AEAD.
+type SealingAEAD uint8
+
+const (
+	// AEADAES256GCM is AES-256-GCM (NIST SP 800-38D) with a random 96-bit
+	// nonce, the default.
+	AEADAES256GCM SealingAEAD = 1
+
+	// AEADChaCha20Poly1305 is ChaCha20-Poly1305 (RFC 8439). It is in the
+	// allowed set outside FIPS 140 mode, but this build does not provide it:
+	// sealing and opening refuse it with [ErrAlgorithmUnavailable].
+	AEADChaCha20Poly1305 SealingAEAD = 2
+)
+
+// String returns the AEAD's name, or SealingAEAD(n) for an identifier
+// outside the allowed set.
+func (a SealingAEAD) String() string {
+	switch a {
+	case AEADAES256GCM:
+		return "AES-256-GCM"
+	case AEADChaCha20Poly1305:
+		return "ChaCha20-Poly1305"
+	}
+	return "SealingAEAD(" + strconv.Itoa(int(a)) + ")"
+}
+
+// check refuses an AEAD this build cannot seal or open with.
+func (a SealingAEAD) check() error {
+	switch a {
+	case AEADAES256GCM:
+		return nil
+	case AEADChaCha20Poly1305:
+		return &AlgorithmError{Name: a.String(), Unavailable: true}
+	}
+	return &AlgorithmError{Name: a.String()}
+}
+
+// KEKDerivation identifies how a [ModeRootKey] sealer derives its
+// KEK-wrapping key from the root (RFC 5869 HKDF over the named hash). It is
+// recorded in each envelope's header.
+type KEKDerivation uint8
+
+const (
+	// KEKDerivationNone is recorded by a [ModePerOperation] sealer, whose
+	// KeyProtector protects each data key and which derives no KEK.
+	KEKDerivationNone KEKDerivation = 0
+
+	// KEKDerivationHKDFSHA256 is HKDF-SHA-256, the [ModeRootKey] default.
+	KEKDerivationHKDFSHA256 KEKDerivation = 1
+
+	// KEKDerivationHKDFSHA384 is HKDF-SHA-384.
+	KEKDerivationHKDFSHA384 KEKDerivation = 2
+
+	// KEKDerivationHKDFSHA512 is HKDF-SHA-512.
+	KEKDerivationHKDFSHA512 KEKDerivation = 3
+)
+
+// String returns the derivation's name, or KEKDerivation(n) for an
+// identifier outside the allowed set.
+func (d KEKDerivation) String() string {
+	switch d {
+	case KEKDerivationNone:
+		return "none"
+	case KEKDerivationHKDFSHA256:
+		return "HKDF-SHA-256"
+	case KEKDerivationHKDFSHA384:
+		return "HKDF-SHA-384"
+	case KEKDerivationHKDFSHA512:
+		return "HKDF-SHA-512"
+	}
+	return "KEKDerivation(" + strconv.Itoa(int(d)) + ")"
+}
+
+// hash returns the HKDF hash of an HKDF derivation, and refuses any other
+// identifier, KEKDerivationNone included.
+func (d KEKDerivation) hash() (func() hash.Hash, error) {
+	switch d {
+	case KEKDerivationHKDFSHA256:
+		return sha256.New, nil
+	case KEKDerivationHKDFSHA384:
+		return sha512.New384, nil
+	case KEKDerivationHKDFSHA512:
+		return sha512.New, nil
+	}
+	return nil, &AlgorithmError{Name: d.String()}
+}
+
+// SealingParameters names the sealing AEAD and the KEK derivation of a
+// sealed value ([Sealed.Parameters]).
+type SealingParameters struct {
+	AEAD          SealingAEAD
+	KEKDerivation KEKDerivation
+}
+
+// headerlessParameters are what an envelope without the header (versions 0
+// and 2) opens with: AES-256-GCM, and HKDF-SHA-256 in ModeRootKey.
+func headerlessParameters(mode Mode) SealingParameters {
+	if mode == ModeRootKey {
+		return SealingParameters{AEAD: AEADAES256GCM, KEKDerivation: KEKDerivationHKDFSHA256}
+	}
+	return SealingParameters{AEAD: AEADAES256GCM, KEKDerivation: KEKDerivationNone}
+}
 
 // maxSealedPlaintext is AES-GCM's per-message plaintext ceiling. Typed uint64
 // because it does not fit in a 32-bit int.
