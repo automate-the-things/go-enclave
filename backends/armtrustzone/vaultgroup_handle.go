@@ -108,14 +108,23 @@ func (h *vaultHandle) EqualTo(other []byte) (bool, error) {
 func (h *vaultHandle) Destroy() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.destroyLocked()
+	return h.destroyLocked(true)
 }
 
-func (h *vaultHandle) destroyLocked() error {
+// destroyLocked wipes the item, waiting for the vault session when wait is
+// set and otherwise returning errSessionBusy if a call holds it. An item
+// the vault no longer holds is already destroyed.
+func (h *vaultHandle) destroyLocked(wait bool) error {
 	if h.destroyed.Load() {
 		return nil
 	}
-	if err := h.backend.vault.vaultWipe(context.Background(), h.name); err != nil {
+	var err error
+	if wait {
+		err = h.backend.vault.vaultWipe(context.Background(), h.name)
+	} else {
+		err = h.backend.vault.vaultTryWipe(h.name)
+	}
+	if err != nil && !errors.Is(err, ErrVaultItemUnknown) {
 		return err
 	}
 	h.destroyed.Store(true)
@@ -171,10 +180,12 @@ func (b *Backend) Sweep(ctx context.Context) (int, error) {
 	return b.sweep(false)
 }
 
-// sweep releases the live vault items and, unless vaultOnly, the live
-// Random handles. A handle a call in flight holds, or whose wipe failed,
-// counts as held; a closed vault session is not an error.
-func (b *Backend) sweep(vaultOnly bool) (int, error) {
+// sweep releases the live vault items and, unless closing, the live Random
+// handles. Sweep never waits: a handle a call in flight holds, or an item
+// whose wipe finds the session busy or fails, counts as held. Close
+// (closing) waits for the session, within the wipe's bound. A closed vault
+// session is not an error.
+func (b *Backend) sweep(closing bool) (int, error) {
 	held := 0
 	var errs []error
 	for _, h := range b.live.snapshot() {
@@ -184,14 +195,18 @@ func (b *Backend) sweep(vaultOnly bool) (int, error) {
 				held++
 				continue
 			}
-			err := v.destroyLocked()
+			err := v.destroyLocked(closing)
 			v.mu.Unlock()
-			if err != nil && !errors.Is(err, ErrBackendClosed) {
+			switch {
+			case err == nil, errors.Is(err, ErrBackendClosed):
+			case errors.Is(err, errSessionBusy):
+				held++
+			default:
 				held++
 				errs = append(errs, err)
 			}
 		case *handle:
-			if vaultOnly {
+			if closing {
 				continue
 			}
 			if err := v.Destroy(); err != nil {

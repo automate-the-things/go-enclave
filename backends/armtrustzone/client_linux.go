@@ -374,6 +374,18 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 // c.wipeTimeout (vaultWipeTimeout when unset) with
 // context.DeadlineExceeded.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
+	return c.vaultWipeWith(ctx, name, true)
+}
+
+// vaultTryWipe is vaultWipe for Sweep: when another call holds the
+// session it returns errSessionBusy at once instead of waiting.
+func (c *client) vaultTryWipe(name itemName) error {
+	return c.vaultWipeWith(context.Background(), name, false)
+}
+
+// vaultWipeWith wipes name, waiting for the session when wait is set and
+// otherwise returning errSessionBusy if a call holds it.
+func (c *client) vaultWipeWith(ctx context.Context, name itemName, wait bool) error {
 	// Detached from ctx, so a done context still wipes; bounded, so a
 	// hung TA cannot hold Close or Sweep forever.
 	limit := c.wipeTimeout
@@ -382,8 +394,12 @@ func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
-	if err := c.lock(ctx); err != nil {
-		return err
+	if wait {
+		if err := c.lock(ctx); err != nil {
+			return err
+		}
+	} else if !c.tryLock() {
+		return errSessionBusy
 	}
 	defer c.unlock()
 	if c.closed {
@@ -571,7 +587,17 @@ func (c *client) lock(ctx context.Context) error {
 	}
 }
 
-// unlock releases the session lock taken by lock.
+// tryLock takes the session lock if no call holds it, without waiting.
+func (c *client) tryLock() bool {
+	select {
+	case c.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// unlock releases the session lock taken by lock or tryLock.
 func (c *client) unlock() { <-c.sem }
 
 // deviceError is a DeviceError for a refused TEE ioctl.

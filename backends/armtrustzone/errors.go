@@ -314,6 +314,10 @@ func vaultError(err error) error {
 	return err
 }
 
+// errSessionBusy is a non-waiting wipe's answer when a call in flight holds
+// the vault session; Sweep counts the item as held.
+var errSessionBusy = errors.New("armtrustzone: a call in flight holds the vault session")
+
 // ErrBackendClosed reports a call on a [Backend] after its Close.
 var ErrBackendClosed = errors.New("armtrustzone: the backend is closed")
 

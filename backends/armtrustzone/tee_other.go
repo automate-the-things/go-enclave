@@ -48,4 +48,8 @@ func (*client) vaultWipe(context.Context, itemName) error {
 	return &PlatformError{GOOS: runtime.GOOS}
 }
 
+func (*client) vaultTryWipe(itemName) error {
+	return &PlatformError{GOOS: runtime.GOOS}
+}
+
 func (*client) close() error { return &PlatformError{GOOS: runtime.GOOS} }
