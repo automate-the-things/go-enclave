@@ -17,6 +17,13 @@ and run under bash with their inputs set.
       toolchain job and takes IMAGE_REF, IMAGE_TAR and IMAGE_ID; a consumer
       that cannot take a handed-over image fails and never builds (its build
       step run against a stub make); a loaded image with another id fails.
+      ci-image-cache.sh v10: the id is the image's config digest, which both
+      image stores share: a file a containerd-store builder saved loads on a
+      classic-store consumer (go-enclave's OP-TEE job) and the other way
+      round; a file whose config is not IMAGE_ID is refused before the load,
+      a tag that names another image after the load is refused, and so are a
+      config blob that is not its digest and an index with a second runnable
+      image.
   T4  the read path tries main's tag for the content hash: `<hash>-main`,
       with <hash> from `make -s toolchain-hash` when the Makefile defines it
       (trusted-firmware's `<hash>-pr` local tag reads `<hash>-main`, never
@@ -77,9 +84,13 @@ scripts in either layout. No check and no path is hand-edited.
 Run: python3 -I software/templates/github-actions/testdata/ci-v185-tests.py
 (in a repository: python3 -I <its testdata dir>/ci-v185-tests.py)
 """
+import hashlib
+import io
+import json
 import os
 import re
 import shutil
+import tarfile
 import subprocess
 import sys
 import tempfile
@@ -237,8 +248,16 @@ image)
     cat "$r"; exit 0
   fi
   exit 0 ;;
-load) f=${@: -1}; read -r t id < "$f"; echo "$id" > "$st/$(key "$t")"; exit 0 ;;
-save) o=$3; t=$4; r=$(ref "$t") || exit 1; printf '%s %s\n' "$t" "$(cat "$r")" > "$o"; exit 0 ;;
+# v10: load records the id the stub's image store (STUB_STORE: classic, the
+# config digest; containerd, index.json's target) gives the archive's image,
+# or STUB_LOAD_ID (a tag another job moved); save writes the archive back
+# (an image no archive made: its tag and id, all publish's scan stub reads).
+load) f=${@: -1}; out=$(python3 -I "$STUB_DIR/load.py" "$f" "${STUB_STORE:-classic}") || exit 1
+  t=${out%% *}; echo "${STUB_LOAD_ID:-${out#* }}" > "$st/$(key "$t")"
+  mkdir -p "$STUB_DIR/tars"; cp "$f" "$STUB_DIR/tars/$(key "$t")"; exit 0 ;;
+save) o=$3; t=$4; r=$(ref "$t") || exit 1
+  if [ -f "$STUB_DIR/tars/$(key "$t")" ]; then cp "$STUB_DIR/tars/$(key "$t")" "$o"; else printf '%s %s\n' "$t" "$(cat "$r")" > "$o"; fi
+  exit 0 ;;
 pull) t=${@: -1}; echo "sha256:pulled" > "$st/$(key "$t")"; exit 0 ;;
 tag) r=$(ref "$2") || exit 1; cp "$r" "$st/$(key "$3")"; exit 0 ;;
 login) cat >/dev/null; exit 0 ;;
@@ -266,12 +285,76 @@ exit 0
 """
 
 
+# v10: what `docker load` reports per image store: the archive's tag and id.
+LOAD = r"""import json, sys, tarfile
+tf = tarfile.open(sys.argv[1])
+man = json.load(tf.extractfile("manifest.json"))[0]
+if sys.argv[2] == "classic":
+    iid = "sha256:" + man["Config"].rsplit("/", 1)[-1].removesuffix(".json")
+else:
+    iid = json.load(tf.extractfile("index.json"))["manifests"][0]["digest"]
+print(man["RepoTags"][0], iid)
+"""
+
+
+def image_tar(path, tag, content="toolchain", store="containerd", extra=None, bad_config=False):
+    """A docker save archive of one image, as each image store writes it.
+
+    containerd: index.json names an OCI index of the image manifest and an
+    attestation manifest (BuildKit's default); classic: index.json names the
+    image manifest. extra adds a second runnable manifest with that content
+    to the index. bad_config stores a config blob whose sha256 is not its
+    name. Returns (config digest, the id the builder's store reports).
+    """
+    blobs = {}
+
+    def put(obj):
+        b = json.dumps(obj, sort_keys=True).encode()
+        h = hashlib.sha256(b).hexdigest()
+        blobs[h] = b
+        return {"digest": "sha256:" + h, "size": len(b)}
+
+    def image(c, plat="amd64"):
+        cfg = put({"architecture": plat, "os": "linux", "config": {"Labels": {"content": c}}, "rootfs": {"type": "layers", "diff_ids": []}})
+        man = put({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                   "config": dict(cfg, mediaType="application/vnd.oci.image.config.v1+json"), "layers": []})
+        return cfg, dict(man, mediaType="application/vnd.oci.image.manifest.v1+json",
+                         platform={"architecture": plat, "os": "linux"})
+
+    cfg, man = image(content)
+    if bad_config:
+        blobs[cfg["digest"][7:]] = b'{"tampered": true}'
+    if store == "classic":
+        top = man
+    else:
+        att = put({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                   "config": put({"predicate": "provenance"}), "layers": []})
+        kids = [man, dict(att, mediaType="application/vnd.oci.image.manifest.v1+json",
+                          platform={"architecture": "unknown", "os": "unknown"},
+                          annotations={"vnd.docker.reference.type": "attestation-manifest"})]
+        if extra:
+            kids.append(image(extra, "arm64")[1])
+        top = dict(put({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": kids}),
+                   mediaType="application/vnd.oci.image.index.v1+json")
+    files = {"blobs/sha256/" + h: b for h, b in blobs.items()}
+    files["index.json"] = json.dumps({"schemaVersion": 2, "manifests": [top]}).encode()
+    files["manifest.json"] = json.dumps([{"Config": "blobs/sha256/" + cfg["digest"][7:], "RepoTags": [tag], "Layers": []}]).encode()
+    with tarfile.open(path, "w") as tf:
+        for name, b in files.items():
+            ti = tarfile.TarInfo(name)
+            ti.size = len(b)
+            tf.addfile(ti, io.BytesIO(b))
+    return cfg["digest"], top["digest"] if store == "containerd" else cfg["digest"]
+
+
 def sandbox(d, toolchain_hash_target=False):
     repo = os.path.join(d, "repo")
     os.makedirs(os.path.join(repo, "scripts"))
     os.makedirs(os.path.join(d, "bin"))
     if CACHE:
         shutil.copy(CACHE, os.path.join(repo, "scripts", "ci-image-cache.sh"))
+    with open(os.path.join(d, "load.py"), "w") as f:
+        f.write(LOAD)
     for name, body in (("make", MAKE), ("docker", DOCKER), ("curl", CURL)):
         p = os.path.join(d, "bin", name)
         with open(p, "w") as f:
@@ -308,11 +391,16 @@ def run_cache(args, toolchain_hash_target=False, held=(), **kw):
         if fails is not None:
             with open(os.path.join(d, "pushfails"), "w") as f:
                 f.write(str(fails))
-        tar = kw.pop("TAR_CONTENT", None)
+        tar = kw.pop("TAR", None)   # v10: (tag, image_tar keywords), the handed-over file
         if tar is not None:
-            with open(os.path.join(d, "img.tar"), "w") as f:
-                f.write(tar)
+            image_tar(os.path.join(d, "img.tar"), tar[0], **tar[1])
             env["IMAGE_TAR"] = os.path.join(d, "img.tar")
+        for tag, opts in kw.pop("SAVED", ()):   # v10: an image the daemon holds as its store saves it
+            os.makedirs(os.path.join(d, "tars"), exist_ok=True)
+            k = tag.replace("/", "_").replace(":", "_").replace("@", "_")
+            _, iid = image_tar(os.path.join(d, "tars", k), tag, **opts)
+            with open(os.path.join(d, "daemon", k), "w") as f:
+                f.write(iid + "\n")
         env.update(kw)
         r = subprocess.run(["bash", "scripts/ci-image-cache.sh", *args], cwd=repo, env=env, capture_output=True, text=True)
         log = open(os.path.join(d, "log")).read().splitlines() if os.path.exists(os.path.join(d, "log")) else []
@@ -393,15 +481,39 @@ for name in BUILD_STEP_JOBS:
         check(r.returncode == 0 and log.count("BUILD docker-build-toolchain") == 1,
               f"T3 {name}: a pool job builds from its host's cache (ruling 862), once")
 if CACHE:   # v1.86.0: data script_paths (a recipe repository tests its recipes itself)
-    rc, out, err, log = run_cache(["pull"], TAR_CONTENT="repo-toolchain:abc sha256:built\n", IMAGE_ID="sha256:built")
-    check(rc == 0 and not builds(log) and not [l for l in log if l.startswith("curl")],
-          f"T3 a consumer loads the run's one build and builds nothing ({rc}, {err})")
-    rc, out, err, log = run_cache(["pull"], TAR_CONTENT="repo-toolchain:abc sha256:other\n", IMAGE_ID="sha256:built")
-    check(rc != 0 and "not the builder's" in err, f"T3 an image with another id is refused ({rc}, {err})")
-    rc, out, err, log = run_cache(["pull"], IMAGE_TAR="/nonexistent/img.tar", IMAGE_ID="sha256:built")
+    TCT = "repo-toolchain:abc"
+    with tempfile.TemporaryDirectory() as d:
+        BUILT, BUILT_INDEX = image_tar(os.path.join(d, "t"), TCT)
+    # The handover, from either builder store to either consumer store.
+    for built in ("containerd", "classic"):
+        for consumer in ("classic", "containerd"):
+            rc, out, err, log = run_cache(["pull"], TAR=(TCT, {"store": built}), IMAGE_ID=BUILT, STUB_STORE=consumer)
+            check(rc == 0 and not builds(log) and not [l for l in log if l.startswith("curl")] and f"config {BUILT}" in out,
+                  f"T3 a {consumer}-store consumer loads a {built}-store build and builds nothing ({rc}, {err})")
+    # v10: save prints the config digest whatever the builder's store, never
+    # the containerd store's index digest (go-enclave PR 689's OP-TEE job).
+    for store in ("containerd", "classic"):
+        with tempfile.TemporaryDirectory() as o:
+            rc, out, err, log = run_cache(["save", "toolchain", os.path.join(o, "t.tar")], SAVED=[(TCT, {"store": store})])
+        check(rc == 0 and out.strip() == BUILT, f"T3 save on the {store} store prints the config digest ({rc}, {out!r}, {err})")
+    check(BUILT != BUILT_INDEX, "T3 the containerd store's id is not the config digest (the case v10 fixes)")
+    # Different content under the same tag: refused before it is loaded.
+    rc, out, err, log = run_cache(["pull"], TAR=(TCT, {"content": "other"}), IMAGE_ID=BUILT, STUB_STORE="classic")
+    check(rc != 0 and "not the builder's" in err and not [l for l in log if l.startswith("docker load")],
+          f"T3 an image with other content under the same tag is refused and never loaded ({rc}, {err})")
+    # The tag names another image after the load (a shared daemon): refused.
+    for consumer in ("classic", "containerd"):
+        rc, out, err, log = run_cache(["pull"], TAR=(TCT, {}), IMAGE_ID=BUILT, STUB_STORE=consumer, STUB_LOAD_ID="sha256:" + "e" * 64)
+        check(rc != 0 and "not the builder's" in err, f"T3 a {consumer}-store tag that names another image after the load is refused ({rc}, {err})")
+    rc, out, err, log = run_cache(["pull"], TAR=(TCT, {"bad_config": True}), IMAGE_ID=BUILT)
+    check(rc != 0 and "sha256 is not its name" in err and not [l for l in log if l.startswith("docker load")],
+          f"T3 a config blob that is not its digest is refused ({rc}, {err})")
+    rc, out, err, log = run_cache(["pull"], TAR=(TCT, {"extra": "other"}), IMAGE_ID=BUILT, STUB_STORE="containerd")
+    check(rc != 0 and "not the builder's" in err, f"T3 an index with a second runnable image is refused ({rc}, {err})")
+    rc, out, err, log = run_cache(["pull"], TAR=(TCT, {}), IMAGE_ID=BUILT_INDEX, STUB_STORE="containerd")
+    check(rc != 0 and not [l for l in log if l.startswith("docker load")], f"T3 a store-specific id is not an IMAGE_ID ({rc}, {err})")
+    rc, out, err, log = run_cache(["pull"], IMAGE_TAR="/nonexistent/img.tar", IMAGE_ID=BUILT)
     check(rc != 0 and not builds(log), "T3 a missing handover fails and never builds")
-    rc, out, err, log = run_cache(["save", "toolchain", "/dev/null"], held=[("repo-toolchain:abc", "sha256:built")])
-    check(rc == 0 and out.strip() == "sha256:built", f"T3 save prints the image id ({rc}, {out!r}, {err})")
 
 # ---- T4 the read path tries main's tag for the content hash -----------------
 if CACHE:   # v1.86.0: data script_paths (a recipe repository tests its recipes itself)
@@ -502,7 +614,9 @@ if IT_FAMILY:   # v1.86.0: data it_family
           "T6 a queue run skips integration-image only when both it and integration were proven")
     check("integration-image=Integration image [" in pre, "T6 integration-image is in MQ_PROOF_JOBS")
     if CACHE:   # v1.86.0: data script_paths (a recipe repository tests its recipes itself)
-        rc, out, err, log = run_cache(["pull", "it"], TAR_CONTENT="repo-ci-it:def sha256:itb\n", IMAGE_ID="sha256:itb")
+        with tempfile.TemporaryDirectory() as d:
+            ITB = image_tar(os.path.join(d, "t"), "repo-ci-it:def", content="it")[0]
+        rc, out, err, log = run_cache(["pull", "it"], TAR=("repo-ci-it:def", {"content": "it"}), IMAGE_ID=ITB)
         check(rc == 0 and not builds(log), "T6 integration loads the run's one integration build")
 
 # ---- T7 CI Gate requires every job ------------------------------------------

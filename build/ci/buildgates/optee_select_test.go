@@ -52,6 +52,7 @@ func TestScriptsOPTEESelect_SelectsWhatTheHarnessRuns(t *testing.T) {
 		{"the image script", []string{"scripts/devcontainer.sh"}, "", "true"},
 		{"the scripts' shared library", []string{"scripts/lib.sh"}, "", "true"},
 		{"a toolchain image input script", []string{"scripts/install-tools.sh"}, "", "true"},
+		{"the image hand-off script", []string{"scripts/ci-image-cache.sh"}, "", "true"},
 		{"the devcontainer", []string{"build/docker/devcontainer/Dockerfile"}, "", "true"},
 		{"the backend", []string{"backends/armtrustzone/optee_test.go"}, "", "true"},
 		{"the fixture script", []string{"scripts/optee-fixture.sh"}, "", "true"},
