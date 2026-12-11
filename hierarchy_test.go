@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"fmt"
 	"hash"
@@ -84,6 +85,39 @@ func TestDeriveWrappingKey_MatchesHKDF(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatal("deriveWrappingKey is not HKDF-SHA256 of the root under the salt and info")
+	}
+}
+
+// TestDeriveWrappingKeyWith_MatchesHKDF is a known-answer test of the KEK
+// derivation choice: each identifier derives HKDF under its own hash, and the
+// three derive different wrapping keys from the same root and salt.
+func TestDeriveWrappingKeyWith_MatchesHKDF(t *testing.T) {
+	root := bytes.Repeat([]byte{0x42}, RootKeyBytes)
+	salt := bytes.Repeat([]byte{0x24}, wrappingSaltBytes)
+	seen := make(map[string]KEKDerivation)
+	for _, c := range []struct {
+		kdf KEKDerivation
+		h   func() hash.Hash
+	}{
+		{KEKDerivationHKDFSHA256, sha256.New},
+		{KEKDerivationHKDFSHA384, sha512.New384},
+		{KEKDerivationHKDFSHA512, sha512.New},
+	} {
+		want, err := hkdf.Key(c.h, root, salt, wrappingKeyInfo, RootKeyBytes)
+		if err != nil {
+			t.Fatalf("hkdf.Key(%s): %v", c.kdf, err)
+		}
+		got := bytes.Clone(root)
+		if err := deriveWrappingKeyWith(c.kdf, got, salt); err != nil {
+			t.Fatalf("deriveWrappingKeyWith(%s): %v", c.kdf, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("deriveWrappingKeyWith(%s) is not %s of the root under the salt and info", c.kdf, c.kdf)
+		}
+		if prev, dup := seen[string(got)]; dup {
+			t.Errorf("deriveWrappingKeyWith(%s) and (%s) derive the same wrapping key", c.kdf, prev)
+		}
+		seen[string(got)] = c.kdf
 	}
 }
 
