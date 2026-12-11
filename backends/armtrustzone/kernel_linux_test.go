@@ -250,7 +250,7 @@ func TestOpenClientOnRefusals(t *testing.T) {
 		_, err := openClientOn(d, endpoint, teecUUID{})
 		var se *SessionError
 		if !errors.As(err, &se) || se.Code != teecErrorItemNotFound {
-			t.Fatalf("openClientOn = %v; want a SessionError %#x", err, teecErrorItemNotFound)
+			t.Fatalf("openClientOn = %v; want a SessionError %#x", err, uint32(teecErrorItemNotFound))
 		}
 		if !d.closed[d.devFD] {
 			t.Error("fd not closed")
