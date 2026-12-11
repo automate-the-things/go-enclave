@@ -2,9 +2,11 @@ package armtrustzone
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"runtime"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -26,7 +28,13 @@ type client struct {
 	closed  bool
 
 	cancelID atomic.Uint32
+	// wipeTimeout bounds vaultWipe; zero means vaultWipeTimeout.
+	wipeTimeout time.Duration
 }
+
+// vaultWipeTimeout bounds a vault WIPE, which runs detached from the
+// caller's context.
+const vaultWipeTimeout = 30 * time.Second
 
 // openClient opens endpoint, checks it is a GlobalPlatform TEE
 // (TEEC_InitializeContext), and opens a public-login session with the TA
@@ -37,6 +45,34 @@ func openClient(endpoint string, uuid teecUUID) (*client, error) {
 
 // openClientOn is openClient over drv.
 func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error) {
+	return openSessionOn(drv, endpoint, uuid, teeIOCtlLoginPublic)
+}
+
+// openVaultClientOn opens a session on the vault trusted application with
+// GROUP login as gid, which the caller must belong to (its effective gid,
+// by default). The vault refuses PUBLIC and USER login, and the kernel's
+// TEE core refuses the three application logins, so GROUP is the one login
+// both accept: the vault sees every process of the group as one client.
+func openVaultClientOn(drv teeDriver, endpoint string, gid uint32) (*client, error) {
+	uuid, err := parseUUID(vaultUUID)
+	if err != nil {
+		return nil, err
+	}
+	var data [teeIOCtlUUIDLen]byte
+	binary.NativeEndian.PutUint32(data[:], gid)
+	return openSessionWith(drv, endpoint, uuid, teeIOCtlLoginGroup, data)
+}
+
+// openSessionOn opens endpoint on drv and a session on the trusted
+// application uuid with the given TEE_IOCTL_LOGIN_* method and no
+// connection data.
+func openSessionOn(drv teeDriver, endpoint string, uuid teecUUID, login uint32) (*client, error) {
+	return openSessionWith(drv, endpoint, uuid, login, [teeIOCtlUUIDLen]byte{})
+}
+
+// openSessionWith is openSessionOn with data as clnt_uuid, the login's
+// connection data.
+func openSessionWith(drv teeDriver, endpoint string, uuid teecUUID, login uint32, data [teeIOCtlUUIDLen]byte) (*client, error) {
 	fd, err := drv.open(endpoint)
 	if err != nil {
 		return nil, &DeviceError{Endpoint: endpoint, Op: "open", Cause: os.NewSyscallError("open", err)}
@@ -56,7 +92,8 @@ func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error
 
 	var buf teeOpenSessionBuf
 	buf.Arg.UUID = uuid.octets()
-	buf.Arg.ClntLogin = teeIOCtlLoginPublic
+	buf.Arg.ClntLogin = login
+	buf.Arg.ClntUUID = data
 	buf.Arg.CancelID = c.cancelID.Add(1)
 	buf.Arg.NumParams = teeNumParams
 	if err := drv.ioctlBuf(fd, teeIOCOpenSession, unsafe.Pointer(&buf), unsafe.Sizeof(buf)); err != nil { //nolint:gosec // the TEE ioctl ABI passes the struct's address to the kernel
@@ -270,6 +307,158 @@ func (c *client) unseal(ctx context.Context, blob, ad, dst []byte) error {
 		return err
 	})
 	return unsealResult(err, got, len(dst))
+}
+
+// vaultStore stores item in the vault and returns the handle the vault
+// names it by.
+func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) {
+	if len(item) < vaultItemMin || len(item) > vaultItemMax {
+		return itemName{}, &SizeError{N: len(item)}
+	}
+	if err := c.lock(ctx); err != nil {
+		return itemName{}, err
+	}
+	defer c.unlock()
+	if c.closed {
+		return itemName{}, ErrBackendClosed
+	}
+	var name itemName
+	sizes, err := c.vaultInvoke(ctx, vaultCmdStore, []vaultSlot{
+		{attr: teeParamAttrTypeMemrefInput, buf: item, item: true},
+		{attr: teeParamAttrTypeMemrefOutput, buf: name[:]},
+	})
+	if err != nil {
+		return itemName{}, err
+	}
+	if sizes[1] != vaultHandleSize {
+		return itemName{}, &CommandError{Command: vaultCmdStore, Code: teecErrorBadFormat, Origin: OriginAPI}
+	}
+	return name, nil
+}
+
+// vaultFetch copies the item the vault holds under name into dst, which
+// must be the item's size. On any failure dst is cleared.
+func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) error {
+	if len(dst) < vaultItemMin || len(dst) > vaultItemMax {
+		return &SizeError{N: len(dst)}
+	}
+	if err := c.lock(ctx); err != nil {
+		return err
+	}
+	defer c.unlock()
+	if c.closed {
+		return ErrBackendClosed
+	}
+	sizes, err := c.vaultInvoke(ctx, vaultCmdFetch, []vaultSlot{
+		{attr: teeParamAttrTypeMemrefInput, buf: name[:]},
+		{attr: teeParamAttrTypeMemrefOutput, buf: dst, item: true},
+	})
+	if err == nil && sizes[1] != uint64(len(dst)) {
+		err = &CommandError{Command: vaultCmdFetch, Code: teecErrorShortBuffer, Origin: OriginAPI}
+	}
+	if err != nil {
+		clear(dst)
+	}
+	return err
+}
+
+// vaultWipe has the vault wipe and forget the item it holds under name.
+// A destroy outlives the caller's context: the wipe runs even when ctx is
+// already done, so no item is left behind, but gives up after
+// c.wipeTimeout (vaultWipeTimeout when unset) with
+// context.DeadlineExceeded.
+func (c *client) vaultWipe(ctx context.Context, name itemName) error {
+	// Detached from ctx, so a done context still wipes; bounded, so a
+	// hung TA cannot hold Close or Sweep forever.
+	limit := c.wipeTimeout
+	if limit <= 0 {
+		limit = vaultWipeTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	if err := c.lock(ctx); err != nil {
+		return err
+	}
+	defer c.unlock()
+	if c.closed {
+		return ErrBackendClosed
+	}
+	_, err := c.vaultInvoke(ctx, vaultCmdWipe, []vaultSlot{
+		{attr: teeParamAttrTypeMemrefInput, buf: name[:]},
+	})
+	return err
+}
+
+// vaultSlot is one memref parameter of a vault command.
+type vaultSlot struct {
+	attr uint64
+	buf  []byte
+	// item marks the item's own buffer: registered in place when the
+	// driver allows, so the item never passes through driver shared
+	// memory.
+	item bool
+}
+
+// vaultInvoke runs cmd with slots as p0, p1 and so on, and returns the
+// size the TA reported in each. Slots go through one driver shared
+// memory allocation, which withDriverShm wipes before unmapping; the
+// item slot is registered in place instead when the driver allows.
+// Output slots are copied back only on success at their full size.
+func (c *client) vaultInvoke(ctx context.Context, cmd uint32, slots []vaultSlot) ([teeNumParams]uint64, error) {
+	var sizes [teeNumParams]uint64
+	item, itemID, direct := -1, int32(0), false
+	for i, s := range slots {
+		if s.item && len(s.buf) > 0 {
+			item = i
+		}
+	}
+	if item >= 0 && c.regMem {
+		// The driver holds the item's address for as long as the
+		// registration lives: keep it pinned until itemFD is closed
+		// (defers run in reverse, so the close comes first).
+		buf := slots[item].buf
+		var pin runtime.Pinner
+		defer pin.Unpin()
+		pin.Pin(unsafe.SliceData(buf)) //nolint:gosec // the item's backing array, len > 0; stays pinned until itemFD is closed
+		if itemFD, id, err := c.registerShm(buf); err == nil {
+			defer func() { _ = c.drv.close(itemFD) }()
+			itemID, direct = id, true
+		}
+		// Otherwise the driver refused these pages (secretmem pages
+		// cannot be pinned): the item goes through shm.
+	}
+	size := 0
+	for i, s := range slots {
+		if i != item || !direct {
+			size += len(s.buf)
+		}
+	}
+	err := c.withDriverShm(size, func(id int32, shm []byte) error {
+		var params [teeNumParams]teeParam
+		var offs [teeNumParams]int
+		off := 0
+		for i, s := range slots {
+			if i == item && direct {
+				params[i] = memref(s.attr, itemID, 0, len(s.buf))
+				continue
+			}
+			offs[i] = off
+			if s.attr == teeParamAttrTypeMemrefInput {
+				copy(shm[off:], s.buf)
+			}
+			params[i] = memref(s.attr, id, off, len(s.buf))
+			off += len(s.buf)
+		}
+		err := c.invoke(ctx, cmd, &params)
+		for i, s := range slots {
+			sizes[i] = params[i].B
+			if err == nil && s.attr == teeParamAttrTypeMemrefOutput && (i != item || !direct) && params[i].B == uint64(len(s.buf)) {
+				copy(s.buf, shm[offs[i]:offs[i]+len(s.buf)])
+			}
+		}
+		return err
+	})
+	return sizes, err
 }
 
 // withDriverShm allocates size bytes of driver shared memory, maps it and

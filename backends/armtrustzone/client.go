@@ -21,6 +21,48 @@ const (
 // uuidLen is the length of a UUID in octets.
 const uuidLen = 16
 
+// The vault trusted application's published interface, as
+// docs/reference/tfw_vault_ta.h defines it.
+const (
+	// vaultUUID is TFW_VAULT_TA_UUID.
+	vaultUUID = "5d6a0cd6-896f-4bf2-853c-320dfd1fd741"
+
+	// vaultCmdGetInfo is TFW_VAULT_TA_CMD_GET_INFO: p0 VALUE_OUTPUT with
+	// a the interface version and b the flags.
+	vaultCmdGetInfo = 0x1
+	// vaultCmdStore is TFW_VAULT_TA_CMD_STORE: p0 MEMREF_INPUT the item,
+	// p1 MEMREF_OUTPUT the 16-byte handle.
+	vaultCmdStore = 0x2
+	// vaultCmdFetch is TFW_VAULT_TA_CMD_FETCH: p0 MEMREF_INPUT the handle,
+	// p1 MEMREF_OUTPUT the item.
+	vaultCmdFetch = 0x3
+	// vaultCmdWipe is TFW_VAULT_TA_CMD_WIPE: p0 MEMREF_INPUT the handle.
+	vaultCmdWipe = 0x4
+
+	// vaultInterfaceVersion is TFW_VAULT_TA_INTERFACE_VERSION.
+	vaultInterfaceVersion = 1
+	// vaultInfoFlags is TFW_VAULT_TA_INFO_FLAGS.
+	vaultInfoFlags = 0
+
+	// vaultItemMin is TFW_VAULT_TA_ITEM_MIN.
+	vaultItemMin = 1
+	// vaultItemMax is TFW_VAULT_TA_ITEM_MAX.
+	vaultItemMax = 4096
+	// vaultHandleSize is TFW_VAULT_TA_HANDLE_SIZE.
+	vaultHandleSize = 16
+
+	// teecErrorAccessDenied is TEE_ERROR_ACCESS_DENIED, the vault's answer
+	// to a session opened with a login it does not accept.
+	teecErrorAccessDenied = 0xffff0001
+	// teecErrorItemNotFound is TEE_ERROR_ITEM_NOT_FOUND, the vault's answer
+	// to a handle it does not hold.
+	teecErrorItemNotFound = 0xffff0008
+)
+
+// itemName is a vault handle: the opaque name the vault returns for a
+// stored item.
+type itemName [vaultHandleSize]byte
+
 // teecUUID is TEEC_UUID: the RFC 9562 fields of a UUID.
 type teecUUID struct {
 	TimeLow          uint32

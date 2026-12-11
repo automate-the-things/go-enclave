@@ -6,7 +6,9 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"unsafe"
@@ -23,7 +25,6 @@ const (
 	fakeErrGeneric       uint32 = 0xffff0000 // TEE_ERROR_GENERIC
 	fakeErrBadParameters uint32 = 0xffff0006 // TEE_ERROR_BAD_PARAMETERS
 	fakeErrNotSupported  uint32 = 0xffff000a // TEE_ERROR_NOT_SUPPORTED
-	fakeErrItemNotFound  uint32 = 0xffff0008 // TEE_ERROR_ITEM_NOT_FOUND
 )
 
 // fakeTEE is a teeDriver that stands in for the Linux TEE driver and, behind
@@ -42,8 +43,11 @@ type fakeTEE struct {
 	aead   cipher.AEAD
 
 	mu         sync.Mutex
-	devs       map[int]bool   // open device fds
-	sessions   map[uint32]int // session → its device fd
+	devs       map[int]bool        // open device fds
+	sessions   map[uint32]int      // session → its device fd
+	vaultSess  map[uint32]bool     // sessions open on the vault TA
+	logins     []fakeLogin         // every OPEN_SESSION, in order
+	items      map[itemName][]byte // the items the fake vault holds
 	shms       map[int32]*fakeShm
 	nextFD     int
 	nextID     int32
@@ -116,16 +120,18 @@ func newFakeTEE(t testing.TB, regMem bool) *fakeTEE {
 		t.Fatal(err)
 	}
 	f := &fakeTEE{
-		regMem:   regMem,
-		aead:     aead,
-		devs:     map[int]bool{},
-		sessions: map[uint32]int{},
-		shms:     map[int32]*fakeShm{},
-		nextFD:   100,
-		nextID:   1,
-		failures: map[uint32]uint32{},
-		cancels:  map[uint32]chan struct{}{},
-		canceled: map[uint32]bool{},
+		regMem:    regMem,
+		aead:      aead,
+		devs:      map[int]bool{},
+		sessions:  map[uint32]int{},
+		vaultSess: map[uint32]bool{},
+		items:     map[itemName][]byte{},
+		shms:      map[int32]*fakeShm{},
+		nextFD:    100,
+		nextID:    1,
+		failures:  map[uint32]uint32{},
+		cancels:   map[uint32]chan struct{}{},
+		canceled:  map[uint32]bool{},
 	}
 	t.Cleanup(func() {
 		f.mu.Lock()
@@ -297,6 +303,7 @@ func (f *fakeTEE) ioctl(fd int, req uintptr, arg unsafe.Pointer) (int, error) {
 			return -1, unix.EINVAL
 		}
 		delete(f.sessions, a.Session)
+		delete(f.vaultSess, a.Session)
 		return 0, nil
 	}
 	f.faultf("unexpected ioctl %#x", req)
@@ -346,14 +353,66 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	if err != nil {
 		return err
 	}
-	if b.Arg.UUID != uuid.octets() || b.Arg.ClntLogin != teeIOCtlLoginPublic {
-		b.Arg.Ret, b.Arg.RetOrigin = fakeErrItemNotFound, OriginTEE
+	vault, err := parseUUID(vaultUUID)
+	if err != nil {
+		return err
+	}
+	gid := binary.NativeEndian.Uint32(b.Arg.ClntUUID[:4])
+	f.logins = append(f.logins, fakeLogin{uuid: b.Arg.UUID, login: b.Arg.ClntLogin, gid: gid})
+	// The kernel's TEE core, before the driver: it computes a client
+	// identity for PUBLIC, USER and GROUP only, refuses any other login
+	// with EINVAL, and refuses a group the caller is not in with EPERM.
+	switch b.Arg.ClntLogin {
+	case teeIOCtlLoginPublic, teeIOCtlLoginUser:
+	case teeIOCtlLoginGroup:
+		if !inEgroup(gid) {
+			return unix.EPERM
+		}
+	default:
+		return unix.EINVAL
+	}
+	isVault := false
+	switch {
+	case b.Arg.UUID == uuid.octets() && b.Arg.ClntLogin == teeIOCtlLoginPublic:
+	case b.Arg.UUID == vault.octets():
+		// The vault accepts the GROUP, APPLICATION, USER_APPLICATION and
+		// GROUP_APPLICATION logins, and refuses PUBLIC and USER.
+		switch b.Arg.ClntLogin {
+		case teeIOCtlLoginGroup, teeIOCtlLoginApplication, teeIOCtlLoginUserApplication, teeIOCtlLoginGroupApplication:
+			isVault = true
+		default:
+			b.Arg.Ret, b.Arg.RetOrigin = teecErrorAccessDenied, OriginTrustedApp
+			return nil
+		}
+	default:
+		b.Arg.Ret, b.Arg.RetOrigin = teecErrorItemNotFound, OriginTEE
 		return nil
 	}
 	f.nextSess++
 	f.sessions[f.nextSess] = fd
+	if isVault {
+		f.vaultSess[f.nextSess] = true
+	}
 	b.Arg.Session, b.Arg.Ret, b.Arg.RetOrigin = f.nextSess, teecSuccess, OriginTrustedApp
 	return nil
+}
+
+// inEgroup reports whether the process is in group gid, as the kernel's
+// in_egroup_p does: its effective gid or a supplementary group.
+func inEgroup(gid uint32) bool {
+	if uint32(os.Getegid()) == gid {
+		return true
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		return false
+	}
+	for _, g := range groups {
+		if uint32(g) == gid {
+			return true
+		}
+	}
+	return false
 }
 
 // invoke resolves the params' memrefs as the driver does, records the call
@@ -427,6 +486,10 @@ func (f *fakeTEE) invoke(fd int, b *teeInvokeBuf) (<-chan struct{}, error) {
 		ch := make(chan struct{})
 		f.cancels[b.Arg.CancelID] = ch
 		return ch, nil
+	}
+	if f.vaultSess[b.Arg.Session] {
+		b.Arg.Ret, b.Arg.RetOrigin = f.vault(b.Arg.Func, &b.Params, mems), OriginTrustedApp
+		return nil, nil
 	}
 	b.Arg.Ret, b.Arg.RetOrigin = f.ta(b.Arg.Func, &b.Params, mems), OriginTrustedApp
 	return nil, nil
@@ -503,6 +566,107 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 	return fakeErrNotSupported
 }
 
+// fakeLogin is one OPEN_SESSION: the TA it named and its login method.
+type fakeLogin struct {
+	uuid  [uuidLen]byte
+	login uint32
+	gid   uint32 // clnt_uuid's first four bytes, the GROUP login's gid
+}
+
+// loginsFor returns every OPEN_SESSION on uuid, in order.
+func (f *fakeTEE) loginsFor(uuid string) []fakeLogin {
+	u, err := parseUUID(uuid)
+	if err != nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []fakeLogin
+	for _, l := range f.logins {
+		if l.uuid == u.octets() {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// item returns a copy of the item the fake vault holds under name.
+func (f *fakeTEE) item(name itemName) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.items[name]
+	return bytes.Clone(v), ok
+}
+
+// itemCount returns how many items the fake vault holds.
+func (f *fakeTEE) itemCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.items)
+}
+
+// vault answers cmd as the vault TA of docs/reference/tfw_vault_ta.h
+// would, and returns the result code.
+func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumParams][]byte) uint32 {
+	var types [teeNumParams]uint64
+	for i := range params {
+		types[i] = params[i].Attr
+	}
+	inOut := [teeNumParams]uint64{teeParamAttrTypeMemrefInput, teeParamAttrTypeMemrefOutput}
+	switch cmd {
+	case vaultCmdGetInfo:
+		if types != [teeNumParams]uint64{teeParamAttrTypeValueOutput} {
+			return fakeErrBadParameters
+		}
+		params[0].A, params[0].B = vaultInterfaceVersion, vaultInfoFlags
+		return teecSuccess
+	case vaultCmdStore:
+		in, out := mems[0], mems[1]
+		if types != inOut || len(in) < vaultItemMin || len(in) > vaultItemMax {
+			return fakeErrBadParameters
+		}
+		params[1].B = vaultHandleSize
+		if len(out) < vaultHandleSize {
+			return teecErrorShortBuffer
+		}
+		var name itemName
+		if _, err := rand.Read(name[:]); err != nil {
+			return fakeErrGeneric
+		}
+		f.items[name] = bytes.Clone(in)
+		copy(out, name[:])
+		return teecSuccess
+	case vaultCmdFetch:
+		in, out := mems[0], mems[1]
+		if types != inOut || len(in) != vaultHandleSize {
+			return fakeErrBadParameters
+		}
+		v, ok := f.items[itemName(in)]
+		if !ok {
+			return teecErrorItemNotFound
+		}
+		params[1].B = uint64(len(v))
+		if len(out) < len(v) {
+			return teecErrorShortBuffer
+		}
+		copy(out, v)
+		return teecSuccess
+	case vaultCmdWipe:
+		in := mems[0]
+		if types != [teeNumParams]uint64{teeParamAttrTypeMemrefInput} || len(in) != vaultHandleSize {
+			return fakeErrBadParameters
+		}
+		v, ok := f.items[itemName(in)]
+		if !ok {
+			return teecErrorItemNotFound
+		}
+		clear(v)
+		delete(f.items, itemName(in))
+		return teecSuccess
+	}
+	return fakeErrNotSupported
+}
+
 func (f *fakeTEE) registerShm(fd int, buf []byte) (int, int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -562,6 +726,7 @@ func (f *fakeTEE) close(fd int) error {
 			if dev == fd {
 				f.faultf("device fd %d closed with session %d open", fd, sess)
 				delete(f.sessions, sess)
+				delete(f.vaultSess, sess)
 			}
 		}
 		return nil
