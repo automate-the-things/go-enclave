@@ -1,6 +1,6 @@
 # Sealing and the provider seam — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -13,7 +13,8 @@ transport itself, behind the `KeyProtector`/`RootUnsealer` interfaces.
 | Capability | Embedded Go call | REST / gRPC / QUIC / MCP / Unix socket |
 |---|---|---|
 | Seal under the process sealer | `enclave.NewSealed(ctx, data)`, or from an enclave `enclave.NewSealedFrom(ctx, src)` | N/A |
-| Configure a sealer | `enclave.NewSealer(enclave.WithKeyProtector(kp))` or `enclave.NewSealer(enclave.WithRootUnsealer(ru), enclave.WithKEKRotationLimit(n))`; `enclave.WithBackend(b)` for where its keys live, `enclave.WithRequireKeyScheduleErasure()` for strict mode | N/A |
+| Configure a sealer | `enclave.NewSealer(enclave.WithKeyProtector(kp))` or `enclave.NewSealer(enclave.WithRootUnsealer(ru), enclave.WithKEKRotationLimit(n))`; `enclave.WithBackend(b)` for where its keys live, `enclave.WithRequireKeyScheduleErasure()` for strict mode, `enclave.WithAEAD(a)` and `enclave.WithKEKDerivation(d)` for the [sealing parameters](aead-parameters.md) | N/A |
+| Read what opens a value | `Sealed.Parameters()` (a `SealingParameters`: the AEAD and the KEK derivation) | N/A |
 | Install the process sealer | `enclave.SetSealer(s)` | N/A |
 | Seal under an explicit sealer | `Sealer.Seal(ctx, data)`, `Sealer.SealFrom(ctx, src)`, each returning the `Sealed` interface | N/A |
 | Open (locked memory / another backend) | `Sealed.Open(ctx)` (a `ByteAccess`), `Sealed.OpenIn(ctx, b)` (a `Handle`; into `NewSecretMemory` it decrypts straight into secretmem pages) | N/A |
@@ -44,7 +45,12 @@ Every exported symbol of the feature. The contract of each is in
 | `SealerOption` | `func(*sealerConfig)` type | An option of `NewSealer`. A nil option is `ErrInvalidSealerOption`. |
 | `Sealer` | interface | Seals values and opens them. Returned by `NewSealer`; the implementation is internal, and `SetSealer` refuses any other with `ErrSealerNotConstructed`. |
 | `Sealed` | interface | An envelope of ciphertext on the heap, returned by `NewSealed`, `NewSealedFrom`, `Seal` and `SealFrom`; the implementation is internal. Under `%v`, `%s` and `%#v` it prints a redacted form, `Sealed(sealed)` or `Sealed(destroyed)`, never the ciphertext. |
-| `NewSealer`, `WithKeyProtector`, `WithRootUnsealer`, `WithKEKRotationLimit`, `WithBackend`, `WithRequireKeyScheduleErasure` | functions | Construction and options. |
+| `NewSealer`, `WithKeyProtector`, `WithRootUnsealer`, `WithKEKRotationLimit`, `WithBackend`, `WithRequireKeyScheduleErasure`, `WithAEAD`, `WithKEKDerivation` | functions | Construction and options. |
+| `SealingAEAD` | `uint8` type | The AEAD that seals a value under its data key, recorded in the envelope header. `String()` names it (`AES-256-GCM`, `ChaCha20-Poly1305`, else `SealingAEAD(n)`). |
+| `AEADAES256GCM`, `AEADChaCha20Poly1305` | `SealingAEAD` constants | Identifiers 1 and 2. AES-256-GCM is the default; ChaCha20-Poly1305 is refused with `ErrAlgorithmUnavailable` in this build. |
+| `KEKDerivation` | `uint8` type | How a `ModeRootKey` sealer derives its KEK-wrapping key, recorded in the envelope header. `String()` names it (`none`, `HKDF-SHA-256`, `HKDF-SHA-384`, `HKDF-SHA-512`, else `KEKDerivation(n)`). |
+| `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`, `KEKDerivationHKDFSHA512` | `KEKDerivation` constants | Identifiers 0 to 3. None is what a `ModePerOperation` sealer records; HKDF-SHA-256 is the `ModeRootKey` default. |
+| `SealingParameters` | struct | `AEAD` and `KEKDerivation`, as `Sealed.Parameters` reports them. |
 | `SetSealer`, `NewSealed`, `NewSealedFrom` | functions | The process sealer: install it, seal under it. |
 | `KeyScheduleErasure` | function | Whether this build erases AES key schedules. |
 | `KeyProtector`, `RootUnsealer`, `HealthReporter`, `RootKeyBytes` | interfaces, constant | The provider seam. |
@@ -55,8 +61,8 @@ Every exported symbol of the feature. The contract of each is in
 | Method | Notes |
 |---|---|
 | `Sealer.Seal`, `SealFrom`, `Mode`, `Destroy` | Seal, seal from an enclave, read the mode, end the sealer. |
-| `Sealed.Open`, `OpenIn`, `Openable`, `IsAlive`, `Destroy` | Open into locked memory or another backend, probe, release. |
-| `(Mode).String` | See above. |
+| `Sealed.Open`, `OpenIn`, `Openable`, `IsAlive`, `Parameters`, `Destroy` | Open into locked memory or another backend, probe, report the sealing parameters, release. |
+| `(Mode).String`, `(SealingAEAD).String`, `(KEKDerivation).String` | See above. |
 
 ### Errors
 
@@ -67,8 +73,10 @@ Sentinels: `ErrSealFailed`, `ErrOpenFailed`, `ErrSealedAuthentication`,
 `ErrInvalidRotationLimit`, `ErrSealerInstalled`, `ErrNilSealer`,
 `ErrSealerDestroyed`, `ErrSealerNotConstructed`, `ErrInvalidSealerOption`,
 `ErrSealSourceReadOnly`, `ErrKeyScheduleExposed`, `ErrProviderMessageLimit`,
-`ErrProviderNotConstructed`. Types: `*SealError`, `*OpenError`,
-`*SealerWipedError` (each with `Cause`) and `*KeyScheduleExposedError` (`Name`).
+`ErrProviderNotConstructed`, `ErrUnsupportedAlgorithm`, `ErrAlgorithmUnavailable`.
+Types: `*SealError`, `*OpenError`, `*SealerWipedError` (each with `Cause`),
+`*KeyScheduleExposedError` (`Name`) and `*AlgorithmError` (`Name`,
+`Unavailable`).
 Match a sentinel with `errors.Is` and read a type with `errors.As`; meaning,
 origin and handling of each: [engineering.md](engineering.md#error-semantics).
 
