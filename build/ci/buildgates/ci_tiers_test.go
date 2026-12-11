@@ -152,7 +152,14 @@ const (
 	termIntegration = "needs.preflight.outputs.integration_paths != 'false'"
 	// termCodePaths (v1.84.0): under the merge queue a pull request whose
 	// diff misses CODE_PATTERN skips the code jobs and Integration.
-	termCodePaths  = "needs.preflight.outputs.code_paths != 'false'"
+	termCodePaths = "needs.preflight.outputs.code_paths != 'false'"
+	// termGoPaths (ci-template v1.86.0): a pull request whose changed files
+	// are all docs or declared components skips the jobs in goScopedJobs.
+	termGoPaths = "needs.preflight.outputs.go_paths != 'false'"
+	// termITShards (ci-template v1.86.0): the integration job skips when the
+	// integration-image job selected no shard. Only integrationJob takes it,
+	// and it must.
+	termITShards   = "needs.integration-image.outputs.it_shards != '[]'"
 	integrationJob = "integration"
 	// termDiff (v1.80) is the diff tier's term: the gitleaks job scans the
 	// PR diff, or the queue's base to head, and runs on no other event.
@@ -166,7 +173,7 @@ const (
 	termOnceHosted      = "github.server_url == 'https://github.com'"
 	termOnceMiss        = "needs.preflight.outputs.toolchain_hit == 'false'"
 	termOnceHostedJobs  = "!contains(needs.preflight.outputs.runner_docker, 'self-hosted')"
-	termOnceJobsProven  = "!(contains(needs.preflight.outputs.mq_skip, ',lint,') && contains(needs.preflight.outputs.mq_skip, ',image,') && contains(needs.preflight.outputs.mq_skip, ',lint-gates,') && contains(needs.preflight.outputs.mq_skip, ',integration-image,'))"
+	termOnceJobsProven  = "!(contains(needs.preflight.outputs.mq_skip, ',lint,') && contains(needs.preflight.outputs.mq_skip, ',image,') && contains(needs.preflight.outputs.mq_skip, ',lint-gates,') && contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',coverage,') && contains(needs.preflight.outputs.mq_skip, ',cross-build,') && contains(needs.preflight.outputs.mq_skip, ',runtimesecret,') && contains(needs.preflight.outputs.mq_skip, ',fips,') && contains(needs.preflight.outputs.mq_skip, ',integration,') && contains(needs.preflight.outputs.mq_skip, ',optee,'))"
 	integrationImageJob = "integration-image"
 	// termIntegrationImageProven (v1.85.0) is the integration-image job's
 	// merge queue proof term: it skips only when a green PR run proved both
@@ -178,7 +185,16 @@ const (
 	// publishITJob (v1.85.0) publishes the integration image on main; like
 	// publish-images it is outside CI Gate.
 	publishITJob = "publish-integration-image"
+	// queueSweepJob and affectedAuditJob (ci-template v1.86.0) judge no
+	// tree: the sweep cancels superseded merge_group runs, the audit reads
+	// the day's runs on a schedule. Neither is in CI Gate's needs.
+	queueSweepJob    = "queue-sweep"
+	affectedAuditJob = "affected-audit"
 )
+
+// goScopedJobs (ci-template v1.86.0) are the code-tier jobs that take
+// termGoPaths, and must: the image job and the integration image job.
+var goScopedJobs = []string{"image", integrationImageJob}
 
 // handoverTerms (v1.85.0) are the terms every job that needs the toolchain
 // job carries: the toolchain job skips on a hit, and a job whose need skips
@@ -233,6 +249,7 @@ var ciJobTimeouts = map[string]int{
 	lintGatesJob: 20, "fips": 11, "integration": 22, "soak": 56, ciGateJob: 5,
 	"tpm-swtpm": 30, "optee": 180, templateHarnessJob: 15, gitleaksJob: 10,
 	toolchainJob: 60, integrationImageJob: 90, publishITJob: 60,
+	queueSweepJob: 5, affectedAuditJob: 15,
 }
 
 // lintSteps are go-enclave's four lint steps, which v1.30 moved from the
@@ -401,7 +418,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name != ciGateJob {
 			jobs = append(jobs, name)
 		}
-		if name != ciGateJob && name != publishJob && name != publishITJob {
+		if name != ciGateJob && name != publishJob && name != publishITJob && name != queueSweepJob && name != affectedAuditJob {
 			gated = append(gated, name)
 		}
 	}
@@ -629,6 +646,12 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name == integrationJob && !slices.Contains(terms, termIntegration) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.76)", name, job.If, termIntegration))
 		}
+		if name == integrationJob && !slices.Contains(terms, termITShards) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.86.0)", name, job.If, termITShards))
+		}
+		if slices.Contains(goScopedJobs, name) && !slices.Contains(terms, termGoPaths) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q (v1.86.0)", name, job.If, termGoPaths))
+		}
 		if slices.Contains(mqProofJobs, name) && !slices.Contains(terms, mqSkipTerm(name)) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q: a proven merge_group run must skip it (v1.80)", name, job.If, mqSkipTerm(name)))
 		}
@@ -653,7 +676,11 @@ func ciTierViolations(src []byte) ([]string, error) {
 			handover := slices.Contains(handoverTerms, term) && needsToolchain
 			itProven := term == termIntegrationImageProven && name == integrationImageJob
 			itOK := slices.Contains(itStatusTerms, term) && needsIntegrationImage
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK {
+			// v1.86.0: a Go-scoped code job's go_paths term, and the
+			// integration job's selected-shards term, and no other job's.
+			goPaths := term == termGoPaths && t == "code" && slices.Contains(goScopedJobs, name)
+			itShards := term == termITShards && name == integrationJob
+			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK && !goPaths && !itShards {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -1182,7 +1209,10 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"lint-gates pattern undeclared", "  LINT_GATES_PATTERN:", "  LINT_GATES_PATTERN_X:"},
 		{"gate not always", "    if: " + gateIf + "\n", "    if: ${{ success() }}\n"},
 		{"gate skips every held draft", " && " + gateDraftSkip + " }}\n", " && !startsWith(needs.preflight.outputs.hold, 'draft') }}\n"},
-		{"integration loses the path scope", " && " + termIntegration + " }}\n", " }}\n"},
+		{"integration loses the path scope", " && " + termIntegration + " && " + termITShards + " }}\n", " && " + termITShards + " }}\n"},
+		{"integration loses the selected shards", " && " + termITShards + " }}\n", " }}\n"},
+		{"image loses the Go path scope", " && " + termGoPaths + " && " + mqSkipTerm("image"), " && " + mqSkipTerm("image")},
+		{"lint-gates takes the Go path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " && ", "needs.preflight.outputs.verdict == 'run' && " + termGoPaths + " && " + termScoped + " && "},
 		{"lint-gates takes the integration path scope", "needs.preflight.outputs.verdict == 'run' && " + termScoped + " && ", "needs.preflight.outputs.verdict == 'run' && " + termIntegration + " && " + termScoped + " && "},
 		{"lint-gates without its merge queue proof skip", scopedIf, " && " + termScoped + " }}\n"},
 		{"lint without its merge queue proof skip", lintHead, lintNeeds + "    if: " + guardedPRJobIf + "\n"},
