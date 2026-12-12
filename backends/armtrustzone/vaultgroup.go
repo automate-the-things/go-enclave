@@ -56,7 +56,8 @@ func newConfig(opts []Option) config {
 }
 
 // checkVaultGroup refuses, fail closed, unless the group gid has no
-// member but the account of uid euid: no other name in its member list and
+// member but the account of uid euid: no other name in the member list of
+// any group record with gid and
 // no other account whose primary gid is gid. A group that is not in the
 // group database, or a database that cannot be read, is a refusal too.
 func checkVaultGroup(gid uint32, euid int, groupPath, passwdPath string) error {
@@ -101,17 +102,21 @@ func checkVaultGroup(gid uint32, euid int, groupPath, passwdPath string) error {
 	return nil
 }
 
-// findGroup returns the name and member list of the group gid.
+// findGroup returns the name of the first group record with gid and the
+// members every record with gid lists, since a member of any of them gets
+// the gid.
 func findGroup(db []byte, gid uint32) (name string, members []string, found bool) {
 	scanRecords(db, func(f []string) {
-		if found || len(f) < 4 {
+		if len(f) < 4 {
 			return
 		}
 		g, err := strconv.ParseUint(f[2], 10, 32)
 		if err != nil || g != uint64(gid) {
 			return
 		}
-		name, found = f[0], true
+		if !found {
+			name, found = f[0], true
+		}
 		for _, m := range strings.Split(f[3], ",") {
 			if m = strings.TrimSpace(m); m != "" {
 				members = append(members, m)
