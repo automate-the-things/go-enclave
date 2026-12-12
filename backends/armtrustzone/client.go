@@ -57,6 +57,9 @@ const (
 	// teecErrorItemNotFound is TEE_ERROR_ITEM_NOT_FOUND, the vault's answer
 	// to a handle it does not hold.
 	teecErrorItemNotFound = 0xffff0008
+	// teecErrorOutOfMemory is TEE_ERROR_OUT_OF_MEMORY, the vault's answer
+	// to a store its heap cannot hold.
+	teecErrorOutOfMemory = 0xffff000c
 )
 
 // itemName is a vault handle: the opaque name the vault returns for a

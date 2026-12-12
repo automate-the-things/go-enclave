@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -278,11 +278,15 @@ the same released root the same way.
 | Identifier | Contract |
 |---|---|
 | `Name` | `"arm-trustzone"`, the `Backend` and `Connector` name. |
-| `Connect(endpoint string) (*Backend, error)` | Opens the TEE device, checks `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session to TA `23751b49-3a76-4e49-b63c-e5853742fa1f` and probes it; closes everything on failure. Off Linux, `*PlatformError` before any I/O. |
+| `Connect(endpoint string, opts ...Option) (*Backend, error)` | Opens the TEE device, checks `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session to TA `23751b49-3a76-4e49-b63c-e5853742fa1f` and probes it; closes everything on failure. With `WithVaultGroup`, also opens the vault session; without it, none. Off Linux, `*PlatformError` before any I/O. |
+| `WithVaultGroup(gid uint32) Option` | The dedicated vault group. Before any session opens, `Connect` reads `/etc/group` and `/etc/passwd` and refuses with `*VaultGroupError` unless the effective uid's account is the group's only member, by the member list of every group record with `gid` and by primary gid; a missing group or an unreadable database is a refusal. Only the local files are read, not NSS sources (LDAP, sssd). It then opens a `GROUP`-login session as `gid` to the vault TA `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` and accepts only GET_INFO version 1 with flags 0. Never the effective gid by default ([design](arm-trustzone-design.md#decisions), decision 4). |
 | `Backend.Rank()`, `Backend.Probe(ctx)` | `Prober`: rank 2, above secretmem; `Probe` invokes GET_INFO (0x1) and accepts only interface version 1 with flags 0. |
-| `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A cancelled `ctx` issues `TEE_IOC_CANCEL` and returns `ctx.Err()`; on any failure the handle is destroyed. |
-| `Backend.Close()` | Closes the session and the device; idempotent; afterwards every call returns `ErrBackendClosed`. |
-| `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect`. It is no `Prober`, so `Detect` passes it over. |
+| `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A cancelled `ctx` issues `TEE_IOC_CANCEL` and returns `ctx.Err()`; on any failure the handle is destroyed. `Close` leaves the handle usable by design: its bytes are in normal-world locked memory, not in the TA, so they outlive the sessions. Destroying Random handles in `Close`, or tracking them with weak references, was not done because it changes what callers see. Their locked pages stay until the caller's `Destroy`, a `Sweep`, or process exit. |
+| `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
+| `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns; `Destroy` WIPEs (0x4). |
+| `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
+| `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call returns `ErrBackendClosed`. |
+| `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |
 | `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([design](arm-trustzone-design.md#keyprotector)). |
 | `OriginAPI` … `OriginTrustedApp` | The GP return origins a `SessionError` or `CommandError` reports. |
 
@@ -303,6 +307,17 @@ UUID's byte order is [RFC 9562](../reference/rfc9562.txt).
 | `*InterfaceError{Version; Flags}` | `ErrInterfaceUnsupported` |
 | `*SizeError{N}` | `ErrRandomSize` |
 | `*ShortRandomError{Want; Got}` | `ErrShortRandom` |
+| `ErrVaultGroupUnset` | Itself: no `WithVaultGroup`, so no vault session; `Backend.Vault` returns it, and so does `Import` on a `VaultBackend` built around such a backend. |
+| `*VaultGroupError{GID; Group; Member; Primary; Err}` | `ErrVaultGroupRefused`, and its cause (`fs.ErrNotExist` and the like for a database not read). Names the group and the extra member. |
+| `*VaultFullError{Origin}` | `ErrVaultFull`: STORE answered `TEE_ERROR_OUT_OF_MEMORY`. |
+| `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item outside 1 to 4096 bytes, refused before the TA is called. |
+| `*VaultItemUnknownError{Command; Origin}` | `ErrVaultItemUnknown`: FETCH or WIPE answered `TEE_ERROR_ITEM_NOT_FOUND`. `Destroy` treats it as destroyed. |
+
+The vault boundary is the service account: under `GROUP` login every
+process in the vault group can list and fetch the group's items. Binding
+items to one executable waits on the Linux TEE core accepting the
+application logins, which it refuses today with `EINVAL`
+([trust boundary](arm-trustzone-design.md#trust-boundary)).
 | `*UUIDError{Text}` | `ErrInvalidUUID` |
 | `ErrBackendClosed` | Itself. |
 

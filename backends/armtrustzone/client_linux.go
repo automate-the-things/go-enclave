@@ -43,6 +43,12 @@ func openClient(endpoint string, uuid teecUUID) (*client, error) {
 	return openClientOn(kernel{}, endpoint, uuid)
 }
 
+// openVaultClient opens the vault TA's session at endpoint with GROUP
+// login as gid.
+func openVaultClient(endpoint string, gid uint32) (*client, error) {
+	return openVaultClientOn(kernel{}, endpoint, gid)
+}
+
 // openClientOn is openClient over drv.
 func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error) {
 	return openSessionOn(drv, endpoint, uuid, teeIOCtlLoginPublic)
@@ -313,7 +319,7 @@ func (c *client) unseal(ctx context.Context, blob, ad, dst []byte) error {
 // names it by.
 func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) {
 	if len(item) < vaultItemMin || len(item) > vaultItemMax {
-		return itemName{}, &SizeError{N: len(item)}
+		return itemName{}, &VaultItemSizeError{N: len(item)}
 	}
 	if err := c.lock(ctx); err != nil {
 		return itemName{}, err
@@ -328,7 +334,7 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 		{attr: teeParamAttrTypeMemrefOutput, buf: name[:]},
 	})
 	if err != nil {
-		return itemName{}, err
+		return itemName{}, vaultError(err)
 	}
 	if sizes[1] != vaultHandleSize {
 		return itemName{}, &CommandError{Command: vaultCmdStore, Code: teecErrorBadFormat, Origin: OriginAPI}
@@ -340,7 +346,7 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 // must be the item's size. On any failure dst is cleared.
 func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) error {
 	if len(dst) < vaultItemMin || len(dst) > vaultItemMax {
-		return &SizeError{N: len(dst)}
+		return &VaultItemSizeError{N: len(dst)}
 	}
 	if err := c.lock(ctx); err != nil {
 		return err
@@ -359,7 +365,7 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 	if err != nil {
 		clear(dst)
 	}
-	return err
+	return vaultError(err)
 }
 
 // vaultWipe has the vault wipe and forget the item it holds under name.
@@ -368,6 +374,18 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 // c.wipeTimeout (vaultWipeTimeout when unset) with
 // context.DeadlineExceeded.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
+	return c.vaultWipeWith(ctx, name, true)
+}
+
+// vaultTryWipe is vaultWipe for Sweep: when another call holds the
+// session it returns errSessionBusy at once instead of waiting.
+func (c *client) vaultTryWipe(name itemName) error {
+	return c.vaultWipeWith(context.Background(), name, false)
+}
+
+// vaultWipeWith wipes name, waiting for the session when wait is set and
+// otherwise returning errSessionBusy if a call holds it.
+func (c *client) vaultWipeWith(ctx context.Context, name itemName, wait bool) error {
 	// Detached from ctx, so a done context still wipes; bounded, so a
 	// hung TA cannot hold Close or Sweep forever.
 	limit := c.wipeTimeout
@@ -376,8 +394,12 @@ func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
-	if err := c.lock(ctx); err != nil {
-		return err
+	if wait {
+		if err := c.lock(ctx); err != nil {
+			return err
+		}
+	} else if !c.tryLock() {
+		return errSessionBusy
 	}
 	defer c.unlock()
 	if c.closed {
@@ -386,7 +408,7 @@ func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	_, err := c.vaultInvoke(ctx, vaultCmdWipe, []vaultSlot{
 		{attr: teeParamAttrTypeMemrefInput, buf: name[:]},
 	})
-	return err
+	return vaultError(err)
 }
 
 // vaultSlot is one memref parameter of a vault command.
@@ -565,7 +587,17 @@ func (c *client) lock(ctx context.Context) error {
 	}
 }
 
-// unlock releases the session lock taken by lock.
+// tryLock takes the session lock if no call holds it, without waiting.
+func (c *client) tryLock() bool {
+	select {
+	case c.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// unlock releases the session lock taken by lock or tryLock.
 func (c *client) unlock() { <-c.sem }
 
 // deviceError is a DeviceError for a refused TEE ioctl.

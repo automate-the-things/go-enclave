@@ -111,13 +111,13 @@ func TestVaultClient_Wiring(t *testing.T) {
 		}
 
 		for _, n := range []int{vaultItemMin - 1, vaultItemMax + 1} {
-			var se *SizeError
+			var se *VaultItemSizeError
 			if _, err := c.vaultStore(ctx, make([]byte, n)); !errors.As(err, &se) || se.N != n {
-				t.Errorf("vaultStore(%d bytes) = %v; want a SizeError", n, err)
+				t.Errorf("vaultStore(%d bytes) = %v; want a VaultItemSizeError", n, err)
 			}
 		}
-		var ce *CommandError
-		if err := c.vaultWipe(ctx, name); !errors.As(err, &ce) || ce.Code != teecErrorItemNotFound {
+		var ue *VaultItemUnknownError
+		if err := c.vaultWipe(ctx, name); !errors.As(err, &ue) || ue.Command != vaultCmdWipe {
 			t.Errorf("second vaultWipe = %v; want ITEM_NOT_FOUND", err)
 		}
 	})

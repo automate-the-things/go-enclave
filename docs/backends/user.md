@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -116,6 +116,50 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 (the TA speaks another interface version), `*CommandError` and
 `*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
 (`Random` of fewer than 1 byte) and `ErrBackendClosed`.
+
+### Keep items in the vault
+
+With a vault group, `Import` stores material in the vault trusted
+application's secure-world RAM, and each read copies it into a locked buffer
+for the callback only. Create a dedicated group whose only member is the
+service account that runs your process, and pass its gid:
+
+```go
+b, err := armtrustzone.Connect("/dev/tee0", armtrustzone.WithVaultGroup(vaultGID))
+if err != nil {
+	return err // *VaultGroupError when another account is in the group
+}
+defer b.Close() // wipes the live items
+vb, err := b.Vault() // the *VaultBackend, which imports
+if err != nil {
+	return err
+}
+h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped
+```
+
+`Connector{Options: []armtrustzone.Option{armtrustzone.WithVaultGroup(gid)}}`
+does the same when registered, and its `Connect` returns the
+`*VaultBackend`. The gid is never taken from the process by default: without
+the option no vault session opens, the `*Backend` has no `Import`, and
+`Vault` returns `ErrVaultGroupUnset`. `Connect` reads `/etc/group` and `/etc/passwd` first
+and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`), naming the
+group and the extra member, when any other account is in the group by the
+member list of any group record with its gid or by its primary gid, or when
+the group or a database cannot be read. The check reads those local files
+only, not NSS sources such as LDAP or sssd: keep the vault group and its
+account in the local files. Give the group no password (`!` in
+`/etc/gshadow`): with one, `newgrp` admits any account that knows it, and
+the check does not read `/etc/gshadow`. `Close` waits for an `Import` whose
+store is in flight, with no bound if the trusted application hangs. A full
+store is `ErrVaultFull`, an item outside 1 to 4096 bytes
+`ErrVaultItemSize`, and an item the vault no longer holds
+`ErrVaultItemUnknown`.
+
+The vault's boundary is the service account: every process in the group can
+list and fetch the group's items. Binding items to one executable waits on
+the Linux TEE core, which refuses the application logins today.
+`enclave.WipeAll` does not reach vault items; `Sweep` (which never waits) or
+`Close` wipes them.
 
 ### Seal keys with the TA
 

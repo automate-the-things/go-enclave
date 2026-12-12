@@ -181,6 +181,143 @@ func (e *UUIDError) Error() string { return ErrInvalidUUID.Error() + ": " + strc
 // Is reports every UUIDError as [ErrInvalidUUID].
 func (e *UUIDError) Is(target error) bool { return target == ErrInvalidUUID }
 
+// ErrVaultGroupUnset reports a vault operation on a backend connected
+// without [WithVaultGroup]: no vault session was opened.
+var ErrVaultGroupUnset = errors.New("armtrustzone: no vault group is configured, so no vault session is open")
+
+// ErrVaultGroupRefused reports that [Connect] refused the configured vault
+// group before opening any session: the group has a member other than the
+// process's own account, or the group or account database could not be
+// read, or the group is not in it. Every [VaultGroupError] matches it.
+var ErrVaultGroupRefused = errors.New("armtrustzone: the vault group is refused")
+
+// errGroupNotFound is the cause a [VaultGroupError] wraps when the group
+// database has no group with the configured gid.
+var errGroupNotFound = errors.New("no group with this gid in the group database")
+
+// VaultGroupError is the error behind [ErrVaultGroupRefused].
+type VaultGroupError struct {
+	// GID is the configured vault group.
+	GID uint32
+	// Group is the group's name, empty when it was not found.
+	Group string
+	// Member is the account other than the process's own that is in the
+	// group, empty when the refusal is a database failure.
+	Member string
+	// Primary is true when Member is in the group by its primary gid
+	// rather than by the group's member list.
+	Primary bool
+	// Err is the database failure, nil when the refusal names a member.
+	Err error
+}
+
+// Error is [ErrVaultGroupRefused]'s text with the group and the extra
+// member, or the database failure.
+func (e *VaultGroupError) Error() string {
+	gid := strconv.FormatUint(uint64(e.GID), 10)
+	if e.Member == "" {
+		cause := "unknown failure"
+		if e.Err != nil {
+			cause = e.Err.Error()
+		}
+		return ErrVaultGroupRefused.Error() + ": gid " + gid + ": " + cause
+	}
+	group := "group " + strconv.Quote(e.Group) + " (gid " + gid + ")"
+	what := group + " lists account " + strconv.Quote(e.Member)
+	if e.Primary {
+		what = "account " + strconv.Quote(e.Member) + " has " + group + " as its primary group"
+	}
+	return ErrVaultGroupRefused.Error() + ": " + what + "; its only member must be the process's own account"
+}
+
+// Is reports every VaultGroupError as [ErrVaultGroupRefused].
+func (e *VaultGroupError) Is(target error) bool { return target == ErrVaultGroupRefused }
+
+// Unwrap returns the database failure, if any.
+func (e *VaultGroupError) Unwrap() error { return e.Err }
+
+// ErrVaultFull reports a store the vault TA refused because its heap holds
+// no more items (TEE_ERROR_OUT_OF_MEMORY); it kept nothing. Every
+// [VaultFullError] matches it.
+var ErrVaultFull = errors.New("armtrustzone: the vault store is full")
+
+// VaultFullError is the error behind [ErrVaultFull].
+type VaultFullError struct {
+	// Origin is the TEEC_ORIGIN_* the code came from.
+	Origin uint32
+}
+
+// Error is [ErrVaultFull]'s text with the result and its origin.
+func (e *VaultFullError) Error() string {
+	return ErrVaultFull.Error() + ": " + resultText(teecErrorOutOfMemory, e.Origin)
+}
+
+// Is reports every VaultFullError as [ErrVaultFull].
+func (e *VaultFullError) Is(target error) bool { return target == ErrVaultFull }
+
+// ErrVaultItemSize reports an item outside the vault's 1 to 4096 bytes,
+// refused before the vault TA is called. Every [VaultItemSizeError]
+// matches it.
+var ErrVaultItemSize = errors.New("armtrustzone: the vault item size is outside 1 to 4096 bytes")
+
+// VaultItemSizeError is the error behind [ErrVaultItemSize].
+type VaultItemSizeError struct {
+	// N is the refused size.
+	N int
+}
+
+// Error is [ErrVaultItemSize]'s text with the refused size.
+func (e *VaultItemSizeError) Error() string {
+	return ErrVaultItemSize.Error() + ": " + strconv.Itoa(e.N)
+}
+
+// Is reports every VaultItemSizeError as [ErrVaultItemSize].
+func (e *VaultItemSizeError) Is(target error) bool { return target == ErrVaultItemSize }
+
+// ErrVaultItemUnknown reports a fetch or wipe of an item the vault TA does
+// not hold for this client: never stored, already wiped, or stored by
+// another login (TEE_ERROR_ITEM_NOT_FOUND). Every [VaultItemUnknownError]
+// matches it.
+var ErrVaultItemUnknown = errors.New("armtrustzone: the vault holds no such item")
+
+// VaultItemUnknownError is the error behind [ErrVaultItemUnknown].
+type VaultItemUnknownError struct {
+	// Command is the vault command id, FETCH or WIPE.
+	Command uint32
+	// Origin is the TEEC_ORIGIN_* the code came from.
+	Origin uint32
+}
+
+// Error is [ErrVaultItemUnknown]'s text with the command, the result and
+// its origin.
+func (e *VaultItemUnknownError) Error() string {
+	return ErrVaultItemUnknown.Error() + ": command " + hex32(uint64(e.Command)) + ": " +
+		resultText(teecErrorItemNotFound, e.Origin)
+}
+
+// Is reports every VaultItemUnknownError as [ErrVaultItemUnknown].
+func (e *VaultItemUnknownError) Is(target error) bool { return target == ErrVaultItemUnknown }
+
+// vaultError maps the vault TA's answers that have a typed error of their
+// own; any other error is returned as it is.
+func vaultError(err error) error {
+	var ce *CommandError
+	if !errors.As(err, &ce) {
+		return err
+	}
+	switch {
+	case ce.Command == vaultCmdStore && ce.Code == teecErrorOutOfMemory:
+		return &VaultFullError{Origin: ce.Origin}
+	case ce.Code == teecErrorItemNotFound && (ce.Command == vaultCmdFetch || ce.Command == vaultCmdWipe):
+		return &VaultItemUnknownError{Command: ce.Command, Origin: ce.Origin}
+	}
+	return err
+}
+
+// errSessionBusy is a non-waiting wipe's answer when a call in flight holds
+// the vault session; Sweep counts the item as held.
+var errSessionBusy = errors.New("armtrustzone: a call in flight holds the vault session")
+
 // ErrBackendClosed reports a call on a [Backend] after its Close.
 var ErrBackendClosed = errors.New("armtrustzone: the backend is closed")
 

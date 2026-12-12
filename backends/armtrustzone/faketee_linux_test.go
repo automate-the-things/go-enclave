@@ -67,6 +67,8 @@ type fakeTEE struct {
 	cancels    map[uint32]chan struct{}
 	canceled   map[uint32]bool
 	faults     []string
+	noVault    bool       // no TA on the vault's UUID
+	vaultInfo  *[2]uint64 // the vault's GET_INFO version and flags, when set
 }
 
 // fakeShm is a shared-memory object: driver memory from TEE_IOC_SHM_ALLOC,
@@ -374,7 +376,7 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	isVault := false
 	switch {
 	case b.Arg.UUID == uuid.octets() && b.Arg.ClntLogin == teeIOCtlLoginPublic:
-	case b.Arg.UUID == vault.octets():
+	case b.Arg.UUID == vault.octets() && !f.noVault:
 		// The vault accepts the GROUP, APPLICATION, USER_APPLICATION and
 		// GROUP_APPLICATION logins, and refuses PUBLIC and USER.
 		switch b.Arg.ClntLogin {
@@ -619,6 +621,9 @@ func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNum
 			return fakeErrBadParameters
 		}
 		params[0].A, params[0].B = vaultInterfaceVersion, vaultInfoFlags
+		if f.vaultInfo != nil {
+			params[0].A, params[0].B = f.vaultInfo[0], f.vaultInfo[1]
+		}
 		return teecSuccess
 	case vaultCmdStore:
 		in, out := mems[0], mems[1]

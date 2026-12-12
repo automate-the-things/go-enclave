@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -106,8 +106,28 @@ client does not drive it yet ([Vault storage](#vault-storage)):
 4. Calls to the TA are serialized on the session. A caller waiting for the
    session leaves with its context's error as soon as the context ends. A
    cancelled `ctx` during a call issues `TEE_IOC_CANCEL`.
-5. `Close` ends the session and closes the device. It waits out a call in
-   flight and is idempotent; later calls return `ErrBackendClosed`.
+5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
+   `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
+   unless the group's only member, by member list and by primary gid, is the
+   effective uid's account; a missing group or an unreadable database is a
+   refusal too. It then opens a second session, on the vault TA's UUID with
+   `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
+   the option no vault session opens, `*Backend` implements no `Import`
+   and `Backend.Vault` returns `ErrVaultGroupUnset`; with it,
+   `Backend.Vault` and `Connector.Connect` return the `*VaultBackend` that
+   imports.
+6. `Import(ctx, material, opts...)` checks the options, the context and the
+   length before any call, STOREs the item and wipes `material` on every
+   return. Each `WithBytes` FETCHes the item into a locked buffer that is
+   destroyed when the callback returns; `Destroy` WIPEs it. A full store is
+   `ErrVaultFull`, a size outside 1 to 4096 bytes `ErrVaultItemSize` and an
+   item the vault does not hold `ErrVaultItemUnknown`.
+7. `Sweep(ctx)` releases every live handle, vault items and `Random`
+   handles, and never waits: a handle a call in flight holds, or an item
+   whose wipe finds the vault session busy, counts as held.
+8. `Close` wipes the live vault items, waiting out a read in flight on each
+   and waiting for the vault session within the wipe bound, ends the sessions and closes the device. It waits out a
+   call in flight and is idempotent; later calls return `ErrBackendClosed`.
 
 ## Trust boundary
 
@@ -130,6 +150,22 @@ before it writes that buffer is the TA's to wipe. On the go-enclave side:
 
 `Random` keeps nothing in the secure world. The bytes leave it as soon as
 they are produced, and the handle in the normal world is their only holder.
+
+**The vault boundary is the service account.** The vault TA keys its items
+to the client identity the Linux TEE core computes for the session, and the
+vault session logs in with `GROUP` on a dedicated group whose only member is
+the service account of the process that holds the backend. Every process in
+that group, which is every process of that service account, can list and
+fetch the group's items: the vault does not tell one process from another
+inside the account. The connect-time group check keeps any other account
+out of the group; it does not keep another process of the same account out.
+It reads the local files `/etc/group` and `/etc/passwd` only: a member that
+an NSS source such as LDAP or sssd adds is not seen, so the vault group and
+the service account belong in the local files.
+Application-bound login (`APPLICATION` and its variants), which binds the
+items to one executable, is the intended end state once the Linux TEE core
+computes a client identity for it; today the core refuses those logins with
+`EINVAL`.
 
 ## KeyProtector
 
@@ -274,8 +310,9 @@ The SPEC plans material held in secure-world RAM by trusted-firmware's vault
 trusted application, reached over OP-TEE. trusted-firmware publishes the
 vault TA's interface at `v0.5.2-alpha` in
 `tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), and go-enclave
-implements it as written. The client and the backend handle are not written
-yet. The interface settles what was open:
+implements it as written: the client's vault commands and the backend's
+vault handle (`Import`, `Sweep`, `Close`) build to it. The interface settles
+what was open:
 
 | Item | Published value |
 |---|---|
@@ -291,7 +328,7 @@ yet. The interface settles what was open:
 
 ### Decisions
 
-These are settled for the vault, except what decision 4 marks open:
+These are settled for the vault:
 
 1. **The interface comes first, from trusted-firmware.** trusted-firmware
    published the vault TA interface at `v0.5.2-alpha`. Every go-enclave
@@ -316,12 +353,21 @@ These are settled for the vault, except what decision 4 marks open:
    and the Linux TEE core computes a client identity only for `PUBLIC`,
    `USER` and `GROUP`, refusing the three application logins with `EINVAL`
    before the driver opens a session. `GROUP` is the one login both accept,
-   so the client opens the vault with `GROUP` login as a gid the caller is
-   in (its effective gid, by default).
-   **Open (owner or architect):** under `GROUP` login every process of the
-   group is one vault client and reaches the same items. Whether that
-   trust boundary is acceptable, and which gid the backend uses, is not
-   settled.
+   so the client opens the vault with `GROUP` login.
+   **Settled (owner ruling 1961):** the vault session opens with `GROUP`
+   login on a dedicated group whose only member is the service account of
+   the process that holds the backend. The gid is configuration the caller
+   passes (`WithVaultGroup`), never the effective gid by default; without
+   it no vault session opens and every vault operation returns a typed
+   sentinel error (`ErrVaultGroupUnset`). At start the backend reads
+   `/etc/group` and `/etc/passwd` and refuses, fail closed, with a typed
+   error naming the group and the extra member (`*VaultGroupError`,
+   `ErrVaultGroupRefused`) when any account other than the effective uid's
+   is in the group, by the member list or by primary gid. A missing group
+   or an unreadable database is a refusal too. The vault boundary is that
+   service account: every process in the group can list and fetch its
+   items ([Trust boundary](#trust-boundary)). APPLICATION logins are the
+   intended end state; the Linux TEE core refuses them today with `EINVAL`.
 5. **The fixture image is built from the trusted-firmware release.**
    trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
    repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds
@@ -387,14 +433,16 @@ first run.
 
 - A `RootUnsealer`: the `KeyProtector` serves `ModePerOperation` only, and no
   key is kept in the secure world for go-enclave beyond the TA's sealing key.
-- `Importer`, `Sweeper`, `Attester` or `Confiner`.
+- `Attester` or `Confiner`.
 - Run on any platform but Linux: elsewhere `Connect` returns a
   `*PlatformError` before any I/O.
 - Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
-- Store material in secure-world RAM: the vault TA interface is not yet
-  released by trusted-firmware ([Vault storage](#vault-storage)). When it
-  is, items stay in RAM and are never written to flash, RPMB or the REE file
-  system ([Decisions](#decisions)).
+- Hold `Random`'s bytes in the secure world: the vault has no random
+  command, so they stay in locked normal-world pages.
+- Bind vault items to one executable or one process: under `GROUP` login
+  every process of the service account reaches them, until the Linux TEE
+  core accepts the application logins ([Trust boundary](#trust-boundary)).
+- Reach vault items from `enclave.WipeAll`: `Sweep` or `Close` wipes them.
 
 ## References
 
