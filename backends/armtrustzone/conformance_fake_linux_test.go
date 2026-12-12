@@ -17,16 +17,17 @@ func TestBackendConformance_OnFakeTEE(t *testing.T) {
 		cfg := backendtest.Config{
 			New: func() (enclave.Backend, error) {
 				b, err := connectWith(fakeOpener(f), fakeEndpoint, vaultConfig(t, "", WithVaultGroup(egid())))
-				if err == nil {
-					t.Cleanup(func() { _ = b.Close() })
+				if err != nil {
+					return nil, err
 				}
-				return b, err
+				t.Cleanup(func() { _ = b.Close() })
+				return b.Vault()
 			},
 			BackendCapabilities: []enclave.Capability{enclave.CapabilityProbe, enclave.CapabilityImport, enclave.CapabilitySweep},
 			Handles: []backendtest.HandleCase{{
 				Name: "rng",
 				New: func(ctx context.Context, b enclave.Backend) (enclave.Handle, error) {
-					return b.(*Backend).Random(ctx, 32)
+					return b.(*VaultBackend).Random(ctx, 32)
 				},
 				Capabilities: []enclave.Capability{enclave.CapabilityBytes},
 			}, {
@@ -52,12 +53,11 @@ func TestBackendConformance_OnFakeTEEWithoutVault(t *testing.T) {
 		f.noVault = true
 		cfg := backendtest.Config{
 			New: func() (enclave.Backend, error) {
-				b, err := connectWith(fakeOpener(f), fakeEndpoint, newConfig(nil))
-				if err != nil {
-					return nil, err
+				b, err := Connector{}.connect(fakeOpener(f), fakeEndpoint)
+				if err == nil {
+					t.Cleanup(func() { _ = b.(*Backend).Close() })
 				}
-				t.Cleanup(func() { _ = b.Close() })
-				return b, nil
+				return b, err
 			},
 			BackendCapabilities: []enclave.Capability{enclave.CapabilityProbe, enclave.CapabilitySweep},
 			Handles: []backendtest.HandleCase{{

@@ -43,7 +43,17 @@ func TestConnect_NoVaultWithoutGroup(t *testing.T) {
 	if got := f.loginsFor(vaultUUID); len(got) != 0 {
 		t.Errorf("vault logins = %+v; want none without a configured gid", got)
 	}
-	_, err = b.Import(context.Background(), []byte("material"), enclave.WithPurpose(enclave.PurposeMaterial))
+	if _, ok := any(b).(enclave.Importer); ok {
+		t.Error("a backend without a vault group implements enclave.Importer")
+	}
+	if v, err := b.Vault(); v != nil || !errors.Is(err, ErrVaultGroupUnset) {
+		t.Errorf("Vault = %v, %v; want ErrVaultGroupUnset", v, err)
+	}
+	var v *VaultBackend
+	if enclave.As(b, &v) {
+		t.Error("enclave.As found a VaultBackend on a backend without a vault group")
+	}
+	_, err = (&VaultBackend{Backend: b}).Import(context.Background(), []byte("material"), enclave.WithPurpose(enclave.PurposeMaterial))
 	if !errors.Is(err, ErrVaultGroupUnset) {
 		t.Errorf("Import = %v; want ErrVaultGroupUnset", err)
 	}
@@ -104,7 +114,7 @@ func TestVaultHandle_Lifecycle(t *testing.T) {
 		}
 		src := []byte("vault item bytes")
 		want := string(src)
-		h, err := b.Import(context.Background(), src, enclave.WithPurpose(enclave.PurposeMaterial))
+		h, err := b.importer.Import(context.Background(), src, enclave.WithPurpose(enclave.PurposeMaterial))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +155,7 @@ func TestBackend_SweepAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := b.Import(context.Background(), []byte("abc"), enclave.WithPurpose(enclave.PurposeMaterial))
+	v, err := b.importer.Import(context.Background(), []byte("abc"), enclave.WithPurpose(enclave.PurposeMaterial))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +171,7 @@ func TestBackend_SweepAndClose(t *testing.T) {
 	if v.IsAlive() || r.IsAlive() {
 		t.Error("Sweep left a handle alive")
 	}
-	w, err := b.Import(context.Background(), []byte("def"), enclave.WithPurpose(enclave.PurposeMaterial))
+	w, err := b.importer.Import(context.Background(), []byte("def"), enclave.WithPurpose(enclave.PurposeMaterial))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -112,8 +112,10 @@ client does not drive it yet ([Vault storage](#vault-storage)):
    effective uid's account; a missing group or an unreadable database is a
    refusal too. It then opens a second session, on the vault TA's UUID with
    `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
-   the option no vault session opens and `Import` returns
-   `ErrVaultGroupUnset`.
+   the option no vault session opens, `*Backend` implements no `Import`
+   and `Backend.Vault` returns `ErrVaultGroupUnset`; with it,
+   `Backend.Vault` and `Connector.Connect` return the `*VaultBackend` that
+   imports.
 6. `Import(ctx, material, opts...)` checks the options, the context and the
    length before any call, STOREs the item and wipes `material` on every
    return. Each `WithBytes` FETCHes the item into a locked buffer that is

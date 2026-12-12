@@ -130,13 +130,18 @@ if err != nil {
 	return err // *VaultGroupError when another account is in the group
 }
 defer b.Close() // wipes the live items
-h, err := b.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped
+vb, err := b.Vault() // the *VaultBackend, which imports
+if err != nil {
+	return err
+}
+h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped
 ```
 
 `Connector{Options: []armtrustzone.Option{armtrustzone.WithVaultGroup(gid)}}`
-does the same when registered. The gid is never taken from the process by
-default: without the option no vault session opens and `Import` returns
-`ErrVaultGroupUnset`. `Connect` reads `/etc/group` and `/etc/passwd` first
+does the same when registered, and its `Connect` returns the
+`*VaultBackend`. The gid is never taken from the process by default: without
+the option no vault session opens, the `*Backend` has no `Import`, and
+`Vault` returns `ErrVaultGroupUnset`. `Connect` reads `/etc/group` and `/etc/passwd` first
 and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`), naming the
 group and the extra member, when any other account is in the group by the
 member list of any group record with its gid or by its primary gid, or when

@@ -35,6 +35,9 @@ type Backend struct {
 	// vault is the vault TA's session, opened with GROUP login on the
 	// configured gid; nil without [WithVaultGroup].
 	vault *client
+	// importer is this backend's [VaultBackend], set with vault: the value
+	// that imports. nil without a vault session.
+	importer *VaultBackend
 	// live holds the handles not yet released, for Sweep and Close.
 	live liveSet
 	// imports is held shared by an Import from its store until its handle
@@ -54,8 +57,10 @@ type Backend struct {
 // a [*VaultGroupError] before opening any session when the group has a
 // member other than the process's own account; it then also opens a
 // session with the vault TA, by its UUID, with GROUP login as that gid, and
-// checks the vault's interface the same way. Without it no vault session is
-// opened and vault operations return [ErrVaultGroupUnset].
+// checks the vault's interface the same way; [Backend.Vault] then returns
+// the [VaultBackend] that imports. Without it no vault session is opened,
+// the Backend implements no Import, and [Backend.Vault] returns
+// [ErrVaultGroupUnset].
 func Connect(endpoint string, opts ...Option) (*Backend, error) {
 	return connectWith(sessionOpener{ta: openClient, vault: openVaultClient}, endpoint, newConfig(opts))
 }
@@ -107,7 +112,30 @@ func connectWith(open sessionOpener, endpoint string, cfg config) (*Backend, err
 		return nil, err
 	}
 	b.vault = v
+	b.importer = &VaultBackend{Backend: b}
 	return b, nil
+}
+
+// Vault returns the backend's [VaultBackend], the value that implements
+// [enclave.Importer], or [ErrVaultGroupUnset] when the backend was connected
+// without [WithVaultGroup].
+func (b *Backend) Vault() (*VaultBackend, error) {
+	if b.importer == nil {
+		return nil, ErrVaultGroupUnset
+	}
+	return b.importer, nil
+}
+
+// As sets target, a **[VaultBackend], to the backend's [VaultBackend] and
+// reports whether it has one, so [enclave.As] finds the importing view of a
+// backend connected with [WithVaultGroup].
+func (b *Backend) As(target any) bool {
+	p, ok := target.(**VaultBackend)
+	if !ok || p == nil || b.importer == nil {
+		return false
+	}
+	*p = b.importer
+	return true
 }
 
 // Name is [Name].
@@ -196,11 +224,21 @@ type Connector struct {
 // Name is [Name].
 func (Connector) Name() string { return Name }
 
-// Connect is [Connect], as an [enclave.Backend].
+// Connect is [Connect], as an [enclave.Backend]: the [*VaultBackend] when a
+// vault session opened, which implements [enclave.Importer], and the
+// [*Backend] otherwise, which does not.
 func (c Connector) Connect(endpoint string) (enclave.Backend, error) {
-	b, err := Connect(endpoint, c.Options...)
+	return c.connect(sessionOpener{ta: openClient, vault: openVaultClient}, endpoint)
+}
+
+// connect is [Connector.Connect] over open.
+func (c Connector) connect(open sessionOpener, endpoint string) (enclave.Backend, error) {
+	b, err := connectWith(open, endpoint, newConfig(c.Options))
 	if err != nil {
 		return nil, err
+	}
+	if b.importer != nil {
+		return b.importer, nil
 	}
 	return b, nil
 }

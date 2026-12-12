@@ -18,10 +18,23 @@
 //
 // With [WithVaultGroup], [Connect] also opens a session on the vault
 // trusted application with GROUP login on a dedicated group, and
-// [Backend.Import] keeps items in its secure-world RAM; each read copies the
-// item into a locked buffer for the callback only. The gid is configuration,
-// never the effective gid by default: without it no vault session opens and
-// every vault operation returns [ErrVaultGroupUnset]. Before any session
+// [VaultBackend.Import] keeps items in its secure-world RAM; each read copies
+// the item into a locked buffer for the callback only. The gid is
+// configuration, never the effective gid by default: without it no vault
+// session opens and [Backend.Vault] returns [ErrVaultGroupUnset].
+//
+// The value that imports is the one that claims to. [Backend] has no Import
+// method, so a backend without a vault session is no [enclave.Importer] and
+// its backend capabilities are Probe and Sweep. [VaultBackend] embeds the
+// [Backend] and adds Import; [Backend.Vault] returns it once a vault session
+// opened, [Connector.Connect] returns it in place of the [Backend], and
+// [enclave.As] on the [Backend] finds it. Handles report the [Backend] as
+// their maker either way:
+//
+//	b, err := armtrustzone.Connect("/dev/tee0", armtrustzone.WithVaultGroup(gid))
+//	vb, err := b.Vault()
+//	h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) Before any session
+//
 // opens, Connect reads /etc/group and /etc/passwd and refuses with a
 // [VaultGroupError] ([ErrVaultGroupRefused]) when an account other than the
 // effective uid's is in the group, or the group or a database cannot be

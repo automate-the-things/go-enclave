@@ -1,6 +1,6 @@
 # Backends — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -52,13 +52,22 @@ backend's handles ([memory-enclave](../memory-enclave/api.md#errors)).
 The nested module `backends/armtrustzone` adds, beside `Connect`,
 `Connector`, `Backend.Random` and `Backend.KeyProtector`: the option
 `WithVaultGroup(gid)` (type `Option`, also `Connector.Options`), which opens
-the vault session with `GROUP` login on a dedicated group; `Backend.Import`
-and `Backend.Sweep`; and the errors `ErrVaultGroupUnset`,
+the vault session with `GROUP` login on a dedicated group; `Backend.Sweep`;
+`VaultBackend`, which embeds `*Backend` and adds `Import`, returned by
+`Backend.Vault()` (`ErrVaultGroupUnset` without a vault group) and by
+`Connector.Connect` when a vault session opened; and the errors `ErrVaultGroupUnset`,
 `ErrVaultGroupRefused` (`*VaultGroupError`), `ErrVaultFull`
 (`*VaultFullError`), `ErrVaultItemSize` (`*VaultItemSizeError`) and
 `ErrVaultItemUnknown` (`*VaultItemUnknownError`). The vault boundary is the
 service account: every process in the group can list and fetch its items
 ([engineering.md](engineering.md#arm-trustzone)).
+
+`*Backend` has no `Import` method, so `b.(enclave.Importer)` is false on a
+backend that cannot import, and backendtest's exact backend capabilities are
+`probe` and `sweep` without a vault group. With one, the `*VaultBackend` is
+the value that imports and claims `import` too; its handles report the
+`*Backend` as their maker, and `enclave.As(b, &vb)` on that `*Backend`
+returns the `*VaultBackend`.
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error

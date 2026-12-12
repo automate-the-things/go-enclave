@@ -46,7 +46,7 @@ func TestVaultHandle_NoNormalWorldCopy(t *testing.T) {
 		b := vaultBackend(t, f)
 		src := bytes.Repeat([]byte{0xa7}, 32)
 		want := bytes.Clone(src)
-		h, err := b.Import(t.Context(), src, enclave.WithPurpose(enclave.PurposeMaterial))
+		h, err := b.importer.Import(t.Context(), src, enclave.WithPurpose(enclave.PurposeMaterial))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +99,7 @@ func TestVault_ImportRefusals(t *testing.T) {
 		before := invokeCount(f)
 		for _, tc := range cases {
 			src := bytes.Repeat([]byte{0x5c}, tc.n)
-			h, err := b.Import(tc.ctx, src, tc.opts...)
+			h, err := b.importer.Import(tc.ctx, src, tc.opts...)
 			if h != nil || !errors.Is(err, tc.want) {
 				t.Errorf("%s: Import = %v, %v; want %v", tc.name, h, err, tc.want)
 			}
@@ -120,14 +120,14 @@ func TestVault_Limits(t *testing.T) {
 
 		f.fail(vaultCmdStore, teecErrorOutOfMemory)
 		var fe *VaultFullError
-		if _, err := b.Import(t.Context(), make([]byte, 32), material); !errors.Is(err, ErrVaultFull) || !errors.As(err, &fe) {
+		if _, err := b.importer.Import(t.Context(), make([]byte, 32), material); !errors.Is(err, ErrVaultFull) || !errors.As(err, &fe) {
 			t.Errorf("Import into a full store = %v; want a VaultFullError", err)
 		}
 		f.fail(vaultCmdStore, 0)
 
 		stores := len(f.calls(vaultCmdStore))
 		var se *VaultItemSizeError
-		if _, err := b.Import(t.Context(), make([]byte, vaultItemMax+1), material); !errors.Is(err, ErrVaultItemSize) || !errors.As(err, &se) || se.N != vaultItemMax+1 {
+		if _, err := b.importer.Import(t.Context(), make([]byte, vaultItemMax+1), material); !errors.Is(err, ErrVaultItemSize) || !errors.As(err, &se) || se.N != vaultItemMax+1 {
 			t.Errorf("Import of %d bytes = %v; want a VaultItemSizeError", vaultItemMax+1, err)
 		}
 		if n := len(f.calls(vaultCmdStore)); n != stores {
@@ -137,7 +137,7 @@ func TestVault_Limits(t *testing.T) {
 			t.Errorf("the vault holds %d items after the refusals", f.itemCount())
 		}
 
-		h, err := b.Import(t.Context(), []byte("item"), material)
+		h, err := b.importer.Import(t.Context(), []byte("item"), material)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 		b.vault.wipeTimeout = time.Hour
 
 		// A read in flight holds its handle.
-		busy, err := b.Import(t.Context(), []byte("busy"), material)
+		busy, err := b.importer.Import(t.Context(), []byte("busy"), material)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 		}()
 		<-in
 		for _, ctx := range []context.Context{noCtx, ended} {
-			free, err := b.Import(t.Context(), []byte("free"), material)
+			free, err := b.importer.Import(t.Context(), []byte("free"), material)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +260,7 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 		}
 
 		// A vault call in flight holds the session.
-		item, err := b.Import(t.Context(), []byte("item"), material)
+		item, err := b.importer.Import(t.Context(), []byte("item"), material)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,7 @@ func TestBackend_CloseWaitsOutARead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := b.Import(t.Context(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
+		h, err := b.importer.Import(t.Context(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +345,7 @@ func TestBackend_ImportRacingClose(t *testing.T) {
 			for range importers {
 				go func() {
 					<-start
-					h, err := b.Import(context.Background(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
+					h, err := b.importer.Import(context.Background(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
 					results <- result{h, err}
 				}()
 			}

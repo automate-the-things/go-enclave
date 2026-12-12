@@ -132,16 +132,31 @@ func (h *vaultHandle) destroyLocked(wait bool) error {
 	return nil
 }
 
+// VaultBackend is a [Backend] whose vault session is open: the value that
+// implements [enclave.Importer]. [Backend] itself has no Import method, so a
+// backend that cannot import never claims to; [Backend.Vault] returns this
+// view of a backend connected with [WithVaultGroup], and [Connector.Connect]
+// returns it in place of the [Backend]. Every other method is the
+// [Backend]'s, and closing either closes both.
+type VaultBackend struct {
+	*Backend
+}
+
 // Import stores material in the vault TA's secure-world RAM and returns a
 // handle that is an [enclave.ByteAccess] whatever its purpose. material is
 // wiped on every return. A nil option, an unknown purpose or an AES-256-GCM
 // key that is not 32 bytes is [enclave.ErrInvalidImport], a done ctx its
 // error and an empty slice [enclave.ErrEmptyEnclave], all before any TA
-// call. A backend connected without [WithVaultGroup] returns
-// [ErrVaultGroupUnset]. Once Close has begun, Import stores nothing and
-// returns [ErrBackendClosed]; an Import already storing finishes, and Close
-// wipes its item.
-func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
+// call. A VaultBackend built around a [Backend] without a vault session
+// returns [ErrVaultGroupUnset]. Once Close has begun, Import stores nothing
+// and returns [ErrBackendClosed]; an Import already storing finishes, and
+// Close wipes its item.
+func (v *VaultBackend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
+	return v.importMaterial(ctx, material, opts...)
+}
+
+// importMaterial is [VaultBackend.Import].
+func (b *Backend) importMaterial(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
 	defer enclave.Wipe(material)
 	spec, err := enclave.NewImportSpec(opts...)
 	if err != nil {
