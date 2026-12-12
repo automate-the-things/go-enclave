@@ -138,7 +138,9 @@ func (h *vaultHandle) destroyLocked(wait bool) error {
 // key that is not 32 bytes is [enclave.ErrInvalidImport], a done ctx its
 // error and an empty slice [enclave.ErrEmptyEnclave], all before any TA
 // call. A backend connected without [WithVaultGroup] returns
-// [ErrVaultGroupUnset].
+// [ErrVaultGroupUnset]. Once Close has begun, Import stores nothing and
+// returns [ErrBackendClosed]; an Import already storing finishes, and Close
+// wipes its item.
 func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
 	defer enclave.Wipe(material)
 	spec, err := enclave.NewImportSpec(opts...)
@@ -159,6 +161,11 @@ func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.I
 	}
 	if b.vault == nil {
 		return nil, ErrVaultGroupUnset
+	}
+	b.imports.RLock()
+	defer b.imports.RUnlock()
+	if b.closing {
+		return nil, ErrBackendClosed
 	}
 	name, err := b.vault.vaultStore(ctx, material)
 	if err != nil {

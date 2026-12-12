@@ -37,6 +37,11 @@ type Backend struct {
 	vault *client
 	// live holds the handles not yet released, for Sweep and Close.
 	live liveSet
+	// imports is held shared by an Import from its store until its handle
+	// is in live, and exclusively by Close to set closing, so every item
+	// stored before Close is in live when Close sweeps.
+	imports sync.RWMutex
+	closing bool
 }
 
 // Connect opens the TEE device at endpoint (such as "/dev/tee0"), opens a
@@ -162,6 +167,11 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 func (b *Backend) Close() error {
 	var verr error
 	if b.vault != nil {
+		// No Import stores an item from here on, and those already
+		// storing have their handles in live before the sweep.
+		b.imports.Lock()
+		b.closing = true
+		b.imports.Unlock()
 		// Nothing but WIPE removes an item before reboot.
 		_, werr := b.sweep(true)
 		verr = errors.Join(werr, b.vault.close())
