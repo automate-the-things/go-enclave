@@ -154,8 +154,9 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 	return h, nil
 }
 
-// Close ends the TA session and the vault session, if one is open, and
-// closes the device. It waits out a call in flight, and is idempotent;
+// Close wipes the live vault items, waiting out a read in flight on each,
+// ends the TA session and the vault session, if one is open, and closes the
+// device. It waits out a call in flight, and is idempotent;
 // later calls return [ErrBackendClosed].
 func (b *Backend) Close() error {
 	var verr error

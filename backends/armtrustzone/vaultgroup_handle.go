@@ -183,7 +183,8 @@ func (b *Backend) Sweep(ctx context.Context) (int, error) {
 // sweep releases the live vault items and, unless closing, the live Random
 // handles. Sweep never waits: a handle a call in flight holds, or an item
 // whose wipe finds the session busy or fails, counts as held. Close
-// (closing) waits for the session, within the wipe's bound. A closed vault
+// (closing) waits out a read in flight on each item, then waits for the
+// session within the wipe's bound. A closed vault
 // session is not an error.
 func (b *Backend) sweep(closing bool) (int, error) {
 	held := 0
@@ -191,7 +192,11 @@ func (b *Backend) sweep(closing bool) (int, error) {
 	for _, h := range b.live.snapshot() {
 		switch v := h.(type) {
 		case *vaultHandle:
-			if !v.mu.TryLock() {
+			if closing {
+				// Close waits out a read: once the session ends, nothing
+				// can wipe the item.
+				v.mu.Lock()
+			} else if !v.mu.TryLock() {
 				held++
 				continue
 			}

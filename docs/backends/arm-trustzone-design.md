@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -123,8 +123,8 @@ client does not drive it yet ([Vault storage](#vault-storage)):
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
    handles, and never waits: a handle a call in flight holds, or an item
    whose wipe finds the vault session busy, counts as held.
-8. `Close` wipes the live vault items, waiting for the vault session within
-   the wipe bound, ends the sessions and closes the device. It waits out a
+8. `Close` wipes the live vault items, waiting out a read in flight on each
+   and waiting for the vault session within the wipe bound, ends the sessions and closes the device. It waits out a
    call in flight and is idempotent; later calls return `ErrBackendClosed`.
 
 ## Trust boundary
@@ -157,6 +157,9 @@ that group, which is every process of that service account, can list and
 fetch the group's items: the vault does not tell one process from another
 inside the account. The connect-time group check keeps any other account
 out of the group; it does not keep another process of the same account out.
+It reads the local files `/etc/group` and `/etc/passwd` only: a member that
+an NSS source such as LDAP or sssd adds is not seen, so the vault group and
+the service account belong in the local files.
 Application-bound login (`APPLICATION` and its variants), which binds the
 items to one executable, is the intended end state once the Linux TEE core
 computes a client identity for it; today the core refuses those logins with

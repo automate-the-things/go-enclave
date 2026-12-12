@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-11
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -140,7 +140,9 @@ default: without the option no vault session opens and `Import` returns
 and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`), naming the
 group and the extra member, when any other account is in the group by its
 member list or its primary gid, or when the group or a database cannot be
-read. A full store is `ErrVaultFull`, an item outside 1 to 4096 bytes
+read. The check reads those local files only, not NSS sources such as LDAP
+or sssd: keep the vault group and its account in the local files. A full
+store is `ErrVaultFull`, an item outside 1 to 4096 bytes
 `ErrVaultItemSize`, and an item the vault no longer holds
 `ErrVaultItemUnknown`.
 
