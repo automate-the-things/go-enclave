@@ -375,3 +375,44 @@ func TestBackend_ImportRacingClose(t *testing.T) {
 		}
 	})
 }
+
+// TestBackend_RandomHandleOutlivesClose pins that Close leaves a Random
+// handle usable: it reads after Close, and the caller's Destroy then
+// releases it and drops it from the live set.
+func TestBackend_RandomHandleOutlivesClose(t *testing.T) {
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		b, err := connectWith(fakeOpener(f), fakeEndpoint, vaultConfig(t, "", WithVaultGroup(egid())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := b.Random(t.Context(), 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Close(); err != nil {
+			t.Fatalf("Close = %v", err)
+		}
+		if !h.IsAlive() || h.Size() != 32 {
+			t.Fatalf("after Close: alive %v, size %d; want a live 32-byte handle", h.IsAlive(), h.Size())
+		}
+		var n int
+		if err := h.(enclave.ByteAccess).WithBytes(func(p []byte) error { n = len(p); return nil }); err != nil || n != 32 {
+			t.Fatalf("WithBytes after Close = %v, %d bytes; want nil, 32", err, n)
+		}
+		if got := len(b.live.snapshot()); got != 1 {
+			t.Fatalf("live set after Close holds %d handles; want the Random handle", got)
+		}
+		if err := h.Destroy(); err != nil {
+			t.Fatalf("Destroy after Close = %v", err)
+		}
+		if h.IsAlive() {
+			t.Error("the handle is alive after Destroy")
+		}
+		if err := h.(enclave.ByteAccess).WithBytes(func([]byte) error { return nil }); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
+			t.Errorf("WithBytes after Destroy = %v; want ErrEnclaveDestroyed", err)
+		}
+		if got := len(b.live.snapshot()); got != 0 {
+			t.Errorf("live set after Destroy holds %d handles; want none", got)
+		}
+	})
+}
