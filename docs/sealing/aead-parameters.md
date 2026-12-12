@@ -1,6 +1,6 @@
 # Sealing — AEAD and KEK derivation parameters (row enclave-aead-parameters)
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
 > Conflicts with this document are defects. Fix them here first.
 
 ## Scope
@@ -36,8 +36,11 @@ The sealing AEAD and the KEK derivation are recorded identifiers in each sealed 
 ## Status of ChaCha20-Poly1305
 
 Not provided in this build. The standard library exports no
-ChaCha20-Poly1305, and the root module depends only on `golang.org/x/sys`;
-the source of the implementation awaits a decision. Until then its
+ChaCha20-Poly1305 a caller can key: `crypto/hpke` (Go 1.27) uses it only
+inside an RFC 9180 context, whose key comes from a KEM and its key
+schedule, not from the sealer's key, so sealing with it would be a
+different construction from this design. The root module depends only on
+`golang.org/x/sys`; the source of the implementation awaits a decision. Until then its
 identifier is reserved, and sealing and opening refuse it with
 `ErrAlgorithmUnavailable`. Under FIPS 140 mode it stays refused once it is
 provided, since it is not an approved algorithm. The row's acceptance for
