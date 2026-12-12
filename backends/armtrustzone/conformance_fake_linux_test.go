@@ -1,0 +1,45 @@
+package armtrustzone
+
+import (
+	"context"
+	"testing"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backendtest"
+)
+
+// TestBackendConformance_OnFakeTEE runs backendtest against the backend on
+// the fake TEE with the vault group set: the backend claims Probe, Import and
+// Sweep, and both the TA's random-filled handles and vault items pass,
+// Sweep with a read in flight on either among them.
+func TestBackendConformance_OnFakeTEE(t *testing.T) {
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		cfg := backendtest.Config{
+			New: func() (enclave.Backend, error) {
+				b, err := connectWith(fakeOpener(f), fakeEndpoint, vaultConfig(t, "", WithVaultGroup(egid())))
+				if err == nil {
+					t.Cleanup(func() { _ = b.Close() })
+				}
+				return b, err
+			},
+			BackendCapabilities: []enclave.Capability{enclave.CapabilityProbe, enclave.CapabilityImport, enclave.CapabilitySweep},
+			Handles: []backendtest.HandleCase{{
+				Name: "rng",
+				New: func(ctx context.Context, b enclave.Backend) (enclave.Handle, error) {
+					return b.(*Backend).Random(ctx, 32)
+				},
+				Capabilities: []enclave.Capability{enclave.CapabilityBytes},
+			}, {
+				Name:         "vault",
+				Import:       []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial)},
+				ImportSize:   32,
+				Capabilities: []enclave.Capability{enclave.CapabilityBytes},
+			}},
+			SkipResidueSweep: "the fake TA fills a Random handle with one repeated byte and keeps vault items in this process's memory; the fixture run measures residue",
+			Logf:             t.Logf,
+		}
+		if err := backendtest.TestBackend(context.Background(), cfg); err != nil {
+			t.Fatalf("the arm-trustzone backend fails conformance on the fake TEE: %v", err)
+		}
+	})
+}
