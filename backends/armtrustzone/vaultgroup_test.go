@@ -39,6 +39,8 @@ func TestCheckVaultGroup(t *testing.T) {
 		{name: "sole member listed", group: "vault:x:991:svc\n", passwd: testPasswd, gid: 991},
 		{name: "extra listed member", group: "vault:x:990:svc, alice\n", passwd: testPasswd, gid: 990, member: "alice"},
 		{name: "extra account by primary gid", group: "vault:x:1000:\n", passwd: testPasswd, gid: 1000, member: "alice", primary: true},
+		{name: "member in a second record with the gid", group: "vault:x:990:\nvault2:x:990:alice\n", passwd: testPasswd, gid: 990, member: "alice"},
+		{name: "own account in a second record with the gid", group: "vault:x:990:\nvault2:x:990:svc\n", passwd: testPasswd, gid: 990},
 		{name: "missing group", group: "other:x:5:\n", passwd: testPasswd, gid: 990, cause: errGroupNotFound},
 	}
 	for _, tc := range cases {
