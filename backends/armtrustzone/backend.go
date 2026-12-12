@@ -164,6 +164,12 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 // ends the TA session and the vault session, if one is open, and closes the
 // device. It waits out a call in flight, and is idempotent;
 // later calls return [ErrBackendClosed].
+//
+// Close leaves [Backend.Random] handles usable by design: their bytes are in
+// normal-world locked memory, not in the TA, so they outlive the sessions.
+// Destroying them in Close, or tracking them with weak references, would
+// change what callers see. Their locked pages stay until the caller's
+// Destroy, a Sweep, or process exit.
 func (b *Backend) Close() error {
 	var verr error
 	if b.vault != nil {
