@@ -138,10 +138,14 @@ does the same when registered. The gid is never taken from the process by
 default: without the option no vault session opens and `Import` returns
 `ErrVaultGroupUnset`. `Connect` reads `/etc/group` and `/etc/passwd` first
 and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`), naming the
-group and the extra member, when any other account is in the group by its
-member list or its primary gid, or when the group or a database cannot be
-read. The check reads those local files only, not NSS sources such as LDAP
-or sssd: keep the vault group and its account in the local files. A full
+group and the extra member, when any other account is in the group by the
+member list of any group record with its gid or by its primary gid, or when
+the group or a database cannot be read. The check reads those local files
+only, not NSS sources such as LDAP or sssd: keep the vault group and its
+account in the local files. Give the group no password (`!` in
+`/etc/gshadow`): with one, `newgrp` admits any account that knows it, and
+the check does not read `/etc/gshadow`. `Close` waits for an `Import` whose
+store is in flight, with no bound if the trusted application hangs. A full
 store is `ErrVaultFull`, an item outside 1 to 4096 bytes
 `ErrVaultItemSize`, and an item the vault no longer holds
 `ErrVaultItemUnknown`.
