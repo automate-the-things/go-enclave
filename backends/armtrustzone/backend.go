@@ -3,6 +3,7 @@ package armtrustzone
 import (
 	"context"
 	"errors"
+	"sync"
 
 	enclave "github.com/jeremyhahn/go-enclave"
 )
@@ -193,10 +194,37 @@ func (c Connector) Connect(endpoint string) (enclave.Backend, error) {
 type handle struct {
 	enclave.ByteAccess
 	backend *Backend
+	// mu is held shared by a read and exclusively by Destroy, so Sweep can
+	// pass over a handle a read holds instead of waiting for it.
+	mu sync.RWMutex
 }
 
-// Destroy destroys the locked pages and leaves the backend's live set.
+// WithBytes calls fn with a view of the material, as the memory enclave's
+// WithBytes does.
+func (h *handle) WithBytes(fn func([]byte) error) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.ByteAccess.WithBytes(fn)
+}
+
+// EqualTo reports whether the handle holds exactly other, as the memory
+// enclave's EqualTo does.
+func (h *handle) EqualTo(other []byte) (bool, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.ByteAccess.EqualTo(other)
+}
+
+// Destroy destroys the locked pages and leaves the backend's live set,
+// once no read holds the handle.
 func (h *handle) Destroy() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.destroyLocked()
+}
+
+// destroyLocked is Destroy with h.mu held.
+func (h *handle) destroyLocked() error {
 	if err := h.ByteAccess.Destroy(); err != nil {
 		return err
 	}
