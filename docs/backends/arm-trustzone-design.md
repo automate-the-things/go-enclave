@@ -269,26 +269,30 @@ TEE.
 
 The backend is for short-lived open/use/close of material, not hot bulk
 buffers, so the benchmark measures that pattern. The harness is in
-`bench_test.go` and has two bodies, each reporting operations per second
-(`ops/s`) and time per operation (`ns/access`):
+`bench_test.go`: each benchmark has two sub-benchmarks, `Random`, the body
+the earlier figures were measured with, and `Vault`, and each reports
+operations per second (`ops/s`) and time per operation (`ns/access`):
 
 | Benchmark | One iteration |
 |---|---|
-| `BenchmarkOpenUseClose` | `Connect` (open session on the pinned TA, then `GET_INFO`), one `Random` of 32 bytes into locked memory, `Destroy` of the handle, `Close` (close session, close the device) |
-| `BenchmarkAccess` | One `GET_RANDOM` of 32 bytes into a locked buffer, on one session opened before the loop |
+| `BenchmarkOpenUseClose/Random` | `Connect` (open session on the pinned TA, then `GET_INFO`), one `Random` of 32 bytes into locked memory, `Destroy` of the handle, `Close` (close session, close the device) |
+| `BenchmarkOpenUseClose/Vault` | `Connect` with a vault group (the pinned TA's session and `GET_INFO`, then the vault TA's session under its GROUP login and `GET_INFO`), `Import` of 32 bytes with `WithPurpose(PurposeMaterial)`, one read of the stored item into a locked buffer, `Destroy` of the item, `Close` |
+| `BenchmarkAccess/Random` | One `GET_RANDOM` of 32 bytes into a locked buffer, on one session opened before the loop |
+| `BenchmarkAccess/Vault` | One read of a 32-byte item into a locked buffer, the item stored before the loop on one vault session |
 
 The session calls are those of the GlobalPlatform TEE Client API as the
 client already drives them (open session, invoke, close), over the TEE
 subsystem's ioctls ([copy](../reference/linux-uapi-tee.h)), with the TA
 named by its `TEEC_UUID` ([RFC 9562](../reference/rfc9562.txt)). The
-benchmarks drive only commands the pinned TA has; the vault path, once it
-exists, joins the same harness.
+`Vault` bodies need a backend connected with `WithVaultGroup`; on a backend
+without one they fail at `Vault`.
 
 Where it runs:
 
-- `TestBenchHarness_Fake`, in the untagged unit build, runs both bodies once
-  through `testing.Benchmark` against the fake TEE, with and without
-  registered memory. It checks the harness (iterations run, both metrics
+- `TestBenchHarness_Fake`, in the untagged unit build, runs every body, the
+  `Random` and the `Vault` bodies, once through `testing.Benchmark` against
+  the fake TEE with the fake vault TA and a vault group configured, with and
+  without registered memory. It checks the harness (iterations run, both metrics
   reported, no device fd, session or shared-memory object left); its timings
   are not results.
 - `BenchmarkOpenUseClose` and `BenchmarkAccess` in `conformance_optee_test.go`
@@ -297,8 +301,11 @@ Where it runs:
   after the conformance tests, with `-test.benchtime=2s`, and a benchmark
   failure fails the target. The output records the figures.
 
-The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
-figures and say nothing about any hardware. The SPEC's targets (thousands of
+Fixture figures, for the `Random` and the `Vault` bodies, come from that
+`optee`-tagged run. The fixture is OP-TEE on QEMU `virt`, emulated: its
+figures are fixture figures and say nothing about any hardware. Hardware
+figures are a later slice of the row: the same `optee`-tagged benchmarks on
+an i.MX 95. The SPEC's targets (thousands of
 open/use/close operations per second, microseconds per access) are for an
 i.MX 95, and no figure from one is recorded: the harness has run only on
 the fake TEE and the fixture. The FRDM-IMX95 board is the i.MX 95 named for
