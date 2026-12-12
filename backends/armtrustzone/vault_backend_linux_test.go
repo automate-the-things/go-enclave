@@ -289,3 +289,38 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 		}
 	})
 }
+
+func TestBackend_CloseWaitsOutARead(t *testing.T) {
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		b, err := connectWith(fakeOpener(f), fakeEndpoint, vaultConfig(t, "", WithVaultGroup(egid())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := b.Import(t.Context(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, release, read := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			read <- h.(enclave.ByteAccess).WithBytes(func([]byte) error { close(in); <-release; return nil })
+		}()
+		<-in
+		closed := make(chan error, 1)
+		go func() { closed <- b.Close() }()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned %v with a read in flight; want it to wait the read out", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(release)
+		if err := <-read; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-closed; err != nil {
+			t.Fatalf("Close = %v", err)
+		}
+		if h.IsAlive() || f.itemCount() != 0 {
+			t.Errorf("after Close: alive %v, %d items in the vault; want none", h.IsAlive(), f.itemCount())
+		}
+	})
+}
