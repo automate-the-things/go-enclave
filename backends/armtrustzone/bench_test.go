@@ -210,7 +210,7 @@ func benchAccessVault(b *testing.B, connect func() (*Backend, error)) {
 // fillMaterial writes a fixed pattern into material, which Import wipes.
 func fillMaterial(material []byte) {
 	for i := range material {
-		material[i] = byte(i + 1) //nolint:gosec // bound: benchSize is far below 256
+		material[i] = byte(i + 1)
 	}
 }
 

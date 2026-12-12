@@ -45,12 +45,25 @@ func TestBenchHarness_Fake(t *testing.T) {
 	}
 	cfg := vaultConfig(t, "", WithVaultGroup(egid()))
 	for _, regMem := range []bool{false, true} {
+		path := "shm"
+		if regMem {
+			path = "regmem"
+		}
+		// The benchmarks the optee-tagged build runs: each runs its bodies as
+		// sub-benchmarks, and a failed body fails it.
+		for _, parent := range []body{{"OpenUseClose", benchOpenUseClose}, {"Access", benchAccess}} {
+			t.Run(parent.name+"/all/"+path, func(t *testing.T) {
+				f := newFakeTEE(t, regMem)
+				if r := testing.Benchmark(func(b *testing.B) { parent.fn(b, connectOn(f, cfg)) }); r.N < 1 {
+					t.Fatalf("a sub-benchmark failed: %+v", r)
+				}
+				if n := f.live(); n != 0 {
+					t.Errorf("%d shared-memory objects outlive the benchmark", n)
+				}
+			})
+		}
 		for _, bench := range bodies {
-			name := bench.name + "/shm"
-			if regMem {
-				name = bench.name + "/regmem"
-			}
-			t.Run(name, func(t *testing.T) {
+			t.Run(bench.name+"/"+path, func(t *testing.T) {
 				f := newFakeTEE(t, regMem)
 				r := testing.Benchmark(func(b *testing.B) { bench.fn(b, connectOn(f, cfg)) })
 				if r.N < 1 {
