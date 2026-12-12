@@ -324,3 +324,54 @@ func TestBackend_CloseWaitsOutARead(t *testing.T) {
 		}
 	})
 }
+
+// TestBackend_ImportRacingClose runs Imports against Close: once Close
+// returns the fake vault holds no item, every handle an Import returned is
+// destroyed, and an Import that loses the race returns ErrBackendClosed.
+func TestBackend_ImportRacingClose(t *testing.T) {
+	const rounds, importers = 200, 4
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		for round := range rounds {
+			b, err := connectWith(fakeOpener(f), fakeEndpoint, vaultConfig(t, "", WithVaultGroup(egid())))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := make(chan struct{})
+			type result struct {
+				h   enclave.Handle
+				err error
+			}
+			results := make(chan result, importers)
+			for range importers {
+				go func() {
+					<-start
+					h, err := b.Import(context.Background(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
+					results <- result{h, err}
+				}()
+			}
+			closed := make(chan error, 1)
+			go func() {
+				<-start
+				closed <- b.Close()
+			}()
+			close(start)
+			if err := <-closed; err != nil {
+				t.Fatalf("round %d: Close = %v", round, err)
+			}
+			for range importers {
+				r := <-results
+				switch {
+				case r.err == nil:
+					if r.h.IsAlive() {
+						t.Errorf("round %d: a handle Import returned is alive after Close", round)
+					}
+				case !errors.Is(r.err, ErrBackendClosed):
+					t.Errorf("round %d: Import racing Close = %v; want ErrBackendClosed", round, r.err)
+				}
+			}
+			if n := f.itemCount(); n != 0 {
+				t.Fatalf("round %d: %d items in the vault after Close and every Import returned; want none", round, n)
+			}
+		}
+	})
+}
