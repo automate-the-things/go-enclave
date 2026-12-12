@@ -43,3 +43,35 @@ func TestBackendConformance_OnFakeTEE(t *testing.T) {
 		}
 	})
 }
+
+// TestBackendConformance_OnFakeTEEWithoutVault runs backendtest against the
+// backend the way the OP-TEE conformance test makes it: no vault group, on a
+// TEE with no vault TA, claiming Probe and Sweep only.
+func TestBackendConformance_OnFakeTEEWithoutVault(t *testing.T) {
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		f.noVault = true
+		cfg := backendtest.Config{
+			New: func() (enclave.Backend, error) {
+				b, err := connectWith(fakeOpener(f), fakeEndpoint, newConfig(nil))
+				if err != nil {
+					return nil, err
+				}
+				t.Cleanup(func() { _ = b.Close() })
+				return b, nil
+			},
+			BackendCapabilities: []enclave.Capability{enclave.CapabilityProbe, enclave.CapabilitySweep},
+			Handles: []backendtest.HandleCase{{
+				Name: "rng",
+				New: func(ctx context.Context, b enclave.Backend) (enclave.Handle, error) {
+					return b.(*Backend).Random(ctx, 32)
+				},
+				Capabilities: []enclave.Capability{enclave.CapabilityBytes},
+			}},
+			SkipResidueSweep: "the fake TA fills a Random handle with one repeated byte; the fixture run measures residue",
+			Logf:             t.Logf,
+		}
+		if err := backendtest.TestBackend(context.Background(), cfg); err != nil {
+			t.Fatalf("the arm-trustzone backend without a vault group fails conformance on the fake TEE: %v", err)
+		}
+	})
+}
