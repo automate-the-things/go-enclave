@@ -527,6 +527,21 @@ runs Preflight's selection step from `ci.yml` against a stub Actions API:
 forks, a deleted fork, the balance between the pools and each lookup
 failure, and the two-way overflow.
 
+**PR wall time.** Measured on 2026-12-13 from the public Actions API: the
+`ci.yml` runs with event `pull_request`, first attempts that finished green,
+timed from the run's `created_at` to its `updated_at`. The 20 such runs from
+2026-12-09 05:11Z to 23:23Z had a median wall time of 29.8 minutes, most of it
+spent queued for a hosted runner. The last 20, from 2026-12-11 01:18Z to
+2026-12-12 20:45Z, had a median of 11.7 minutes, under half. The job-level
+view of the same runs (each job's queued and running time from its
+`started_at`, `created_at` and `completed_at`) gives a median of 10.6 minutes
+from run start to the last job's end, with the longest queued job at 2.2
+minutes and the longest job at 6.8 minutes: the critical path is now the work,
+not the queue. The gap closed through the job scoping and runner placement
+already on `main`; the workflow needed no further change for it. Running the
+OP-TEE job on a pull request adds work only to a pull request that changes an
+OP-TEE path.
+
 A draft pull request (a `WIP:` title) runs no CI: Preflight holds the run
 (verdict `held`, with a hold reason that starts `draft`) and every job but CI
 Gate skips. Under a required merge queue (repository variable
