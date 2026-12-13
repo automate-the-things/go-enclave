@@ -7112,9 +7112,12 @@ jobs:
     # report, since CI Gate checks it as full.
     needs: [preflight, toolchain]   # v1.34; optee reports on a docs-only PR; v1.85.0: the run's one toolchain image, which make integration-test-arm-trustzone compiles the test binary in
     # v1.67 (Tenant Agent order 2026-12-01 18:17Z, replacing 742 (2)): CI_FULL_TIER's
-    # expression: a pull_request runs it only when labelled ci:full; the
-    # merge_group run, a push to main, a schedule and a dispatch on main always do.
-    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) }}
+    # expression: the merge_group run, a push to main, a schedule and a
+    # dispatch on main always run it. CUSTOMIZE: a pull_request runs it when
+    # labelled ci:full or when preflight's `optee` path gate is true, so a PR
+    # that changes an OP-TEE path is tested on the fixture before the queue;
+    # a PR that changes none skips it, as before.
+    if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') || needs.preflight.outputs.optee == 'true') && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) }}
     permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
       contents: read
       packages: read

@@ -146,6 +146,9 @@ const (
 	termCode    = "needs.preflight.outputs.docs_only != 'true'"
 	termScoped  = "needs.preflight.outputs.lint_gates != 'false'"
 	termPRFull  = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')"
+	// termOpteePR is the optee job's termPRFull: a pull request also runs
+	// it when preflight's `optee` path gate is true.
+	termOpteePR = termPRFull + " || needs.preflight.outputs.optee == 'true'"
 	// termIntegration (v1.76): a ci:full pull request runs the integration
 	// job only when a changed file matches INTEGRATION_PATTERN. Only
 	// integrationJob takes it, and it must.
@@ -658,6 +661,11 @@ func ciTierViolations(src []byte) ([]string, error) {
 			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q: a proven merge_group run must skip it (v1.80)", name, job.If, mqSkipTerm(name)))
 		}
 		for _, want := range tierTerms[t] {
+			// The optee job's pull request term also runs it when its
+			// path gate is true, and no other job's does.
+			if want == termPRFull && name == opteeJob {
+				want = termOpteePR
+			}
 			if !slices.Contains(terms, want) {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if (%v) lacks %q", name, t, job.If, want))
 			}
@@ -682,7 +690,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 			// integration job's selected-shards term, and no other job's.
 			goPaths := term == termGoPaths && t == "code" && slices.Contains(goScopedJobs, name)
 			itShards := term == termITShards && name == integrationJob
-			if !slices.Contains(tierTerms[t], term) && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK && !goPaths && !itShards {
+			// The optee job's pull request term, in place of termPRFull.
+			opteePR := term == termOpteePR && name == opteeJob
+			if !slices.Contains(tierTerms[t], term) && !opteePR && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK && !goPaths && !itShards {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -1204,6 +1214,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"lint without the guard in needs", lintHead, lintName + lintRunsOn + lintIf},
 		{"lint runs a refused dispatch", lintHead, lintNeeds + "    if: " + draftIf + "\n"},
 		{"gate does not fail on a draft", gateDraftCheck, `[ "${DRAFT}" = never ]`},
+		{"optee skips a pull request whose OP-TEE paths changed", " || needs.preflight.outputs.optee == 'true')", ")"},
+		{"optee runs every pull request", " || needs.preflight.outputs.optee == 'true')", " || true)"},
 		{"gate DRAFT flag differs", "          DRAFT: " + gateDraftEnv, "          DRAFT: ${{ github.event.pull_request.draft == false }}"},
 		{"gate draft check does not exit", "            exit 1\n          fi\n          BAD=0", "            :\n          fi\n          BAD=0"},
 		{"docs-only pattern undeclared", "  DOCS_ONLY_PATTERN:", "  DOCS_ONLY_PATTERN_X:"},
