@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-13
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -469,7 +469,12 @@ things: it selects the full tier, and it turns off the docs-only and Lint
 Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
 request runs the Integration job only when a changed file matches
 `INTEGRATION_PATTERN`; here the pattern is `.`, which every path matches. Label
-a PR `ci:full` when it changes the API or fixes the integration suite. The label takes effect on
+a PR `ci:full` when it changes the API or fixes the integration suite. One
+full-tier job also runs on a pull request without the label: the OP-TEE job
+runs whenever the Preflight `optee` path scope (`scripts/optee-selected.sh`)
+is true, so a change to an OP-TEE path is tested on the fixture before the
+merge queue; a pull request that changes no OP-TEE path skips it, and CI Gate
+accepts that skip. The label takes effect on
 the PR's next push or update-branch, because a label change starts no run
 (`pull_request` lists only `opened`, `synchronize`, `reopened` and
 `ready_for_review`). A manual
