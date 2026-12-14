@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-13
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -469,7 +469,12 @@ things: it selects the full tier, and it turns off the docs-only and Lint
 Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
 request runs the Integration job only when a changed file matches
 `INTEGRATION_PATTERN`; here the pattern is `.`, which every path matches. Label
-a PR `ci:full` when it changes the API or fixes the integration suite. The label takes effect on
+a PR `ci:full` when it changes the API or fixes the integration suite. One
+full-tier job also runs on a pull request without the label: the OP-TEE job
+runs whenever the Preflight `optee` path scope (`scripts/optee-selected.sh`)
+is true, so a change to an OP-TEE path is tested on the fixture before the
+merge queue; a pull request that changes no OP-TEE path skips it, and CI Gate
+accepts that skip. The label takes effect on
 the PR's next push or update-branch, because a label change starts no run
 (`pull_request` lists only `opened`, `synchronize`, `reopened` and
 `ready_for_review`). A manual
@@ -521,6 +526,21 @@ runner. Off github.com the jobs keep the forge's labels (`bigdisk`,
 runs Preflight's selection step from `ci.yml` against a stub Actions API:
 forks, a deleted fork, the balance between the pools and each lookup
 failure, and the two-way overflow.
+
+**PR wall time.** Measured on 2026-12-13 from the public Actions API: the
+`ci.yml` runs with event `pull_request`, first attempts that finished green,
+timed from the run's `created_at` to its `updated_at`. The 20 such runs from
+2026-12-09 05:11Z to 23:23Z had a median wall time of 29.8 minutes, most of it
+spent queued for a hosted runner. The last 20, from 2026-12-11 01:18Z to
+2026-12-12 20:45Z, had a median of 11.7 minutes, under half. The job-level
+view of the same runs (each job's queued and running time from its
+`started_at`, `created_at` and `completed_at`) gives a median of 10.6 minutes
+from run start to the last job's end, with the longest queued job at 2.2
+minutes and the longest job at 6.8 minutes: the critical path is now the work,
+not the queue. The gap closed through the job scoping and runner placement
+already on `main`; the workflow needed no further change for it. Running the
+OP-TEE job on a pull request adds work only to a pull request that changes an
+OP-TEE path.
 
 A draft pull request (a `WIP:` title) runs no CI: Preflight holds the run
 (verdict `held`, with a hold reason that starts `draft`) and every job but CI
