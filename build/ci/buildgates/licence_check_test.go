@@ -1,3 +1,4 @@
+//nolint:misspell // docs/licence-allowlist, its `licence` directive and scripts/licence-check.sh are named in the British spelling the docs use
 package buildgates
 
 import (
