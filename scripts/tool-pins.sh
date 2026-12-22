@@ -7,13 +7,18 @@ GOSEC_VERSION=v2.31.0
 # v0.54.0 gosec's go.mod names. An old x/tools such as v0.49.0 cannot read the
 # export data (version 5) Go 1.27 writes, so every import fails to type-check.
 XTOOLS_VERSION=v0.54.0
-# golang.org/x/net for the gosec and trivy build modules (scripts/tool.sh):
+# golang.org/x/net for the gosec, cyclonedx-gomod and trivy build modules (scripts/tool.sh):
 # the toolchain image's trivy scan refuses an x/net with a fixed CRITICAL or
 # HIGH finding in either binary, and both upstreams can lag the fix. Raise with
 # `go list -m golang.org/x/net@latest`. It must be at least the x/net version
 # the go.mod of x/tools at XTOOLS_VERSION requires (v0.65.0 for x/tools
 # v0.54.0), or the gosec build fails to resolve.
 XNET_VERSION=v0.65.0
+# golang.org/x/crypto and golang.org/x/text for the cyclonedx-gomod build
+# module, for the same reason: its release pins versions the scan refuses.
+# Raise with `go list -m golang.org/x/crypto@latest golang.org/x/text@latest`.
+XCRYPTO_VERSION=v0.62.0
+XTEXT_VERSION=v0.45.0
 # Raise with `go list -m golang.org/x/vuln@latest`.
 GOVULNCHECK_VERSION=v1.10.0
 # Raise with `go list -m github.com/CycloneDX/cyclonedx-gomod@latest`.

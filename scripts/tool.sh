@@ -165,6 +165,31 @@ build_gosec() {
   rm -rf "$tmp/mod"
 }
 
+# cyclonedx_once makes one attempt at build_cyclonedx's throwaway-module build.
+cyclonedx_once() {
+  mkdir "$tmp/mod" &&
+    (
+      cd "$tmp/mod" &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" mod init cyclonedx-gomod-build >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" get "$pkg@$want" "golang.org/x/net@$XNET_VERSION" "golang.org/x/crypto@$XCRYPTO_VERSION" "golang.org/x/text@$XTEXT_VERSION" >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN CGO_ENABLED=0 GOBIN=$tmp "$go" install "$pkg" >&2
+    )
+}
+
+# build_cyclonedx builds cyclonedx-gomod in a throwaway module with
+# golang.org/x/net, x/crypto and x/text at their pins: its release requires
+# versions the toolchain image's scan refuses. It still reports its own
+# version, which it reads from the build's module list.
+build_cyclonedx() {
+  for v in XNET_VERSION XCRYPTO_VERSION XTEXT_VERSION; do
+    eval "val=\${$v-}"
+    matches "$val" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+      die "cyclonedx-gomod: $v '$val' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  done
+  retry cyclonedx_once || die "installing $tool $want against golang.org/x/net $XNET_VERSION, golang.org/x/crypto $XCRYPTO_VERSION and golang.org/x/text $XTEXT_VERSION failed"
+  rm -rf "$tmp/mod"
+}
+
 # trivy_once makes one attempt at build_trivy's throwaway-module build.
 trivy_once() {
   mkdir "$tmp/mod" &&
@@ -279,6 +304,8 @@ case $mode in
         build_trivy
       elif [ "$tool" = gosec ]; then
         build_gosec
+      elif [ "$tool" = cyclonedx-gomod ]; then
+        build_cyclonedx
       else
         retry go_install_once >&2 ||
           die "installing $tool $want failed"
