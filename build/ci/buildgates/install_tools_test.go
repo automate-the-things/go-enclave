@@ -173,8 +173,8 @@ func toolPins(t *testing.T) map[string]string {
 }
 
 // The toolchain image's scan refuses a golang.org/x/net below v0.64.0
-// (CVE-2026-97044) and a Go below 1.27.5 in the binaries it carries, so gosec
-// and trivy are both built from source against XNET_VERSION with the module's
+// (CVE-2026-97044) and a Go below 1.27.5 in the binaries it carries, so gosec,
+// cyclonedx-gomod and trivy are all built from source against XNET_VERSION with the module's
 // toolchain. trivy's release archives are no longer installed: tool-pins.sh
 // carries no archive hash for it, only the binary hashes of its reproducible
 // source build.
@@ -182,6 +182,14 @@ func TestToolPinsBuildGosecAndTrivyAgainstAFixedXNet(t *testing.T) {
 	pins := toolPins(t)
 	if !versionAtLeast(pins["XNET_VERSION"], 0, 64, 0) {
 		t.Errorf("XNET_VERSION = %q, want at least v0.64.0", pins["XNET_VERSION"])
+	}
+	// cyclonedx-gomod v1.12.0 pins x/crypto v0.54.0 (CVE-2026-56854, fixed in
+	// v0.55.0) and x/text v0.40.0 (CVE-2026-56851, fixed in v0.41.0).
+	if !versionAtLeast(pins["XCRYPTO_VERSION"], 0, 55, 0) {
+		t.Errorf("XCRYPTO_VERSION = %q, want at least v0.55.0", pins["XCRYPTO_VERSION"])
+	}
+	if !versionAtLeast(pins["XTEXT_VERSION"], 0, 41, 0) {
+		t.Errorf("XTEXT_VERSION = %q, want at least v0.41.0", pins["XTEXT_VERSION"])
 	}
 	for _, arch := range []string{"AMD64", "ARM64"} {
 		if v, ok := pins["TRIVY_SHA256_LINUX_"+arch]; ok {

@@ -687,13 +687,15 @@ func toolEnv(t *testing.T, bin string, over map[string]string) map[string]string
 		"exit 1\n"
 	writeExecutable(t, goCmd, []byte(goScript))
 	env := map[string]string{
-		"PATH":           bin + ":" + isolatedPath(t),
-		"TOOL_INSTALL":   "0",
-		"TOOLS_DIR":      "",
-		"TOOLCHAIN":      "go1.27.1",
-		"GO":             goCmd,
-		"XTOOLS_VERSION": "v0.52.0",
-		"XNET_VERSION":   "v0.61.0",
+		"PATH":            bin + ":" + isolatedPath(t),
+		"TOOL_INSTALL":    "0",
+		"TOOLS_DIR":       "",
+		"TOOLCHAIN":       "go1.27.1",
+		"GO":              goCmd,
+		"XTOOLS_VERSION":  "v0.52.0",
+		"XNET_VERSION":    "v0.61.0",
+		"XCRYPTO_VERSION": "v0.53.0",
+		"XTEXT_VERSION":   "v0.39.0",
 	}
 	for _, k := range []string{"TRIVY", "SHELLCHECK"} {
 		for _, kind := range []string{"SHA256", "BIN_SHA256"} {
@@ -936,6 +938,28 @@ func TestScriptsToolResolve_GosecBuildsAgainstThePinnedXTools(t *testing.T) {
 	env["XNET_VERSION"] = "latest"
 	if out, ok := runScript(t, t.TempDir(), env, "tool.sh", "gosec", "v2.29.0"); ok || !strings.Contains(out, "XNET_VERSION 'latest' is not a pinned") {
 		t.Fatalf("built gosec against an unpinned x/net (ok=%v):\n%s", ok, out)
+	}
+	env["XNET_VERSION"] = "v0.61.0"
+
+	// cyclonedx-gomod is built the same way, against the pinned x/net,
+	// x/crypto and x/text: its release pins versions the toolchain image's
+	// scan refuses.
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	out, ok = runScript(t, t.TempDir(), env, "tool.sh", "cyclonedx-gomod", "v1.12.0")
+	calls, _ = os.ReadFile(log)
+	want = strings.Repeat("GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 mod init cyclonedx-gomod-build\n"+
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 golang.org/x/net@v0.61.0 golang.org/x/crypto@v0.53.0 golang.org/x/text@v0.39.0\n"+
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod\n", 3)
+	if ok || string(calls) != want || !strings.Contains(out, "against golang.org/x/net v0.61.0, golang.org/x/crypto v0.53.0 and golang.org/x/text v0.39.0 failed") {
+		t.Fatalf("cyclonedx-gomod was not built in a module raising x/net, x/crypto and x/text (ok=%v, go calls %q):\n%s", ok, calls, out)
+	}
+	for _, k := range []string{"XNET_VERSION", "XCRYPTO_VERSION", "XTEXT_VERSION"} {
+		unpinned := mergeEnv(env, map[string]string{k: "latest"})
+		if out, ok := runScript(t, t.TempDir(), unpinned, "tool.sh", "cyclonedx-gomod", "v1.12.0"); ok || !strings.Contains(out, k+" 'latest' is not a pinned") {
+			t.Fatalf("built cyclonedx-gomod against an unpinned %s (ok=%v):\n%s", k, ok, out)
+		}
 	}
 }
 
