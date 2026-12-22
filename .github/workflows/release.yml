@@ -1,13 +1,17 @@
-# Release gate for a pushed v* tag: Verify, Gate (full gate on the tagged commit in the toolchain image, plus trivy and FIPS strict tests), Consumer.
-#                 Trivy is nightly-only for merges in the alpha phase (devops
-# Consumer builds a throwaway module outside the repository against the tag; nothing is published, and every job checks out the SHA Verify resolved.
+# Release gate for a v* tag: Verify, Gate (full gate on the tagged commit in the toolchain image, plus trivy and FIPS strict tests), Integration, Consumer, then Publish.
+# A pushed tag starts it; release-on-push.yml dispatches it (workflow_dispatch) on the -alpha tag it writes for a green push to main, which a workflow-token tag cannot start by itself.
+# Consumer builds a throwaway module outside the repository against the tag, and every job checks out the SHA Verify resolved.
+# Publish creates the GitHub release for the tag once every gate job passed (a pre-release for an alpha, beta or rc tag); go-enclave is a library, so the release carries notes only.
 # A backend module tag backends/<m>/vX.Y.Z runs only Module consumer: make consumer-check for that module at that version.
+# A dispatch on a ref that is no v* or backends/<m>/v* tag runs no job.
 
 name: Release
 
 on:
   push:
     tags: ['v*', 'backends/*/v*']
+  # release-on-push.yml dispatches this on the tag it wrote; GITHUB_REF is the tag, as on a push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +47,7 @@ jobs:
 
       # VERSION, CHANGELOG and changelog.d agree with the tag, and the tagged commit is on main; values reach make only through the environment.
       - name: Tag agrees with VERSION and CHANGELOG.md, and is on main
+        if: github.event_name == 'push'
         env:
           TAG: ${{ steps.tag.outputs.tag }}
           MAIN_REF: FETCH_HEAD
@@ -50,6 +55,26 @@ jobs:
           set -eu
           git fetch --no-tags --quiet origin main
           make release-verify
+
+      # A dispatched tag: one VERSION names gets the full check above; any other is a
+      # publish-on-push tag, which must be vX.Y.Z-alpha on a commit on main (its
+      # VERSION and CHANGELOG.md stay at the last cut release).
+      - name: Dispatched tag is a release tag or a publish-on-push -alpha, and is on main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          MAIN_REF: FETCH_HEAD
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin main
+          if [ "v$(cat VERSION)" = "$TAG" ]; then
+            make release-verify
+            exit 0
+          fi
+          num='(0|[1-9][0-9]*)'
+          [[ $TAG =~ ^v$num\.$num\.$num-alpha$ ]] || { echo "::error::dispatched tag $TAG is neither VERSION's release nor a vX.Y.Z-alpha publish-on-push tag"; exit 1; }
+          git merge-base --is-ancestor HEAD FETCH_HEAD || { echo "::error::$TAG names $(git rev-parse HEAD), which is not on main"; exit 1; }
+          echo "$TAG is a publish-on-push tag on main"
 
       # The tag must be greater than its first parent's VERSION and every v* tag merged into the tagged commit.
       - name: Tag is greater than every release tag it descends from
@@ -268,3 +293,63 @@ jobs:
             *) echo "::error::tag $ref is not backends/<m>/vX.Y.Z"; exit 1 ;;
           esac
           MODULE=${ref%/*} TAG=${ref##*/} make consumer-check
+
+  # The GitHub release for a root tag, once Verify, Gate, Integration and Consumer
+  # all passed. An alpha, beta or rc tag is a pre-release. The notes are the
+  # commits since the previous v* tag; there is no binary or image to attach.
+  # A release that already exists is left as it is, so a re-run is a no-op.
+  publish:
+    name: Publish
+    needs: [verify, gate, integration, consumer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # create the release
+    steps:
+      - name: Every gate job passed
+        env:
+          RESULTS: verify=${{ needs.verify.result }} gate=${{ needs.gate.result }} integration=${{ needs.integration.result }} consumer=${{ needs.consumer.result }}
+        run: |
+          for r in $RESULTS; do
+            case $r in
+              *=success) ;;
+              *) echo "::error::$r; nothing is published"; exit 1 ;;
+            esac
+          done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}   # the commit Verify saw, never the tag again
+          fetch-depth: 0                          # the tags, for the previous release
+          persist-credentials: false
+
+      # GitHub only: Gitea has no gh release.
+      - name: Create the GitHub release
+        if: github.server_url == 'https://github.com'
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          SHA: ${{ needs.verify.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "The release for $TAG already exists; nothing to do."
+            exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA^" 2>/dev/null) || prev=
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "Changes since ${prev:-the first commit}:"
+            echo
+            git log --no-merges --format='- %s (%h)' ${prev:+"$prev.."}"$SHA"
+          } > "$notes"
+          flags=(--verify-tag --title "$TAG" --notes-file "$notes")
+          case $TAG in
+            *alpha*|*beta*|*rc*) flags+=(--prerelease) ;;
+          esac
+          if ! gh release create "$TAG" "${flags[@]}"; then
+            gh release view "$TAG" >/dev/null 2>&1 || { echo "::error::could not create the release for $TAG"; exit 1; }
+            echo "The release for $TAG was created meanwhile; nothing to do."
+          fi
+          echo "Published the release for $TAG (after ${prev:-no earlier tag})."
