@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-10
+> **Status: REFERENCE** · Last verified: 2026-12-22
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -47,6 +47,7 @@ None.
 ## Later
 
 - **enclave-aead-parameters** — the sealing AEAD and KEK derivation recorded in every sealed blob — [docs/sealing/aead-parameters.md](docs/sealing/aead-parameters.md) — open
+- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
 
 ## Future
 
