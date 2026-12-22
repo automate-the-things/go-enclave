@@ -29,6 +29,7 @@ install_tool() {
 install_tool golangci-lint "$GOLANGCI_VERSION"
 install_tool gosec "$GOSEC_VERSION"
 install_tool govulncheck "$GOVULNCHECK_VERSION"
+install_tool cyclonedx-gomod "$CYCLONEDX_GOMOD_VERSION"
 install_tool actionlint "$ACTIONLINT_VERSION"
 install_tool trivy "$TRIVY_VERSION"
 install_tool shellcheck "$SHELLCHECK_VERSION"
