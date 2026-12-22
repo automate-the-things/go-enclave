@@ -255,8 +255,8 @@ for a in ("opened", "reopened", "ready_for_review"):
 # v5.16.0 (ruling 590, code-review-v5160-tests.py) carries both.
 check(re.match(r"# code-review-template: v5\.(16\.\d+|(1[7-9]|[2-9]\d)\.\d+) ", read("code-review.yml")) is not None,
       "K4 code-review.yml line 1 names v5.16.0 or later")
-for f, line in (("signatures.yml", "# signatures-template: v2 "),):
-    check(read(f).startswith(line), f"K4 {f} line 1 names {line.split(': ')[1].strip()}")
+check(re.match(r"# signatures-template: v(2(\.\d+)*|[3-9]\d*(\.\d+)*|[1-9]\d+(\.\d+)*) ", read("signatures.yml")) is not None,
+      "K4 signatures.yml line 1 names v2 or later")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
 
