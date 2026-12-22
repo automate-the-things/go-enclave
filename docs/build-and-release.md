@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-13
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -359,7 +359,8 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
-| `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner` and `check-ci-python-suites`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
 ### Aggregates
@@ -377,6 +378,37 @@ other `check-` targets run shell or python suites and do not depend on it.
 The `-runtimesecret` variants build with `GOEXPERIMENT=runtimesecret`
 ([key-schedule erasure](sealing/engineering.md#key-schedule-heap-exposure)).
 Which integration test covers which feature: [COVERAGE.md](../test/integration/COVERAGE.md).
+
+### SBOM and licences
+
+`make sbom` writes one CycloneDX 1.6 JSON SBOM per Go module into
+`dist/sbom/`, which git ignores: `root.cdx.json` for the root, and
+`backends-amdsev.cdx.json`, `backends-armtrustzone.cdx.json`,
+`backends-inteltdx.cdx.json`, `backends-tpm.cdx.json` and
+`build-ci-buildgates.cdx.json` for the others (`scripts/sbom.sh`). The
+generator is `cyclonedx-gomod`, pinned by `CYCLONEDX_GOMOD_VERSION` in
+`scripts/tool-pins.sh` and resolved by `scripts/tool.sh` like the other
+pinned tools, so the toolchain image carries it. It runs as
+`cyclonedx-gomod mod -licenses -assert-licenses -json -test -type library
+-output-version 1.6` in each module: every module the module needs, its
+tests included, with the licence `licensecheck` detects in the module's
+files, and test-only modules marked with component scope `optional`. It
+reads the module cache, so it runs offline wherever the cache holds every
+module's dependencies, as the toolchain image's does. The format is the
+copied [CycloneDX 1.6 schema](reference/README.md#cyclonedx).
+
+`make licence-check` runs `make sbom`, then checks every component's licence
+in those SBOMs against [licence-allowlist](licence-allowlist), whose header
+gives its format: `licence <SPDX id>` lines (MIT, BSD-2-Clause, BSD-3-Clause,
+Apache-2.0, ISC, MPL-2.0) and `exception` lines, each naming one module,
+its licence, its scope, where it is linked and why, for a dependency outside
+them. A dependency is build/test only when `build/ci/buildgates` requires it
+or when its SBOM scope is `optional`; every other dependency ships, and a
+`build-test` exception does not cover it. A module with no detected licence
+is recorded as `NOASSERTION`, which needs an exception. The check names each
+dependency, version, licence and scope it refuses, and fails after listing
+them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
+request, in the toolchain image and offline.
 
 ### Fuzzing
 
