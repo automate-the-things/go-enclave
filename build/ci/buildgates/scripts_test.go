@@ -721,6 +721,7 @@ var toolOutputs = []struct {
 	{"gosec", "v2.29.0", "Version: v2.29.0\nGit tag: \nBuild date: "},
 	{"govulncheck", "v1.8.0", "Scanner: govulncheck@v1.8.0\nGo: go1.27.1\nDB: https://vuln.go.dev"},
 	{"govulncheck", "v1.8.0", "Go: go1.27.1\nScanner: govulncheck@v1.8.0\nDB: https://vuln.go.dev"},
+	{"cyclonedx-gomod", "v1.12.0", "Version:\tv1.12.0\nModuleSum:\th1:x\nGoVersion:\tgo1.27.5\nOS:\t\tlinux\nArch:\t\tamd64"},
 	{"trivy", "v0.75.0", "Version: 0.75.0\nVulnerability DB:\n  Version: 2"},
 	{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net"},
 }

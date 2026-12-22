@@ -28,13 +28,14 @@ case $tool in
   gosec)         pkg=github.com/securego/gosec/v2/cmd/gosec
                  ldflags="-X main.Version=$want" ;;
   govulncheck)   pkg=golang.org/x/vuln/cmd/govulncheck ;;
+  cyclonedx-gomod) pkg=github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod ;;
   actionlint)    pkg=github.com/rhysd/actionlint/cmd/actionlint
                  projectbuilt=1 ;;
   trivy)         pkg=github.com/aquasecurity/trivy/cmd/trivy
                  ldflags="-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${want#v}"
                  kind=source ;;
   shellcheck)    kind=archive ;;
-  *) die "unknown tool '$tool' (known: golangci-lint staticcheck gosec govulncheck actionlint trivy shellcheck)" ;;
+  *) die "unknown tool '$tool' (known: golangci-lint staticcheck gosec govulncheck cyclonedx-gomod actionlint trivy shellcheck)" ;;
 esac
 
 # version_of prints the version a binary reports about itself, parsed by the tool's own marker.
@@ -50,6 +51,8 @@ version_of() {
                    v=$(printf '%s\n' "$out" | sed -n 's/^Version: v\{0,1\}\([0-9][^ ]*\).*/\1/p') ;;
     govulncheck)   out=$("$1" -version 2>&1) || return 0
                    v=$(printf '%s\n' "$out" | sed -n 's/^Scanner: govulncheck@v\{0,1\}\([0-9][^ ]*\).*/\1/p') ;;
+    cyclonedx-gomod) out=$("$1" version 2>&1) || return 0
+                   v=$(printf '%s\n' "$out" | sed -n 's/^Version:[[:space:]]*v\{0,1\}\([0-9][^[:space:]]*\).*/\1/p') ;;
     actionlint)    out=$("$1" -version 2>&1) || return 0
                    v=$(printf '%s\n' "$out" | sed -n '1s/^v\{0,1\}\([0-9][0-9.]*\)$/\1/p') ;;
     trivy)         out=$("$1" --version 2>&1) || return 0
