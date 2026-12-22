@@ -15,7 +15,8 @@ TEE header carries Linaro's BSD-2-Clause notice, the SEV guest header its
 GPL-2.0-only WITH Linux-syscall-note identifier, and the TDX guest header its
 GPL-2.0 WITH Linux-syscall-note identifier, and the Intel TDX module excerpt
 Intel's MIT notice; each keeps its notice. Semantic Versioning is
-redistributed under CC BY 3.0, and the CycloneDX schemas under Apache-2.0. Two
+redistributed under CC BY 3.0, and the CycloneDX schemas under Apache-2.0, whose text
+([LICENSE-Apache-2.0.txt](LICENSE-Apache-2.0.txt)) goes with them. Two
 standards are pinned without a copy: one because its licence forbids one
 ([AMD SEV-SNP](#amd-sev-snp)), the other because its publisher releases it
 only to a registered reader under a licence agreement
@@ -55,6 +56,10 @@ silently. The copies are the JSON schema of that version, the normative form
 of its JSON format, and the two schemas it references, unaltered from the
 CycloneDX specification repository at tag `1.6`. They are licensed under the
 Apache License 2.0, the licence of that repository, which permits the copies.
+Section 4(a) of that licence asks that a copy of it go with them:
+[LICENSE-Apache-2.0.txt](LICENSE-Apache-2.0.txt) is the licence text,
+unaltered from <https://www.apache.org/licenses/LICENSE-2.0.txt> (sha256
+`cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`).
 
 ## Semantic Versioning
 

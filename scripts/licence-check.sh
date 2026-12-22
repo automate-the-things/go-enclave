@@ -50,7 +50,7 @@ allowed_id() {
   return 1
 }
 
-# allowed_expr: one allowed identifier, an OR of identifiers one of which is
+# allowed_expr: an SPDX expression entry: one allowed identifier, an OR of identifiers one of which is
 # allowed, or an AND of identifiers all of which are. Anything else (WITH,
 # brackets, a mix of AND and OR) needs an exception.
 allowed_expr() {
@@ -77,6 +77,18 @@ allowed_expr() {
   esac
 }
 
+# allowed_ids: SPDX identifiers joined by ' AND ', all of them allowed. An
+# identifier never contains a space, so the split is exact.
+allowed_ids() {
+  rest=$1
+  while :; do
+    id=${rest%% AND *}
+    allowed_id "$id" || return 1
+    [ "$id" != "$rest" ] || return 0
+    rest=${rest#* AND }
+  done
+}
+
 # excepted MODULE LICENCE SCOPE: an exception names the module and licence,
 # and its scope covers the use (shipped covers both).
 excepted() {
@@ -94,21 +106,40 @@ for arg in "$@"; do
   [ "$scope" != "$arg" ] || die "argument '$arg' is not <scope>=<sbom.json>"
   case $scope in shipped|build-test) ;; *) die "scope '$scope' in '$arg' is not shipped or build-test" ;; esac
   [ -f "$sbom" ] || die "SBOM '$sbom' does not exist: run 'make sbom'"
-  rows=$(jq -r '
-    if (.bomFormat != "CycloneDX") then error("not a CycloneDX BOM") else . end
+  # Exactly one CycloneDX 1.6 document: jq -s reads an empty or
+  # whitespace-only file as no document, and two documents as two. Each
+  # component gives its licence kind: expression (one SPDX expression), id
+  # (SPDX identifiers, all of which must be allowed) or name (a free-form
+  # licence name, or entries of mixed kinds: only an exception covers it).
+  rows=$(jq -r -s '
+    if length != 1 then error("not exactly one JSON document") else .[0] end
+    | if (type != "object" or .bomFormat != "CycloneDX" or .specVersion != "1.6")
+      then error("not a CycloneDX 1.6 BOM") else . end
     | (.components // [])[]
-    | [ .name, (.version // "unknown"), (.scope // "required"),
-        ( [ (.licenses // [])[]
-            | (.expression // .license.id // .license.name // "NOASSERTION") ]
-          | if length == 0 then "NOASSERTION" else join(" AND ") end ) ]
-    | @tsv' "$sbom") || die "cannot read the components of '$sbom'"
-  while IFS="$TAB" read -r mod ver cscope lic; do
+    | [ .name, (.version // "unknown"), (.scope // "required") ]
+      + ( (.licenses // []) as $l
+          | if ($l | length) == 0 then ["id", "NOASSERTION"]
+            elif ($l | length) == 1 and ($l[0].expression | type) == "string"
+              then ["expression", $l[0].expression]
+            elif all($l[]; (.license.id | type) == "string"
+                           and (.license.id | test("^[A-Za-z0-9.-]+$")))
+              then ["id", ([$l[].license.id] | join(" AND "))]
+            else ["name", ([$l[] | (.expression // .license.id // .license.name // "NOASSERTION")]
+                           | join(" AND "))]
+            end )
+    | @tsv' "$sbom") || die "'$sbom' is not one CycloneDX 1.6 JSON document"
+  while IFS="$TAB" read -r mod ver cscope kind lic; do
     [ -n "$mod" ] || continue
     use=$scope
     case $cscope in optional|excluded) use=build-test ;; esac
-    allowed_expr "$lic" && continue
+    note=
+    case $kind in
+      expression) allowed_expr "$lic" && continue ;;
+      id) allowed_ids "$lic" && continue ;;
+      *) note=" (a licence name, which is never read as an SPDX expression)" ;;
+    esac
     excepted "$mod" "$lic" "$use" && continue
-    echo "$prog: $mod@$ver: licence '$lic' is not allowed for $use use ($sbom); add it to $list only as an owner-approved exception" >&2
+    echo "$prog: $mod@$ver: licence '$lic' is not allowed for $use use ($sbom)$note; add it to $list only as an owner-approved exception" >&2
     bad=1
   done <<EOF
 $rows

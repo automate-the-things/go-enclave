@@ -11,9 +11,13 @@
 #   licence <SPDX identifier>
 #       A licence every dependency may carry, shipped or build/test only.
 #       The identifier is matched exactly, as an SPDX licence identifier.
-#       A licence expression passes when it is an OR of identifiers of
-#       which at least one is allowed, or an AND of identifiers all of
-#       which are allowed. Any other expression needs an exception.
+#       A component's licence passes when the SBOM records SPDX licence
+#       identifiers (license.id) that are all allowed, or one SPDX
+#       expression (expression) that is an OR of identifiers of which at
+#       least one is allowed, or an AND of identifiers all of which are
+#       allowed. Any other expression, and any free-form licence name
+#       (license.name), needs an exception: a name is never read as an
+#       expression, even when it looks like one.
 #
 #   exception <module path> | <licence> | <scope> | <where linked> | <reason>
 #       One dependency allowed under one licence outside the list above.

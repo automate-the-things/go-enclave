@@ -293,3 +293,109 @@ func TestScriptsLicenceCheck_RefusesAMalformedAllowlist(t *testing.T) {
 		t.Fatalf("an unknown module scope was accepted:\n%s", out)
 	}
 }
+
+// rawSBOM writes body as an SBOM file and returns its path.
+func rawSBOM(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "bom.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// componentSBOM is a CycloneDX 1.6 document with one component whose
+// licenses array is licenses (JSON).
+func componentSBOM(t *testing.T, name, licenses string) string {
+	t.Helper()
+	return rawSBOM(t, `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"`+name+`","version":"v1.0.0","licenses":`+licenses+`}]}`)
+}
+
+func TestScriptsLicenceCheck_RequiresOneCycloneDX16Document(t *testing.T) {
+	for name, body := range map[string]string{
+		"an empty file":              "",
+		"a whitespace-only file":     " \n\t\n",
+		"two documents":              `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]} {"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}`,
+		"another spec version":       `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[]}`,
+		"a document of another kind": `{"spdxVersion":"SPDX-2.3"}`,
+		"a JSON array":               `[{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out, ok := licenceCheck(t, allowlist(t), "shipped="+rawSBOM(t, body)); ok {
+				t.Fatalf("%s passed the licence check:\n%s", name, out)
+			}
+		})
+	}
+	t.Run("a document with no components", func(t *testing.T) {
+		sbom := rawSBOM(t, `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}`)
+		if out, ok := licenceCheck(t, allowlist(t), "shipped="+sbom); !ok {
+			t.Fatalf("a valid document with an empty component array failed:\n%s", out)
+		}
+	})
+}
+
+func TestScriptsLicenceCheck_LicenceKinds(t *testing.T) {
+	const acme = `[{"license":{"name":"Acme Terms OR MIT"}}]`
+
+	t.Run("a licence name is not an SPDX expression", func(t *testing.T) {
+		out, ok := licenceCheck(t, allowlist(t), "shipped="+componentSBOM(t, "example.com/acme", acme))
+		if ok || !strings.Contains(out, "example.com/acme@v1.0.0: licence 'Acme Terms OR MIT' is not allowed for shipped use") {
+			t.Fatalf("a custom licence name passed without an exception:\n%s", out)
+		}
+	})
+	t.Run("an exception covers a licence name", func(t *testing.T) {
+		list := allowlist(t, "exception example.com/acme | Acme Terms OR MIT | shipped | the scratch module | a test fixture")
+		if out, ok := licenceCheck(t, list, "shipped="+componentSBOM(t, "example.com/acme", acme)); !ok {
+			t.Fatalf("an excepted licence name failed:\n%s", out)
+		}
+	})
+	t.Run("a licence name equal to an allowed identifier still needs an exception", func(t *testing.T) {
+		sbom := componentSBOM(t, "example.com/named", `[{"license":{"name":"MIT"}}]`)
+		if out, ok := licenceCheck(t, allowlist(t), "shipped="+sbom); ok {
+			t.Fatalf("a licence name passed as an identifier:\n%s", out)
+		}
+	})
+	t.Run("a licence id is one identifier, not an expression", func(t *testing.T) {
+		sbom := componentSBOM(t, "example.com/id", `[{"license":{"id":"0BSD OR MIT"}}]`)
+		if out, ok := licenceCheck(t, allowlist(t), "shipped="+sbom); ok {
+			t.Fatalf("a licence id was read as an expression:\n%s", out)
+		}
+	})
+	t.Run("a mix of a name and an id needs an exception", func(t *testing.T) {
+		sbom := componentSBOM(t, "example.com/mix", `[{"license":{"id":"MIT"}},{"license":{"name":"Acme Terms"}}]`)
+		if out, ok := licenceCheck(t, allowlist(t), "shipped="+sbom); ok {
+			t.Fatalf("a component with a licence name passed:\n%s", out)
+		}
+	})
+	for name, licenses := range map[string]string{
+		"an allowed id":                    `[{"license":{"id":"MIT"}}]`,
+		"allowed ids":                      `[{"license":{"id":"MIT"}},{"license":{"id":"Apache-2.0"}}]`,
+		"an OR expression":                 `[{"expression":"0BSD OR MIT"}]`,
+		"an AND expression of allowed ids": `[{"expression":"MIT AND Apache-2.0"}]`,
+	} {
+		t.Run(name+" passes", func(t *testing.T) {
+			if out, ok := licenceCheck(t, allowlist(t), "shipped="+componentSBOM(t, "example.com/ok", licenses)); !ok {
+				t.Fatalf("%s failed:\n%s", name, out)
+			}
+		})
+	}
+}
+
+// The checker trusts the allowlist from the change under review, so an edit
+// to it must need the owner's review in both ownership files.
+func TestCodeownersCoverLicenceAllowlist(t *testing.T) {
+	for file, want := range map[string]string{
+		filepath.Join(".github", "CODEOWNERS"): "/docs/licence-allowlist @jeremyhahn",
+		filepath.Join(".gitea", "CODEOWNERS"):  `docs/licence-allowlist @jeremyhahn`,
+	} {
+		found := false
+		for _, line := range strings.Split(readFile(t, filepath.Join(repoRoot(t), file)), "\n") {
+			if strings.TrimSpace(line) == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s has no line %q", file, want)
+		}
+	}
+}
