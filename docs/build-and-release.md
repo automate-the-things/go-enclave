@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-13
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -45,19 +45,69 @@ make release-alpha|release-candidate|release VERSION=…
                            gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips
                            integration  needs verify and gate: make ci-integration
                            consumer     needs verify: make consumer-check
+                           publish      needs all four: gh release create (pre-release for alpha, beta, rc)
+CI green on a push to main
+  └─ release-on-push.yml: next PATCH -alpha tag on the pushed commit, created through the API
+       └─ gh workflow run release.yml --ref <tag>: the same jobs as above
 make release-tag-modules VERSION=…
   └─ release.yml on each backends/<module>/v* tag (root jobs skip: verify runs on v* tags only)
        module-consumer  make consumer-check MODULE=backends/<module> TAG=v…
 ```
 
-The four jobs are `verify`, `gate`, `integration` and `consumer`. `consumer`
-needs only `verify`, so it runs beside `gate`; `integration` waits for both
-`verify` and `gate`.
+The four gate jobs are `verify`, `gate`, `integration` and `consumer`.
+`consumer` needs only `verify`, so it runs beside `gate`; `integration` waits
+for both `verify` and `gate`. `publish` needs all four.
 
 Every job after `verify` checks out the commit Verify resolved, never the moving
-tag. Nothing is published by the workflow: the pushed tag is what a Go
-consumer resolves, and a GitHub release, when one is wanted, is made by hand
-once the run is green. A red run says the tag must not be announced.
+tag. The tag is what a Go consumer resolves; once the four gate jobs pass,
+`publish` creates the GitHub release for it with `gh release create --verify-tag`,
+as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
+the commits since the previous `v*` tag (`git log`). go-enclave is a library and
+builds no binary or image, so the release has no assets. A release that already
+exists is left as it is, so a re-run publishes nothing twice. A red run
+publishes nothing and says the tag must not be announced.
+
+### Publish on push
+
+Every push to `main` whose `CI` run is green is published as an `-alpha`
+pre-release, with no hand step. `release-on-push.yml` runs on `workflow_run` of
+`CI` (completed, branch `main`) and goes on only when the run's conclusion is
+`success` and its event is `push`. It checks out the run's `head_sha` with full
+history, then:
+
+1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
+2. If the commit's `VERSION` names a release with no tag yet, it stops: the
+   release pull request has merged and `make release-tag` is still due.
+3. Otherwise it takes the highest `v*` tag
+   (`git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname`), drops
+   any pre-release suffix, adds one to PATCH and appends `-alpha`:
+   `v0.13.0-alpha` and `v0.13.0` both give `v0.13.1-alpha`. A publish on push
+   is never lower than the last tag and never leaves alpha (no `-rc.N`, no
+   plain `vX.Y.Z`). Go module versions carry no `+metadata`, so no
+   build-metadata form is used.
+4. It creates that tag on `head_sha` through the API. A tag that already exists
+   fails the run; it is never moved.
+5. A tag written with the workflow token starts no workflow, so it dispatches
+   `release.yml` on the tag (`gh workflow run release.yml --ref <tag>`).
+
+Only the root module's `v*` tags are read and written; the backend modules'
+`backends/<module>/v*` tags are still cut by `make release-tag-modules`. The
+workflow has one concurrency group, `release-on-push`, never cancelled, so two
+pushes are tagged one after the other and never take the same version.
+
+On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
+`VERSION` names gets the full `make release-verify`; any other must be
+`vX.Y.Z-alpha` on a commit on `main`, since a publish-on-push tag leaves
+`VERSION` and `CHANGELOG.md` at the last cut release. The precedence check
+runs on both. A dispatch on a ref that is no tag runs no job.
+
+Hand releases work as before. A release tag pushed by `make release-tag`
+starts `release.yml` itself and is published by its `publish` job; when its
+commit's `CI` run completes, step 1 or 2 stops `release-on-push.yml`, so the
+commit gets no second tag. The next green push after it is tagged from the hand
+tag: `v0.14.0-alpha` is followed by `v0.14.1-alpha`. A publish-on-push tag does
+not move `dev`'s release lock; `release-tag.sh` still orders a hand release
+against every `v*` tag, these included.
 
 ### Release order: the release lock
 
@@ -137,7 +187,9 @@ pull request whose `CI Gate` check passed, and nobody pushes `main` directly:
 Each of the three preparing targets accepts only its own kind and refuses the
 other two; all three run `scripts/release.sh`. `make release-tag` runs
 `scripts/release-tag.sh`. An `-alpha` or `-rc.N` tag is published as a
-pre-release.
+pre-release by `release.yml`'s `publish` job. Between hand releases, every green
+push to `main` is published as the next PATCH `-alpha`
+([publish on push](#publish-on-push)).
 
 | Variable | Meaning |
 |---|---|
@@ -602,7 +654,8 @@ pull request, and a run the schedule guard refused.
 | `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that carries `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
-| `release.yml` | a `v*` tag; a `backends/*/v*` tag | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
+| `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
+| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push, then `release.yml` on it |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
