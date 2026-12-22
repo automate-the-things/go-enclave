@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -168,6 +169,51 @@ func toolPins(t *testing.T) map[string]string {
 		t.Fatalf("scan tool-pins.sh: %v", err)
 	}
 	return pins
+}
+
+// The toolchain image's scan refuses a golang.org/x/net below v0.64.0
+// (CVE-2026-97044) and a Go below 1.27.5 in the binaries it carries, so gosec
+// and trivy are both built from source against XNET_VERSION with the module's
+// toolchain. trivy's release archives are no longer installed: tool-pins.sh
+// carries no archive hash for it, only the binary hashes of its reproducible
+// source build.
+func TestToolPinsBuildGosecAndTrivyAgainstAFixedXNet(t *testing.T) {
+	pins := toolPins(t)
+	if !versionAtLeast(pins["XNET_VERSION"], 0, 64, 0) {
+		t.Errorf("XNET_VERSION = %q, want at least v0.64.0", pins["XNET_VERSION"])
+	}
+	for _, arch := range []string{"AMD64", "ARM64"} {
+		if v, ok := pins["TRIVY_SHA256_LINUX_"+arch]; ok {
+			t.Errorf("tool-pins.sh still pins a trivy release archive (TRIVY_SHA256_LINUX_%s=%s)", arch, v)
+		}
+		bin := pins["TRIVY_BIN_SHA256_LINUX_"+arch]
+		if len(bin) != 64 || strings.Trim(bin, "0123456789abcdef") != "" {
+			t.Errorf("TRIVY_BIN_SHA256_LINUX_%s = %q, want a SHA-256", arch, bin)
+		}
+	}
+}
+
+// versionAtLeast reports whether v, a vX.Y.Z version, is at least
+// major.minor.patch.
+func versionAtLeast(v string, major, minor, patch int) bool {
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if !strings.HasPrefix(v, "v") || len(parts) != 3 {
+		return false
+	}
+	got := make([]int, 3)
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	for i, w := range []int{major, minor, patch} {
+		if got[i] != w {
+			return got[i] > w
+		}
+	}
+	return true
 }
 
 func TestInstallToolsUsage(t *testing.T) {

@@ -938,6 +938,74 @@ func TestScriptsToolResolve_GosecBuildsAgainstThePinnedXTools(t *testing.T) {
 	}
 }
 
+// trivy is built from source at TRIVY_VERSION in a throwaway module, against
+// the pinned golang.org/x/net and with the module's toolchain: the release
+// archives carry an x/net and a Go the toolchain image's scan refuses. The
+// build is reproducible (-trimpath, no cgo), so it is trusted, cached or
+// fresh, only when it hashes to the pinned binary SHA-256.
+func TestScriptsToolResolve_TrivyBuildsFromSourceAgainstThePinnedXNet(t *testing.T) {
+	requireLinuxInstallPath(t)
+	const built = "#!/bin/sh\necho 'Version: 0.75.0'\n"
+	log := filepath.Join(t.TempDir(), "go.log")
+	goCmd := filepath.Join(t.TempDir(), "go")
+	writeExecutable(t, goCmd, []byte("#!/bin/sh\n"+
+		"line=\"GOTOOLCHAIN=$GOTOOLCHAIN CGO_ENABLED=${CGO_ENABLED-}\"; prev=; out=\n"+
+		"for a; do if [ \"$prev\" = -o ]; then out=$a; a=OUT; fi; line=\"$line $a\"; prev=$a; done\n"+
+		"echo \"$line\" >> "+log+"\n"+
+		"case $1 in mod|get) exit 0 ;; build) printf '%s' \"$FAKE_TRIVY\" > \"$out\"; exit 0 ;; esac\n"+
+		"exit 1\n"))
+	pinFile := filepath.Join(t.TempDir(), "trivy")
+	if err := os.WriteFile(pinFile, []byte(built), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	sum := sha256Hex(t, pinFile)
+	tools := t.TempDir()
+	env := toolEnv(t, t.TempDir(), map[string]string{
+		"TOOL_INSTALL": "1", "TOOLS_DIR": tools, "GO": goCmd,
+		// As the devcontainer sets it: the build is still static.
+		"CGO_ENABLED":                  "1",
+		"FAKE_TRIVY":                   built,
+		"TRIVY_BIN_SHA256_LINUX_AMD64": sum,
+		"TRIVY_BIN_SHA256_LINUX_ARM64": sum,
+	})
+	out, ok := runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+	calls, _ := os.ReadFile(log)
+	want := "GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 mod init trivy-build\n" +
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/aquasecurity/trivy/cmd/trivy@v0.75.0 golang.org/x/net@v0.61.0\n" +
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 build -trimpath -ldflags -s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.75.0 -o OUT github.com/aquasecurity/trivy/cmd/trivy\n"
+	cached := filepath.Join(tools, "trivy-v0.75.0-go1.27.1", "trivy")
+	if !ok || string(calls) != want || strings.TrimSpace(out) != cached {
+		t.Fatalf("trivy was not built from source against the pinned x/net (ok=%v, go calls %q):\n%s", ok, calls, out)
+	}
+
+	// The cached build that hashes to the pin is reused without a build.
+	_ = os.Remove(log)
+	out, ok = runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+	if _, err := os.Stat(log); !ok || strings.TrimSpace(out) != cached || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("did not reuse the cached build matching the pinned hash (ok=%v, go log stat %v):\n%s", ok, err, out)
+	}
+
+	// A build that does not hash to the pin is refused and leaves nothing
+	// where the next run would look.
+	other := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "FAKE_TRIVY": built + "# another build\n"})
+	out, ok = runScript(t, t.TempDir(), other, "tool.sh", "trivy", "v0.75.0")
+	if ok || !strings.Contains(out, "CHECKSUM MISMATCH") {
+		t.Fatalf("accepted a build that does not hash to the pin (ok=%v):\n%s", ok, out)
+	}
+	if _, err := os.Stat(filepath.Join(other["TOOLS_DIR"], "trivy-v0.75.0-go1.27.1", "trivy")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused build left a binary behind (stat: %v)", err)
+	}
+
+	missing := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "TRIVY_BIN_SHA256_LINUX_AMD64": "", "TRIVY_BIN_SHA256_LINUX_ARM64": ""})
+	if out, ok := runScript(t, t.TempDir(), missing, "tool.sh", "trivy", "v0.75.0"); ok || !strings.Contains(out, "missing or malformed") {
+		t.Fatalf("built trivy with no pinned binary SHA-256 (ok=%v):\n%s", ok, out)
+	}
+	unpinned := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "XNET_VERSION": "latest"})
+	if out, ok := runScript(t, t.TempDir(), unpinned, "tool.sh", "trivy", "v0.75.0"); ok || !strings.Contains(out, "XNET_VERSION 'latest' is not a pinned") {
+		t.Fatalf("built trivy against an unpinned x/net (ok=%v):\n%s", ok, out)
+	}
+}
+
 func copyExec(t *testing.T, src, dst string) {
 	t.Helper()
 	b, err := os.ReadFile(src)
@@ -1176,7 +1244,6 @@ func sha256Hex(t *testing.T, p string) string {
 func TestScriptsToolResolve_ArchiveToolsAreTrustedOnlyThroughPinnedHashes(t *testing.T) {
 	requireLinuxInstallPath(t)
 	for _, tc := range []struct{ tool, version, output, prefix string }{
-		{"trivy", "v0.75.0", "Version: 0.75.0", "TRIVY"},
 		{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0", "SHELLCHECK"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -1268,21 +1335,21 @@ func TestScriptsToolResolve_UsesAVerifiedCopyOnPath(t *testing.T) {
 	t.Run("archive tool", func(t *testing.T) {
 		log := filepath.Join(t.TempDir(), "curl.log")
 		bin := fakeCurlDir(t, "not the release", log)
-		onPath := fakeTool(t, bin, "trivy", "Version: 0.75.0")
+		onPath := fakeTool(t, bin, "shellcheck", "ShellCheck - shell script analysis tool\nversion: 0.11.0")
 		tools := t.TempDir()
 		env := toolEnv(t, bin, map[string]string{"TOOL_INSTALL": "1", "TOOLS_DIR": tools})
 		pinned := mergeEnv(env, map[string]string{
-			"TRIVY_BIN_SHA256_LINUX_AMD64": sha256Hex(t, onPath),
-			"TRIVY_BIN_SHA256_LINUX_ARM64": sha256Hex(t, onPath),
+			"SHELLCHECK_BIN_SHA256_LINUX_AMD64": sha256Hex(t, onPath),
+			"SHELLCHECK_BIN_SHA256_LINUX_ARM64": sha256Hex(t, onPath),
 		})
 
-		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "trivy", "v0.75.0")
+		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "shellcheck", "v0.11.0")
 		if _, err := os.Stat(log); !ok || strings.TrimSpace(out) != onPath || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("did not use the copy on PATH matching the pinned hash (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
 		// The same self-reported version with other bytes is downloaded
 		// instead, and the tampered download refused.
-		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "shellcheck", "v0.11.0")
 		if _, err := os.Stat(log); ok || err != nil || !strings.Contains(out, "CHECKSUM MISMATCH") {
 			t.Fatalf("trusted a copy on PATH on its self-reported version (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
