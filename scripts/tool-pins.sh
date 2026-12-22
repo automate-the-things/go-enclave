@@ -15,6 +15,8 @@ XTOOLS_VERSION=v0.53.0
 XNET_VERSION=v0.63.0
 # Raise with `go list -m golang.org/x/vuln@latest`.
 GOVULNCHECK_VERSION=v1.10.0
+# Raise with `go list -m github.com/CycloneDX/cyclonedx-gomod@latest`.
+CYCLONEDX_GOMOD_VERSION=v1.12.0
 # Raise with `go list -m github.com/rhysd/actionlint@latest`.
 ACTIONLINT_VERSION=v1.7.12
 #

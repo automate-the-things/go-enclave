@@ -19,6 +19,7 @@ var installTools = []struct{ name, pin string }{
 	{"golangci-lint", "GOLANGCI_VERSION"},
 	{"gosec", "GOSEC_VERSION"},
 	{"govulncheck", "GOVULNCHECK_VERSION"},
+	{"cyclonedx-gomod", "CYCLONEDX_GOMOD_VERSION"},
 	{"actionlint", "ACTIONLINT_VERSION"},
 	{"trivy", "TRIVY_VERSION"},
 	{"shellcheck", "SHELLCHECK_VERSION"},
