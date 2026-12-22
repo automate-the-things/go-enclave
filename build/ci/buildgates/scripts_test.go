@@ -974,7 +974,7 @@ func TestScriptsToolResolve_TrivyBuildsFromSourceAgainstThePinnedXNet(t *testing
 		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/aquasecurity/trivy/cmd/trivy@v0.75.0 golang.org/x/net@v0.61.0\n" +
 		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 build -trimpath -ldflags -s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.75.0 -o OUT github.com/aquasecurity/trivy/cmd/trivy\n"
 	cached := filepath.Join(tools, "trivy-v0.75.0-go1.27.1", "trivy")
-	if !ok || string(calls) != want || strings.TrimSpace(out) != cached {
+	if !ok || string(calls) != want || !strings.HasSuffix(strings.TrimSpace(out), "\n"+cached) {
 		t.Fatalf("trivy was not built from source against the pinned x/net (ok=%v, go calls %q):\n%s", ok, calls, out)
 	}
 
