@@ -39,7 +39,7 @@ TRIVY_VERSION=v0.77.0
 TRIVY_BIN_SHA256_LINUX_AMD64=f28154e5e30fecdd518b0bc144f2c82f3bfcaab6b4bbec2852ff84b8061c3732
 TRIVY_BIN_SHA256_LINUX_ARM64=40d8da115bf42b4e5bb336ccfe3bd38501d751926c496d8da82de32bbcdf056e
 #
-# shellcheck is a release archive pinned by four SHA-256s: the archive per
+# The shellcheck binary is a release archive pinned by four SHA-256s: the archive per
 # Linux arch and the binary inside it (see scripts/tool.sh). Raise its version
 # and all four hashes together, or not at all.
 #

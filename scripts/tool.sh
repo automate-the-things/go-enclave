@@ -111,7 +111,7 @@ binary_pins() {
 
 # install_archive writes the pinned release binary to $tmp/$tool.
 #
-# shellcheck is not Go, so it is not built here: its release archive is
+# The shellcheck binary is not Go, so it is not built here: its release archive is
 # trusted only through SHA-256s pinned in this repository.
 install_archive() {
   for t in curl tar; do
@@ -181,11 +181,12 @@ cyclonedx_once() {
 # versions the toolchain image's scan refuses. It still reports its own
 # version, which it reads from the build's module list.
 build_cyclonedx() {
-  for v in XNET_VERSION XCRYPTO_VERSION XTEXT_VERSION; do
-    eval "val=\${$v-}"
-    matches "$val" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
-      die "cyclonedx-gomod: $v '$val' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
-  done
+  matches "${XNET_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XNET_VERSION '${XNET_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  matches "${XCRYPTO_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XCRYPTO_VERSION '${XCRYPTO_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  matches "${XTEXT_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XTEXT_VERSION '${XTEXT_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
   retry cyclonedx_once || die "installing $tool $want against golang.org/x/net $XNET_VERSION, golang.org/x/crypto $XCRYPTO_VERSION and golang.org/x/text $XTEXT_VERSION failed"
   rm -rf "$tmp/mod"
 }
