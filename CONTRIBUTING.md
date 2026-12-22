@@ -9,7 +9,7 @@ To report a security issue, do not open an issue or a pull request. Follow
 
 ## Requirements
 
-- Go 1.27.4 or later.
+- Go 1.27.5 or later.
 - Linux to run the tests. The BSDs and Windows are build-only
   ([test status](docs/memory-enclave/engineering.md#test-status)).
 - Docker, for the integration suite and the devcontainer targets.

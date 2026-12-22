@@ -1,11 +1,11 @@
 # Locked-memory enclaves — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
 
-- Go 1.27.4 or later; `go get github.com/jeremyhahn/go-enclave`.
+- Go 1.27.5 or later; `go get github.com/jeremyhahn/go-enclave`.
 - A locked-memory allowance. Every enclave locks at least one page (4 KiB on
   most hosts). Check it with `ulimit -l`; raise it with `LimitMEMLOCK=` in a
   systemd unit, `--ulimit memlock=<soft>:<hard>` for a container, or
