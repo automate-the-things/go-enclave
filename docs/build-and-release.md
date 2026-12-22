@@ -405,7 +405,14 @@ its licence, its scope, where it is linked and why, for a dependency outside
 them. A dependency is build/test only when `build/ci/buildgates` requires it
 or when its SBOM scope is `optional`; every other dependency ships, and a
 `build-test` exception does not cover it. A module with no detected licence
-is recorded as `NOASSERTION`, which needs an exception. The check names each
+is recorded as `NOASSERTION`, which needs an exception. Each SBOM must be
+exactly one CycloneDX 1.6 JSON document, so an empty file fails. A licence
+recorded as SPDX identifiers (`license.id`) passes when all are allowed, and
+one recorded as an SPDX `expression` when its OR or AND of identifiers is; a
+free-form licence name (`license.name`) is never read as an expression and
+always needs an exception. Exceptions need the owner's approval, and both
+CODEOWNERS files make the owner a reviewer of every change to the allowlist.
+The check names each
 dependency, version, licence and scope it refuses, and fails after listing
 them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
 request, in the toolchain image and offline.
