@@ -7,9 +7,10 @@
 
 go-enclave will hold material in hardware enclaves: TEEs (Intel SGX), secure
 elements and TPMs. A confidential
-VM (AMD SEV-SNP, Intel TDX) is not a backend: it protects every page of the
-guest alike, so its attestation and sealing are proposed apart from this seam
-([confidential-vm](confidential-vm.md)). Locked, guarded, zeroized memory (the memory enclave) is the strategy
+VM (AMD SEV-SNP, Intel TDX) protects every page of the guest alike: its
+backends hold no material of their own and add the `Confiner` claim
+([confidential-VM guest backends](#confidential-vm-guest-backends)), and its
+attestation and sealing are go-xkms's. Locked, guarded, zeroized memory (the memory enclave) is the strategy
 for a node that has none of them, and stands in as its enclave. The API must
 not freeze around that one memory-backed implementation. It needs a seam that:
 
@@ -200,9 +201,7 @@ name the backend documents plus the raw `Data`. The nonce is 1 to 64 bytes,
 the report-data size of TDX and SEV-SNP; a backend that cannot bind every byte
 refuses rather than truncating. Verification belongs to the format's verifier,
 outside this module, which never parses evidence. `Attester` does not embed
-`Backend`, so a value outside any backend can implement it too: the
-[confidential-vm proposal](confidential-vm.md#attestation-a-standalone-attester)
-attests a confidential VM that way.
+`Backend`, so a value outside any backend can implement it too.
 
 ### A missing capability
 
@@ -657,7 +656,7 @@ domain, a TD, SPEC row [confiner-tdx](../SPEC.md#features). The module
 `backends/inteltdx` is canonical: where it and this section disagree, this
 section is fixed to match it. It follows the shape of
 [amd-sev-snp](#amd-sev-snp) and the
-[decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
+[decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners).
 A TD's private pages are encrypted with a key the host never holds (TME-MK),
 and the TDX module, not the host's VMM, owns the TD's page tables and CPU
 state. Its hardware suite, `backends/inteltdx/integration`, is planned: it
@@ -672,7 +671,7 @@ waits for a host with Intel TDX, and until then the unit tests run.
 - **Out:** attestation of the TD (quotes, the DCAP collateral, verification)
   and key protectors. Both belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
   The TDX module gives a TD no sealing key in any case
-  ([TDX has no sealing key](confidential-vm.md#tdx-has-no-sealing-key)). The backend requests a
+  ([TDX has no sealing key](#tdx-has-no-sealing-key)). The backend requests a
   TDREPORT only during detection, to read its own TD's attributes; it
   verifies nothing, returns no report and requests no quote.
 - **Out:** Arm CCA and Intel SGX, which are the rows `confiner-cca` and
@@ -743,6 +742,74 @@ userspace, so `New` never reads CPUID.
 - It does not protect what the program writes to a socket, disk or console:
   those pass through shared pages the host reads.
 
+### Handles add nothing inside the guest
+
+A confidential VM protects every page of the guest against the host, and adds
+nothing inside the guest: the guest kernel, guest root and other guest
+processes read a process's memory exactly as they would outside a confidential
+VM. A guest backend's handle is therefore a locked-memory enclave in ordinary
+guest memory, the same thing the memory enclave or linux-secretmem already
+gives. What a guest backend adds is the `Confiner` claim, not a place to hold
+material. Neither guest backend is a `Prober`, so `Detect` never selects one.
+
+A program in a confidential VM that registers neither guest backend keeps
+whichever backend it already uses (linux-secretmem where the guest kernel
+allows `memfd_secret`, the memory enclave otherwise), and every page of it is
+still encrypted against the host; nothing then claims confinement, so strict
+key-schedule mode there needs a build with erasure
+([key-schedule exposure](#key-schedule-exposure)). Attestation of the guest and
+sealing bound to it are go-xkms's.
+
+### Confidential-VM threat model
+
+| Path to the material | Memory enclave or linux-secretmem, plain VM | The same, in a confidential VM |
+|---|---|---|
+| Hypervisor or host kernel reads guest RAM | plaintext | ciphertext: encrypted with the guest's key, which the host never holds |
+| Host writes, remaps or replays a guest page | possible | refused (SNP's Reverse Map Table; the TDX module) |
+| Host device DMA into guest RAM | possible | refused for private pages |
+| DIMM or bus read, cold boot | plaintext | ciphertext |
+| Guest kernel, guest root, `ptrace` in the guest | as the backend allows | unchanged: a confidential VM does not isolate inside the guest |
+| Swap, core dump, hibernation in the guest | as the backend allows | unchanged; the guest's swap is a virtual disk the host reads, so `mlock` and `MADV_DONTDUMP` matter more, not less |
+| Evidence of the environment | through the host's platform ([SPEC boundaries](../SPEC.md#boundaries)) | the confidential VM's own (an SNP attestation report or a TD quote), which go-xkms requests; the guest backends return none |
+
+A confidential VM does not stop the guest kernel or code inside the process,
+side channels the platform's TCB version does not mitigate, or material the
+program sends out of the guest. Network and disk I/O pass through shared
+(unencrypted) bounce buffers, so anything written to a socket or a file leaves
+the encrypted boundary in whatever form the program wrote it.
+
+### TDX has no sealing key
+
+The TDX module gives a TD no sealing key and no key derivation. A TD that
+needs a key after attestation gets it from a key broker service (KBS) that
+appraises its quote first. That broker and its protocol are the caller's,
+outside go-enclave.
+
+### Decisions for the TDX, CCA and SGX confiners
+
+1. **One SPEC row per platform.** Each platform is its own row, as AMD
+   SEV-SNP is row `confiner-sev-snp`, and each is accepted on its own. The
+   order is TDX, then CCA, then SGX. The SPEC has the rows `confiner-tdx`,
+   `confiner-cca` and `confiner-sgx`.
+2. **No hardware is bought for this work.** Each platform's hardware suite
+   waits until a host for it exists. The design and the unit work of a
+   platform may go ahead before then; only the hardware acceptance waits.
+3. **SGX runs under the Gramine library OS.** The program is an unmodified
+   static Go binary, built without cgo, which Gramine loads into the enclave.
+   No SGX SDK and no enclave-specific build of the program.
+4. **SGX passes the backend contract unchanged, or SGX is dropped.** If
+   `backendtest.TestBackend` cannot pass unchanged inside a Gramine enclave,
+   the SGX row is dropped. The backend contract is never relaxed, skipped or
+   special-cased for it.
+5. **Arm CCA admits no emulator.** Neither Arm's Fixed Virtual Platform (FVP)
+   nor QEMU's TCG emulation stands in for a Realm. CCA waits for hardware with
+   the Realm Management Extension (RME): every platform is proven on its own
+   hardware, never an emulator.
+6. **The host scan is reused, not copied.** Each new module's hardware suite
+   imports the host scan of the released `backends/amdsev` module, its
+   `integration/hostscan` package, from test code only. No module copies it,
+   and no shipped package of a new module imports it.
+
 ## An out-of-tree backend
 
 A sketch of `go-enclave-tdx`: a backend for code running inside an Intel TDX
@@ -758,7 +825,7 @@ returns an `Importer` that claims `Confiner`, named `"tdx"` and no
 `Prober`. Unlike the sketch, it does not attest, because attestation is
 go-xkms's. Its handles
 are the root's locked-memory enclaves, which inside a trust domain are
-ordinary guest memory ([why not a backend](confidential-vm.md#why-not-a-backend)).
+ordinary guest memory ([handles add nothing inside the guest](#handles-add-nothing-inside-the-guest)).
 
 ```go
 package tdx // module github.com/jeremyhahn/go-enclave-tdx
@@ -909,6 +976,11 @@ carries attestation evidence as `Evidence` and never parses or appraises it.
 | Recovering a panic from a custom `As` | Hides a backend defect; `As` refuses only the malformed inputs it can see. |
 | Calling `Sweep` under the registry lock | Backend code under the lock could deadlock on `Lookup` and stalls `Register`. |
 | Offload alone satisfying strict key-schedule mode | DEKs stay in-process. |
+| A simulator, emulator, or mock AMD Secure Processor or TDX module for a guest backend's hardware tests | Only real hardware encrypts the guest against the host, so a stand-in proves nothing. |
+| Accepting SEV or SEV-ES without SNP as confinement | Memory is encrypted, but nothing stops the host remapping or replaying pages, and the guest cannot ask for a report at run time. `amdsev.New` refuses them. |
+| A CPUID flag as proof of a confidential VM | The hypervisor can set it; only the guest kernel knows, and its device is how userspace learns ([amd-sev-snp](#amd-sev-snp), [intel-tdx](#intel-tdx)). |
+| A TDREPORT as evidence | Only the local platform can check its MAC. |
+| A key broker client in go-enclave | Key release after attestation is a protocol between the caller and its broker. |
 
 ## What it does not do
 

@@ -411,6 +411,13 @@ touches no device: every detection step and refusal, including a report with
 the `DEBUG` policy bit from each interface, through a fake of the kernel
 calls, and the error texts and unwrapping.
 
+**Hardware.** The BIOS enables SME, SEV-SNP and the IOMMU, and the host
+kernel loads AMD Secure Processor firmware with SNP support; its version is
+part of the TCB a report carries. The host is untrusted by design, and is
+listed because the test fixture is one: Linux 6.11 or later with KVM's SNP
+support, QEMU 9.1 or later with KVM (the `sev-snp-guest` object), and OVMF
+built for SNP.
+
 1. **Record the host.** Each run records the CPU family, model and stepping,
    the AMD Secure Processor firmware's SNP API version, the host kernel
    version (KVM with SNP support, `kvm_amd` `sev_snp=1`), and the QEMU and
