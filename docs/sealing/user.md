@@ -266,8 +266,8 @@ derivation.
 In `ModeRootKey` a KEK is replaced after 2^31 seals; `WithKEKRotationLimit(n)`
 lowers that limit to `n` seals.
 
-ChaCha20-Poly1305 has an identifier but is not in this build:
-`WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
+AES-256-GCM is the only AEAD. The ChaCha20-Poly1305 identifier is reserved
+and refused: `WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
 `ErrAlgorithmUnavailable`. An identifier outside the allowed set fails with
 `ErrUnsupportedAlgorithm`. Both are an `*AlgorithmError` naming the algorithm.
 
@@ -387,7 +387,7 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 | `ErrSealerDestroyed` from `SetSealer` | The sealer was destroyed before it was installed | Install a live sealer. |
 | `ErrInvalidSealerOption` from `NewSealer` | A nil option, or `WithKEKDerivation` with `WithKeyProtector` | Pass only non-nil options; choose a KEK derivation only in `ModeRootKey`. |
 | `ErrInvalidRotationLimit` from `NewSealer` | `WithKEKRotationLimit` got 0 or more than 2^31, or was given to a `ModePerOperation` sealer | Pass a limit from 1 to 2^31, and only in `ModeRootKey`. |
-| `*AlgorithmError` from `NewSealer` | `WithAEAD` or `WithKEKDerivation` named an identifier outside the allowed set (`ErrUnsupportedAlgorithm`) or one this build does not provide, such as ChaCha20-Poly1305 (`ErrAlgorithmUnavailable`) | Choose from [the allowed set](#choose-and-read-the-sealing-parameters). |
+| `*AlgorithmError` from `NewSealer` | `WithAEAD` or `WithKEKDerivation` named an identifier outside the allowed set (`ErrUnsupportedAlgorithm`) or the reserved ChaCha20-Poly1305 identifier (`ErrAlgorithmUnavailable`) | Choose from [the allowed set](#choose-and-read-the-sealing-parameters). |
 | `ErrInvalidBackend` from `NewSealer` or `OpenIn` | A nil or typed-nil `Backend` | Pass a backend, or `DefaultBackend()`. |
 | `*KeyScheduleExposedError` from `NewSealer` | `WithRequireKeyScheduleErasure` and a key (`Name`: `wrapping-key` or `dek`) whose AES schedule would land on the heap | Use a `runtime/secret` build or a confining backend; see [Choose the type](#choose-the-type-by-access-pattern). |
 | `ErrSealSourceReadOnly` | `Seal` or `NewSealed` was given a read-only view, such as the slice an opened enclave lends | Use `SealFrom` or `NewSealedFrom` with the handle. |

@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-22
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -31,6 +31,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **open-in-secretmem** — `Sealed.OpenIn` decrypts straight into a linux-secretmem handle's pages, with no scratch enclave or import — [#263](../../issues/263) — done
 - **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — done
 - **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff (armed by `SURFACE_FREEZE`), golden sealed blobs and the consumer check of every release tag — [#681](../../issues/681) — done
+- **enclave-aead-parameters** — the sealing AEAD (AES-256-GCM) and the KEK derivation (HKDF-SHA-256, -384 or -512) recorded in every sealed blob — [docs/sealing/engineering.md](docs/sealing/engineering.md#sealing-parameters) — [#688](../../issues/688) — done
 
 ## Now
 
@@ -46,7 +47,6 @@ None.
 
 ## Later
 
-- **enclave-aead-parameters** — the sealing AEAD and KEK derivation recorded in every sealed blob — [docs/sealing/engineering.md](docs/sealing/engineering.md#sealing-parameters) — open
 - **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
 
 ## Future
