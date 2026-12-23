@@ -252,9 +252,6 @@ it. Contract v1 gains no byte.
   is reserved, and sealing and opening refuse it with
   `ErrAlgorithmUnavailable` before any key is touched. Under FIPS 140 mode it
   stays refused once it is provided, since it is not an approved algorithm.
-  The row's acceptance for ChaCha20-Poly1305 with HKDF-SHA-384 waits on it;
-  AES-256-GCM with each HKDF hash opens after a rebuilt sealer
-  (`aead_parameters_test.go`).
 - **Opening** (`sealer.go` `opensWith`) reads the header before the
   destination is allocated or any key is touched: an identifier outside the
   allowed set is `ErrUnsupportedAlgorithm`, an unavailable AEAD
@@ -385,7 +382,7 @@ it. Contract v1 gains no byte.
 | Error | From | Meaning |
 |---|---|---|
 | `ErrSealFailed` (`*SealError`) | seal paths | AEAD, CSPRNG or provider failure (the `Cause`), or the context ended (`Cause` matches `ctx.Err()`). |
-| `ErrOpenFailed` (`*OpenError`) | `Open`, `OpenIn` | The context ended, or a `ModePerOperation` provider failed with its own error (the `Cause`, reachable). It says nothing about the value, which is intact, and nothing about whether the provider's failure is transient. It can **also match** a verdict the provider returned as the context ended — `ErrSealedAuthentication`, `ErrSealerWiped`, `ErrEnclaveDestroyed` — so test those first, then inspect the provider's cause before retrying (see [Classifying an open failure](#classifying-an-open-failure)). |
+| `ErrOpenFailed` (`*OpenError`) | `Open`, `OpenIn` | The context ended, or a `ModePerOperation` provider, a `WithBackend` device key or `OpenIn`'s destination backend failed with its own error (the `Cause`, reachable). It says nothing about the value, which is intact, and nothing about whether the provider's failure is transient. It can **also match** a verdict the provider returned as the context ended — `ErrSealedAuthentication`, `ErrSealerWiped`, `ErrEnclaveDestroyed` — so test those first, then inspect the provider's cause before retrying (see [Classifying an open failure](#classifying-an-open-failure)). |
 | `ErrSealedAuthentication` | open paths, providers | Tampered, truncated, forged, re-paired or foreign. Deliberately indistinguishable between causes. |
 | `ErrSealerWiped` (bare, or `*SealerWipedError` carrying the failure that met the sweep) | all sealing paths, `Openable` | **This sealer could not serve this operation because an enclave it was using is gone** — not, on its own, proof that the sealer is dead. See [Where `ErrSealerWiped` comes from](#where-errsealerwiped-comes-from). |
 | `ErrOpenabilityUnknown` | `Openable` | A sweep ran since sealing (or during it), `ModePerOperation`, and the provider reports no health. Open the value to find out. |
@@ -520,7 +517,7 @@ first match:
 | Sealer | After no sweep | After a sweep |
 |---|---|---|
 | `ModeRootKey` (any provider) | `nil` | `ErrSealerWiped` if the root or current KEK was destroyed, else `nil` |
-| `ModePerOperation` + `SoftwareProvider` | `nil` | `ErrSealerWiped` if the sweep destroyed the provider's root; `nil` if the root survived (it was borrowed when the sweep's context ended) or was never created |
+| `ModePerOperation` + `SoftwareProvider` | `nil` | `ErrSealerWiped` if the sweep destroyed the provider's root, or only its `Protect` key; `nil` if both survived (the root was borrowed when the sweep's context ended) or the root was never created |
 | `ModePerOperation` + `HealthReporter` provider | `Health()` | `Health()` |
 | `ModePerOperation`, no `HealthReporter` | `nil` | `ErrOpenabilityUnknown` |
 
@@ -854,7 +851,9 @@ template before device work.
 The provider's own errors wrap the go-tpm error, so a caller can still read the
 response code. A failed command is a `*CommandError` matching
 `ErrCommandFailed`; a transport failure is a `*DeviceError` matching
-`ErrDeviceUnavailable`. A key `Protect` cannot seal is a `*KeySizeError`
+`ErrDeviceUnavailable`. A transport failure during a command is wrapped in a
+`*CommandError` and matches both sentinels, so test `ErrDeviceUnavailable`
+first. A key `Protect` cannot seal is a `*KeySizeError`
 matching `ErrKeySize`, and `Open` on another system is a `*PlatformError`
 matching `ErrUnsupportedPlatform`. A cleared TPM reports
 `ErrSealedAuthentication` for every earlier blob
@@ -869,7 +868,7 @@ How the TPM provider meets each item of the
 | --- | --- |
 | 1. Authenticated | The private area's integrity HMAC under the label-bound parent's seed; the template check, the blob framing and the length check refuse the rest, all as `ErrSealedAuthentication` ([TPM error mapping](#tpm-error-mapping)). |
 | 2. Recover into the caller's buffer | Unseal lands in a locked transient, checked against `len(key)`, then copied into `key`. |
-| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with `ErrLockedMemory` wrapping the refusal, and the call fails before it sends its own commands; the TPM keeps no object after the flush. |
+| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with `ErrLockedMemory` wrapping the refusal, and the command that needs the buffer is not sent; a parent or session already made is flushed; the TPM keeps no object after the flush. |
 | 4. Blob is opaque | Non-empty by construction; the provider parses a copy-free view of the blob and never writes it or keeps it. |
 | 5. Honor the context | Refused at entry before device work and while waiting for the mutex; a context ending mid-command interrupts the exchange on a simulator socket or a pollable device (on a device without deadlines, the command in flight completes first), and the call returns `ctx.Err()` after the flushes or the abandonment of its handles, and the wipes, with `key` unwritten: `Unprotect` writes `key` only as its last step, after cleanup succeeded ([TPM Unprotect](#tpm-unprotect), [TPM concurrency](#tpm-concurrency)). |
 | 6. Infrastructure failures | Every result outside the authentication rows of [TPM error mapping](#tpm-error-mapping) is the provider's own error. |
