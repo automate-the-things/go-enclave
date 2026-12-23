@@ -41,8 +41,8 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
 ## How the promise is checked
 
 Three guards check the promise. Only the exported-API diff waits for the
-freeze: before it, the diff reports what it finds and never fails the build;
-from it, the diff fails the build on an incompatible change. The golden
+freeze: before it, the diff reports an incompatible change and does not fail
+the build on it; from it, the diff fails the build on one. The golden
 sealed blobs and the consumer check fail whenever they find a break, before
 the freeze and after it.
 

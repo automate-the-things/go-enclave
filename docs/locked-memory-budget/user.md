@@ -17,7 +17,7 @@ Start from an empty directory:
 ```sh
 mkdir hello-budget && cd hello-budget
 go mod init example.com/hello-budget
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Every current release is an alpha, so name the version. Save this as `main.go`:
@@ -129,6 +129,7 @@ budget, err := enclave.NewAllocator(100 * enclave.LockedSize(32)) // 100 small c
 if err != nil {
 	return err
 }
+return enclave.SetAllocator(budget) // in the binary, before anything allocates
 ```
 
 Runnable form: [`NewAllocator`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-NewAllocator).
@@ -149,6 +150,7 @@ budget, err := enclave.NewAllocatorWithinRLimit(size)
 if err != nil {
 	return err // size is not positive or is above the ceiling, or the ceiling could not be read
 }
+return enclave.SetAllocator(budget) // in the binary, before anything allocates
 ```
 
 When `Bounded` is false — `Source` prints as `RLIMIT_MEMLOCK unlimited`,

@@ -8,7 +8,7 @@
 - Go 1.27.5 or later.
 - The module, added to your own module with `go get`. Every current release
   is an alpha, so name the version:
-  `go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha`.
+  `go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha`.
 - A locked-memory allowance. `ulimit -l` prints it in KiB, or `unlimited`.
   One enclave needs at least one page (4 KiB on most hosts, so at least
   `4`); a sealer needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
@@ -30,7 +30,7 @@ Start from an empty directory:
 ```sh
 mkdir hello-memory && cd hello-memory
 go mod init example.com/hello-memory
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Save this as `main.go`:

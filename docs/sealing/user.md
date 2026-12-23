@@ -18,7 +18,7 @@ Start from an empty directory:
 ```sh
 mkdir hello-sealing && cd hello-sealing
 go mod init example.com/hello-sealing
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Every current release is an alpha, so name the version. Save this as `main.go`:
@@ -265,7 +265,7 @@ if err != nil {
 	return err
 }
 defer v.Destroy()
-p := v.Parameters() // {AEAD: AES-256-GCM, KEKDerivation: HKDF-SHA-384}
+fmt.Printf("%+v\n", v.Parameters()) // {AEAD:AES-256-GCM KEKDerivation:HKDF-SHA-384}
 ```
 
 `WithKEKDerivation` chooses the hash of the HKDF that derives a `ModeRootKey`

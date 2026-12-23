@@ -54,6 +54,12 @@ Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`, field
 (`*CleanupError`, with the fields `Failure` and `Causes`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
 backend's handles ([memory-enclave](../memory-enclave/api.md#errors)).
 
+The vault names of `backends/armtrustzone` are on `main` and not yet in a
+released module: `WithVaultGroup`, `Option`, `Connector.Options`,
+`Backend.Sweep`, `Backend.Vault`, `Backend.As`, `VaultBackend` and the
+`ErrVault…` errors with their types. In `v0.13.0-alpha`, `Connect` takes the
+device path alone.
+
 The nested module `backends/armtrustzone` adds, beside `Connect`,
 `Connector`, `Backend.Random` and `Backend.KeyProtector`: the option
 `WithVaultGroup(gid)` (type `Option`, also `Connector.Options`), which opens
