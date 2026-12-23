@@ -152,10 +152,210 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   enclave that is destroyed once the import returns, so plaintext still never
   lands on the heap.
 
-The TPM `KeyProtector` provider, which keeps the protect key in a device and
-lives in a nested module of its own, is designed in
-[Hardware KeyProtector providers](hardware-providers.md), with the outline of a
-secure-element provider proposed for go-xkms.
+A provider over a device is designed below: the [TPM provider](#tpm-provider),
+which ships in a nested module of its own, and the
+[secure-element provider](#secure-element-provider-outline), planned for
+go-xkms.
+
+## TPM provider
+
+A `ModePerOperation` sealer hands every data key (DEK) to its provider's
+`Protect` and stores the blob it gets back
+([Sealed envelope](engineering.md#sealed-envelope)). `SoftwareProvider` keeps
+its protect key in this process's locked memory, so a sealed value is no safer
+at rest than the process that sealed it. A TPM holds a key the process can use
+but never read; the TPM provider makes a sealed value openable only on the TPM
+that sealed it. A TPM enters go-enclave only as a `KeyProtector`: go-enclave
+protects key material at rest, and does not sign, decrypt or perform other key
+operations with a device, which belong to a crypto library above it. The TPM
+and TrustZone providers are planned to move to go-xkms
+([removal](../SPEC.md#key-operation-api-removal)); until then they ship.
+
+The provider meets the [provider contract](engineering.md#provider-contract)
+unchanged. Its blob is a [generic provider blob](engineering.md#generic-providers),
+opaque to go-enclave (contract item 4), so its
+[layout](engineering.md#tpm-blob-layout) is the provider's own and contract v1
+gains no byte. The mechanism, errors and tests are in
+[engineering.md](engineering.md#tpm-provider-backendstpm); the exported names
+in [api.md](api.md#tpm-provider-backendstpm).
+
+### TPM module
+
+The provider lives in its own Go module, `backends/tpm` (module path
+`github.com/jeremyhahn/go-enclave/backends/tpm`), as
+[`backends/armtrustzone`](../backends/arm-trustzone-design.md) does, so the
+root module gains no dependency. It depends on the `tpm2` package of
+`github.com/google/go-tpm`. It is a `KeyProtector` and a `HealthReporter`, and
+serves `ModePerOperation` only; it is not a `RootUnsealer`.
+
+### TPM device
+
+The provider opens `/dev/tpmrm0`, the kernel's TPM resource manager, once,
+when it is made, and releases it in `Close`. The resource manager gives the
+provider its own transient handle space and flushes whatever the provider left
+loaded when the file closes. Another device path such as `/dev/tpm0`, or a
+simulator's command socket, is accepted on Linux; there nothing flushes a
+closed stream's handles, so the provider must be the TPM's only user
+([TPM transports](engineering.md#tpm-transports)). One mutex per provider
+serializes its command sequences on that file
+([TPM concurrency](engineering.md#tpm-concurrency)).
+
+### TPM parent
+
+Every call creates the parent with `TPM2_CreatePrimary` under the owner
+hierarchy and flushes it with `TPM2_FlushContext` before it returns
+(`parentAndSession` and `cleanup` in
+[protector.go](../../backends/tpm/protector.go)). The parent is an ECC P-256
+storage key in the shape of the storage template of the
+[TCG EK Credential Profile](../reference/TCG_EK_Credential_Profile_for_TPM_Family_2_0_Level_0_Version_2_7_Pub.pdf)
+2.7, §5.3.4 Template L-2 (see [TCG TPM 2.0](../reference/README.md#tcg-tpm-20)),
+built by `parentTemplate` and `storageTemplate` in
+[blob.go](../../backends/tpm/blob.go):
+
+| Field | Value |
+| --- | --- |
+| type, nameAlg | `TPM_ALG_ECC`, `TPM_ALG_SHA256` |
+| objectAttributes | `fixedTPM`, `fixedParent`, `sensitiveDataOrigin`, `userWithAuth`, `noDA`, `restricted`, `decrypt` |
+| authPolicy | empty |
+| symmetric | `TPM_ALG_AES`, 128 bits, `TPM_ALG_CFB` |
+| scheme, curveID, kdf | `TPM_ALG_NULL`, `TPM_ECC_NIST_P256`, `TPM_ALG_NULL` |
+| unique.x | SHA-256 of the label `go-enclave v1 TPM KeyProtector` (32 bytes) |
+| unique.y | 32 zero bytes |
+
+It departs from Template L-2 in its authorization and in `unique.x`:
+
+| Field | Template L-2 | `storageTemplate` |
+| --- | --- | --- |
+| `userWithAuth` | clear: use needs a policy session | set: the hierarchy's empty auth value authorizes use |
+| `adminWithPolicy` | set | clear |
+| `noDA` | clear | set: a failed authorization never counts toward dictionary-attack lockout |
+| authPolicy | the profile's policy digest | empty |
+| unique.x | the profile's value | the label (see [TPM associated data](#tpm-associated-data)) |
+
+The provider authorizes the parent with its empty auth value and no policy
+session, which Template L-2's policy-only authorization does not allow, so a
+key derived from Template L-2 itself is not the parent.
+
+- **Per call, deterministic.** A primary key is derived from the hierarchy's
+  seed and its template, so the same template yields the same parent on every
+  call, in every process and across reboots. The provider keeps no parent
+  loaded between calls, so a resource-manager restart or a context swap cannot
+  leave it a stale handle. No persistent handle is written: the provider
+  changes no TPM state. The cost is one `TPM2_CreatePrimary` per call.
+- **ECC, not RSA.** An ECC primary is derived without a prime search.
+- **Owner authorization.** The provider takes no owner-auth option: it
+  authorizes `TPM2_CreatePrimary` under the owner hierarchy with an empty
+  password, as Linux distributions ship the hierarchy, so no credential enters
+  its configuration. A TPM whose owner auth is set refuses the command with
+  `TPM_RC_BAD_AUTH`, which the provider returns as its own error
+  (`ErrCommandFailed`). An owner-auth option would be an addition to the API.
+
+### TPM session
+
+Every call starts an HMAC session salted to the parent (`TPM2_StartAuthSession`
+with the parent as `tpmKey`, ECDH salt), with AES-128 CFB parameter encryption:
+of the first command parameter for `TPM2_Create`, of the response for
+`TPM2_Unseal`. The salted session is what keeps the key off the bus in clear.
+An unsalted, unbound session over empty authorization values derives its
+session key from the two nonces alone, which a bus observer sees, so its
+parameter encryption hides nothing.
+
+The sealed data object is created with `sensitiveDataOrigin` clear, as
+[TPM 2.0 Part 3](../reference/TCG_TPM2_r1p59_Part3_Commands_pub.pdf)
+(`TPM2_Create`) requires when the caller supplies the sealed data.
+
+### TPM associated data
+
+The label `go-enclave v1 TPM KeyProtector` is bound into the parent's `unique`
+field, and through it into the parent's key and seed. The sealed object's
+private area is encrypted and integrity-protected under keys derived from its
+parent's seed, and a storage primary's seed is derived from the hierarchy seed
+and the template, `unique` included. A blob sealed by another client of the
+same TPM under the standard storage key (or any parent other than
+go-enclave's) therefore fails `TPM2_Load` under the go-enclave parent with
+`TPM_RC_INTEGRITY`: the TPM enforces the separation, not this process.
+
+The label binds through the parent because nothing on the sealed object can
+carry it. A sealed data object's `unique` is computed by the TPM from its
+sensitive area and its name is a digest of its public area, so neither carries
+a label the TPM checks at load. Its `authPolicy` is not evaluated: with
+`userWithAuth` set the TPM never evaluates `authPolicy` for an unseal, so a
+label there would be a field this process compares after parsing the blob,
+which anyone writing a blob can set. It would also fill the field a later PCR
+policy option needs.
+
+### TPM key residue
+
+The key is in clear only in locked buffers the provider owns, each wiped before
+the call returns. go-tpm v0.9.8 marshals `TPM2_Create`'s `inSensitive` in
+clear into heap buffers before it applies parameter encryption, and decrypts
+`TPM2_Unseal`'s response in place in a heap buffer it does not hand back or
+wipe; a heap sweep over a fake TPM found the key resident after both calls. The
+provider therefore marshals those two commands itself, in locked buffers it
+wipes, and uses only the session's exported `Encrypt`, `Decrypt`, `Authorize`
+and `Validate`, which work in place on the provider's buffers and hash only
+ciphertext. The other commands carry no key material and stay on go-tpm. The
+TPM keeps no object after the flush.
+
+### TPM threat model
+
+- **Access to the TPM is the authority.** The label binding is domain
+  separation, not authentication against a local user of the TPM: anyone who
+  can open the TPM and use the owner hierarchy can derive the same parent and
+  seal a blob the provider accepts, as access to the process is the authority
+  for `SoftwareProvider`.
+- **A passive bus observer** sees no key: the salted session encrypts it.
+- **An active bus interposer is not covered.** An attacker who can rewrite TPM
+  responses can hand the provider a parent public key of its own and read the
+  salt. Binding the session to an endorsement-key-certified key would close
+  that, at the cost of an EK certificate chain; this design does not.
+- **A cleared TPM.** `TPM2_Clear`, or anything else that changes the owner
+  seed, changes the parent; every blob sealed before it then fails `TPM2_Load`
+  with `TPM_RC_INTEGRITY` and reports `ErrSealedAuthentication`. The provider
+  cannot tell a cleared TPM from a forged blob.
+
+### TPM rejected alternatives
+
+| Alternative | Why rejected |
+|---|---|
+| A persistent SRK handle (`TPM2_EvictControl` to `0x81000001`) | It writes TPM NV state, needs owner authorization, takes a scarce persistent slot, and collides with whatever provisioning already put a key at the well-known handle. The per-call primary is deterministic, so it loses nothing a persistent handle would keep; it costs one `TPM2_CreatePrimary` per call. |
+| Sealing under a PCR policy by default | It ties every blob to one boot state: a firmware, bootloader or kernel update changes the PCRs and makes every sealed value unopenable unless a re-seal or a `TPM2_PolicyAuthorize` signing key was set up first. Which PCRs, and who holds that key, is a product decision the caller owns. A PCR policy may come later as an opt-in option; the default seals to the TPM alone. |
+| The TPM provider in the root module | It would make go-tpm a dependency of every go-enclave consumer, including those that never touch a TPM. The nested-module pattern of `backends/armtrustzone` keeps the root clean. |
+| The label in the sealed object's `authPolicy` | Not enforced by the TPM under `userWithAuth`; see [TPM associated data](#tpm-associated-data). |
+| An RSA-2048 parent | Deriving an RSA primary searches for primes, which takes seconds on some TPMs, on every call. |
+| A password session for `TPM2_Unseal` | The key would cross the bus in clear. |
+| Wrapping with a TPM-resident AES key (`TPM2_EncryptDecrypt2`) | The command is optional and absent from some TPMs; sealed data objects are mandatory. |
+
+## Secure-element provider (outline)
+
+A PKCS#11 provider is planned for [go-xkms](https://github.com/jeremyhahn/go-xkms),
+not go-enclave: keys on a secure element belong to go-xkms only
+([SPEC scope](../SPEC.md#scope)). go-enclave ships no secure-element provider
+and gains no module, dependency or code for it. Nothing is decided beyond the
+shape; the questions go-xkms answers before it builds it are on
+[issue #264](../../../../issues/264).
+
+- **Key:** one AES-256 secret key in the token, `CKA_TOKEN`, `CKA_SENSITIVE`,
+  `CKA_ENCRYPT` and `CKA_DECRYPT` true, `CKA_EXTRACTABLE` false, found by its
+  `CKA_ID`. The provider uses the key; it never reads it.
+- **Protect:** `C_EncryptInit` with `CKM_AES_GCM` (a 96-bit nonce, a 128-bit
+  tag, the label `go-enclave v1 PKCS#11 KeyProtector` as AAD), then
+  `C_Encrypt` of the key.
+- **Unprotect:** `C_DecryptInit` and `C_Decrypt` into a locked transient,
+  copied into `key` only when the tag verified and the length is `len(key)`.
+  A tag failure (`CKR_ENCRYPTED_DATA_INVALID`), a `CKA_ID` the token does not
+  hold, a wrong version byte and a malformed blob match
+  `ErrSealedAuthentication`; every other `CKR_` code is the provider's own
+  error.
+- **Health:** nil unconditionally.
+
+| Offset | Length | Field |
+| --- | --- | --- |
+| 0 | 1 | version = 1 |
+| 1 | 1 | k: length of the key's `CKA_ID` |
+| 2 | k | the key's `CKA_ID` |
+| 2 + k | 12 | GCM nonce |
+| 14 + k | n + 16 | ciphertext of the n-byte key, then the GCM tag |
 
 ## Data flow
 
@@ -236,7 +436,7 @@ the OP-TEE trusted application). The TPM and TrustZone providers are nested
 modules, so the root package gains no dependency from them; their removal to
 go-xkms is planned (the keyprotector-providers row). go-enclave ships no
 secure-element provider: one is outlined for go-xkms
-([hardware providers](hardware-providers.md#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
+([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
 `NewSealer(WithRootUnsealer(p))`, or `SetSealer`; the
 [keyprotector-providers](../SPEC.md#features) row lists them.
