@@ -137,4 +137,4 @@ What each type protects against, and what it does not:
 - [docs/provider-conformance/architecture.md](docs/provider-conformance/architecture.md#trust-boundaries): what a passing conformance run proves.
 - [docs/backend-conformance/architecture.md](docs/backend-conformance/architecture.md#trust-boundaries): what a passing backend conformance run proves.
 - [docs/sealing/hardware-providers.md](docs/sealing/hardware-providers.md): the TPM provider's design.
-- [docs/backends/arm-trustzone-design.md](docs/backends/arm-trustzone-design.md): the arm-trustzone backend's design.
+- [docs/backends/architecture.md](docs/backends/architecture.md#arm-trustzone): the arm-trustzone backend's design.
