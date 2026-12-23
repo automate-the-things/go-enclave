@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -115,7 +115,9 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 `*SessionError` (the TA is missing or refused the session), `*InterfaceError`
 (the TA speaks another interface version), `*CommandError` and
 `*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
-(`Random` of fewer than 1 byte) and `ErrBackendClosed`.
+(`Random` of fewer than 1 byte) and `ErrBackendClosed`. The `Origin` field of a
+`*SessionError` or `*CommandError` says which layer answered: `OriginAPI`,
+`OriginComms`, `OriginTEE` or `OriginTrustedApp`.
 
 ### Keep items in the vault
 
@@ -194,7 +196,8 @@ process inside an AMD SEV-SNP guest ([design](amd-sev-snp.md)). Its handles
 are the root's locked-memory enclaves, drawn on the allocator you give it;
 what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
-`CapabilityImport`. It registers under `amdsev.Name`, `"sev-snp"`, which is
+`CapabilityImport`. `New` returns `enclave.ErrAllocatorNotConstructed` for a
+nil allocator. It registers under `amdsev.Name`, `"sev-snp"`, which is
 also the `Backend` field of its errors. Construct it in `main` and register it:
 
 ```go
@@ -294,7 +297,7 @@ not a backend.
 | `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. |
 | `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read. It is the device step's `Next`. |
 | `*GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux SEV-SNP guest can run it. |
-| `enclave.ErrAllocatorNotConstructed` from `inteltdx.New` | `New` got a nil allocator. Pass one from `enclave.NewAllocator`. |
+| `enclave.ErrAllocatorNotConstructed` from `amdsev.New` or `inteltdx.New` | `New` got a nil allocator. Pass one from `enclave.NewAllocator`. |
 | `inteltdx.ErrTDXGuestUnavailable`, `*inteltdx.GuestError` `Op` `open` on `/dev/tdx_guest` | The device is missing (the host, a plain VM, an AMD guest: the kernel registers it only in a TD) or refused this process (it is root-only by default). Run as root inside a TD. |
 | `*inteltdx.GuestError` `Op` `report` | `TDX_CMD_GET_REPORT0` failed. Check the guest kernel and the TDX module. |
 | `*inteltdx.GuestError` `Op` `reporttype`, cause `*inteltdx.ReportTypeError` | The report's `REPORTTYPE.TYPE` is not `0x81`; `Type` carries the byte it has. The device answered for something other than a TD. |

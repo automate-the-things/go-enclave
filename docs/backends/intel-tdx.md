@@ -1,6 +1,6 @@
 # intel-tdx backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-04
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. The module `backends/inteltdx` is canonical: where it and this document disagree, fix this document to match it. Its hardware suite, `backends/inteltdx/integration`, is planned and does not exist yet.
 > The design and test plan of SPEC row [confiner-tdx](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an Intel TDX trust domain. It follows the shape of [amd-sev-snp](amd-sev-snp.md) and the owner's [decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
 
@@ -61,8 +61,9 @@ true.
   `ConfinesProcess()` returns true: `New` succeeded only inside a TD the host
   cannot debug, whose private memory holds the whole process. The answer is
   fixed for the backend's life and never blocks, as `Confiner` requires.
-- **Handles are the root's locked-memory enclaves** (`enclave.NewMemorySized`
-  and `enclave.NewMemoryCopy`, drawn on the allocator `New` was given). TDX
+- **Handles are the root's locked-memory enclaves** that the `Import` of the
+  allocator `New` was given returns; the backend makes handles only through
+  `Import`. TDX
   adds nothing per handle inside the TD: the guest kernel and guest root read
   the process's memory as they would outside a confidential VM
   ([why not a backend](confidential-vm.md#why-not-a-backend)). What the
@@ -136,7 +137,8 @@ the root uses ([errors.go](../../errors.go)):
 | The TDREPORT's `TDINFO.ATTRIBUTES` has `DEBUG` set | `*GuestError{Op: "attributes", Cause}`; `Cause` an `*AttributesError` matching `ErrDebugTD`, carrying the attributes |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrTDXGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
-| A handle failure (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The handle the allocator's `Import` returns lacks byte access or freezing; `Import` destroys it | `*enclave.CapabilityError{Backend: "tdx", Capability: enclave.CapabilityBytes}` |
 
 Every `*GuestError` names the refused step in `Op` and matches
 `ErrTDXGuestUnavailable`. It has `Is` and `Unwrap`, which returns `Cause`, so
@@ -184,6 +186,19 @@ the BIOS and the TDX module loaded; a host kernel with KVM TDX support; and a
 QEMU that launches TDs. No quoting service is needed. No hardware is bought for
 this work: the hardware suite waits until the owner provides a TDX host, and
 until then the unit tests run.
+
+**Acceptance.** The [SPEC row](../SPEC.md#features) names three
+acceptances. Fixture acceptance: guest detection and the debug-policy refusal
+pass against recorded trust-domain samples, and construction outside a TD
+refuses with the typed error. The unit tests today drive detection with
+TDREPORTs they build, through a fake `guestOS`; the tree holds no recorded
+samples. Hardware acceptance: `backendtest` passes inside a TD with debugging
+off on a host of the project's own, and construction refuses in a debuggable
+TD; it waits for a TDX host, and `backendtest` has not run inside a TD. Cloud
+acceptance: the same inside a provider's TDX guest, in a separately named job
+that runs only when an account and a cost ceiling are configured; with none
+configured it skips and says so, and neither fails nor passes. No workflow
+runs either hardware or cloud job yet.
 
 ## What it does not do
 
