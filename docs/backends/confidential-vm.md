@@ -1,8 +1,8 @@
 # Confidential VM support — architecture (proposal)
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-03
-> Superseded for AMD SEV-SNP by [amd-sev-snp.md](amd-sev-snp.md), the design of SPEC row `confiner-sev-snp`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
-> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), and the other platforms are row `confiner`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-23
+> Superseded for AMD SEV-SNP by [amd-sev-snp.md](amd-sev-snp.md), the design of SPEC row `confiner-sev-snp`, and for Intel TDX by [intel-tdx.md](intel-tdx.md), the design of SPEC row `confiner-tdx`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
+> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), Intel TDX is row `confiner-tdx` (design [intel-tdx.md](intel-tdx.md), code `backends/inteltdx`), and Arm CCA and Intel SGX are the future rows `confiner-cca` and `confiner-sgx`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
 
 ## Problem
 
@@ -349,14 +349,14 @@ platform's host exists, its unit tests run and its hardware suite waits.
 
 ## Decisions for the TDX, CCA and SGX confiners
 
-The owner has decided how the SPEC row `confiner` (Intel TDX, Arm CCA and
-Intel SGX) proceeds. These decisions hold; the [open questions](#open-questions)
+The owner has decided how the confiners for Intel TDX, Arm CCA and Intel SGX
+proceed. These decisions hold; the [open questions](#open-questions)
 below are still open.
 
 1. **One SPEC row per platform.** Each platform becomes its own row, as AMD
    SEV-SNP is row `confiner-sev-snp`, and each is accepted on its own. The
-   order is TDX, then CCA, then SGX. The split of the `confiner` row is a
-   later SPEC change.
+   order is TDX, then CCA, then SGX. The SPEC has the rows
+   `confiner-tdx`, `confiner-cca` and `confiner-sgx`.
 2. **No hardware is bought for this work.** Each platform's hardware suite
    waits until a host for it exists. The design and the unit work of a
    platform may go ahead before then; only the hardware acceptance waits.
@@ -453,9 +453,10 @@ below are still open.
 
 [Key-schedule exposure](architecture.md#key-schedule-exposure) counts a
 process as confined when the sealer's backend implements `Confiner`. Inside a
-CVM every AES key schedule on the heap is encrypted against the host, but
-with no CVM backend nothing reports it, so strict key-schedule mode in a CVM
-needs a build with `runtime/secret` erasure.
+CVM every AES key schedule on the heap is encrypted against the host. The
+`backends/amdsev` and `backends/inteltdx` backends report it through
+`Confiner`; without one of them nothing reports it, so strict key-schedule
+mode in a CVM needs a build with `runtime/secret` erasure.
 
 - **Leave it so** (recommended for the first change): confinement stays a
   backend capability, and a CVM deployment that wants strict mode uses an

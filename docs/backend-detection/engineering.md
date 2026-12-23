@@ -1,6 +1,6 @@
 # Backend detection — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `detection.go`, and the
@@ -72,8 +72,9 @@ type ProbeError struct {
 | `*ProbeError` | Its `Probe` failed: the host lacks the device, firmware or permission. | `ErrBackendUnavailable`; it unwraps to `Cause`, so `errors.Is` also reaches the backend's own error. |
 | `*CapabilityError` | It is no `Prober`, so it has no rank to compare. Select it by name with `Lookup`, or make it a `Prober`. | `ErrCapabilityUnsupported`; `Capability` is `CapabilityProbe`. |
 
-Texts are the sentinel's, then the quoted backend name, then the cause's text
-when there is one. Match with `errors.Is` and `errors.As`, never the text.
+A `ProbeError`'s text is the sentinel's, then the quoted backend name, then the
+cause's text when there is one. A `CapabilityError`'s text is the sentinel's,
+then the quoted backend name and the quoted capability. Match with `errors.Is` and `errors.As`, never the text.
 
 ## Cost
 
@@ -89,13 +90,15 @@ returned to the caller, not stored.
 
 ## Test strategy
 
-`detection_test.go` covers selection with only the default registered, the
+`detection_test.go` covers selection of the
 higher of two usable backends, passing over an unusable higher-ranked backend
 (with its `ProbeError`, cause and sentinel), and falling back when the only
-others are unusable or rank below 0. It also covers a tie with locked memory
+others are unusable or rank below 0, or a usable backend ranks 0 or below. It
+also covers a tie with locked memory
 under a name that sorts first, a tie between two names (repeated), a backend
 that is no `Prober`, name order of the results, probing only on the call with
-the caller's `ctx` (and a nil one), concurrent `Register` and `Detect` under
+the caller's `ctx` (and a nil one), a canceled `ctx` reaching the probe, a
+failed high-ranked probe listed with its rank, concurrent `Register` and `Detect` under
 `-race`, `ProbeError`'s text and `Unwrap`, and the default, an `Allocator` and
 a nil allocator as rank-0 `Prober`s. `make test-backend-detection` runs them
 with the rest of the root package.
