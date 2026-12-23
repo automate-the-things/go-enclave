@@ -210,8 +210,11 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
    it.
 7. **A missing capability is refused, not substituted.** An operation that
    needs a capability returns a `*CapabilityError` naming the backend and the
-   capability before it does anything else, and never falls back to another
-   backend.
+   capability, and never falls back to another backend. A capability of the
+   backend or of the source handle is refused before the operation does
+   anything else. A capability of the handle `Import` returns (`ByteAccess`
+   for `OpenIn`, `AEAD` for a sealer's keys) can only be checked after
+   `Import`: that handle is destroyed and the operation refused.
 
 ## Error semantics
 
@@ -219,8 +222,10 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 |---|---|---|
 | `*BackendNotRegisteredError` | `Lookup` | `ErrBackendNotRegistered`; `Name` is the name asked for. |
 | `*BackendExistsError` | `Register` | `ErrBackendExists`; `Name` is the taken name. |
-| `ErrInvalidBackend` | `Register` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
+| `ErrInvalidBackend` | `Register`, `NewSealer` with `WithBackend`, and `OpenIn` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
 | `*CapabilityError` | `NewSealer` with `WithBackend`, `OpenIn` and `SealFrom`: operations that need a capability | `ErrCapabilityUnsupported`; `Backend` and `Capability` name what was missing. |
+| `ErrInvalidImport` | `NewImportSpec` and `Importer.Import`; `OpenIn` returns an importer's as it is | Itself: the options, or the material's length for the algorithm, were refused. |
+| `*CleanupError` | A sealer operation, `OpenIn` included, after a handle it no longer needed refused its `Destroy`, or a cleanup failed beside another failure | `ErrCleanupFailed`; `Failure` and `Causes` as the table above says. |
 
 Texts are the sentinel's, then the detail with every name quoted
 (`strconv.Quote`), so a hostile name cannot forge a log line. Match with
@@ -565,7 +570,7 @@ the root uses ([errors.go](../../errors.go)):
 | `/dev/sev-guest` cannot be opened: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Path: "/dev/sev-guest", Op: "open", Cause}` matching `ErrSNPGuestUnavailable`; `Cause` the `*os.PathError` |
 | `SNP_GET_REPORT` fails, or the firmware answers with a non-zero status or a report of the wrong size | `*GuestError{Op: "report", Cause}`; `Cause` the `*os.SyscallError`, or a `*ReportError` matching `ErrReportRefused` |
 | The report's `POLICY` has `DEBUG` set, from either interface | `*GuestError{Op: "policy", Cause}`; `Cause` a `*PolicyError` matching `ErrDebugPolicy`, carrying the policy |
-| configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, an unreadable or short `outblob` (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
+| configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, a failed `outblob` read (`outblob`, `Cause` the read's own error) or a report there that is not 1184 bytes (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrSNPGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
 | The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |

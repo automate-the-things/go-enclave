@@ -8,6 +8,25 @@ holds, so the whole process lies inside the trust boundary. The backend's
 handles are the root package's locked-memory enclaves; it adds
 `enclave.Confiner`, whose `ConfinesProcess` reports true. Its name is `tdx`.
 
+## Install
+
+The module has one release so far, `v0.13.0-alpha`:
+
+```sh
+go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha
+```
+
+## Device
+
+Inside a TD the kernel provides `/dev/tdx_guest`, root-only by default. Check
+that it exists and that the process can open it read-write:
+
+```sh
+ls -l /dev/tdx_guest
+```
+
+## First run
+
 ```go
 a, err := enclave.NewAllocator(1 << 20)
 // ...
@@ -52,4 +71,10 @@ the TDREPORT layout is pinned in
 
 Unit tests drive every detection step and refusal through an unexported seam
 and run `backendtest.TestBackend` on the success seam; no device is needed.
-The run inside a real TD is a separate hardware suite.
+From the repository root, they run with the other backend modules' unit tests:
+
+```sh
+make test-backend-modules
+```
+
+No hardware suite exists yet: a run inside a real TD is planned.
