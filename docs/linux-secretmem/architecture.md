@@ -165,20 +165,23 @@ There is no boundary inside the process.
 | Read the pages through `/proc/<pid>/mem`, a ptrace peek, `process_vm_readv` or another kernel path that pins pages | The material is only in `memfd_secret` pages, which the kernel refuses to pin | `TestLinuxSecretmem_RealMemfdSecret` (`/proc/self/mem`) |
 | Read them through the kernel's direct map | The kernel removes the pages from it while they are mapped | None: a kernel property, not visible from user space |
 | Take the file descriptor and map the pages again | It is close-on-exec and closed right after the map, before any material is written; a failed close fails the call | `TestSecretmemDirect_MapSecretOverMemfd`, `TestSecretmemDirect_CloseSecretOnClosedFD`, `TestSecretmemDirect_SecretFileFtruncateClosesFD` |
-| Read them in a forked child | `MADV_DONTFORK`; a refusal fails the allocation | `TestExcludeFromFork_ReportsRefusal` |
-| Read them in a core dump or in swap | `MADV_DONTDUMP`, whose refusal fails the allocation; the kernel keeps the pages out of swap | `TestExcludeFromCoreDump_ReportsRefusal` |
+| Read them in a forked child | `MADV_DONTFORK`; a refusal fails the allocation | `TestExcludeFromFork_ReportsRefusal`, `TestNewMapping_EveryConstructionStepRollsBack` (a refusal fails the allocation) |
+| Read them in a core dump or in swap | `MADV_DONTDUMP`, whose refusal fails the allocation; the kernel keeps the pages out of swap | `TestExcludeFromCoreDump_ReportsRefusal`, `TestNewMapping_EveryConstructionStepRollsBack` (a refusal fails the allocation). Swap: none, a kernel property |
 | Make the host refuse `memfd_secret`, to get weaker memory | `Import` and `OpenIn` return a typed error and never fall back; `Detect` selects the memory enclave and reports why | `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded`, `TestLinuxSecretmem_OpenInRefusalIsTypedAndFallsBackToNothing`, `TestLinuxSecretmem_DetectKeepsLockedMemoryOnRefusal` |
-| Exhaust memory, so that the first touch faults | Every page is touched, with the fault recovered, before material is written | `TestLinuxSecretmem_TouchFaultIsTyped` |
+| Exhaust memory, so that the first touch faults | Every page is touched, with the fault recovered, before material is written | `TestLinuxSecretmem_TouchFaultIsTyped` (the recovered fault, not the order) |
 | Exhaust the lock limit | The budget is checked before anything is mapped; a refused allocation is refunded unless its pages are still held | `TestLinuxSecretmem_ImportBudgetRefusal`, `TestLinuxSecretmem_OpenInBudgetRefusal`, `TestLinuxSecretmem_HeldImportKeepsItsCharge` |
-| Find a copy in the caller's buffer | A read-only source is refused first and left as it was; every other source is wiped on every path | `TestLinuxSecretmem_ImportRefusesAReadOnlySource` |
-| Find a copy of the plaintext made during `OpenIn` | It decrypts straight into the pages, with no scratch enclave or heap buffer; a result outside them is wiped and refused (`ErrPlaintextEscaped`) | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages` |
-| Alter the sealed bytes | They are authenticated; on failure the destination is wiped and destroyed | `TestLinuxSecretmem_OpenInRefusesTamperedAndForgedValues` |
-| Run past a neighbouring buffer into the material | Guard pages on both sides fault, and the pages are read-only once loaded. A write into the slack ahead of the data, where there is any, is detected by a random canary, but only at release | `TestMapping_GuardPagesFault`, `TestMapping_CanaryDetectsUnderflow` |
+| Find a copy in the caller's buffer | A read-only source is refused first and left as it was; every other source is wiped on every path | `TestLinuxSecretmem_ImportRefusesAReadOnlySource`, `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded` (wiped on refusal), `TestLinuxSecretmem_HandleLifecycle` (wiped on success) |
+| Find a copy of the plaintext made during `OpenIn` | It decrypts straight into the pages, with no scratch enclave or heap buffer; a result outside them is wiped and refused (`ErrPlaintextEscaped`) | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages`, `TestOpenInto_Guards` (`ErrPlaintextEscaped`) |
+| Alter the sealed bytes | They are authenticated; on failure the destination is wiped and destroyed | `TestLinuxSecretmem_OpenInRefusesTamperedAndForgedValues`, `TestOpenInto_Guards` (the wipe) |
+| Run past a neighbouring buffer into the material | Guard pages on both sides fault, and the pages are read-only once loaded. A write into the slack ahead of the data, where there is any, is detected by a random canary, but only at release | `TestMapping_GuardPagesFault`, `TestMapping_CanaryDetectsUnderflow`, `TestMemory_CopyConstructedPagesAreReadOnly` |
 | Read the bytes after release | They are wiped before the unmap. Pages that cannot be made writable are unmapped unwiped, the error says so (`ErrReleasedWithoutWipe`), and the kernel zeroes them when it frees them | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages`, `TestMapping_FrozenRegionIsStillWiped`, `TestFrozenReleaseUnmapsWhenMprotectIsDenied` |
+
+The `TestMapping_`, `TestNewMapping_`, `TestMemory_` and `TestFrozenRelease`
+tests run on ordinary locked memory. secretmem uses the same code.
 
 **Not covered.**
 
-- Code in the process, and a debugger that changes its code or registers.
+- Code in the process, and any process allowed to attach to it with ptrace.
   `HardenProcess` narrows who may attach.
 - A kernel exploit that walks the process's page tables.
 - Copies the program makes, and the AES key schedules on the heap
@@ -264,8 +267,8 @@ over its own pages, so `OpenIn` admits one against its budget and decrypts
 straight into it. No scratch enclave, import or heap buffer holds the
 plaintext, and a refused `memfd_secret` fails the open rather than falling
 back to the scratch path. The data key that decrypts it is not in secretmem.
-During the call it is held in ordinary locked memory, as in every open, which
-the paths that reach a memory enclave can read; it is wiped when the call ends.
+During the call it is in ordinary locked memory, as in every open, so anything
+that can read a memory enclave can read it. It is wiped when the call ends.
 
 ## Rejected alternatives
 
