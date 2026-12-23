@@ -1,6 +1,6 @@
 # Public surface stability — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For callers who build on go-enclave, and for authors of out-of-tree providers
