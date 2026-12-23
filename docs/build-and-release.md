@@ -65,15 +65,15 @@ as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
 the commits since the previous `v*` tag (`git log`). go-enclave is a library and
 builds no binary or image, so the release has no assets. A release that already
 exists is left as it is, so a re-run publishes nothing twice. A red run
-publishes nothing and says the tag must not be announced.
+publishes nothing: `publish` runs only when every gate job passed.
 
 ### Publish on push
 
 Every push to `main` whose `CI` run is green is published as an `-alpha`
 pre-release, with no hand step. `release-on-push.yml` runs on `workflow_run` of
-`CI` (completed, branch `main`) and goes on only when the run's conclusion is
-`success` and its event is `push`. It checks out the run's `head_sha` with full
-history, then:
+`CI` (completed, branch `main`) and goes on only on github.com, when the run's
+conclusion is `success` and its event is `push`. It checks out the run's
+`head_sha` with full history and fails when that commit is not on `main`, then:
 
 1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
 2. If the commit's `VERSION` names a release with no tag yet, it stops: the
@@ -225,6 +225,7 @@ an unparsable answer refuses. `scripts/release-ci-gate.sh` makes the read.
 Before it writes anything, it refuses:
 
 - a missing version, or one not of the target's kind;
+- an unset `AGENT_GIT`, an empty `REPO_NAME`, or no `dev` remote;
 - any branch but `main`, and a local `main` that is not `dev`'s `main` as just fetched;
 - a tag, or a branch `release/<version>`, that exists locally or on `dev`; an unreachable `dev` refuses too;
 - a version that does not move forward (`release-version-check.sh`);
@@ -239,7 +240,9 @@ in `docs/README.md`, the heading `### Unreleased (from …)` becomes
 is left alone, and a second stamp changes no byte. It then requires the result
 to pass `release-check-tag.sh`, which refuses:
 
+- a `VERSION` that does not read the version unprefixed on one line;
 - a fragment left in `changelog.d/`, or no literal `## [vX.Y.Z…]` heading;
+- entries still under `## [Unreleased]` in `CHANGELOG.md`;
 - an `### Unreleased` heading still under `## Upgrading` in `docs/README.md`;
 - a **BREAKING** entry in the version's `CHANGELOG.md` section with no
   `### <version> (from …)` heading under `## Upgrading` for that version. A
@@ -259,6 +262,7 @@ Run on `main` after the release pull request merged. Before it tags, it
 refuses:
 
 - a missing version, or one that is not a release version;
+- an unset `AGENT_GIT`, an empty `REPO_NAME`, or no `dev` remote;
 - any branch but `main`, a dirty tree, and a local `main` that is not `dev`'s
   `main` as just fetched;
 - a `main` HEAD that is not the merged release commit: `VERSION` there must be
@@ -272,8 +276,9 @@ refuses:
 - a tag that exists locally or on `dev`;
 - a HEAD the forge does not name as the merge commit of a merged pull request
   from `release/<version>` into `main`;
-- a `CI Gate` check run on that pull request's head that is not `success`, or
-  a forge it cannot reach;
+- a `CI Gate` check run on that pull request's head that is not `success`, a
+  forge it cannot reach, or an unset `FORGE_API_URL`, `FORGE_REPOSITORY` or
+  `FORGE_TOKEN` (`release-ci-gate.sh merged <sha> release/<version>`);
 - a `dev` whose `refs/heads/release-lock` cannot be read or does not read as
   an object name.
 
@@ -290,7 +295,9 @@ tagged commit again, including that it is on `main` and greater than every
 |---|---|---|
 | `make release-verify` | `TAG`, optional `MAIN_REF` | The tag agrees with `VERSION` and `CHANGELOG.md`; with `MAIN_REF`, `HEAD` is an ancestor of it |
 | `make release-tree-check` | `TAG`, `REF` | Offline, in the local clone: the tree of the published commit `REF` is byte-identical to the tree of the release tag `TAG` (SPEC release criterion 8). Refuses, naming both trees, when they differ, when either does not resolve, or when `TAG` is not a release version. Writes nothing |
-\1| `make golden-blobs` | `TAG` | Copies the blob contract v1 vectors that the root release `TAG` shipped into `testdata/golden-blobs/<TAG>/` and records them (`scripts/golden-blobs.sh`); needs the module proxy or a module cache that holds `TAG` |\n
+| `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
+| `make golden-blobs` | `TAG` | Copies the blob contract v1 vectors that the root release `TAG` shipped into `testdata/golden-blobs/<TAG>/` and records them (`scripts/golden-blobs.sh`); needs the module proxy or a module cache that holds `TAG` |
+
 `consumer-check` clears `GOFLAGS` and sets no `GOPRIVATE`,
 `GONOSUMDB` or `GOINSECURE`: resolution is whatever the runner configured.
 Off github.com (a self-hosted forge's runners), `build/ci/forge-resolution.sh`
@@ -360,8 +367,10 @@ The steps, in order:
 ### What `release-bump-modules.sh` does
 
 Run from the repository root, before the bump's pull request. It refuses a
-missing `VERSION` or one that is not a release version, an empty
-`BACKEND_MODULES` or a module in it without a `go.mod`, a dirty tree, a root
+missing `VERSION` or one that is not a release version, an unset `AGENT_GIT`
+or an empty `REPO_NAME`, an empty `BACKEND_MODULES`, an entry in it not of
+the form `backends/<m>` or without a `go.mod`, no `go` on `PATH`, no `dev`
+remote, a dirty tree, a root
 tag `VERSION` that is not on `dev` or a `dev` it cannot query (the same check
 as `release-tag-modules.sh`), and a `VERSION` the module proxy does not
 resolve. Then, with `GOWORK=off` and `GOFLAGS` cleared, it runs
@@ -376,9 +385,12 @@ Run on `main` after the root tag's workflow passed and the go.mod bump merged.
 Before it tags, it refuses:
 
 - a missing version, or one that is not a release version;
+- an unset `AGENT_GIT`, an empty `REPO_NAME`, or no `dev` remote;
 - any branch but `main`, a dirty tree, and a local `main` that is not `dev`'s
   `main` as just fetched;
 - a root tag `VERSION` that is not on `dev`, or a `dev` it cannot query;
+- a `main` with no `backends/<module>/go.mod`, since it tags every module
+  found there;
 - a `backends/<module>/go.mod` that does not require the root module at
   `VERSION`;
 - a `backends/<module>/VERSION` tag that exists locally or on `dev`;
@@ -544,7 +556,8 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Soak | nightly | `make ci-integration` looped on the runner Preflight selects for 30 minutes, each iteration its own compose project |
 | TPM swtpm Conformance | full | `make integration-test-tpm` on the runner host, with `swtpm` from the runner's package manager and Go from `setup-go`. On a pull request it runs only when a file under `backends/tpm/`, `scripts/swtpm-fixture.sh` or `ci.yml` changed |
 | OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. It runs only when an OP-TEE path changed |
-\1| Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact. CI Gate passes its skip |
+| Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
+| Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact. CI Gate passes its skip |
 | Integration image [build once, hand to the jobs] | PR | Builds the integration image once on the runner Preflight selects, wherever the image job or Integration runs. On a hosted runner it hands the build to Integration and Soak; on a self-hosted one they build from their host's cache |
 | Publish the integration image [main] | push to `main` | On github.com, on a push or dispatch on `main` whose Integration image job built the image, publishes that build to the repository's container registry after `trivy image` and the history check. Not in CI Gate |
 | Queue sweep [merge_group] | merge queue | On github.com, on every merge-queue run, cancels each older queued or running merge-queue run whose queue ref is gone or whose pull request has a newer entry. API calls only; not in CI Gate |
@@ -705,7 +718,7 @@ pull request, and a run the schedule guard refused.
 | `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
 | `code-review-claude.yml` | `workflow_dispatch` with a pull request number and its head commit | Claude reviews the pull request's head when the review route chooses Claude, or when Codex could not review it. The handbook's code-review-claude template |
 | `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
-\1 a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
+| `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
 | `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push, then `release.yml` on it |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
@@ -916,7 +929,8 @@ rules.
 | `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
-\1| `verify-pr.sh`, `go-pkgs.sh` | `make verify-pr`'s steps, in order, stopping at the first failure; the packages a `GO_TEST_PKGS` or `GO_LINT_PKGS` selection names, per module |
+| `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
+| `verify-pr.sh`, `go-pkgs.sh` | `make verify-pr`'s steps, in order, stopping at the first failure; the packages a `GO_TEST_PKGS` or `GO_LINT_PKGS` selection names, per module |
 | `sbom.sh`, `licence-check.sh` | `make sbom` and `make licence-check` ([above](#sbom-and-licences)) |
 | `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
 | `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`) |
