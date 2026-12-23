@@ -905,8 +905,9 @@ line or a log: `curl` reads its `Authorization` header from stdin.
 ## Releasability
 
 `make check-releasability` refuses a tracked file that names a private host,
-address or workstation path, and tracked per-machine files (`local.mk`,
-anything under `.serena/`). A line that must name one carries
+address or workstation path, and tracked per-machine or tool files (`local.mk`,
+`scheduled_tasks.lock`, `task-worker.yml`, anything under `.serena/` or
+`lane-records/`). A line that must name one carries
 `lab-string-ok: <reason>` on that line or the one above it; an empty reason is
 not a waiver, and there is no file-level allow list. The agent
 instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in the release
@@ -972,7 +973,7 @@ rules.
 | `sbom.sh`, `licence-check.sh` | `make sbom` and `make licence-check` ([above](#sbom-and-licences)) |
 | `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
 | `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`) |
-| `assert-build-tags.sh` | Fails when a `GO_BUILD_TAGS` tag changes no selected file |
+| `assert-build-tags.sh` | Fails when a `GO_BUILD_TAGS` tag changes no selected file (the set is empty in this repository, so CI skips the step) |
 | `in-toolchain-image.sh` | Runs a command in the toolchain image against a copy of the checkout, within the job slot's CPU and memory bounds |
 | `project-scripts_test.sh` | `make check-project-scripts`: the tests of `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh`, `release-verify.sh` and `verify-pr.sh`, on stub tools |
 | `reap-stale-ci-stacks.sh` | CI only: removes this repository's stale CI stacks, containers and unleased images on the runner host |
@@ -991,7 +992,7 @@ rules.
 | `no 'dev' remote` | `git remote rename origin dev` |
 | `local main (…) is not dev/main` | `git pull --ff-only dev main`, then retry |
 | `tag … already exists on dev` | Versions only move forward; pick the next one |
-| `curl`/`jq is required` | Install it; `make check-scripts` needs `jq` too |
+| `curl`/`jq is required` | Install it; `make check-scripts` and `make licence-check` need `jq` too |
 | `FORGE_* is unset` or refused | Set all three; the token and URL are checked for characters a token or URL does not carry |
 | The unit suite fails at startup | The soft `RLIMIT_MEMLOCK` is below 2 MiB (or, with `CAP_IPC_LOCK`, the hard one) ([unit-test prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)) |
 | `devcontainer: docker is required` | The devcontainer and integration targets need Docker; `make ci-fast` does not |

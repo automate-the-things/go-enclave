@@ -13,7 +13,7 @@ rules.
 | Command | Use |
 |---|---|
 | `make test-<pkg>` | One package with `-race` across `-cpu=1,2,8`. `<pkg>` is `enclave` (the root), `providertest`, `backendtest` or `memscan` |
-| `make test-<feature>` | One feature's unit tests; features are the directories under `docs/` that `scripts/features.map` lists |
+| `make test-<feature>` | All unit tests of the package that holds the feature; features are the directories under `docs/` that `scripts/features.map` lists |
 | `make test` | Every package, then `make test-backend-modules` (the `backends/*` modules) |
 | `make coverage` / `make coverage-<pkg>` | Coverage; fails when any package or the total is below 90% |
 | `make test-fips` | Build and test under `GOFIPS140=latest GODEBUG=fips140=only` |

@@ -12,17 +12,18 @@ To report a security issue, do not open an issue or a pull request. Follow
 ## Requirements
 
 - Go 1.27.5 or later.
-- git, make, bash and curl. `make` downloads pinned tools with curl.
+- git, make, bash, curl and xz. `make` downloads pinned tools with curl.
 - A C compiler (gcc or clang): `-race` needs cgo.
 - python3, for `make lint-gates`.
 - Linux to run the tests. The BSDs and Windows are build-only
   ([test status](docs/memory-enclave/engineering.md#test-status)).
 - Docker, for the integration suite and the devcontainer targets.
-- `jq`, for `make check-scripts`.
+- `jq`, for `make check-scripts` and `make lint-gates`.
 - `swtpm` and `swtpm-tools`, only for `make integration-test-tpm`.
 
-The analysis tools (golangci-lint, gosec, govulncheck, trivy, shellcheck,
-actionlint) are pinned with SHA-256 checksums in `scripts/tool-pins.sh`. `make`
+The analysis tools (golangci-lint, gosec, govulncheck, actionlint,
+cyclonedx-gomod, trivy, shellcheck) are pinned by version in
+`scripts/tool-pins.sh`, trivy and shellcheck also by SHA-256. `make`
 uses a verified copy on `PATH`, or installs the pinned version into
 `bin/tools/`. The devcontainer's `toolchain` image carries Go and every pinned
 tool. The build, the unit tests, `make lint` and `make lint-gates` run in it
@@ -104,8 +105,8 @@ make test
 | `make vuln` | govulncheck |
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
-| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
+| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names a private host, address or path, or is per-machine or tool state), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
+| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, `go test -race` on each touched package, `make check-buildgates` and `make check-releasability`, and the test suite of each changed script, all against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` | Lint, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` or all of `make lint-gates` |
 | `make ci` | `make ci-fast`, then the integration suites (Docker). A pull request must pass CI Gate; run `make verify-pr` before opening it |
 | `make help` | The documented targets and variables |
@@ -116,7 +117,7 @@ Run the package or feature you are changing, not the whole suite:
 |---|---|
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
-| `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
+| `make test-<feature>` | All unit tests of the package that holds the feature. A feature is a directory under `docs/`, such as `sealing` or `linux-secretmem` |
 | `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
 Pass extra test flags with `TESTFLAGS`, for example
