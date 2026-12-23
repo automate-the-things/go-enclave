@@ -157,7 +157,7 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 | `Sweeper` | Backend capability: `Sweep(ctx)` releases every handle and returns how many it could not. `ctx` bounds only waiting; a nil or done `ctx` still releases everything not held and is not an error. |
 | `Confiner` | Backend capability: `ConfinesProcess()` reports, fixed for the backend's life and without blocking, whether this whole process runs inside the backend's boundary. |
 | `Prober` | Backend capability: `Rank()`, fixed for the backend's life and without blocking, reports how secure the backend is (higher is more; locked memory reports 0), and `Probe(ctx)` returns nil when the backend is usable on this host or its own typed error. `Detect` compares them ([backend detection](../backend-detection/engineering.md)). |
-| `Capability`, `CapabilityBytes` … `CapabilityConfine`, `CapabilityProbe` | Names a capability in a `CapabilityError`; one constant per interface above and per standard opaque shape (`crypto.Signer`, `crypto.Decrypter`). |
+| `Capability`, `CapabilityBytes` … `CapabilityConfine`, `CapabilityProbe` | Names a capability in a `CapabilityError` ([all eleven](api.md#exported-symbols)); one constant per interface above and per standard opaque shape (`crypto.Signer`, `crypto.Decrypter`). |
 | `LockedMemoryBackendName` | `"locked-memory"`: the default backend's name, always registered. |
 | `DefaultBackend() Backend` | The locked-memory backend; a `Prober` of rank 0 whose `Probe` returns nil. |
 | `Register(b Backend) error` | Adds `b` under `b.Name()`. Never rebinds a name. |
@@ -286,13 +286,13 @@ their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
 | Identifier | Contract |
 |---|---|
 | `Name` | `"arm-trustzone"`, the `Backend` and `Connector` name. |
-| `Connect(endpoint string, opts ...Option) (*Backend, error)` | Opens the TEE device, checks `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session to TA `23751b49-3a76-4e49-b63c-e5853742fa1f` and probes it; closes everything on failure. With `WithVaultGroup`, also opens the vault session; without it, none. Off Linux, `*PlatformError` before any I/O. |
-| `WithVaultGroup(gid uint32) Option` | The dedicated vault group. Before any session opens, `Connect` reads `/etc/group` and `/etc/passwd` and refuses with `*VaultGroupError` unless the effective uid's account is the group's only member, by the member list of every group record with `gid` and by primary gid; a missing group or an unreadable database is a refusal. Only the local files are read, not NSS sources (LDAP, sssd). It then opens a `GROUP`-login session as `gid` to the vault TA `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` and accepts only GET_INFO version 1 with flags 0. Never the effective gid by default ([decision 4](architecture.md#arm-trustzone-decisions)). |
+| `Connect(endpoint string, opts ...Option) (*Backend, error)` | Opens the TEE device, checks `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session to TA `23751b49-3a76-4e49-b63c-e5853742fa1f` and probes it; closes everything on failure. With `WithVaultGroup`, also opens the vault session; without it, none. Off Linux, `*PlatformError` before any device I/O; with `WithVaultGroup` the group check runs first and can return `*VaultGroupError`. |
+| `WithVaultGroup(gid uint32) Option` | The dedicated vault group. Before any session opens, `Connect` reads `/etc/group` and `/etc/passwd` and refuses with `*VaultGroupError` when any account other than the effective uid's is in the group, by the member list of every group record with `gid` or by primary gid; a group with no members is accepted. A missing group or an unreadable database is a refusal. Only the local files are read, not NSS sources (LDAP, sssd). It then opens a `GROUP`-login session as `gid` to the vault TA `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` and accepts only GET_INFO version 1 with flags 0. Never the effective gid by default ([decision 4](architecture.md#arm-trustzone-decisions)). |
 | `Backend.Rank()`, `Backend.Probe(ctx)` | `Prober`: rank 2, above secretmem; `Probe` invokes GET_INFO (0x1) and accepts only interface version 1 with flags 0. |
 | `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A cancelled `ctx` issues `TEE_IOC_CANCEL` and returns `ctx.Err()`; on any failure the handle is destroyed. `Close` leaves the handle usable by design: its bytes are in normal-world locked memory, not in the TA, so they outlive the sessions. Destroying Random handles in `Close`, or tracking them with weak references, was not done because it changes what callers see. Their locked pages stay until the caller's `Destroy`, a `Sweep`, or process exit. |
 | `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
 | `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns; `Destroy` WIPEs (0x4). |
-| `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
+| `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy or fails counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
 | `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call that reaches the TA, `Import` and a second `Close` return `ErrBackendClosed`, and `Sweep` returns `0, nil`. |
 | `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |
 | `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([the KeyProtector](#the-arm-trustzone-keyprotector)). |
@@ -391,8 +391,9 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
   client never opens as a go-enclave key.
 - **SEAL's output.** The output buffer starts at `len(key) + 64` bytes. On
   `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
-  and refused above 4096 bytes. Any other failure, or a reported size of zero
-  or above the buffer, is a `*CommandError` (`ErrCommandFailed`).
+  and refused above 4096 bytes. Any other failure of the command is a
+  `*CommandError` (`ErrCommandFailed`). A reported size of zero or above the
+  buffer matches `ErrCommandFailed` but is not a `*CommandError`.
 - **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
   registers `key`'s pages, the TA writes into the caller's `key` directly.
   Otherwise, a registration the driver refuses included, the plaintext lands
@@ -600,8 +601,9 @@ errno and the cause's own sentinel.
 The backend is proven inside a real SEV-SNP guest on an AMD EPYC host with
 SEV-SNP (Zen 3 or later: EPYC 7003, Milan, or later; EPYC 7002, Rome, has SEV
 and SEV-ES only). No simulator or emulated platform stands in for it. QEMU is
-the VMM driving KVM on that CPU, never TCG. The plan runs as the self-hosted
-hardware job, `make integration-test-amd-sev`; unit tests cover only what
+the VMM driving KVM on that CPU, never TCG. `make integration-test-amd-sev`
+runs the plan; the SNP items need `snp` in `AMDSEV_GUESTS`, whose default is
+`sev sev-es` ([running the suite](#running-the-amd-sev-snp-suite)). Unit tests cover only what
 touches no device: every detection step and refusal, including a report with
 the `DEBUG` policy bit from each interface, through a fake of the kernel
 calls, and the error texts and unwrapping.
