@@ -16,9 +16,31 @@ and runs in your own test binary ([architecture](architecture.md)).
 - `go test -race`: the concurrency check is only complete under the race
   detector.
 
+## Install
+
+```sh
+go get github.com/jeremyhahn/go-enclave
+```
+
+`backendtest` is a package of the root module. It needs Go 1.27.5 or later.
+
 ## Run it
 
+Put the test beside your backend, in a `_test.go` file of its package or of
+an external test package:
+
 ```go
+package mybackend_test
+
+import (
+	"testing"
+
+	"github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backendtest"
+
+	"example.com/mybackend" // your backend module
+)
+
 func TestBackendConformance(t *testing.T) {
 	err := backendtest.TestBackend(t.Context(), backendtest.Config{
 		New: func() (enclave.Backend, error) { return mybackend.Open() },
@@ -39,6 +61,19 @@ func TestBackendConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+```
+
+Run it with the race detector:
+
+```sh
+go test -race -v -run TestBackendConformance ./...
+```
+
+A backend that conforms prints `--- PASS: TestBackendConformance`. A failure
+prints one finding per line, each naming the property it broke, for example:
+
+```text
+backendtest: backend capabilities are exact: Config does not claim backend capability "probe", but *mybackend.Backend implements it
 ```
 
 ## Describe your backend exactly
@@ -150,3 +185,9 @@ config that claims what the suite cannot exercise, and inside a
 | `ErrNotMeasured` | The residue sweep could not run, or the material is under 16 bytes or one repeated byte. Fix the host, give the case random material, or set `SkipResidueSweep` with a reason. |
 | `ErrAborted` | The context ended first. Give the run a longer deadline; findings reported with it are real. |
 | `*PropertyError` | The backend broke the seam. `Property` names the check and `Detail` says what was observed; the list is in [engineering.md](engineering.md#what-it-checks). |
+
+## Test the suite itself
+
+Contributors run `make test-backend-conformance` for the unit tests and
+`make integration-test-backend-conformance` for the integration suite, which
+needs Docker.

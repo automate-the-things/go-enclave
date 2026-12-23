@@ -103,4 +103,5 @@ exported-API diff (`TestPublicSurfaceAPIDiff`) is the only reader of
 the freeze has not come; that is the expected result, and the reason the
 setting stays unset. `make test-enclave` does not read the setting: the
 golden sealed-blob test fails on a blob it cannot open in both states, and
-the consumer check, run only by the release workflow, has no unfrozen mode.
+the consumer check, which no workflow but the release workflow runs, and
+which `make consumer-check TAG=...` runs by hand, has no unfrozen mode.
