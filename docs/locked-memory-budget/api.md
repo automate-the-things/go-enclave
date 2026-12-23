@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -15,7 +15,7 @@ why a bottom-layer library has none).
 | Create a budget checked against `RLIMIT_MEMLOCK` | `enclave.NewAllocatorWithinRLimit(maxBytes) (Allocator, error)` | N/A |
 | Admitted allocation (move / generate) | `Allocator.New(data)`, `Allocator.NewSized(n)`, each returning a `ByteAccess` | N/A |
 | Admitted open of a sealed value | `Sealed.OpenIn(ctx, a)` ([sealing](../sealing/api.md)) | N/A |
-| Admitted import as the locked-memory backend | `Allocator.Name()`, `Allocator.Import(ctx, material, opts...)` ([backends](../backends/api.md)) | N/A |
+| Admitted import as the locked-memory backend | `Allocator.Name()`, `Rank()`, `Probe(ctx)`, `Allocator.Import(ctx, material, opts...)` ([backends](../backends/api.md)) | N/A |
 | Retune | `Allocator.SetLimit(n)`, `Allocator.ForceLimit(n)` | N/A |
 | Rebalance | `Allocator.TransferTo(dst, n)` | N/A |
 | Observe | `Allocator.InUse()`, `Limit()`, `Available()` | N/A |
@@ -55,6 +55,11 @@ Types: `*BudgetError`, `*BudgetInUseError`, `*RLimitError`,
 returned and what its fields hold: [engineering.md](engineering.md#error-semantics).
 `ErrLockedMemoryUnavailable` also reaches this feature (admitted, then refused by
 the kernel); it belongs to [memory-enclave](../memory-enclave/api.md#errors).
+`Allocator.New` and `Import` also return `ErrSourceReadOnly` for material this
+process cannot write, leaving it as it was; `New` returns `ErrEmptyEnclave` and
+`NewSized` `ErrInvalidSize` as the unadmitted forms do (both
+[memory-enclave](../memory-enclave/api.md#errors)), and `Import` returns
+`ErrInvalidImport` ([backends](../backends/api.md#exported-symbols)).
 
 ## Versioning
 
