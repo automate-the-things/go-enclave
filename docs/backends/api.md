@@ -84,14 +84,15 @@ The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
 `ErrSNPGuestUnavailable` (`*GuestError`), `ErrWrongProvider`
 (`*ProviderError`), `ErrReportRefused` (`*ReportError`) and `ErrDebugPolicy`
-(`*PolicyError`). Its contract is in [amd-sev-snp.md](amd-sev-snp.md).
+(`*PolicyError`). Its contract is in
+[engineering.md](engineering.md#amd-sev-snp).
 
 The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
 `ErrTDXGuestUnavailable` (`*GuestError`) and `ErrDebugTD`
 (`*AttributesError`). A `*ReportTypeError` is the cause of a `*GuestError`
 when the report is not a TDX report. Its contract is in
-[intel-tdx.md](intel-tdx.md).
+[engineering.md](engineering.md#intel-tdx).
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error
