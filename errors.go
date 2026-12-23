@@ -485,12 +485,12 @@ var (
 	// [Sealer.SealFrom] or [NewSealedFrom], which borrow it and never wipe it.
 	ErrSealSourceReadOnly = errors.New("enclave: material to seal is read-only and cannot be wiped; seal its enclave with SealFrom")
 
-	// ErrSourceReadOnly is returned by [NewMemory], [Allocator.New] and
-	// [Allocator.Import] for data this process cannot write, such as a view
-	// into a frozen memory enclave passed from inside its WithBytes. Each of
-	// them wipes its input, and a write to a read-only page kills the
-	// process, so the input is refused before anything is mapped and is left
-	// as it was. [NewMemoryCopy] copies its input and never wipes it.
+	// ErrSourceReadOnly is returned by [NewMemory], [Allocator.New],
+	// [Allocator.Import] and the Import of [NewSecretMemory]'s backend for
+	// data this process cannot write, such as a view into a frozen memory
+	// enclave passed from inside its WithBytes. Each of them wipes its input,
+	// and a write to a read-only page kills the process, so the input is
+	// refused before anything is mapped and is left as it was. [NewMemoryCopy] copies its input and never wipes it.
 	ErrSourceReadOnly = errors.New("enclave: source is read-only and cannot be wiped; copy it with NewMemoryCopy")
 
 	// ErrKeyScheduleExposed is returned by [NewSealer] with

@@ -75,8 +75,14 @@ func (s *secretMemory) Probe(ctx context.Context) error {
 
 // Import moves material into a new frozen handle in memfd_secret memory and
 // wipes the caller's slice on every return path, as the Allocator's Import
-// does.
+// does. Material this process cannot write, such as a frozen enclave's view
+// inside its WithBytes, is refused with [ErrSourceReadOnly] before anything
+// is mapped, and is left as it was.
 func (s *secretMemory) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
+	// First: every path below wipes material, and wiping a frozen view faults.
+	if readOnly(material) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(material)
 	if err := s.allocator.usable(); err != nil {
 		return nil, err
