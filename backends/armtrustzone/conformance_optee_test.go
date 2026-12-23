@@ -130,11 +130,15 @@ func opteeConnect(b *testing.B) func() (*Backend, error) {
 }
 
 // BenchmarkOpenUseClose records open/use/close cycles per second and the
-// time per cycle on the OP-TEE endpoint. On the QEMU fixture the figures
-// are fixture figures, not hardware figures.
-func BenchmarkOpenUseClose(b *testing.B) { benchOpenUseClose(b, opteeConnect(b)) }
+// time per cycle on the OP-TEE endpoint, the Random body only: Connect here
+// sets no vault group, and the pinned fixture image holds no vault TA. On
+// the QEMU fixture the figures are fixture figures, not hardware figures.
+func BenchmarkOpenUseClose(b *testing.B) {
+	benchOpenUseClose(b, openUseCloseRandomBodies, opteeConnect(b))
+}
 
 // BenchmarkAccess records GET_RANDOM accesses per second and the latency
-// per access on one open session on the OP-TEE endpoint. On the QEMU
+// per access on one open session on the OP-TEE endpoint, the Random body
+// only, for the reason BenchmarkOpenUseClose gives. On the QEMU
 // fixture the figures are fixture figures, not hardware figures.
-func BenchmarkAccess(b *testing.B) { benchAccess(b, opteeConnect(b)) }
+func BenchmarkAccess(b *testing.B) { benchAccess(b, accessRandomBodies, opteeConnect(b)) }

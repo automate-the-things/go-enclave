@@ -292,17 +292,26 @@ Where it runs:
 - `TestBenchHarness_Fake`, in the untagged unit build, runs every body, the
   `Random` and the `Vault` bodies, once through `testing.Benchmark` against
   the fake TEE with the fake vault TA and a vault group configured, with and
-  without registered memory. It checks the harness (iterations run, both metrics
-  reported, no device fd, session or shared-memory object left); its timings
-  are not results.
+  without registered memory. It also runs both benchmarks with the `Random`
+  bodies alone on a backend connected without a vault group, as the fixture
+  runs them. It checks the harness (iterations run, both metrics reported,
+  no device fd, session or shared-memory object left); its timings are not
+  results.
 - `BenchmarkOpenUseClose` and `BenchmarkAccess` in `conformance_optee_test.go`
   (build tag `optee`) run on `GO_ENCLAVE_OPTEE_ENDPOINT`; a missing endpoint
-  fails them. `make integration-test-arm-trustzone` runs them in the guest
-  after the conformance tests, with `-test.benchtime=2s`, and a benchmark
-  failure fails the target. The output records the figures.
+  fails them. They run the `Random` bodies only: they `Connect` with no
+  vault group, and the pinned fixture image holds no vault TA, so the
+  `Vault` bodies would fail there at `Vault`.
+  `make integration-test-arm-trustzone` runs them in the guest after the
+  conformance tests, with `-test.benchtime=2s`, and a benchmark failure
+  fails the target. The output records the figures.
+- The `Vault` bodies join the fixture run when the fixture image holds the
+  vault TA: the `optee`-tagged benchmarks then connect with
+  `WithVaultGroup` and run every body, and a failed body fails them as it
+  does on the fake. Until then the `Vault` bodies run only on the fake TEE.
 
-Fixture figures, for the `Random` and the `Vault` bodies, come from that
-`optee`-tagged run. The fixture is OP-TEE on QEMU `virt`, emulated: its
+Fixture figures come from that `optee`-tagged run, for the `Random` bodies
+today. The fixture is OP-TEE on QEMU `virt`, emulated: its
 figures are fixture figures and say nothing about any hardware. Hardware
 figures are a later slice of the row: the same `optee`-tagged benchmarks on
 an i.MX 95. The SPEC's targets (thousands of

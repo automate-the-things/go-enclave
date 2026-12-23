@@ -20,34 +20,39 @@ type benchBody struct {
 	fn   func(*testing.B, func() (*Backend, error))
 }
 
-// openUseCloseBodies are the sub-benchmarks of benchOpenUseClose: Random,
-// the body earlier figures were measured with, and Vault.
-var openUseCloseBodies = []benchBody{
-	{"Random", benchOpenUseCloseRandom},
-	{"Vault", benchOpenUseCloseVault},
-}
+// openUseCloseRandomBodies and accessRandomBodies are the bodies a backend
+// connected without a vault group runs: Random, the body earlier figures
+// were measured with. The optee-tagged benchmarks run these, since the
+// pinned fixture image holds no vault TA and Connect there sets no vault
+// group.
+var (
+	openUseCloseRandomBodies = []benchBody{{"Random", benchOpenUseCloseRandom}}
+	accessRandomBodies       = []benchBody{{"Random", benchAccessRandom}}
+)
 
-// accessBodies are the sub-benchmarks of benchAccess: Random, the body
-// earlier figures were measured with, and Vault.
-var accessBodies = []benchBody{
-	{"Random", benchAccessRandom},
-	{"Vault", benchAccessVault},
-}
+// openUseCloseBodies and accessBodies are every body, Random and Vault. The
+// Vault bodies need a backend connected with WithVaultGroup and fail at
+// Vault on one without it, so they run only where a vault group is
+// configured.
+var (
+	openUseCloseBodies = []benchBody{{"Random", benchOpenUseCloseRandom}, {"Vault", benchOpenUseCloseVault}}
+	accessBodies       = []benchBody{{"Random", benchAccessRandom}, {"Vault", benchAccessVault}}
+)
 
 // benchOpenUseClose measures the short-lived pattern the backend is for, one
-// sub-benchmark per body in openUseCloseBodies. Each reports the cycles per
-// second as ops/s and the time per cycle as ns/access.
-func benchOpenUseClose(b *testing.B, connect func() (*Backend, error)) {
+// sub-benchmark per body in bodies. Each reports the cycles per second as
+// ops/s and the time per cycle as ns/access.
+func benchOpenUseClose(b *testing.B, bodies []benchBody, connect func() (*Backend, error)) {
 	b.Helper()
-	runBodies(b, openUseCloseBodies, connect)
+	runBodies(b, bodies, connect)
 }
 
 // benchAccess measures one access on an open session, one sub-benchmark per
-// body in accessBodies. Each reports the accesses per second as ops/s and
-// the time per access as ns/access.
-func benchAccess(b *testing.B, connect func() (*Backend, error)) {
+// body in bodies. Each reports the accesses per second as ops/s and the time
+// per access as ns/access.
+func benchAccess(b *testing.B, bodies []benchBody, connect func() (*Backend, error)) {
 	b.Helper()
-	runBodies(b, accessBodies, connect)
+	runBodies(b, bodies, connect)
 }
 
 // runBodies runs each body as a sub-benchmark of b.

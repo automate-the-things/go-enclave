@@ -14,7 +14,9 @@ func connectOn(f *fakeTEE, cfg config) func() (*Backend, error) {
 // TestBenchHarness_Fake runs every benchmark body once against the fake TEE
 // with the fake vault TA and a vault group configured, with and without
 // registered memory: the Random bodies and the vault bodies of both
-// benchmarks. It checks the harness, not the timings: every run completes
+// benchmarks. It also runs both benchmarks with the Random bodies alone on
+// a backend connected without a vault group, as the optee-tagged build
+// runs them on the fixture. It checks the harness, not the timings: every run completes
 // iterations, reports both metrics, and the fake's cleanup fails the test on
 // any device fd, session or shared-memory object left behind.
 func TestBenchHarness_Fake(t *testing.T) {
@@ -49,12 +51,24 @@ func TestBenchHarness_Fake(t *testing.T) {
 		if regMem {
 			path = "regmem"
 		}
-		// The benchmarks the optee-tagged build runs: each runs its bodies as
-		// sub-benchmarks, and a failed body fails it.
-		for _, parent := range []body{{"OpenUseClose", benchOpenUseClose}, {"Access", benchAccess}} {
-			t.Run(parent.name+"/all/"+path, func(t *testing.T) {
+		// The benchmarks as the optee-tagged build runs them, the Random
+		// bodies on a backend connected without a vault group, and as a
+		// build with a vault group runs them, every body. Each runs its
+		// bodies as sub-benchmarks, and a failed body fails it.
+		for _, parent := range []struct {
+			name   string
+			fn     func(*testing.B, []benchBody, func() (*Backend, error))
+			bodies []benchBody
+			cfg    config
+		}{
+			{"OpenUseClose/random-only", benchOpenUseClose, openUseCloseRandomBodies, newConfig(nil)},
+			{"Access/random-only", benchAccess, accessRandomBodies, newConfig(nil)},
+			{"OpenUseClose/all", benchOpenUseClose, openUseCloseBodies, cfg},
+			{"Access/all", benchAccess, accessBodies, cfg},
+		} {
+			t.Run(parent.name+"/"+path, func(t *testing.T) {
 				f := newFakeTEE(t, regMem)
-				if r := testing.Benchmark(func(b *testing.B) { parent.fn(b, connectOn(f, cfg)) }); r.N < 1 {
+				if r := testing.Benchmark(func(b *testing.B) { parent.fn(b, parent.bodies, connectOn(f, parent.cfg)) }); r.N < 1 {
 					t.Fatalf("a sub-benchmark failed: %+v", r)
 				}
 				if n := f.live(); n != 0 {
