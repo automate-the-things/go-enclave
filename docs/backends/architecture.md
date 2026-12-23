@@ -495,6 +495,36 @@ and open path changes.
   defect and is not recovered. Out-of-tree backends are held to it by
   [backend conformance](../backend-conformance/architecture.md).
 
+## Trust boundaries
+
+A backend is trusted code that `main` linked in. go-enclave hands it material
+and cannot check what it does with it, so registering a backend, or passing
+one to a sealer, is the trust decision. Importing a package registers nothing.
+
+| At the seam | What the code does | Test |
+|---|---|---|
+| A name is taken over | `Register` refuses a taken name (`*BackendExistsError`), an invalid one (`ErrInvalidBackend`) and a nil or typed-nil backend. It never rebinds, and there is no unregister | `TestBackends_RegisterRefusesADuplicate`, `TestBackends_RegisterRefusesAnInvalidName`, `TestBackends_RegisterRefusesANilBackend` |
+| A backend calls back into the registry | Backend code never runs under the registry lock | `TestWipeAll_SnapshotsSweepersOutsideTheRegistryLock` (sweepers) |
+| A backend lacks a capability | The call returns a `*CapabilityError`, never a fallback. A missing `Importer` is refused before anything is decrypted | `TestSealed_OpenInRefusals` |
+| Plaintext crosses into an importing backend | `OpenIn` decrypts into a locked scratch enclave, imports it inside a borrow and destroys the scratch. A nil handle, or one without `ByteAccess`, is refused. linux-secretmem needs no import: `OpenIn` decrypts straight into its pages | `TestSealedOpenTargets_OpenImportedNilHandle`, `TestSealedOpenTargets_OpenImportedNoByteAccess`, `TestSealedOpenTargets_OpenImportedSealerDestroyedMeanwhile` |
+| A backend claims to confine the process | `WithRequireKeyScheduleErasure` accepts `Confiner`, which is the backend's own claim and is not checked ([key-schedule exposure](#key-schedule-exposure)) | `TestSealer_StrictModeRefusesAnExposedKeySchedule` |
+| A sweep fails | `WipeAll` calls each registered `Sweeper` in name order, and one that returns an error does not stop the rest | `TestShutdownSweep_WipeAllSweepsEveryRegisteredBackendAndReportsTheFailures` |
+
+**Not covered.**
+
+- An injected backend's name is not compared with the registered ones: a name
+  is a label, not proof of identity ([registry semantics](#registry-semantics)).
+- A panic in backend code is not recovered, and a backend that is injected but
+  not registered is its owner's to sweep
+  ([WipeAll](#wipeall-and-the-shutdown-sweep)).
+- `backendtest` checks the contract, not isolation
+  ([conformance](../backend-conformance/architecture.md#trust-boundaries)).
+
+What detection trusts a backend's rank and probe for is in
+[backend detection](../backend-detection/architecture.md#trust-boundaries), and
+what secretmem adds is in
+[linux-secretmem](../linux-secretmem/architecture.md#trust-boundaries).
+
 ## Data flow
 
 Three paths cross the seam. Nothing is persisted by the seam, and nothing
