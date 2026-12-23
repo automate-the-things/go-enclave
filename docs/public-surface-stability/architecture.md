@@ -1,6 +1,6 @@
 # Public surface stability — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## The freeze setting
