@@ -290,8 +290,7 @@ tagged commit again, including that it is on `main` and greater than every
 |---|---|---|
 | `make release-verify` | `TAG`, optional `MAIN_REF` | The tag agrees with `VERSION` and `CHANGELOG.md`; with `MAIN_REF`, `HEAD` is an ancestor of it |
 | `make release-tree-check` | `TAG`, `REF` | Offline, in the local clone: the tree of the published commit `REF` is byte-identical to the tree of the release tag `TAG` (SPEC release criterion 8). Refuses, naming both trees, when they differ, when either does not resolve, or when `TAG` is not a release version. Writes nothing |
-| `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
-
+\1| `make golden-blobs` | `TAG` | Copies the blob contract v1 vectors that the root release `TAG` shipped into `testdata/golden-blobs/<TAG>/` and records them (`scripts/golden-blobs.sh`); needs the module proxy or a module cache that holds `TAG` |\n
 `consumer-check` clears `GOFLAGS` and sets no `GOPRIVATE`,
 `GONOSUMDB` or `GOINSECURE`: resolution is whatever the runner configured.
 Off github.com (a self-hosted forge's runners), `build/ci/forge-resolution.sh`
@@ -407,7 +406,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-changelog-assembly` | `^TestChangelogAssemble` | `changelog-assemble.sh` folds fragments into the shape `release-check-tag.sh` accepts |
 | `make check-scripts` | `^TestScripts` | The release, publish, tool-resolution, feature and devcontainer scripts and the Makefile entry points, driven on scratch inputs, refuse what they must; needs `jq` |
 | `make check-buildgates` | every other test | Actions pinned to commit SHAs and images to digests; least-privilege workflow permissions; checkouts that write do not persist credentials; publish waits on every gate; the CI Gate's tiers match the jobs; every source file, integration test and docs folder belongs to one feature in `scripts/features.map`; the toolchain image's Go matches `go.mod`; shipped source cites no issue numbers; the integration image is scanned before any suite runs on it; every relative Markdown link resolves |
-| `make check-project-scripts` | `scripts/project-scripts_test.sh` | `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh` and `release-verify.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
+| `make check-project-scripts` | `scripts/project-scripts_test.sh` | `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh`, `release-verify.sh` and `verify-pr.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
@@ -492,12 +491,12 @@ drives the runner on a stub `go`.
 
 ## CI
 
-`ci.yml` is the handbook's CI template v1.81.1, named on its first line. Where
+`ci.yml` is the handbook's CI template v1.86.1, named on its first line. Where
 the repository departs from the template, the line carries a `CUSTOMIZE`
 comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
-parallel with the image job, and coverage split into shards; the job timeouts; the weekly schedule; `actions/checkout` at v7
-(the template pins v6.1.0, and an action is never moved to an older release);
+parallel with the image job, and coverage split into shards; the job timeouts; the weekly schedule; `actions/checkout` at a newer release than the
+template pins (an action is never moved to an older release);
 image builds that take no module credential; and `TEMPLATE_HARNESS_TEST`
 set to `none`, so the Template Harness job runs no wrapper (below).
 
@@ -545,7 +544,18 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Soak | nightly | `make ci-integration` looped on the runner Preflight selects for 30 minutes, each iteration its own compose project |
 | TPM swtpm Conformance | full | `make integration-test-tpm` on the runner host, with `swtpm` from the runner's package manager and Go from `setup-go`. On a pull request it runs only when a file under `backends/tpm/`, `scripts/swtpm-fixture.sh` or `ci.yml` changed |
 | OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. It runs only when an OP-TEE path changed |
-| Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
+\1| Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact. CI Gate passes its skip |
+| Integration image [build once, hand to the jobs] | PR | Builds the integration image once on the runner Preflight selects, wherever the image job or Integration runs. On a hosted runner it hands the build to Integration and Soak; on a self-hosted one they build from their host's cache |
+| Publish the integration image [main] | push to `main` | On github.com, on a push or dispatch on `main` whose Integration image job built the image, publishes that build to the repository's container registry after `trivy image` and the history check. Not in CI Gate |
+| Queue sweep [merge_group] | merge queue | On github.com, on every merge-queue run, cancels each older queued or running merge-queue run whose queue ref is gone or whose pull request has a newer entry. API calls only; not in CI Gate |
+| Selection audit [nightly] | nightly | On github.com, on the schedule when the merge queue is on, checks the day's pull request package selections against the full suite (`scripts/ci-affected.py audit`) and writes the one audit issue. Not in CI Gate |
+
+On a pull request, the Lint, Cross-build, Unit tests [runtimesecret] and
+Coverage jobs first run `scripts/ci-affected.py select`, which sets
+`GO_LINT_PKGS` or `GO_TEST_PKGS` to the packages the change can reach; the
+repository variable `CI_AFFECTED_SELECTION` set to `off` turns the selection
+off. The merge queue, a push to `main` and a schedule run always run every
+package.
 
 The **PR tier** runs on every event. The **full tier** (`CI_FULL_TIER`) runs
 on the `merge_group` run, a push to `main`, a schedule run and a
@@ -692,7 +702,10 @@ pull request, and a run the schedule guard refused.
 | `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` | The three tiers and the CI Gate; the one CI schedule |
 | `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that carries `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
-| `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
+| `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
+| `code-review-claude.yml` | `workflow_dispatch` with a pull request number and its head commit | Claude reviews the pull request's head when the review route chooses Claude, or when Codex could not review it. The handbook's code-review-claude template |
+| `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
+\1 a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
 | `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push, then `release.yml` on it |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
@@ -700,7 +713,7 @@ pull request, and a run the schedule guard refused.
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. A fork's pull request never runs it |
 | `ghcr-optee-fixture.yml` | dispatch only | Publishes the OP-TEE fixture image from a `docker save` archive (modes `placeholder` and `fixture`), checking its config digest before and after the push |
-| `failure-issue.yml` | called by the last job of `ci.yml` (its schedule runs), `nightly.yml`, `toolchain-image.yml` (its publish runs on `main`) and `ci-budget.yml` (merge queue and `main` runs); github.com only | Opens or updates one issue per failed workflow, by a fixed title, and closes it on the workflow's next green run; the handbook's failure-issue template |
+| `failure-issue.yml` | called by the last job of `ci.yml` (its schedule runs), `nightly.yml`, `toolchain-image.yml` (its publish runs on `main`), `codeql.yml` (its schedule runs) and `ci-budget.yml` (merge queue and `main` runs); github.com only | Opens or updates one issue per failed workflow, by a fixed title, and closes it on the workflow's next green run; the handbook's failure-issue template |
 | `pr-closed.yml` | a pull request into `main` closed or merged (`pull_request_target`); github.com only | Cancels the closed pull request's own queued and running `ci.yml` and `code-review.yml` runs on its head commit, matched by run name; it checks out nothing. The handbook's pr-closed template |
 | `ci-budget.yml` | a completed `CI` run (`workflow_run`) that ended green on a pull request, the merge queue or a push to `main`; github.com only | Measures the run's critical path without runner waits against `CI_BUDGET_MINUTES` (default 30) with `scripts/ci-budget.py` from `main`, writes the table to the run summary and posts the check `CI Budget` on the run's head commit: neutral over the limit under `CI_BUDGET_MODE` `report` (the default), failure under `enforce`. Under `report` every job ends successfully, within, over or unmeasured; under `enforce` the report job fails on a breach. A merge queue or `main` run over the limit or not measured opens or updates the one issue `ci: budget exceeded` through `failure-issue.yml` (labelled `ci` under `report`, `main-fix` under `enforce`), and the next one within closes it. It checks out no pull request code and reads no secret. The handbook's ci-budget template; not a required check |
 
@@ -821,8 +834,8 @@ never rewritten, so the next batch can ship.
 ## Values are data
 
 A tag, a SHA or a command-line value is never parsed as shell or make source.
-The Makefile's `raw_bind` stores each of `EXTERNAL_VARS` (`TAG SHA MAIN_REF
-VERSION TOOL_INSTALL COVERAGE_THRESHOLD`) unexpanded and exports it, as it does
+The Makefile's `raw_bind` stores each of `EXTERNAL_VARS` (`TAG SHA MAIN_REF REF
+VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD`) unexpanded and exports it, as it does
 for paths (`GOCMD`, `AGENT_GIT`, `REPO_NAME`, `TOOLS_DIR`, `CMD`, ...).
 Recipes read only `"$$VAR"`, and the scripts validate the whole string. Only
 operator flag lists (`TESTFLAGS`, `GOSEC_FLAGS`, `TRIVY_FS_FLAGS`,
@@ -898,12 +911,17 @@ rules.
 | `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
-| `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
+| `release-verify.sh`, `release-tree-check.sh`, `consumer-check.sh`, `golden-blobs.sh` | The [post-tag targets](#post-tag-targets) |
 | `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
 | `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
-| `in-toolchain-image.sh`, `reap-stale-ci-stacks.sh`, `trim-ci-caches.sh`, `assert-build-tags.sh` | CI only, shared unchanged with other repositories that use the same CI layout: run a command in the toolchain image on a copy of the checkout; remove this repository's stale CI containers and compose stacks; bound this repository's CI cache volumes on the host; fail when a `GO_BUILD_TAGS` tag selects no file |
+\1| `verify-pr.sh`, `go-pkgs.sh` | `make verify-pr`'s steps, in order, stopping at the first failure; the packages a `GO_TEST_PKGS` or `GO_LINT_PKGS` selection names, per module |
+| `sbom.sh`, `licence-check.sh` | `make sbom` and `make licence-check` ([above](#sbom-and-licences)) |
+| `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
+| `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`) |
+| `spec-roadmap-check.py` | CI only: the Lint job's check that `docs/SPEC.md` and `ROADMAP.md` agree |
+| `ci-affected.py`, `ci-budget.py`, `ci-free-disk.sh`, `ci-image-history.sh`, `ci-mask-lan.sh`, `apk-mirror.sh` | CI only, from the CI template: the pull request package selection and its audit; the `ci-budget.yml` measure; free a hosted runner's disk when it is short; fail on an image whose history or config carries a private address; mask the runner's internal hosts; fetch Alpine packages through a package cache when the build has one |
 
 `build/ci/` holds what only a workflow runs: `release-tag.sh`, `summary.sh`, `forge-resolution.sh` and
 `toolchain-trivy.sh` (copies the pinned trivy out of the toolchain image).
