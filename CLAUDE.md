@@ -111,7 +111,7 @@ Unit tests live beside their source.
   `architecture.md`, `engineering.md` and `api.md`.
 - `docs/backends/` also holds the arm-trustzone design and the backend
   proposals. `docs/sealing/hardware-providers.md` is the TPM provider design.
-- `docs/build-and-release.md` covers the gates, CI and releases.
+- `docs/build-and-release/engineering.md` covers the gates, CI and releases.
 - Pages carry a status banner (NORMATIVE or REFERENCE) and a
   `Last verified:` date. Where a page and the code disagree, the code is
   right: fix the page and update the date.

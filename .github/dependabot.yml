@@ -1,6 +1,6 @@
 # Dependabot version updates. A bot pull request is never merged: the
 # maintenance pass closes it and carries its bump on the standing maintenance
-# branch as its own commit (docs/build-and-release.md, "Maintenance").
+# branch as its own commit (docs/build-and-release/engineering.md, "Maintenance").
 #
 # No target-branch is set: security updates ignore it, the standing branch
 # does not exist between batches, and CI runs only on pull requests into main.
