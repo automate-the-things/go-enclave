@@ -15,7 +15,11 @@ Nothing reaches the network.
      merge_group; true on synchronize only, so opened, reopened and
      ready_for_review never cancel the same head's review), signatures.yml
      (false on push), docs-ci.yml (a group per PR), automerge.yml (never
-     cancels, by design), pr-closed.yml (never cancels). A new PR-triggered
+     cancels, by design), pr-closed.yml (never cancels),
+     code-review-claude.yml (v5.17.0: one group per PR and head, never
+     cancels: the Claude fallback runs once per head; since v1.1.0 it is
+     workflow_dispatch only, so it is checked by its dispatch, not as a
+     PR-triggered workflow). A new PR-triggered
      workflow not listed here fails K0. Then EVERY template workflow with a
      concurrency block (codeql.yml, fuzz.yml, toolchain-image.yml, scans.yml
      and the rest; nightly.yml has none) never cancels a push, schedule or
@@ -42,6 +46,16 @@ Nothing reaches the network.
      and no push, merge_group, other pull_request_target or own run, and no
      run of another open pull request on the same head sha.
 
+A repository's copy: run from any
+directory but the handbook's template directory, the suite checks only the
+optional workflows the repository carries (automerge.yml, docs-ci.yml,
+codeql.yml, fuzz.yml) and prints a skip line for each one it does not; a
+scans.yml whose line 1 says "(customized)" skips the two scans.yml F0 checks;
+and pr-closed.yml may write its empty workflow permissions in block form
+(`contents: none`), which grants the same nothing. In the
+handbook every workflow is required, as before. K4 accepts code-review v5.16.0
+or later.
+
 Run: python3 -I software/templates/github-actions/testdata/ci-v181-tests.py
 """
 import json
@@ -57,6 +71,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.join(os.path.dirname(HERE), ".github", "workflows")
 FAILS = []
 PASSES = [0]
+IN_HANDBOOK = os.path.normpath(DIR).endswith(os.path.join("software", "templates", "github-actions"))
+OPTIONAL = ("automerge.yml", "docs-ci.yml", "codeql.yml", "fuzz.yml", "code-review-claude.yml")
+SKIPPED = set()
+
+
+def carried(name):
+    """False (with one skip line) for an optional workflow a repository's copy does not carry."""
+    if IN_HANDBOOK or name not in OPTIONAL or os.path.isfile(os.path.join(DIR, name)):
+        return True
+    if name not in SKIPPED:
+        SKIPPED.add(name)
+        print(f"skip {name}: the repository does not carry it")
+    return False
 
 
 def check(cond, msg):
@@ -231,8 +258,11 @@ want = {
     "amd-sev.yml": [("pull_request", "synchronize", True), ("push", "", False)],
     "automerge.yml": [("pull_request_target", "synchronize", False), ("workflow_run", "completed", False)],
     "pr-closed.yml": [("pull_request_target", "closed", False)],
+    "code-review-claude.yml": [("workflow_dispatch", "", False)],
 }
 for f, cases in want.items():
+    if not carried(f):
+        continue
     t = read(f)
     g, c = concurrency(t)
     check(g is not None, f"K1 {f} has a workflow concurrency group")
@@ -240,6 +270,9 @@ for f, cases in want.items():
         continue
     for ev, action, cancels in cases:
         check(cancel_value(c, ev, action) is cancels, f"K2 {f} on {ev} {action}: cancel-in-progress {cancels}")
+if carried("code-review-claude.yml"):
+    check("inputs.pr, inputs.head" in (concurrency(read("code-review-claude.yml"))[0] or ""),
+          "K3 code-review-claude.yml's group carries the dispatched PR and head")
 cr_group = concurrency(read("code-review.yml"))[0] or ""
 check("format('code-review-pr-{0}', github.event.pull_request.number)" in cr_group, "K3 code-review.yml's group carries the PR number")
 check("github.event.pull_request.number" in (concurrency(read("signatures.yml"))[0] or ""), "K3 signatures.yml's group carries the PR number")
@@ -257,6 +290,13 @@ check(re.match(r"# code-review-template: v5\.(16\.\d+|(1[7-9]|[2-9]\d)\.\d+) ", 
       "K4 code-review.yml line 1 names v5.16.0 or later")
 check(re.match(r"# signatures-template: v(2(\.\d+)*|[3-9]\d*(\.\d+)*|[1-9]\d+(\.\d+)*) ", read("signatures.yml")) is not None,
       "K4 signatures.yml line 1 names v2 or later")
+# v2.1: the base, head and number check is if/then (SC2015 under shellcheck
+# 0.10.0); v1.3: codeql's failure-issue job does not run when analyze was skipped.
+check('if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || [ -z "$PR" ]; then' in read("signatures.yml")
+      and '[ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] && [ -n "$PR" ] ||' not in read("signatures.yml"),
+      "K4 signatures.yml v2.1 checks its inputs with if/then")
+check("needs.analyze.result != 'skipped'" in read("codeql.yml") and read("codeql.yml").startswith("# codeql-template: v1.3 "),
+      "K4 codeql.yml v1.3: the failure-issue job skips when analyze was skipped")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
 
@@ -266,8 +306,8 @@ check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_reques
 # on all three. A cancelled scheduled scan opens no failure issue.
 NEVER = ("push", "schedule", "merge_group")
 with_block = sorted(f for f in os.listdir(DIR) if f.endswith(".yml") and concurrency(read(f))[0] is not None)
-# Local: no codeql.yml or fuzz.yml here; amd-sev.yml is this repository's own.
-for need in ("amd-sev.yml", "toolchain-image.yml", "ci.yml"):
+# Local: no fuzz.yml here; amd-sev.yml is this repository's own.
+for need in ("amd-sev.yml", "codeql.yml", "toolchain-image.yml", "ci.yml"):
     check(need in with_block, f"K5 {need} has a workflow concurrency block the rule covers")
 check(concurrency(read("nightly.yml"))[0] is None and "\nconcurrency:" not in read("nightly.yml"),
       "K5 nightly.yml has no concurrency block, so nothing cancels a nightly run")
@@ -281,7 +321,7 @@ for f in with_block:
 # K6: the non-PR workflows key a push or schedule run by its event and sha:
 # another push never shares (or replaces a pending run in) its group, and a
 # push and a weekly scan on one sha are apart.
-for f in ("toolchain-image.yml",):
+for f in ("codeql.yml", "toolchain-image.yml"):
     g, c = concurrency(read(f))
     on = triggers(read(f))
     check(c == "false", f"K6 {f}: cancel-in-progress is a literal false")
@@ -293,6 +333,8 @@ for f in ("toolchain-image.yml",):
         for other in [e for e in on if e != ev]:
             check(render(g, dict(ctx, **{"github.event_name": other})) != a,
                   f"K6 {f}: a {ev} run and a {other} run on one sha never share a group")
+check(concurrency(read("codeql.yml"))[0] == "codeql-${{ github.event_name }}-${{ github.sha }}",
+      "K6 codeql.yml's group is codeql-<event>-<sha>")
 
 # --- F: failure issues -------------------------------------------------------------
 CALLERS = {
@@ -301,6 +343,8 @@ CALLERS = {
     "toolchain-image.yml": ("push", "refs/heads/main"),
 }
 for f, (ev, ref) in CALLERS.items():
+    if not carried(f):
+        continue
     t = read(f)
     jb = job_block(t, "failure-issue")
     check(jb is not None, f"F0 {f} has a failure-issue job")
@@ -334,6 +378,20 @@ check(SC.count('echo "number=$issue" >> "$GITHUB_OUTPUT"') == 1, "F0 scans.yml: 
 
 FI = read("failure-issue.yml")
 check(FI.startswith("# failure-issue-template: v1.2 "), "F3 failure-issue.yml line 1 is v1.2")
+# v1.2: optional `title` and `labels` inputs; a caller that passes neither keeps
+# the stable per-workflow title and main-fix task:ready.
+check(re.search(r"\n      title:\n        description: [^\n]*\n        type: string\n        default: ''\n", FI) is not None
+      and re.search(r"\n      labels:\n        description: [^\n]*\n        type: string\n        default: ''\n", FI) is not None,
+      "F3 v1.2 failure-issue.yml takes optional title and labels inputs, empty by default")
+check("\n      ISSUE_TITLE: ${{ inputs.title }}\n" in FI
+      and "\n      ISSUE_LABELS: ${{ inputs.labels || 'main-fix task:ready' }}\n" in FI,
+      "F3 v1.2 the inputs reach the step through env; labels default to main-fix task:ready")
+# v1.1: a called workflow may ask for no scope its caller does not grant; every caller grants
+# issues: write alone (F0), so the workflow level grants nothing, in block form.
+check("\npermissions:\n  contents: none\n\njobs:\n" in FI and re.search(r"^ *contents: read", FI, re.M) is None,
+      "F3 failure-issue.yml's workflow permissions grant nothing (contents: none, block form)")
+_fi_scopes = set(re.findall(r"^ {4,6}([a-z-]+): (?:read|write)$", FI, re.M))
+check(_fi_scopes == {"issues"}, f"F3 failure-issue.yml asks for no scope beyond its callers' issues: write ({sorted(_fi_scopes)})")
 check(re.search(r"^  workflow_call:\n", FI, re.M) is not None and not re.search(r"^  (pull_request|merge_group|push|schedule)", FI, re.M),
       "F3 failure-issue.yml is reusable only")
 fij = job_block(FI, "issue")
@@ -417,7 +475,7 @@ def needs(**res):
 
 
 FENV = {"REPO": "o/r", "WORKFLOW": "Nightly", "EVENT": "schedule", "REF_NAME": "main", "SHA": "abc123",
-        "GATE_JOB": "", "MILESTONE_TITLE": "Dev complete", "ISSUE_LABELS": "main-fix task:ready",
+        "GATE_JOB": "", "MILESTONE_TITLE": "Dev complete", "ISSUE_LABELS": "main-fix task:ready", "ISSUE_TITLE": "",
         "RUN_URL": "https://github.com/o/r/actions/runs/1", "GH_TOKEN": "x"}
 MS = [{"title": "Other", "number": 3}, {"title": "Dev complete", "number": 7}]
 TITLE = "[failure-issue] Nightly failed on main"
@@ -536,12 +594,37 @@ rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": []},
 cr = creates(calls)
 check(len(cr) == 1 and "rm -rf" not in cr[0]["body"], "F11 an output that holds no number is not a link: the job is reported")
 
+# F12 (v1.2): a caller's title and labels replace the defaults; the issue is
+# still ONE, found, updated and closed by that title.
+BT = "ci: budget exceeded"
+BENV = dict(FENV, WORKFLOW="CI Budget", EVENT="workflow_run", ISSUE_TITLE=BT, ISSUE_LABELS="ci task:ready")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": [{"number": 61, "title": "[failure-issue] CI Budget failed on main"}]},
+                          dict(BENV, NEEDS_JSON=needs(report="failure", measure="success")))
+cr = creates(calls)
+check(rc == 0 and len(cr) == 1 and cr[0]["title"] == BT and cr[0]["labels"] == ["ci", "task:ready"],
+      f"F12 the caller's title and labels open the issue, without main-fix (rc {rc}), got {cr}")
+check(comments(calls) == [], "F12 an issue under the default title is not the caller's issue")
+# Local: failure-issue.yml matches only an issue github-actions[bot] opened.
+budget_open = [{"number": 62, "title": BT, "user": BOT}, {"number": 63, "title": BT, "user": BOT, "pull_request": {}}]
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": budget_open}, dict(BENV, NEEDS_JSON=needs(report="failure")))
+check(rc == 0 and creates(calls) == [] and comments(calls) == ["repos/o/r/issues/62/comments"],
+      f"F12 a later breach updates the open issue #62 by its title, got {comments(calls)}")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": budget_open}, dict(BENV, NEEDS_JSON=needs(report="success")))
+pt = patches(calls)
+check(rc == 0 and len(pt) == 1 and pt[0][0] == "repos/o/r/issues/62" and "state=closed" in pt[0][1],
+      f"F12 a run within the budget closes #62, got {pt}")
+rc, out, calls = fake_run(FSCRIPT, {"milestones": MS, "issues": []},
+                          dict(BENV, ISSUE_LABELS="main-fix task:ready", NEEDS_JSON=needs(report="failure")))
+cr = creates(calls)
+check(len(cr) == 1 and cr[0]["title"] == BT and cr[0]["labels"] == ["main-fix", "task:ready"],
+      f"F12 enforce passes main-fix: the issue carries it, got {cr}")
+
 # --- P: pr-closed.yml ------------------------------------------------------------
 PC = read("pr-closed.yml")
 check(PC.startswith("# pr-closed-template: v1 "), "P0 pr-closed.yml line 1 is v1")
 check(re.search(r"\non:\n  pull_request_target:\n    branches: \[main\]\n    types: \[closed\]\n\n", PC) is not None,
       "P0 triggered by pull_request_target closed only")
-check("\npermissions: {}\n" in PC and re.search(r"    permissions:\n      actions: write\n    env:", PC) is not None,
+check(("\npermissions: {}\n" in PC or "\npermissions:\n  contents: none\n\n" in PC) and re.search(r"    permissions:\n      actions: write\n    env:", PC) is not None,
       "P0 the token is actions: write on the job only")
 check("actions/checkout" not in PC, "P0 checks out nothing")
 check("PR_NUMBER: ${{ github.event.pull_request.number }}" in PC, "P0 the step reads the PR number")
