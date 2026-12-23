@@ -335,10 +335,13 @@ application logins, which it refuses today with `EINVAL`
 ### The arm-trustzone TA interfaces
 
 Both TAs are built outside this repository. The TA that serves `Random` and
-the `KeyProtector` is fixed by its header `tfw_ta.h`
-([copy at v0.5.2-alpha](../reference/tfw_ta.h)) at the release the fixture
-pins (`TRUSTED_FIRMWARE_TAG` in
-[`scripts/tool-pins.sh`](../../scripts/tool-pins.sh)):
+the `KeyProtector` is described by its header `tfw_ta.h`
+([copy at v0.5.2-alpha](../reference/tfw_ta.h)). The fixture pins v0.4.2-alpha
+(`TRUSTED_FIRMWARE_TAG` in
+[`scripts/tool-pins.sh`](../../scripts/tool-pins.sh)), which has GET_INFO and
+GET_RANDOM but no SEAL or UNSEAL
+([SEAL on the pinned TA](#seal-on-the-pinned-ta)). The interface at
+v0.5.2-alpha:
 
 | Item | Value | Parameters |
 |---|---|---|
@@ -354,7 +357,9 @@ pins (`TRUSTED_FIRMWARE_TAG` in
 SEAL and UNSEAL return `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the size
 they needed in param 2's size; UNSEAL returns `TEE_ERROR_MAC_INVALID`
 (`0xFFFF3071`) for a tampered blob. A TA release without SEAL answers it as
-it answers any command it does not define.
+it answers any command it does not define. SEAL's plaintext is at most 8192
+bytes (`TFW_TA_SEAL_MAX`); the `KeyProtector` accepts a sealed blob of at most
+4096 bytes.
 
 The client accepts only interface version 1 with flags 0, at `Connect` and in
 `Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
