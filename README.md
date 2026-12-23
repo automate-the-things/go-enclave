@@ -40,14 +40,19 @@ library that handles key material can share one implementation.
   `memfd_secret(2)` memory: locked, out of core dumps, removed from the
   kernel's direct map, and refused to `ptrace` and `/proc/<pid>/mem`.
 - **arm-trustzone.** The `backends/armtrustzone` backend fills enclave handles
-  with random bytes from an OP-TEE trusted application.
+  with random bytes from an OP-TEE trusted application. Connected with
+  `WithVaultGroup`, its `VaultBackend` is an `Importer`: `Import` stores
+  material in the vault trusted application's secure-world RAM.
+- **Confiners.** The `backends/amdsev` and `backends/inteltdx` backends
+  (`New`) claim `Confiner` for a process inside an AMD SEV-SNP guest or an
+  Intel TDX trust domain, and refuse with a typed error elsewhere.
 - **Shutdown sweep.** `WipeAll(ctx)` wipes every live enclave at exit, within
   the caller's deadline.
 - **Conformance suites.** `providertest.TestProvider` checks a key provider
   and `backendtest.TestBackend` checks a backend, each against the contract
   the package relies on.
-- **FIPS 140-3 mode.** Sealing uses only approved algorithms (AES-256-GCM and
-  HKDF-SHA256) and runs under Go's native FIPS 140-3 module in strict mode
+- **FIPS 140-3 mode.** Sealing uses only approved algorithms (AES-256-GCM, and
+  HKDF with SHA-256, SHA-384 or SHA-512 as `WithKEKDerivation` selects) and runs under Go's native FIPS 140-3 module in strict mode
   (`GOFIPS140=latest GODEBUG=fips140=only`). This is tested compatibility, not
   a validation ([details](docs/sealing/engineering.md#fips-140-3)).
 
@@ -58,12 +63,14 @@ go get github.com/jeremyhahn/go-enclave
 ```
 
 Requires Go 1.27.5 or later. The root module depends only on
-`golang.org/x/sys`. The hardware providers are separate modules with their own
+`golang.org/x/sys`. The hardware backends and providers are separate modules with their own
 dependencies, so the root module never pulls them in:
 
 ```sh
 go get github.com/jeremyhahn/go-enclave/backends/tpm           # adds github.com/google/go-tpm
 go get github.com/jeremyhahn/go-enclave/backends/armtrustzone  # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/amdsev        # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/inteltdx      # pure Go, no cgo
 ```
 
 ## Quick start
