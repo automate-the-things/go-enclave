@@ -11,26 +11,40 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// dependabotGomodDirs returns the directories of the one gomod update entry
-// in .github/dependabot.yml, as written there.
-func dependabotGomodDirs(t *testing.T, root string) []string {
+// dependabotUpdate is one entry of the updates list of .github/dependabot.yml.
+type dependabotUpdate struct {
+	Ecosystem   string   `yaml:"package-ecosystem"`
+	Directory   string   `yaml:"directory"`
+	Directories []string `yaml:"directories"`
+	Labels      []string `yaml:"labels"`
+}
+
+// dependabotUpdates parses .github/dependabot.yml and returns its update
+// entries; it fails the test when the file lists none.
+func dependabotUpdates(t *testing.T, root string) []dependabotUpdate {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(root, ".github", "dependabot.yml"))
 	if err != nil {
 		t.Fatalf("read dependabot.yml: %v", err)
 	}
 	var cfg struct {
-		Updates []struct {
-			Ecosystem   string   `yaml:"package-ecosystem"`
-			Directory   string   `yaml:"directory"`
-			Directories []string `yaml:"directories"`
-		} `yaml:"updates"`
+		Updates []dependabotUpdate `yaml:"updates"`
 	}
 	if err := yaml.Unmarshal(src, &cfg); err != nil {
 		t.Fatalf("parse dependabot.yml: %v", err)
 	}
+	if len(cfg.Updates) == 0 {
+		t.Fatal("dependabot.yml: no update entries; this gate cannot check an empty list")
+	}
+	return cfg.Updates
+}
+
+// dependabotGomodDirs returns the directories of the one gomod update entry
+// in .github/dependabot.yml, as written there.
+func dependabotGomodDirs(t *testing.T, root string) []string {
+	t.Helper()
 	var dirs [][]string
-	for _, u := range cfg.Updates {
+	for _, u := range dependabotUpdates(t, root) {
 		if u.Ecosystem != "gomod" {
 			continue
 		}
@@ -89,5 +103,24 @@ func TestDependabotCoversEveryModule(t *testing.T) {
 	}
 	if len(extra) > 0 {
 		t.Errorf("dependabot.yml: the gomod entry lists %v, which hold no tracked go.mod; remove them", extra)
+	}
+}
+
+// TestDependabotHoldsEveryProposal fails unless every update entry of
+// .github/dependabot.yml, of any ecosystem, labels its pull requests
+// needs-owner. The review workflow approves and arms a dependency update
+// without a review; needs-owner is the hold it honours, so a bot proposal
+// cannot merge itself before the maintenance pass closes it.
+func TestDependabotHoldsEveryProposal(t *testing.T) {
+	for i, u := range dependabotUpdates(t, repoRoot(t)) {
+		held := false
+		for _, l := range u.Labels {
+			if l == "needs-owner" {
+				held = true
+			}
+		}
+		if !held {
+			t.Errorf("dependabot.yml: update entry %d (%s) does not list needs-owner under labels; its pull requests could merge themselves", i, u.Ecosystem)
+		}
 	}
 }
