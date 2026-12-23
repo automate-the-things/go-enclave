@@ -1,0 +1,34 @@
+# Dependabot version updates. A bot pull request is never merged: the
+# maintenance pass closes it and carries its bump on the standing maintenance
+# branch as its own commit (docs/build-and-release.md, "Maintenance").
+#
+# No target-branch is set: security updates ignore it, the standing branch
+# does not exist between batches, and CI runs only on pull requests into main.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - /
+      - /backends/amdsev
+      - /backends/armtrustzone
+      - /backends/inteltdx
+      - /backends/tpm
+      - /build/ci/buildgates
+    schedule:
+      interval: weekly
+    # A backend's require of the root moves only through
+    # scripts/release-bump-modules.sh, to a released root tag.
+    ignore:
+      - dependency-name: github.com/jeremyhahn/go-enclave
+    groups:
+      gomod:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"

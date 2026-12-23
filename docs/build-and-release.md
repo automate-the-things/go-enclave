@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -729,6 +729,9 @@ request and deletes its head, so each batch cuts `row/551-maintenance` again
 from the fetched `main`, commits, opens one pull request and merges it. Two
 maintenance pull requests are never open together.
 
+Dependabot's `dependabot/...` branches are the bot's proposals, never a merge
+source ([Dependabot](#dependabot)).
+
 A feature row still edits a `go.mod` or a workflow where its own row text
 requires it. That is the feature's branch, not a dependency or CI branch.
 
@@ -742,12 +745,47 @@ security bump goes before anything else, alone.
 | Go modules | `make deps-check` in the six modules (the root, `build/ci/buildgates`, `backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
 | Tool pins and the Go image | Each pin in `scripts/tool-pins.sh` against its upstream latest; `GO_IMAGE` in `build/docker/devcontainer/Dockerfile` against the latest Go patch release | Moves a pin's version and all of its hashes together; moves `GO_IMAGE` together with the `go` line of every `go.mod` |
 | Template versions | The first line of each workflow under `.github/workflows/` against the handbook template's current version | One commit per template version, with this repository's `CUSTOMIZE` lines applied again; `ciTemplateHeader`, `ciHistoryLine` and the carried `testdata/*-tests.py` suites change with it |
-| Dependabot | Open alerts and bot pull requests | Pending: its procedure is not settled yet |
+| Dependabot | Open Dependabot alerts and open bot pull requests | Makes each bump again on `row/551-maintenance` as this project's own signed commit, as a batch of the kind it is, and closes the bot's pull request unmerged ([Dependabot](#dependabot)) |
 
 A changelog fragment goes with a batch only where callers can see the change
 (a raised minimum Go version, a root dependency change, a security bump), by
 the [fragment rules](../CONTRIBUTING.md#changelog-fragments). A CI or docs
 batch gets none.
+
+### Dependabot
+
+`.github/dependabot.yml` asks for weekly version updates in two ecosystems,
+one group each, so a week opens at most one pull request per kind:
+
+- `gomod` over the six modules (`/`, `backends/amdsev`,
+  `backends/armtrustzone`, `backends/inteltdx`, `backends/tpm`,
+  `build/ci/buildgates`). It ignores `github.com/jeremyhahn/go-enclave`: a
+  backend's `require` of the root moves only through
+  `scripts/release-bump-modules.sh`, to a released root tag. The buildgates
+  test `TestDependabotCoversEveryModule` fails when the list and the tracked
+  `go.mod` files differ.
+- `github-actions` at `/`, for the workflows' action pins.
+
+No other ecosystem is configured. The file sets no `target-branch`: security
+updates ignore it, the standing branch does not exist between batches, and CI
+runs only on pull requests into `main`. It sets no labels, reviewers or
+assignees.
+
+A bot pull request is never merged. The maintenance pass reads the open
+Dependabot alerts and the open bot pull requests, and for each bump it takes:
+
+1. Makes the bump again on `row/551-maintenance` as this project's own signed
+   commit (`go get` and `go mod tidy` in the module, or the action pin moved
+   with its comment), under the batch rules above: one kind per batch, a
+   security bump first and alone, and the [checks](#checks-per-batch) for its
+   kind. The bot's commit is not cherry-picked.
+2. Once the maintenance pull request is open, closes the bot's pull request
+   unmerged with a comment that links it, and deletes the bot's branch. A
+   `dependabot/...` branch is therefore never a merge source.
+
+A version the project does not take is a hold: `// held: <reason>` and the
+owner's word, by the Go modules rule above. The bot's pull request for it is
+closed the same way, pointing at the hold.
 
 ### Checks per batch
 
