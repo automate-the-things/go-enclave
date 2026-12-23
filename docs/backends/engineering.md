@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -269,7 +269,7 @@ checks, what it returns and how its own tests run are in
 ## arm-trustzone
 
 The nested module `backends/armtrustzone` requires the released root
-(`v0.12.0-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
+(`v0.13.14-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
 root module never requires it
 ([design](arm-trustzone-design.md#a-nested-module)). The other nested backend
 modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
@@ -283,7 +283,7 @@ the same released root the same way.
 | `Backend.Rank()`, `Backend.Probe(ctx)` | `Prober`: rank 2, above secretmem; `Probe` invokes GET_INFO (0x1) and accepts only interface version 1 with flags 0. |
 | `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A cancelled `ctx` issues `TEE_IOC_CANCEL` and returns `ctx.Err()`; on any failure the handle is destroyed. `Close` leaves the handle usable by design: its bytes are in normal-world locked memory, not in the TA, so they outlive the sessions. Destroying Random handles in `Close`, or tracking them with weak references, was not done because it changes what callers see. Their locked pages stay until the caller's `Destroy`, a `Sweep`, or process exit. |
 | `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
-| `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns; `Destroy` WIPEs (0x4). |
+| `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return, except that memory the process cannot write, such as a frozen enclave's view, is `enclave.ErrSourceReadOnly` before any other check or TA call and is left as it was. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns; `Destroy` WIPEs (0x4). |
 | `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
 | `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call returns `ErrBackendClosed`. |
 | `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |

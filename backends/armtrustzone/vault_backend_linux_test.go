@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"testing"
 	"time"
@@ -111,6 +113,62 @@ func TestVault_ImportRefusals(t *testing.T) {
 			t.Errorf("the refused imports sent %d commands; want none", n)
 		}
 	})
+}
+
+func TestVault_ImportRefusesAReadOnlySource(t *testing.T) {
+	want := bytes.Repeat([]byte{0x3d}, 32)
+	cases := []struct {
+		name string
+		opts []enclave.ImportOption
+	}{
+		{"material", []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial)}},
+		// The read-only refusal comes before the option checks.
+		{"nil option", []enclave.ImportOption{nil}},
+	}
+	eachMem(t, func(t *testing.T, f *fakeTEE) {
+		b := vaultBackend(t, f)
+		for _, tc := range cases {
+			src, err := enclave.NewMemory(bytes.Clone(want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := invokeCount(f)
+			var h enclave.Handle
+			err = callWithoutFault(t, func() error {
+				return src.WithBytes(func(view []byte) error {
+					var err error
+					h, err = b.importer.Import(t.Context(), view, tc.opts...)
+					return err
+				})
+			})
+			if h != nil || !errors.Is(err, enclave.ErrSourceReadOnly) {
+				t.Errorf("%s: Import = %v, %v; want %v", tc.name, h, err, enclave.ErrSourceReadOnly)
+			}
+			if n := invokeCount(f) - before; n != 0 {
+				t.Errorf("%s: the refused import sent %d commands; want none", tc.name, n)
+			}
+			if ok, err := src.EqualTo(want); err != nil || !ok {
+				t.Errorf("%s: the source changed: EqualTo = %v, %v", tc.name, ok, err)
+			}
+			if err := src.Destroy(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+// callWithoutFault runs fn with faults turned into panics, so a write to a
+// read-only page is a test failure and not a process crash.
+func callWithoutFault(t *testing.T, fn func() error) (err error) {
+	t.Helper()
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("faulted on a read-only source: %v", r)
+			err = fmt.Errorf("fault: %v", r)
+		}
+	}()
+	return fn()
 }
 
 func TestVault_Limits(t *testing.T) {

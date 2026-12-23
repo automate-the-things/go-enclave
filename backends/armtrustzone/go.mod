@@ -6,6 +6,6 @@ module github.com/jeremyhahn/go-enclave/backends/armtrustzone
 go 1.27.5
 
 require (
-	github.com/jeremyhahn/go-enclave v0.13.0-alpha
+	github.com/jeremyhahn/go-enclave v0.13.14-alpha
 	golang.org/x/sys v0.51.0
 )
