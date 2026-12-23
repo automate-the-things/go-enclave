@@ -201,7 +201,7 @@ jobs:
           if [ "$draft" = true ]; then hold="${hold:+$hold, }draft"; fi
           if [ "$mstate" = dirty ]; then hold="${hold:+$hold, }conflicts with the base"; fi
           for l in $HOLD_LABELS; do
-            if tr ',' '\n' <<<"${labels:-}" | grep -qxF -- "$l"; then hold="${hold:+$hold, }label $l"; fi
+            if grep -qxF -- "$l" < <(tr ',' '\n' <<<"${labels:-}"); then hold="${hold:+$hold, }label $l"; fi  # CUSTOMIZE: differs from the template for shellcheck v0.12.0 (SC2337)
           done
           if [ -n "$hold" ]; then
             echo "$why: held CI run $id is not restarted: $hold"; exit 0

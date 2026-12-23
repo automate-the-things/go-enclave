@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"os"
+	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
@@ -144,7 +147,9 @@ type VaultBackend struct {
 
 // Import stores material in the vault TA's secure-world RAM and returns a
 // handle that is an [enclave.ByteAccess] whatever its purpose. material is
-// wiped on every return. A nil option, an unknown purpose or an AES-256-GCM
+// wiped on every return, except that memory this process cannot write, such
+// as a frozen enclave's view, is [enclave.ErrSourceReadOnly] before any other
+// check or TA call and is left as it was. A nil option, an unknown purpose or an AES-256-GCM
 // key that is not 32 bytes is [enclave.ErrInvalidImport], a done ctx its
 // error and an empty slice [enclave.ErrEmptyEnclave], all before any TA
 // call. A VaultBackend built around a [Backend] without a vault session
@@ -157,6 +162,9 @@ func (v *VaultBackend) Import(ctx context.Context, material []byte, opts ...encl
 
 // importMaterial is [VaultBackend.Import].
 func (b *Backend) importMaterial(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
+	if readOnly(material) {
+		return nil, enclave.ErrSourceReadOnly
+	}
 	defer enclave.Wipe(material)
 	spec, err := enclave.NewImportSpec(opts...)
 	if err != nil {
@@ -193,6 +201,40 @@ func (b *Backend) importMaterial(ctx context.Context, material []byte, opts ...e
 
 // aes256KeyBytes is an AES-256 key's length.
 const aes256KeyBytes = 32
+
+// readOnly reports whether any page of p is memory this process cannot
+// write, probing each page with an unchanged write.
+func readOnly(p []byte) (ro bool) {
+	if len(p) == 0 {
+		return false
+	}
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if _, ok := r.(runtime.Error); !ok {
+			panic(r)
+		}
+		ro = true
+	}()
+	// A stride of one page from the first byte lands in each page p spans in
+	// turn, short of the last one at most, which the last byte is in.
+	for i := 0; i < len(p); i += os.Getpagesize() {
+		rewrite(&p[i], p[i])
+	}
+	rewrite(&p[len(p)-1], p[len(p)-1])
+	return false
+}
+
+// rewrite stores v into b. Not inlined, so the compiler cannot see that v
+// was loaded from b and drop the store as a no-op.
+//
+//go:noinline
+func rewrite(b *byte, v byte) {
+	*b = v
+}
 
 // Sweep releases every live handle the backend made, vault items and
 // [Backend.Random] handles, and returns how many a call in flight kept. It

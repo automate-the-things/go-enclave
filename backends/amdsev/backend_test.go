@@ -76,6 +76,32 @@ func TestBackendImportRefused(t *testing.T) {
 	}
 }
 
+func TestBackendImportRefusesAReadOnlySource(t *testing.T) {
+	b, err := newBackend(newAllocator(t), successGuest().os())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("0123456789abcdef0123456789abcdef")
+	src, err := enclave.NewMemory(append([]byte(nil), want...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Destroy() }()
+	err = src.WithBytes(func(view []byte) error {
+		h, err := b.(enclave.Importer).Import(context.Background(), view, enclave.WithPurpose(enclave.PurposeMaterial))
+		if h != nil {
+			t.Error("Import returned a handle for a read-only source")
+		}
+		return err
+	})
+	if !errors.Is(err, enclave.ErrSourceReadOnly) {
+		t.Fatalf("Import over a frozen view = %v; want %v", err, enclave.ErrSourceReadOnly)
+	}
+	if ok, err := src.EqualTo(want); err != nil || !ok {
+		t.Fatalf("the source changed: EqualTo = %v, %v", ok, err)
+	}
+}
+
 func TestNewRefusesWithoutSNP(t *testing.T) {
 	for name, f := range map[string]*fakeGuest{
 		"host or plain VM":    {openErr: syscall.ENOENT, mkdirErr: syscall.ENOENT},
