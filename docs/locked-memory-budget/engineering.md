@@ -111,8 +111,8 @@
 | `ErrInvalidTransfer` | `n <= 0`, `dst == nil`, or `dst` is the source or a copy of it | Yes |
 | `ErrBudgetExceedsRLimit` (`*RLimitError`) | Budget or raise above a bounded ceiling (opted-in allocators) | Yes |
 | `ErrLimitDiscoveryFailed` (`*LimitDiscoveryError`) | `getrlimit` failed: construction, an opted-in raise, or the lazy default | Yes — nothing was compared, so nothing passed. |
-| `ErrNilAllocator` | `SetAllocator(nil)` (a nil `Backend` given to `OpenIn` is `ErrInvalidBackend`) | Yes — never falls back to unbudgeted. |
-| `ErrAllocatorNotConstructed` | `SetAllocator` or `TransferTo` given an `Allocator` this package did not build | Yes — it has no budget to admit against. |
+| `ErrNilAllocator` | `SetAllocator(nil)` or `NewSecretMemory(nil)` (a nil `Backend` given to `OpenIn` is `ErrInvalidBackend`) | Yes — never falls back to unbudgeted. |
+| `ErrAllocatorNotConstructed` | `SetAllocator`, `TransferTo` or `NewSecretMemory` given an `Allocator` this package did not build | Yes — it has no budget to admit against. |
 | `ErrAllocatorInstalled` | Second `SetAllocator`, or `SetAllocator` after a `ProcessAllocator` call that installed the lazy default (a discovery failure installs nothing) | Yes |
 | `ErrSourceReadOnly` | `New` or `Import` given material this process cannot write, such as a frozen enclave's view | Yes — nothing admitted; the material is left as it was. |
 | `ErrLockedMemoryUnavailable` | Admitted, but the kernel refused | Reservation refunded unless locked pages were left behind (invariant 4). |

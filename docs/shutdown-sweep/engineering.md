@@ -122,9 +122,9 @@ they are, no later sweep reports it.
 ## Cost
 
 Each acquisition of an enclave's lock adds two atomic adds on its `holders`
-counter and one load of a package-level flag that only a sweep writes — no lock,
-no allocation (`BenchmarkBorrow*`, `BenchmarkIsAliveParallel`). `registryMu`
-serializes construction and destruction process-wide for one map operation each;
+counter and, when the last holder leaves, one load of a package-level flag that
+only a sweep writes — no lock, no allocation (`BenchmarkBorrow*`,
+`BenchmarkIsAliveParallel`). `registryMu` serializes construction and destruction process-wide for one map operation each;
 it is never held together with an enclave lock or across a syscall, so it cannot
 deadlock against a borrow. Lock order: the sweep slot, then `registryMu`.
 An enclave whose release keeps failing stays on the ledger for the process

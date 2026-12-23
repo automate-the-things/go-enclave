@@ -710,8 +710,9 @@ The mechanism of the TPM `KeyProtector`; its design and threat model are in
 
 `Open("")` opens `DefaultPath`, `/dev/tpmrm0`; on Linux, `Open` also takes
 another device path such as `/dev/tpm0`, or a simulator's command socket as
-`unix:<path>` or `tcp:<host:port>` ([TPM transports](#tpm-transports)). On
-other systems `Open` returns an error matching `ErrUnsupportedPlatform`. On
+`unix:<path>` or `tcp:<host:port>` ([TPM transports](#tpm-transports)). A
+device path must be absolute and name a character device; any other is refused
+with an error matching `ErrDeviceUnavailable`. On other systems `Open` returns an error matching `ErrUnsupportedPlatform`. On
 Linux, an `Open` that cannot map and lock its response buffer (typically a
 too-small `RLIMIT_MEMLOCK`) returns an error matching `ErrLockedMemory`. The
 retries of [TPM error mapping](#tpm-error-mapping) default to 5 attempts with a
@@ -802,7 +803,9 @@ does not tell the authValue's.
    flush's result is kept.
 6. Decide the result, in this order: a context that has ended returns an
    error matching `ctx.Err()`; a failed flush returns the provider's own
-   error; an unsealed length other than `len(key)` returns an error matching
+   error, even when a command failed too; a failed command returns its error,
+   which matches `enclave.ErrSealedAuthentication` when the TPM refused the
+   blob; an unsealed length other than `len(key)` returns an error matching
    `enclave.ErrSealedAuthentication`. On any of these, wipe the transient and
    return.
 7. Copy the transient into `key`, wipe the transient, and return nil.
@@ -902,7 +905,8 @@ underlying API allows" covers. When the context has ended:
 2. if the context ended during an exchange, the stream is out of step (the
    interrupted command's response may still arrive, and the command may still
    create a handle), so the provider reclaims instead of flushing, within the
-   same 5-second bound ([TPM transports](#tpm-transports));
+   same 5-second bound ([TPM transports](#tpm-transports)). A failed read or
+   write of the stream does the same, with the context live;
 3. the provider wipes every transient that holds key material: `Protect`'s
    copy of `key`, `Unprotect`'s unsealed transient, and the parameter, command
    and response buffers it marshals `TPM2_Create` and `TPM2_Unseal` in;
@@ -920,8 +924,10 @@ copied.
 `Close` waits up to 2 seconds for the call in progress, then interrupts its
 exchange the same way and waits for it to return: at once on a socket or a
 pollable device, and on a device file without deadlines within the kernel's
-TPM command timeout. A call `Close` interrupts while its context is live
-returns a `*DeviceError`. The interrupted call's reclaim then takes at most 5
+TPM command timeout. A command `Close` interrupts while the call's context is
+live fails with an error matching `ErrDeviceUnavailable`, usually a
+`*CommandError` that wraps the `*DeviceError`. If the reclaim that follows
+fails, the call returns the reclaim's error instead. The interrupted call's reclaim then takes at most 5
 seconds more, and without a resource manager the reclaim `Close` finishes
 before it closes the stream at most 5 seconds after that. A second `Close`
 returns nil.
@@ -934,15 +940,18 @@ itself; the resource manager keeps their handles apart.
 The reclaim depends on the transport:
 
 - **`/dev/tpmrm0`**, or a link to it: the kernel's resource manager flushes
-  every handle a closed stream held. After an interrupt the provider closes
-  the stream and opens a fresh one, and lists no handles.
+  every handle a closed stream held. After an interrupt or a failed read or
+  write the provider closes the stream and opens a fresh one, and lists no
+  handles.
 - **`/dev/tpm0` and a simulator socket** (`unix:` or `tcp:`): nothing flushes
   a closed stream's handles, and an interrupted command may still create one
   in the TPM. The provider must be the TPM's only user. Before its first
   command, a call lists the TPM's transient objects and loaded sessions with
-  `TPM2_GetCapability` (`TPM_CAP_HANDLES`). After an interrupt the provider
-  reopens the stream, lists them again, and flushes each handle the first list
-  lacks; it never flushes a handle that list holds. The TPM runs one command
+  `TPM2_GetCapability` (`TPM_CAP_HANDLES`). After an interrupt or a failed
+  read or write the provider reopens the stream, lists them again, and flushes
+  each handle the first list lacks; it never flushes a handle that list holds.
+  A listing takes at most 256 handles of each type. One out of ascending order,
+  or that promises more and adds none, is refused with a `*CommandError`. The TPM runs one command
   at a time, so the second list follows the interrupted command. A reclaim the
   TPM refuses, or that runs past the 5-second bound, stays due: the next call
   finishes it before it sends a command, and fails if it cannot. With no next
@@ -971,13 +980,13 @@ The interrupted call returns an error matching `ctx.Err()` either way.
   on a handle or session number, which must not count as a parameter).
 - **Mid-command cancellation, unit test, every platform:** `providertest`
   refuses only a context already ended at entry, so the provider's own test
-  measures the rest. A fake go-tpm transport blocks inside a chosen command
-  until the test releases it; the test cancels the context while it blocks,
+  measures the rest. A fake of the provider's command seam
+  (`fakeDevice`) blocks inside a chosen command until the test releases it; the test cancels the context while it blocks,
   then releases it. For `Protect` and `Unprotect`, and for each command of
   their sequences in turn, the test checks that the call does not return
   before every key-bearing transient is wiped (the fake observes the wipe
   through the provider's transient allocator), that no command but the
-  `TPM2_FlushContext` of the held handles reaches the transport after the
+  `TPM2_FlushContext` of the held handles reaches the device after the
   blocked one, that the error matches `ctx.Err()`, and that a cancelled
   `Unprotect` leaves `key` holding the canary bytes the test filled it with.
   The blocked command includes each `TPM2_FlushContext` after a successful

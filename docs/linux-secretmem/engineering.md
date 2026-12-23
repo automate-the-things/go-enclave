@@ -26,7 +26,7 @@ type MemfdSecretError struct {
 | `NewSecretMemory` | Returns the backend over `a`, or `ErrNilAllocator` / `ErrAllocatorNotConstructed` for a nil or zero `a`, or `ErrMemfdSecretUnavailable` on a build without the syscall. It makes no system call. The backend is an `Importer` and a `Prober`. |
 | `Name` | `SecretMemoryBackendName`. |
 | `Rank` | 1: above locked memory, below every hardware backend. |
-| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, or a `*MemfdSecretError`. It leaves nothing behind, never panics, and is safe for concurrent use. |
+| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, a `*MemfdSecretError`, or, when the close or the unmap fails after another failure, a `*CleanupError` that holds both. It leaves nothing behind, never panics, and is safe for concurrent use. |
 | `Import` | Wipes `material` on every return path except one: a source this process cannot write, such as a frozen enclave's view inside its `WithBytes`, is refused with `ErrSourceReadOnly` and left as it was. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping, unless releasing the mapping is refused: then the pages and their charge stay held until `WipeAll` releases them. |
 | `MemfdSecretError` | A refused `memfd_secret`, `ftruncate`, `mmap`, `close` or `munmap`, with `Cause` the `*os.SyscallError` naming the call. For a fault at first touch, `Cause` is the recovered `runtime.Error`. |
 
@@ -64,6 +64,9 @@ type MemfdSecretError struct {
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
 | `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. | `ErrLockedMemoryUnavailable`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
+| `ErrSourceReadOnly` | `Import` got material this process cannot write. Nothing is admitted and the material is left as it was. | — |
+| `ErrNilAllocator`, `ErrAllocatorNotConstructed` | `NewSecretMemory` got a nil `Allocator`, or one this package did not build. | — |
+| `*CleanupError` | An operation failed and releasing what it had mapped or opened failed too. | `ErrCleanupFailed` and each error it holds. |
 
 Texts are the sentinel's, then the cause's text. Match with `errors.Is` and
 `errors.As`, never the text.
