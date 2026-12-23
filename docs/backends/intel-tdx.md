@@ -2,7 +2,7 @@
 
 > **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. The module `backends/inteltdx` is canonical: where it and this document disagree, fix this document to match it. Its hardware suite, `backends/inteltdx/integration`, is planned and does not exist yet.
-> The design and test plan of SPEC row [confiner-tdx](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an Intel TDX trust domain. It follows the shape of [amd-sev-snp](amd-sev-snp.md) and the owner's [decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
+> The design and test plan of SPEC row [confiner-tdx](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an Intel TDX trust domain. It follows the shape of [amd-sev-snp](architecture.md#amd-sev-snp) and the owner's [decisions for the TDX, CCA and SGX confiners](confidential-vm.md#decisions-for-the-tdx-cca-and-sgx-confiners).
 
 ## Problem
 
@@ -157,7 +157,7 @@ TDX, through a fake `guestOS`, and the error texts and unwrapping. They run in
 `make test-backend-modules` and need no
 hardware.
 
-The hardware suite follows the [amd-sev-snp test plan](amd-sev-snp.md#test-plan):
+The hardware suite follows the [amd-sev-snp test plan](engineering.md#amd-sev-snp-test-plan):
 
 1. **Record the host:** the CPU family, model and stepping, the TDX module
    version, the host kernel version (KVM with TDX), and the QEMU and TDVF

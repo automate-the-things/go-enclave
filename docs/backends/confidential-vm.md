@@ -1,8 +1,8 @@
 # Confidential VM support — architecture (proposal)
 
 > **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-23
-> Superseded for AMD SEV-SNP by [amd-sev-snp.md](amd-sev-snp.md), the design of SPEC row `confiner-sev-snp`, and for Intel TDX by [intel-tdx.md](intel-tdx.md), the design of SPEC row `confiner-tdx`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
-> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp.md](amd-sev-snp.md), code `backends/amdsev`), Intel TDX is row `confiner-tdx` (design [intel-tdx.md](intel-tdx.md), code `backends/inteltdx`), and Arm CCA and Intel SGX are the future rows `confiner-cca` and `confiner-sgx`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
+> Superseded for AMD SEV-SNP by [amd-sev-snp](architecture.md#amd-sev-snp), the design of SPEC row `confiner-sev-snp`, and for Intel TDX by [intel-tdx.md](intel-tdx.md), the design of SPEC row `confiner-tdx`; this page stays the record of the earlier proposal. Its Attester and KeyProtector sections are superseded by the go-xkms scope: attestation and hardware key protectors belong to go-xkms ([SPEC scope](../SPEC.md#scope)).
+> Proposal — not implemented. The [SPEC](../SPEC.md#features) has no `confidential-vm` row: SEV-SNP is row `confiner-sev-snp` (design [amd-sev-snp](architecture.md#amd-sev-snp), code `backends/amdsev`), Intel TDX is row `confiner-tdx` (design [intel-tdx.md](intel-tdx.md), code `backends/inteltdx`), and Arm CCA and Intel SGX are the future rows `confiner-cca` and `confiner-sgx`. No code implements this page, and every identifier here is a proposal, not an API you can call. The [open questions](#open-questions) mark a recommended answer; none is decided. The owner's [decisions for the TDX, CCA and SGX confiners](#decisions-for-the-tdx-cca-and-sgx-confiners) are decided.
 
 ## Problem
 
@@ -90,7 +90,7 @@ flowchart LR
 
 ### Attestation: a standalone `Attester`
 
-> **Superseded** by the go-xkms scope: attestation belongs to go-xkms. For SEV-SNP see [amd-sev-snp.md](amd-sev-snp.md).
+> **Superseded** by the go-xkms scope: attestation belongs to go-xkms. For SEV-SNP see [amd-sev-snp](architecture.md#amd-sev-snp).
 
 `NewAttester() (*Attester, error)` returns a value that implements
 `enclave.Attester` and nothing else of the seam. It succeeds only inside an
@@ -121,7 +121,7 @@ with the code. No signature changes.
 
 ### Sealing: an SEV-SNP `KeyProtector`
 
-> **Superseded** by the go-xkms scope: hardware key protectors belong to go-xkms. For SEV-SNP see [amd-sev-snp.md](amd-sev-snp.md).
+> **Superseded** by the go-xkms scope: hardware key protectors belong to go-xkms. For SEV-SNP see [amd-sev-snp](architecture.md#amd-sev-snp).
 
 `NewKeyProtector(opts ...Option) (*KeyProtector, error)` returns an
 `enclave.KeyProtector` for `ModePerOperation`, given to a sealer with
@@ -228,7 +228,7 @@ program. The user doc will say so.
 
 ## SEV-SNP derived-key `KeyProtector`
 
-> **Superseded** by the go-xkms scope: hardware key protectors belong to go-xkms. For SEV-SNP see [amd-sev-snp.md](amd-sev-snp.md).
+> **Superseded** by the go-xkms scope: hardware key protectors belong to go-xkms. For SEV-SNP see [amd-sev-snp](architecture.md#amd-sev-snp).
 
 `SNP_GET_DERIVED_KEY` asks the ASP for a 32-byte key derived from a root key
 the guest never sees, mixed with fields of the guest's own launch state the

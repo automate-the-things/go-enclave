@@ -168,7 +168,7 @@ Four backends ship beside the locked-memory default:
   is no `Importer`, so `OpenIn` and `WithBackend` refuse it with a
   `*CapabilityError`. With a vault group, its `*VaultBackend` is an
   `Importer` too. Its key sealing is a separate `KeyProtector`.
-- The [amd-sev-snp backend](amd-sev-snp.md) (the nested module
+- The [amd-sev-snp backend](#amd-sev-snp) (the nested module
   `backends/amdsev`, named `"sev-snp"`) and the
   [intel-tdx backend](intel-tdx.md) (the nested module `backends/inteltdx`,
   named `"tdx"`) are `Importer`s that claim `Confiner`. Their handles are the
@@ -549,6 +549,106 @@ sequenceDiagram
   end
   W-->>P: total held, *SweepError if anything failed
 ```
+
+## Confidential-VM guest backends
+
+A process in a virtual machine shares its memory with the hypervisor, the host
+kernel and the host's devices. A confidential VM closes those paths in
+hardware. The memory enclave and linux-secretmem already keep material locked,
+guarded and out of core dumps; inside a confidential VM the same pages are also
+out of the host's reach.
+
+The seam has a capability for exactly this: `Confiner` (`ConfinesProcess`),
+which reports that the process runs inside the backend's boundary. Of the
+tree's backends, only the guest backends below claim it, and each claims it
+only where it is true.
+
+### amd-sev-snp
+
+The backend for a process inside an AMD SEV-SNP (Secure Encrypted
+Virtualization with Secure Nested Paging) guest, SPEC row
+[confiner-sev-snp](../SPEC.md#features). The module `backends/amdsev` is
+canonical: where it and this section disagree, this section is fixed to match
+it. An SNP guest encrypts every private page with a key the host never holds,
+and the Reverse Map Table refuses host writes, remaps and replays.
+
+**Scope.**
+
+- **In:** detecting, from userspace, that the process runs in an SEV-SNP
+  guest; the backend seam and `Confiner`; handles that are the root module's
+  locked-memory enclaves; `backendtest` inside an SNP guest; proof that the
+  host cannot find the material.
+- **Out:** attestation of the guest (SNP attestation reports, certificate
+  chains, verification) and hardware key protectors (the SNP derived key).
+  Both belong to go-xkms ([SPEC scope](../SPEC.md#scope)). The backend
+  requests a report only during detection, to read its own guest's policy;
+  it verifies no signature, returns no report and derives no key.
+- **Out:** Intel TDX, Arm CCA and Intel SGX, which are the rows `confiner-tdx`,
+  `confiner-cca` and `confiner-sgx`.
+
+**Shape.**
+
+- **A nested module, `backends/amdsev`** (package `amdsev`), with its own
+  `go.mod`. It requires a released root module and `golang.org/x/sys`, never
+  the reverse, as `backends/armtrustzone` does
+  ([out-of-tree backend](#an-out-of-tree-backend)).
+- **`New(a enclave.Allocator) (enclave.Backend, error)`** returns the backend
+  only inside an SNP guest whose policy forbids debugging. Its handles draw
+  on `a`; a nil `a` is `enclave.ErrAllocatorNotConstructed`. Nothing happens
+  at import, and nothing is registered: `main` calls `enclave.Register` with
+  the value `New` returned.
+- **The name `sev-snp`** (`amdsev.Name`): the name the backend registers
+  under and the `Backend` field of its errors.
+- **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
+  `ConfinesProcess()` returns true: `New` succeeded only inside an SNP guest
+  the host cannot debug, whose private memory holds the whole process. The
+  answer is fixed for the backend's life and never blocks, as `Confiner`
+  requires.
+- **Handles are the root's locked-memory enclaves** that the `Import` of the
+  allocator `New` was given returns; the backend makes handles only through
+  `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
+  guest root read the process's memory as they would outside a confidential
+  VM. What the backend adds is the claim, which a caller can require with
+  `enclave.As[enclave.Confiner]`.
+- **Linux only.** On any other OS a stub compiles whose `New` returns a typed
+  error, so a cross-platform `main` that links the module builds everywhere.
+  On Linux off amd64 no SNP guest interface exists, and `New` refuses as it
+  does on a host.
+
+**What `New` accepts.** `New` accepts the environment only when the guest
+kernel itself has enabled SNP and the firmware reports a guest policy that
+forbids debugging. It asks the kernel for an attestation report, through
+`/dev/sev-guest` or else the configfs-tsm `sev_guest` provider
+([mechanism](engineering.md#detecting-an-snp-guest)), and refuses when the
+report's `POLICY` has the `DEBUG` bit set: a guest launched with it allows the
+host to debug it, which decrypts its memory. The report reaches the guest
+through the firmware's encrypted guest messages, so the host cannot rewrite the
+policy in it. The report's signature is not verified, and the report is not
+kept or returned: verifying evidence is attestation, which is go-xkms's. A
+refused `New` returns a nil backend and claims nothing: no `Confiner` value
+ever exists outside an SNP guest. A refusal never falls back to another
+backend; the program's `Detect` or its own code chooses.
+
+**Why a CPUID flag alone does not prove SNP.** CPUID leaf `0x8000001F`
+reports what the processor supports (SME, SEV, SEV-ES, SEV-SNP), not what this
+guest runs under. Outside SNP the hypervisor intercepts CPUID and returns
+whatever it chooses, so a plain KVM guest, or an SEV or SEV-ES guest, can see
+the SNP bit set. The guest's actual state is the `SEV_STATUS` MSR
+(`0xC0010131`), which only the guest kernel reads; the kernel acts on it, and
+`/dev/sev-guest` and the `sev_guest` provider are how that decision reaches
+userspace. Inside an SNP guest the kernel's CPUID values come from the
+firmware-checked SNP CPUID page, but userspace cannot tell those values from
+a hypervisor's, so `New` never reads CPUID.
+
+**What it does not do.**
+
+- It does not attest. Evidence of the guest is go-xkms's.
+- It does not derive or hold keys; the SNP derived key is go-xkms's.
+- It does not isolate inside the guest: the guest kernel, guest root and
+  `ptrace` in the guest reach the material as they would outside a
+  confidential VM.
+- It does not protect what the program writes to a socket, disk or console:
+  those pass through shared pages the host reads.
 
 ## An out-of-tree backend
 

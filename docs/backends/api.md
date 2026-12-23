@@ -84,7 +84,8 @@ The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
 `ErrSNPGuestUnavailable` (`*GuestError`), `ErrWrongProvider`
 (`*ProviderError`), `ErrReportRefused` (`*ReportError`) and `ErrDebugPolicy`
-(`*PolicyError`). Its contract is in [amd-sev-snp.md](amd-sev-snp.md).
+(`*PolicyError`). Its contract is in
+[engineering.md](engineering.md#amd-sev-snp).
 
 The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
