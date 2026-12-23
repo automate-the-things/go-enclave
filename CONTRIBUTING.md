@@ -10,6 +10,9 @@ To report a security issue, do not open an issue or a pull request. Follow
 ## Requirements
 
 - Go 1.27.5 or later.
+- git, make, bash and curl. `make` downloads pinned tools with curl.
+- A C compiler (gcc or clang): `-race` needs cgo.
+- python3, for `make lint-gates`.
 - Linux to run the tests. The BSDs and Windows are build-only
   ([test status](docs/memory-enclave/engineering.md#test-status)).
 - Docker, for the integration suite and the devcontainer targets.
@@ -20,18 +23,27 @@ The analysis tools (golangci-lint, gosec, govulncheck, trivy, shellcheck,
 actionlint) are pinned with SHA-256 checksums in `scripts/tool-pins.sh`. `make`
 uses a verified copy on `PATH`, or installs the pinned version into
 `bin/tools/`. The devcontainer's `toolchain` image carries Go and every pinned
-tool, and every gate passes in it offline:
+tool. The build, the unit tests, `make lint` and `make lint-gates` run in it
+offline. The vulnerability scans, trivy and `make deps-check` need the network,
+so they do not run under `make docker-run`:
 
 ```sh
-make docker-build
 make docker-run CMD='make test'
+```
+
+`make docker-run` builds the images first.
+
+## Get the source
+
+```sh
+git clone https://github.com/jeremyhahn/go-enclave && cd go-enclave
 ```
 
 ## Unit-test prerequisites
 
-The unit suite allocates real locked memory and has no skip guards. Where an
-environment falls short, it fails at startup with one message instead of
-skipping tests. It needs:
+The unit suite allocates real locked memory and has no skip guards. A short
+`RLIMIT_MEMLOCK` fails the suite at startup. Each other prerequisite fails the
+tests that need it; none skips. It needs:
 
 - a soft `RLIMIT_MEMLOCK` of at least 2 MiB, or unlimited. With
   `CAP_IPC_LOCK`, the hard limit must also be at least 2 MiB, because the
@@ -54,6 +66,27 @@ skipping tests. It needs:
   shares the host kernel, so `make docker-run` does not lift this requirement:
   the host must run such a kernel.
 
+Check them in the shell that runs the tests:
+
+```sh
+ulimit -Sl; ulimit -Hl        # KiB: 2048 or more each, or unlimited
+ulimit -Hc                    # not 0
+test -r /proc/self/status && echo proc ok
+uname -r                      # 6.15 or later
+cat /proc/cmdline             # no secretmem.enable=0
+```
+
+`ulimit -l` cannot raise the soft limit past the hard one without privilege.
+
+## First test run
+
+Run the root package first, then everything:
+
+```sh
+make test-enclave
+make test
+```
+
 ## Make targets
 
 | Target | What it does |
@@ -71,9 +104,9 @@ skipping tests. It needs:
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
 | `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
-| `make ci-fast` | Every gate that does not need Docker |
-| `make ci` | The full local gate. A pull request must pass it |
-| `make help` | Every target and variable |
+| `make ci-fast` | Lint, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` or all of `make lint-gates` |
+| `make ci` | `make ci-fast`, then the integration suites (Docker). A pull request must pass CI Gate; run `make verify-pr` before opening it |
+| `make help` | The documented targets and variables |
 
 Run the package or feature you are changing, not the whole suite:
 
@@ -90,7 +123,9 @@ Pass extra test flags with `TESTFLAGS`, for example
 ## Integration tests
 
 The integration suite is `test/integration/enclave/`, behind the `integration`
-build tag. It never runs on the host: each target runs it in the devcontainer.
+build tag. Its targets run it in the devcontainer. The other targets below run
+elsewhere: the TPM target on the host, the arm-trustzone target in the OP-TEE
+fixture image, and the amd-sev target on an AMD SEV host.
 
 | Target | What it runs |
 |---|---|
