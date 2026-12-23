@@ -29,7 +29,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **enclave-interface** — the one public interface callers consume; constructors return it — [#138](../../issues/138) — done
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
 - **open-in-secretmem** — `Sealed.OpenIn` decrypts straight into a linux-secretmem handle's pages, with no scratch enclave or import — [#263](../../issues/263) — done
-- **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — done
+- **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` ([release criteria](docs/SPEC.md#release-criteria)) — [#548](../../issues/548) — done
 - **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff (it only reports until `SURFACE_FREEZE` is set), golden sealed blobs and the consumer check of every release tag — [#681](../../issues/681) — done
 
 ## Now
