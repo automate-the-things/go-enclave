@@ -521,11 +521,15 @@ drives the runner on a stub `go`.
 
 ## Test strategy
 
-The tests for the scripts and workflows are in `build/ci/buildgates`, which
-`make lint-gates` runs. Many read the real workflow or script, and many of
-those have a `_RefusesWhatItMustRefuse` test on planted bad input. The release
-scripts are tested on throwaway repositories, with a fake forge where they call
-one. Real publishing happens only in a release run.
+Most tests for the scripts and workflows are Go tests in
+`build/ci/buildgates`; the rest are the shell and Python suites in the
+[Gates](#gates) table. `make lint-gates` runs them all. Many read the real
+workflow or script, and some of those have a `_RefusesWhatItMustRefuse` test
+on planted bad input. The release scripts are tested on throwaway
+repositories, with a stand-in for the GitHub API where they call it. The
+tests publish nothing: real tags come from `make release-tag`,
+`make release-tag-modules` and `release-on-push.yml`, and the GitHub release
+from the `publish` job of `release.yml`.
 
 ## CI
 
