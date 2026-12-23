@@ -286,9 +286,12 @@ it. Contract v1 gains no byte.
    in a `select` against `ctx.Done()`) spans `UnsealRoot`, and the read lock of
    the private, per-call enclave the provider reads from or writes into (the
    DEK, or the root destination) spans every provider call. Lock order is
-   init slot, then the hierarchy mutex; the mutex is held only for
-   in-process work (reading, publishing, rotating), which is why rotation
-   may hold it across a mint: rotation never calls the provider.
+   init slot, then the hierarchy mutex. The mutex is never held across a
+   provider call, which is why rotation may hold it across a mint: rotation
+   never calls the provider. It is held across a backend call: with
+   `WithBackend` and a KEK handle that has an `AEAD`, it is held shared for a
+   wrap or unwrap, and exclusive while a rotation wraps the new KEK, across the
+   device's `Seal` or `Open`.
 3. **At most one successful `UnsealRoot` per `Sealer`.** Success is the
    provider's result, not the caller's context: a call that returns an error
    (including one reporting the ended context) retains nothing, and a later
@@ -311,7 +314,10 @@ it. Contract v1 gains no byte.
    sequence before it inspects anything, and if a sweep ran at any point
    during it — including one that skipped the root because the rotation was
    borrowing it — the new generation is discarded, the old KEK and the root
-   are destroyed, and the call reports `ErrSealerWiped`. A release the kernel
+   are destroyed, and the call reports `ErrSealerWiped`. One exception: with
+   `WithBackend`, if importing the new KEK into the backend fails, the call
+   returns that import error before it checks the sweep, and the old keys stay
+   as the sweep left them. A release the kernel
    refuses in that cleanup — or while discarding a KEK whose mint failed — is
    reported with the error, never suppressed. Key bytes are wiped before any
    unmap is attempted, so a refusal leaves locked pages, not key material: the
@@ -383,13 +389,15 @@ it. Contract v1 gains no byte.
 | `ErrSealedAuthentication` | open paths, providers | Tampered, truncated, forged, re-paired or foreign. Deliberately indistinguishable between causes. |
 | `ErrSealerWiped` (bare, or `*SealerWipedError` carrying the failure that met the sweep) | all sealing paths, `Openable` | **This sealer could not serve this operation because an enclave it was using is gone** — not, on its own, proof that the sealer is dead. See [Where `ErrSealerWiped` comes from](#where-errsealerwiped-comes-from). |
 | `ErrOpenabilityUnknown` | `Openable` | A sweep ran since sealing (or during it), `ModePerOperation`, and the provider reports no health. Open the value to find out. |
-| `ErrEnclaveDestroyed` | `Open`, `OpenIn`, `Openable`; seal paths | From `Openable`, and from `Open`/`OpenIn` before any work: the `Sealed` was destroyed (or is nil). From later in a seal or open: an enclave **this call** allocated was destroyed by a concurrent `WipeAll`, and the sealed value may be intact — the DEK while sealing the material under it (either mode), the open's destination or DEK while decrypting into it (either mode), or the DEK while a `ModePerOperation` provider uses it. A provider returning it is passed through too. In `ModeRootKey` the same holds for a per-call key destroyed during the wrap or unwrap under the KEK; only when a **hierarchy** key (the root or the current KEK) is dead does the failure become `ErrSealerWiped` (see below). |
+| `ErrEnclaveDestroyed` | `Open`, `OpenIn`, `Openable`; seal paths | From `Openable`, and from `Open`/`OpenIn` before any work: the `Sealed` was destroyed (or is nil). From `SealFrom` and `NewSealedFrom` before any work: the source handle is nil or destroyed. From later in a seal or open: an enclave **this call** allocated was destroyed by a concurrent `WipeAll`, and the sealed value may be intact — the DEK while sealing the material under it (either mode), the open's destination or DEK while decrypting into it (either mode), or the DEK while a `ModePerOperation` provider uses it. A provider returning it is passed through too. In `ModeRootKey` the same holds for a per-call key destroyed during the wrap or unwrap under the KEK; only when a **hierarchy** key (the root or the current KEK) is dead does the failure become `ErrSealerWiped` (see below). |
 | `ErrLockedMemoryUnavailable` | seal, open | Kernel refused a locked page; the sealed value survives an open failure. |
 | `ErrBudgetExhausted` | `OpenIn` | Over budget; never falls back to an unbudgeted open. Decided before any provider call. |
 | `ErrEmptyEnclave`, `ErrMaterialTooLarge` | seal | Empty input; input above AES-GCM's single-message limit, (2^32−2)·16 bytes, or whose sealed length would not fit in an `int` (about 2 GiB on 32-bit platforms). |
 | `ErrSealerDestroyed` | all sealing paths, `Openable`, `SoftwareProvider` | `Destroy` ran on the sealer (or on its software provider). Permanent. |
 | `ErrSealerNotConstructed` | `SetSealer` | The `Sealer` was not built by `NewSealer` (another implementation of the interface). `Open` never returns it: a `Sealed` always holds the sealer that built it, and a destroyed `Sealed` reports `ErrEnclaveDestroyed`. |
 | `ErrInvalidProvider` | `NewSealer` | A provider option was given nil or a typed nil, or both provider options were given. |
+| `ErrInvalidSize` | `SoftwareProvider.UnsealRoot` | The destination is not `RootKeyBytes` (32) long; nothing is written. |
+| `ErrInvalidImport` | seal paths with `WithBackend`; `OpenIn` | The backend's `Import` broke its contract. Returned as is, not wrapped as a seal or open failure. |
 | `ErrSealerExhausted` | `Seal` (`ModeRootKey`), as the `Cause` of a `*SealError` | A rotation would need a KEK generation past 2^31, the bound on the sealer's own wrapping key. Nothing is minted; existing values keep opening; new seals need a new `Sealer`. |
 | `ErrInvalidSealerOption` | `NewSealer` | A `SealerOption` in the list was nil, or `WithKEKDerivation` was given for `ModePerOperation`, which derives no KEK. |
 | `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend without the capability the call needs (`CapabilityImport`, or `CapabilityBytes` for `SealFrom`). See [Exported surface](#exported-surface). |
@@ -621,6 +629,17 @@ envelope, laid out as [contract v1](#blob-contract-v1), is keyed to a
 process-lifetime `Sealer` (an AST guard test keeps it that way).
 
 ## Test strategy
+
+Each command runs from a clone of the repository.
+
+- `make test-sealing` runs the unit tests: the whole root package with
+  `-race` at `-cpu=1,2,8`, the same run as every other feature's unit target,
+  not this feature's tests alone. It needs a soft `RLIMIT_MEMLOCK` of at least
+  2 MiB ([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+- `make integration-test-sealing` runs this feature's integration tests,
+  selected by name, in the devcontainer; it needs Docker.
+- `make integration-test-tpm` runs the TPM provider against `swtpm`, on the
+  host, with `swtpm` and `swtpm-tools` installed.
 
 - Unit and race tests for seal/open, rotation, context shapes, `Openable`,
   installation and the init slot (`make test`, `make coverage`).
