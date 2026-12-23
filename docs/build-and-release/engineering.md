@@ -565,7 +565,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 
 | Job | Tier | Runs |
 |---|---|---|
-| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` on any ref but `main` and `ci/deps-bump`, and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
+| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` on any ref but `main` and `ci/deps-bump`, and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, the template's scoped pull request suite (`python3 -I testdata/ci-v186-tests.py`, here because the toolchain image that runs `make check-ci-python-suites` has no PyYAML), and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
 | Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`); the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py`). A failed step does not stop the later ones. The only security scan here is `govulncheck`, on a pull request that changes a `go.mod` or `go.sum`; the other scans and the full `govulncheck` run nightly: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run on `main` in `scans.yml`, which `nightly.yml` calls |
 | Devcontainer image | PR | One job on the runner Preflight selects. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and runs `make build` in it. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
@@ -580,7 +580,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | TPM swtpm Conformance | full | `make integration-test-tpm` on the runner host, with `swtpm` from the runner's package manager and Go from `setup-go`. On a pull request it runs only when a file under `backends/tpm/`, `scripts/swtpm-fixture.sh` or `ci.yml` changed |
 | OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. On a pull request or a push it runs only when an OP-TEE path changed; a merge-queue, scheduled or dispatched run always runs it |
 | Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
-| Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact. CI Gate passes its skip |
+| Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact (each download stops after ten minutes and is tried twice, then the job pulls from the registry). CI Gate passes its skip |
 | Integration image [build once, hand to the jobs] | PR | Builds the integration image once on the runner Preflight selects, wherever the image job or Integration runs. On a hosted runner it hands the build to Integration and Soak; on a self-hosted one they build from their host's cache |
 | Publish the integration image [main] | push to `main` | On github.com, on a push or dispatch on `main` whose Integration image job built the image, publishes that build to the repository's container registry after `trivy image` and the history check. Not in CI Gate |
 | Queue sweep [merge_group] | merge queue | On github.com, on every merge-queue run, cancels each older queued or running merge-queue run whose queue ref is gone or whose pull request has a newer entry. API calls only; not in CI Gate |
@@ -705,9 +705,10 @@ A newer run of a pull request cancels its older run. Every group name starts wit
 the workflow name, `CI-`, and a pull request's group is `CI-<ref>`. A push to
 `main` has a concurrency group of its own commit, `CI-main-push-<sha>`, and
 other events on `main` use `CI-main-<event>` (`CI-main-workflow_dispatch`). `cancel-in-progress` is
-false on a push, on `merge_group` and on the schedule, so no push, merge-queue
-or scheduled run is cancelled: every `main` commit finishes its push run. A
-newer dispatch on `main` cancels an older one. A scheduled run's group is `CI-schedule-<repository>`, so a repository has
+false on a push, on `merge_group` and on the schedule, so no newer run of
+the group cancels a push, merge-queue or scheduled run: every `main` commit
+finishes its push run. The Queue sweep job cancels a merge-queue run that is
+obsolete. A newer dispatch on `main` cancels an older one. A scheduled run's group is `CI-schedule-<repository>`, so a repository has
 one scheduled run at a time, and it never shares a group with a push or a
 dispatch.
 
@@ -752,7 +753,7 @@ pull request, and a run the schedule guard refused.
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` | The three tiers and the CI Gate; the one CI schedule |
+| `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` or `ci/deps-bump` | The three tiers and the CI Gate; the one CI schedule |
 | `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that carries `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
 | `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
