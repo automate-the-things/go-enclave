@@ -1,4 +1,13 @@
-# ci-template: v1.86.1 — canonical CI for all first-party Go repos.
+# ci-template: v1.86.3 — canonical CI for all first-party Go repos.
+# v1.86.3: a download-artifact step that fails or times out is retried once,
+# ten minutes each try; only when the retry fails too does the job go on to
+# the registry pull it already has (IMAGE_TAR is set only for a download that
+# succeeded; a job that expected the handover and cannot take the image still
+# fails). The job summary says which path the job took.
+# testdata/ci-download-timeout-tests.py.
+# v1.86.2: every actions/download-artifact step carries timeout-minutes: 10,
+# so a stalled artifact download fails its step in ten minutes instead of
+# holding the job to its ceiling. testdata/ci-download-timeout-tests.py.
 # v1.86.1 (owner order 12-11, ruling 1959): one repository variable,
 # CI_RUNNER_POOL, chooses where every movable job runs, with no workflow
 # change: `hosted`, `self-hosted` or `balanced` (overflow both ways; a
@@ -132,6 +141,10 @@
 # CUSTOMIZE (go-enclave), v1.86.0 to v1.86.1: the selection step's
 # CI_RUNNER_POOL switch and its suites came in early; this adds the header
 # and comment text only, and every repository line is kept.
+# CUSTOMIZE (go-enclave), v1.86.1 to v1.86.3: the retry steps keep
+# actions/download-artifact v8.0.2, newer than the template's v7.0.0; the
+# cross-build, runtimesecret, coverage, fips, optee and
+# publish-integration-image jobs carry the same retry.
 # v1.85.0 (Tenant Agent order, rulings 1894 and 1901: a go-quicbaas merge
 # queue run started in the same minute as main's toolchain publish, so each
 # of its 24 jobs missed ghcr.io and built the toolchain image, 5.8 minutes
@@ -3891,11 +3904,37 @@ jobs:
       # a pool job never pulls an artifact over the WAN (ruling 862) and
       # builds from its host's cache instead.
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
@@ -3903,7 +3942,7 @@ jobs:
           # v1.85.0: the digest preflight resolved once, or the run's one build
           # (artifact and image id); empty on a pool runner's miss.
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -4438,11 +4477,37 @@ jobs:
         run: scripts/ci-free-disk.sh wait
 
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
@@ -4450,7 +4515,7 @@ jobs:
           # v1.85.0: the digest preflight resolved once, or the run's one build
           # (artifact and image id); empty on a pool runner's miss.
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -4715,17 +4780,43 @@ jobs:
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
 
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -4930,17 +5021,43 @@ jobs:
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
 
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -5167,17 +5284,43 @@ jobs:
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
 
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -5461,11 +5604,37 @@ jobs:
       # a pool job never pulls an artifact over the WAN (ruling 862) and
       # builds from its host's cache instead.
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ steps.probe.outputs.has_target == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (steps.probe.outputs.has_target == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ steps.probe.outputs.has_target == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         if: ${{ steps.probe.outputs.has_target == 'true' }}
@@ -5474,7 +5643,7 @@ jobs:
           # v1.85.0: the digest preflight resolved once, or the run's one build
           # (artifact and image id); empty on a pool runner's miss.
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -5753,11 +5922,37 @@ jobs:
       # a pool job never pulls an artifact over the WAN (ruling 862) and
       # builds from its host's cache instead.
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ (steps.resolve.outputs.hit != 'true' || (env.IT_SELECT == 'true' && env.CI_IT_SHARDS != '')) && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ ((steps.resolve.outputs.hit != 'true' || (env.IT_SELECT == 'true' && env.CI_IT_SHARDS != '')) && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ (steps.resolve.outputs.hit != 'true' || (env.IT_SELECT == 'true' && env.CI_IT_SHARDS != '')) && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Pull the toolchain image from the registry cache
         id: tcache
@@ -5767,7 +5962,7 @@ jobs:
           # v1.85.0: the digest preflight resolved once, or the run's one build
           # (artifact and image id); empty on a pool runner's miss.
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           if scripts/ci-image-cache.sh pull; then
@@ -6024,11 +6219,37 @@ jobs:
         run: scripts/ci-free-disk.sh wait
 
       - name: Download the run's integration image (v1.85.0)
+        id: dl_it
         if: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.integration-image.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-it
+      - name: Download the run's integration image (v1.85.0), retried once (v1.86.3)
+        id: dl_it_retry
+        if: ${{ (needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_it.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.integration-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's integration image (v1.85.0)"
+          FIRST: ${{ steps.dl_it.outcome }}
+          RETRY: ${{ steps.dl_it_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       # On a pool runner with no handover, `pull it` refuses a held tag a
       # main or mq job cannot trust (not main's published build) and the
@@ -6038,14 +6259,15 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_REF: ${{ needs.integration-image.outputs.ref }}
-          IMAGE_TAR: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-it/it.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_it.outcome == 'success' || steps.dl_it_retry.outcome == 'success') && format('{0}/handoff-it/it.tar', runner.temp) || '' }}   # v1.86.3
+          HANDOFF: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-it/it.tar', runner.temp) || '' }}   # v1.86.3: the handover this job expects
           IMAGE_ID: ${{ needs.integration-image.outputs.id }}
         run: |
           if scripts/ci-image-cache.sh pull it; then
             exit 0
           fi
           # A handover this hosted job cannot take fails it: no second build.
-          if [ -n "$IMAGE_REF$IMAGE_TAR" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+          if [ -n "$IMAGE_REF$HANDOFF" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
             echo "::error::the run's integration image $IT_IMAGE could not be taken"
             exit 1
           fi
@@ -6135,18 +6357,44 @@ jobs:
       # job that cannot take a handed-over image fails; it never builds a
       # second copy. A pool runner builds from its host's cache (ruling 862).
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Take the run's toolchain image (v1.85.0)
         if: ${{ github.server_url == 'https://github.com' }}
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
           HANDED_OVER: ${{ needs.preflight.outputs.toolchain_ref || needs.toolchain.outputs.artifact }}
         run: |
@@ -6349,11 +6597,37 @@ jobs:
         run: scripts/ci-free-disk.sh wait
 
       - name: Download the run's integration image (v1.85.0)
+        id: dl_it
         if: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.integration-image.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-it
+      - name: Download the run's integration image (v1.85.0), retried once (v1.86.3)
+        id: dl_it_retry
+        if: ${{ (needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_it.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.integration-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's integration image (v1.85.0)"
+          FIRST: ${{ steps.dl_it.outcome }}
+          RETRY: ${{ steps.dl_it_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       # On a pool runner with no handover, `pull it` refuses a held tag a
       # main or mq job cannot trust (not main's published build) and the
@@ -6363,14 +6637,15 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_REF: ${{ needs.integration-image.outputs.ref }}
-          IMAGE_TAR: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-it/it.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_it.outcome == 'success' || steps.dl_it_retry.outcome == 'success') && format('{0}/handoff-it/it.tar', runner.temp) || '' }}   # v1.86.3
+          HANDOFF: ${{ needs.integration-image.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-it/it.tar', runner.temp) || '' }}   # v1.86.3: the handover this job expects
           IMAGE_ID: ${{ needs.integration-image.outputs.id }}
         run: |
           if scripts/ci-image-cache.sh pull it; then
             exit 0
           fi
           # A handover this hosted job cannot take fails it: no second build.
-          if [ -n "$IMAGE_REF$IMAGE_TAR" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+          if [ -n "$IMAGE_REF$HANDOFF" ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
             echo "::error::the run's integration image $IT_IMAGE could not be taken"
             exit 1
           fi
@@ -6553,11 +6828,37 @@ jobs:
       # a pool job never pulls an artifact over the WAN (ruling 862) and
       # builds from its host's cache instead.
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Take the toolchain image (the scan runs in it)
         env:
@@ -6565,20 +6866,45 @@ jobs:
           # v1.85.0: the digest preflight resolved once, or the run's one build
           # (artifact and image id); empty on a pool runner's miss.
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: scripts/ci-image-cache.sh pull toolchain
 
       - name: Download the run's integration image
+        id: dl_it
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.integration-image.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-it
+      - name: Download the run's integration image, retried once (v1.86.3)
+        id: dl_it_retry
+        if: ${{ steps.dl_it.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.integration-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it
+      - name: Record the download path (v1.86.3)
+        env:
+          WHAT: "Download the run's integration image"
+          FIRST: ${{ steps.dl_it.outcome }}
+          RETRY: ${{ steps.dl_it_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the integration image when ghcr.io lacks its hash
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_TAR: ${{ runner.temp }}/handoff-it/it.tar
+          IMAGE_TAR: ${{ (steps.dl_it.outcome == 'success' || steps.dl_it_retry.outcome == 'success') && format('{0}/handoff-it/it.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.integration-image.outputs.id }}
           IN_IMAGE_NETWORK: bridge   # the scan reads the trivy database
         run: |
@@ -6907,17 +7233,43 @@ jobs:
         run: scripts/ci-free-disk.sh wait
 
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         env:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
@@ -7235,18 +7587,44 @@ jobs:
       # data root moved, so make integration-test-arm-trustzone finds it
       # held and builds no second copy.
       - name: Download the run's toolchain image (v1.85.0)
+        id: dl_toolchain
         if: ${{ steps.select.outputs.run == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: a failed try is retried once
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+      - name: Download the run's toolchain image (v1.85.0), retried once (v1.86.3)
+        id: dl_toolchain_retry
+        if: ${{ (steps.select.outputs.run == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted') && steps.dl_toolchain.outcome != 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2   CUSTOMIZE: newer than the template's v7.0.0; never downgraded
+        timeout-minutes: 10       # v1.86.2: a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # v1.86.3: after a failed retry the job goes on to the registry pull
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Record the download path (v1.86.3)
+        if: ${{ steps.select.outputs.run == 'true' && needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' }}
+        env:
+          WHAT: "Download the run's toolchain image (v1.85.0)"
+          FIRST: ${{ steps.dl_toolchain.outcome }}
+          RETRY: ${{ steps.dl_toolchain_retry.outcome }}
+        run: |
+          case "$FIRST/$RETRY" in
+            success/*) took='the artifact, on the first try' ;;
+            */success) took='the artifact, on the retry' ;;
+            *) took="the registry pull: both downloads failed ($FIRST, $RETRY)"
+               echo "::warning title=download::$WHAT failed twice; the job goes on to the registry pull" ;;
+          esac
+          echo "- $WHAT: $took" >> "$GITHUB_STEP_SUMMARY"
       - name: Pull the toolchain image from the registry cache
         id: tcache
         if: steps.select.outputs.run == 'true'
         env:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
           IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}
-          IMAGE_TAR: ${{ needs.toolchain.outputs.artifact != '' && runner.environment == 'github-hosted' && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}
+          IMAGE_TAR: ${{ (steps.dl_toolchain.outcome == 'success' || steps.dl_toolchain_retry.outcome == 'success') && format('{0}/handoff-toolchain/toolchain.tar', runner.temp) || '' }}   # v1.86.3
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
