@@ -82,10 +82,10 @@ replacements are in [Upgrading](../README.md#upgrading).
 | `ErrEmptyEnclave` | `NewMemory`, `NewMemoryCopy` | Zero-length material; nothing mapped. |
 | `ErrSourceReadOnly` | `NewMemory` | `data` is memory this process cannot write, such as a frozen enclave's view inside its `WithBytes`. Checked first; `data` is left as it was and nothing is mapped. Use `NewMemoryCopy`. |
 | `ErrInvalidSize` | `NewMemorySized` | `n <= 0` or too large to map (data + two guard pages overflow `int`); decided before `mmap`. |
-| `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again) **only if the error does not also match `ErrReleasedWithoutWipe`** — see below. |
+| `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`, or a constructor could not read the random canary. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again) **only if the error does not also match `ErrReleasedWithoutWipe`** — see below. |
 | `ErrEnclaveDestroyed` | `WithBytes`, `EqualTo`, `Freeze` | Material gone (destroyed, swept, or wiped-but-held). |
 | `ErrNilFunc` | `WithBytes` | `fn` is nil on a live enclave; nothing is called. A destroyed, swept or wiped-but-held enclave returns `ErrEnclaveDestroyed` instead (checked first). |
-| `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy` only | `mprotect` denied on a frozen enclave, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
+| `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy`; `WipeAll` counts it in a `*SweepError` with `Unwiped > 0` | `mprotect` denied on a frozen enclave, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
 | `ErrEnclaveCorrupted` | `Destroy`; also counted by the next `WipeAll` | Canary or guard mismatch. See below. |
 | `ErrCoreDumpLimitUnsupported` | `CoreDumpsDisabled` | Windows: no process-wide core-dump limit exists. |
 | `ErrCoreDumpLimitNotApplied` | `CoreDumpsDisabled` | `HardenProcess` has not run (not Windows); importing the package leaves `RLIMIT_CORE` alone. |
@@ -105,7 +105,8 @@ so it matches all of them and `ErrCleanupFailed`. The package builds no
 
 ### `ErrReleasedWithoutWipe` and `ErrLockedMemoryUnavailable` are disjoint on release
 
-A release has two failure outcomes, and each matches exactly one sentinel:
+A release has two failure outcomes. A plain failure of either matches exactly
+one sentinel:
 
 - **Released without the wipe** (`mprotect` denied, pages unmapped):
   `ErrReleasedWithoutWipe` only. `*UnwipedReleaseError.Cause` is the raw
@@ -113,6 +114,9 @@ A release has two failure outcomes, and each matches exactly one sentinel:
   `*LockedMemoryError`, precisely so the error does not also read as "pages
   still held" ([mapping.go](../../mapping.go), `release`).
 - **Refused** (pages still held): `ErrLockedMemoryUnavailable` only.
+
+When a release fails in more than one way, the error is a `*CleanupError`: it
+matches `ErrCleanupFailed` and each failure it carries.
 
 Only a **frozen** enclave reaches the unwiped path with its material intact:
 release wipes a writable data region before the `mprotect`, with no syscall
@@ -127,8 +131,8 @@ region writable, so the rollback's release wipes the data before its own
 `mprotect` ([enclave.go](../../enclave.go), `loadFrozen`). If that `mprotect`
 is refused too, the munmap releases already-wiped pages and the rollback adds
 nothing; if the munmap is refused as well, the rollback's pages-held error is
-carried with the freeze failure in a `*CleanupError`. Only `Destroy` of a
-frozen enclave reaches the unwiped path. Testing `ErrReleasedWithoutWipe`
+carried with the freeze failure in a `*CleanupError`. Only a release of a
+frozen enclave reaches the unwiped path, by `Destroy` or by `WipeAll`. Testing `ErrReleasedWithoutWipe`
 first classifies every case correctly:
 
 ```go
@@ -270,6 +274,13 @@ None. Enclaves live and die with the process.
 
 ## Test strategy
 
+- **Running the tests.** Each command runs from a clone of the repository.
+  `make test-memory-enclave` runs the unit tests: the whole root package with
+  `-race` at `-cpu=1,2,8`, the same run as every other feature's unit target,
+  not this feature's tests alone. It needs a soft `RLIMIT_MEMLOCK` of at least
+  2 MiB ([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+  `make integration-test-memory-enclave` runs this feature's integration
+  tests, selected by name, in the devcontainer; it needs Docker.
 - **Unit tests** in the root package, run with `-race` across `-cpu=1,2,8`
   (`make test`, `make coverage` with a 90% floor).
 - **Fault injection** through package-private seams that production code never
