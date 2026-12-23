@@ -1,6 +1,6 @@
 # shellcheck shell=sh disable=SC2034
 # tool-pins.sh: the analysis tools' pins and the fixture and builder image pins, read by the Makefile, the scripts and the devcontainer build; NAME=value lines only, comments on their own lines.
-GOLANGCI_VERSION=v2.15.0
+GOLANGCI_VERSION=v2.16.0
 # Raise with `go list -m github.com/securego/gosec/v2@latest`.
 GOSEC_VERSION=v2.31.0
 # gosec is built against this x/tools: the latest release, never older than the
@@ -20,7 +20,7 @@ XNET_VERSION=v0.65.0
 XCRYPTO_VERSION=v0.62.0
 XTEXT_VERSION=v0.45.0
 # Raise with `go list -m golang.org/x/vuln@latest`.
-GOVULNCHECK_VERSION=v1.10.0
+GOVULNCHECK_VERSION=v1.11.0
 # Raise with `go list -m github.com/CycloneDX/cyclonedx-gomod@latest`.
 CYCLONEDX_GOMOD_VERSION=v1.12.0
 # Raise with `go list -m github.com/rhysd/actionlint@latest`.
@@ -43,18 +43,19 @@ TRIVY_BIN_SHA256_LINUX_ARM64=40d8da115bf42b4e5bb336ccfe3bd38501d751926c496d8da82
 # Linux arch and the binary inside it (see scripts/tool.sh). Raise its version
 # and all four hashes together, or not at all.
 #
-# The shellcheck pin (actionlint and lint-scripts). Upstream publishes no
-# checksums; these are the SHA-256s of the v0.11.0 release archives and of the
-# binaries inside them, computed from the downloads.
-SHELLCHECK_VERSION=v0.11.0
-SHELLCHECK_SHA256_LINUX_AMD64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-SHELLCHECK_SHA256_LINUX_ARM64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
-SHELLCHECK_BIN_SHA256_LINUX_AMD64=4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b
-SHELLCHECK_BIN_SHA256_LINUX_ARM64=127f13925eadd52c341bca0ebaf9ab0dbd78c6468f30a8f262a528bf8de47546
+# The shellcheck pin (actionlint and lint-scripts). The archive hashes are the
+# SHA-256 digests GitHub lists for the v0.12.0 release assets, checked against
+# the downloads; upstream publishes no checksum file, so the binary hashes are
+# computed from the binaries inside those archives.
+SHELLCHECK_VERSION=v0.12.0
+SHELLCHECK_SHA256_LINUX_AMD64=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+SHELLCHECK_SHA256_LINUX_ARM64=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491
+SHELLCHECK_BIN_SHA256_LINUX_AMD64=2e1c33d3178d2638978618a20bdb9d0dc099899d2570d91a6f5cc37224aece46
+SHELLCHECK_BIN_SHA256_LINUX_ARM64=f918f8d475b2442ad93bf4f61c57fd31d115996321ec723cb8c2264a4e3c1327
 # The OP-TEE fixture's trusted-firmware tag and the commit it peels to; raise both together.
 TRUSTED_FIRMWARE_TAG=v0.4.2-alpha
 TRUSTED_FIRMWARE_COMMIT=e0ae83d062b45dccc0e4cf08c87bf6def80a946c
 # The OP-TEE QEMU fixture image, pinned by manifest digest; see docs/backend-conformance/engineering.md#fixture-image-contract.
 OPTEE_FIXTURE_IMAGE=ghcr.io/jeremyhahn/go-enclave-optee-fixture@sha256:107175c7463eddbe14bd9feca741e9ba6b29a18d5412cd04e92bdbf7a7d6a012
 # The BuildKit image of CI's docker-container builder (scripts/devcontainer.sh builder-create), pinned by its index digest.
-BUILDKIT_IMAGE=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+BUILDKIT_IMAGE=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c

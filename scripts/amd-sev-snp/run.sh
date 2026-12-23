@@ -41,7 +41,7 @@ results=${AMDSEV_RESULTS:-$cache/results}
 export AMDSEV_CACHE="$cache"
 
 mkdir -p "$results"
-rm -f -- "$results"/*
+rm -f -- "${results:?}"/*
 guests=${AMDSEV_GUESTS-sev sev-es}
 AMDSEV_GUESTS=$guests sh "$here/host-record.sh" >"$results/host-record.txt" 2>&1 || {
   cat -- "$results/host-record.txt" >&2
