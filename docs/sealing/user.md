@@ -265,7 +265,7 @@ if err != nil {
 	return err
 }
 defer v.Destroy()
-p := v.Parameters() // {AEAD: AES-256-GCM, KEKDerivation: HKDF-SHA-384}
+fmt.Printf("%+v\n", v.Parameters()) // {AEAD:AES-256-GCM KEKDerivation:HKDF-SHA-384}
 ```
 
 `WithKEKDerivation` chooses the hash of the HKDF that derives a `ModeRootKey`
