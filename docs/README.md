@@ -7,10 +7,13 @@ What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
 and what comes next: [ROADMAP](../ROADMAP.md). The generated API reference is
 on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
 
-Each feature has one folder with four pages: `user.md` (task-oriented usage),
+Most features have one folder with four pages: `user.md` (task-oriented usage),
 `api.md` (the Go API), `architecture.md` (design, boundaries, rejected
 alternatives) and `engineering.md` (exported surface, invariants, errors,
-tests). A folder may also hold a design or a proposal beside them. There is
+tests). `keyprotector-providers`, `arm-trustzone`, `confiner-sev-snp` and
+`confiner-tdx` have no folder of their own: the `sealing` and `backends`
+folders describe them. A folder may also hold a design or a proposal beside
+them. There is
 no CLI: this is a library ([interfaces](SPEC.md#interfaces)).
 
 Platforms: tests run on Linux only. The BSDs and Windows are build-only: they
