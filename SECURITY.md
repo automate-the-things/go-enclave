@@ -136,5 +136,5 @@ What each type protects against, and what it does not:
 - [docs/shutdown-sweep/architecture.md](docs/shutdown-sweep/architecture.md#trust-boundaries): who may call `WipeAll`.
 - [docs/provider-conformance/architecture.md](docs/provider-conformance/architecture.md#trust-boundaries): what a passing conformance run proves.
 - [docs/backend-conformance/architecture.md](docs/backend-conformance/architecture.md#trust-boundaries): what a passing backend conformance run proves.
-- [docs/sealing/hardware-providers.md](docs/sealing/hardware-providers.md): the TPM provider's design.
+- [docs/sealing/architecture.md](docs/sealing/architecture.md#tpm-threat-model): the TPM provider's threat model.
 - [docs/backends/architecture.md](docs/backends/architecture.md#arm-trustzone): the arm-trustzone backend's design.

@@ -154,7 +154,7 @@ its `ByteAccess`.
 
 [^tpm]: no TPM backend ships. The column says what one would provide. The
     TPM support in this repository is a `KeyProtector` provider, the nested
-    module `backends/tpm` ([hardware providers](../sealing/hardware-providers.md#tpm-provider)).
+    module `backends/tpm` ([TPM provider](../sealing/architecture.md#tpm-provider)).
 
 Four backends ship beside the locked-memory default:
 
