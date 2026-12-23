@@ -1,7 +1,9 @@
 # Contributing to go-enclave
 
 Thank you for helping. This page covers building and testing a change,
-changelog fragments and the naming rule. Releases are cut by a maintainer, as
+changelog fragments and the naming rule. Releases are cut by a maintainer, and
+a green push to `main` is also published as an `-alpha` pre-release of the root
+module, as
 [docs/build-and-release/engineering.md](docs/build-and-release/engineering.md) describes.
 
 To report a security issue, do not open an issue or a pull request. Follow
