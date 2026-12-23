@@ -1,6 +1,6 @@
 # shellcheck shell=sh disable=SC2034
 # tool-pins.sh: the analysis tools' pins and the fixture and builder image pins, read by the Makefile, the scripts and the devcontainer build; NAME=value lines only, comments on their own lines.
-GOLANGCI_VERSION=v2.15.0
+GOLANGCI_VERSION=v2.16.0
 # Raise with `go list -m github.com/securego/gosec/v2@latest`.
 GOSEC_VERSION=v2.31.0
 # gosec is built against this x/tools: the latest release, never older than the

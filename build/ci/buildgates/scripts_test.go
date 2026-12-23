@@ -766,7 +766,7 @@ func TestScriptsToolResolve_FailsClosedOnAnythingElse(t *testing.T) {
 		env                                  map[string]string
 		absent                               bool
 	}{
-		{name: "another version", tool: "golangci-lint", version: "v2.15.0", output: toolOutputs[0].output, wantMsg: "is v2.14.0, but the Makefile pins v2.15.0"},
+		{name: "another version", tool: "golangci-lint", version: "v2.16.0", output: toolOutputs[0].output, wantMsg: "is v2.14.0, but the Makefile pins v2.16.0"},
 		{name: "the Go version is not the tool's", tool: "golangci-lint", version: "v1.26.7", output: toolOutputs[0].output, wantMsg: "is v2.14.0"},
 		{name: "unversioned gosec", tool: "gosec", version: "v2.29.0", output: "Version: dev\nGit tag: ", wantMsg: "does not report a version"},
 		{name: "unversioned trivy", tool: "trivy", version: "v0.75.0", output: "Version: dev", wantMsg: "does not report a version"},
