@@ -8,7 +8,7 @@ requires a released go-enclave root, so the root module gains no dependency on
 A `Sealer` built with it seals each data-encryption key into a TPM sealed-data
 object under a transient ECC P-256 storage primary. The provider serves
 `enclave.ModePerOperation` only. The design is the
-[TPM provider](../../docs/sealing/hardware-providers.md#tpm-provider).
+[TPM provider](../../docs/sealing/architecture.md#tpm-provider).
 
 ## Install
 
