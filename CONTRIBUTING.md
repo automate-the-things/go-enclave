@@ -69,7 +69,7 @@ skipping tests. It needs:
 | `make vuln` | govulncheck |
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner and the CI template's carried Python suites |
+| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
 | `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` | Every gate that does not need Docker |
 | `make ci` | The full local gate. A pull request must pass it |
