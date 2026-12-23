@@ -35,6 +35,9 @@ go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 
 ## Run the suite
 
+`NewTPMProvider` and `testDevice` stand for your provider's constructor and
+its test device.
+
 ```go
 package tpmprovider
 

@@ -142,6 +142,10 @@ place.
 
 ```go
 h, err := sealed.OpenIn(ctx, backend)
+if err != nil {
+	return err
+}
+defer h.Destroy()
 ```
 
 `OpenIn` decrypts straight into a new handle's secretmem pages, admitted

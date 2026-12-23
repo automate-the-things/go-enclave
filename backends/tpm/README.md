@@ -36,6 +36,10 @@ if err != nil {
 }
 defer tp.Close()
 sealer, err := enclave.NewSealer(enclave.WithKeyProtector(tp))
+if err != nil {
+	return err
+}
+defer sealer.Destroy()
 ```
 
 The TPM keeps no object and no persistent handle: every call derives the

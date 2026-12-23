@@ -606,7 +606,11 @@ Three different claims, and this package makes only the first two:
    from the toolchain's current source rather than a certified snapshot. A
    green run says the tested paths raised no strict-mode error; it does not
    prove that no path uses a non-approved algorithm, and it is not
-   validation.
+   validation. `make test-fips` covers the root module only: no gate runs a
+   `backends/*` module's tests in strict mode. The TPM provider does not work
+   under `GODEBUG=fips140=only`: its sessions encrypt parameters with AES-128
+   CFB ([TPM Protect](#tpm-protect)), and Go's `crypto/cipher` panics on CFB in
+   that mode, so a seal or an open through the provider panics.
 3. **A validated deployment** is the consumer's configuration: build with
    `GOFIPS140` set to a specific module snapshot version whose CMVP certificate
    status you have checked, and operate it as that module's security policy

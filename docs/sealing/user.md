@@ -147,6 +147,10 @@ if err != nil {
 	return err
 }
 e, err := s.OpenIn(ctx, a) // ErrBudgetExhausted when over budget; value intact
+if err != nil {
+	return err
+}
+defer e.Destroy() // gives the budget back
 ```
 
 `OpenIn` takes any `Backend` and returns a `Handle`. A backend that cannot
@@ -162,6 +166,10 @@ only borrowed and never wiped:
 
 ```go
 v, err := enclave.NewSealedFrom(ctx, e) // e stays open and intact; destroy it yourself
+if err != nil {
+	return err
+}
+defer v.Destroy()
 ```
 
 ## Bound every call with a context
@@ -250,10 +258,13 @@ s, err := enclave.NewSealer(
 if err != nil {
 	return err // *AlgorithmError, or ErrInvalidSealerOption
 }
+defer s.Destroy()
+
 v, err := s.Seal(ctx, key)
 if err != nil {
 	return err
 }
+defer v.Destroy()
 p := v.Parameters() // {AEAD: AES-256-GCM, KEKDerivation: HKDF-SHA-384}
 ```
 
