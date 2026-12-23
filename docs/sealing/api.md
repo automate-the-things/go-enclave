@@ -63,6 +63,9 @@ Every exported symbol of the feature. The contract of each is in
 | `Sealer.Seal`, `SealFrom`, `Mode`, `Destroy` | Seal, seal from an enclave, read the mode, end the sealer. |
 | `Sealed.Open`, `OpenIn`, `Openable`, `IsAlive`, `Parameters`, `Destroy` | Open into locked memory or another backend, probe, report the sealing parameters, release. |
 | `(Mode).String`, `(SealingAEAD).String`, `(KEKDerivation).String` | See above. |
+| `KeyProtector.Protect`, `Unprotect` | `Protect(ctx context.Context, key []byte) (blob []byte, err error)` wraps `key` into a blob; `Unprotect(ctx context.Context, blob, key []byte) error` writes the unwrapped key into `key`. |
+| `RootUnsealer.UnsealRoot` | `UnsealRoot(ctx context.Context, dst []byte) error` writes the root into `dst`, which is `RootKeyBytes` long. |
+| `HealthReporter.Health` | `Health() error` reports whether a sweep took the provider's in-process key material; it must not block. |
 
 ### Errors
 
