@@ -26,60 +26,105 @@ memory and every hardware backend to it ([architecture](architecture.md)).
 Elsewhere the backend still builds: `NewSecretMemory` returns
 `enclave.ErrMemfdSecretUnavailable`, and detection keeps the memory enclave.
 
-## Register it and detect
+## Install
+
+```sh
+go get github.com/jeremyhahn/go-enclave
+```
+
+The backend is part of the root module. It needs Go 1.27.5 or later.
+
+## Register it, detect and import
 
 Nothing registers the backend on import. `main` installs an `Allocator` as
 the process allocator with `SetAllocator`, so the backend and locked memory
-share its one budget, builds the backend over it, registers it, and calls
-`Detect`:
+share its one budget, builds the backend over it, registers it, calls
+`Detect`, and moves material into the backend `Detect` returns:
 
 ```go
-alloc, err := enclave.NewAllocator(16 << 20)
-if err != nil {
-	return err
-}
-if err := enclave.SetAllocator(alloc); err != nil {
-	return err // ErrAllocatorInstalled: a ProcessAllocator call came first
-}
-secretmem, err := enclave.NewSecretMemory(alloc)
-switch {
-case errors.Is(err, enclave.ErrMemfdSecretUnavailable):
-	// Not a Linux build with memfd_secret: locked memory serves.
-case err != nil:
-	return err
-default:
-	if err := enclave.Register(secretmem); err != nil {
-		return err
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	if err := run(context.Background()); err != nil {
+		log.Fatal(err)
 	}
 }
 
-backend, results := enclave.Detect(ctx)
+func run(ctx context.Context) error {
+	alloc, err := enclave.NewAllocator(16 << 20)
+	if err != nil {
+		return err
+	}
+	if err := enclave.SetAllocator(alloc); err != nil {
+		return err // ErrAllocatorInstalled: a ProcessAllocator call came first
+	}
+	secretmem, err := enclave.NewSecretMemory(alloc)
+	switch {
+	case errors.Is(err, enclave.ErrMemfdSecretUnavailable):
+		// Not a Linux build with memfd_secret: locked memory serves.
+	case err != nil:
+		return err
+	default:
+		if err := enclave.Register(secretmem); err != nil {
+			return err
+		}
+	}
+
+	backend, results := enclave.Detect(ctx)
+	for _, r := range results {
+		fmt.Printf("%s rank %d err %v\n", r.Backend, r.Rank, r.Err)
+	}
+
+	material := []byte("example key material")
+	var h enclave.Handle
+	if imp, ok := backend.(enclave.Importer); ok {
+		h, err = imp.Import(ctx, material, enclave.WithPurpose(enclave.PurposeMaterial))
+	} else {
+		// Locked memory, the fallback Detect returns, is not an Importer:
+		// allocate through the Allocator instead.
+		h, err = alloc.New(material)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("handle from %s, %d bytes\n", h.Backend().Name(), h.Size())
+	return h.Destroy()
+}
 ```
 
-Where the host refuses `memfd_secret`, `Detect` returns locked memory, and the
-secretmem `ProbeResult.Err` says why. Construction makes no system call; only
-the probe and `Import` do.
+Run it with `go run .`. On a host with `memfd_secret` it prints:
+
+```text
+linux-secretmem rank 1 err <nil>
+locked-memory rank 0 err <nil>
+handle from linux-secretmem, 20 bytes
+```
+
+Where the host refuses `memfd_secret`, `Detect` returns locked memory, the
+secretmem `ProbeResult.Err` says why, and the handle comes from
+`locked-memory`. Construction makes no system call; only the probe and
+`Import` do.
+
+`Import` needs a purpose. Without `enclave.WithPurpose(enclave.PurposeMaterial)`
+it returns `enclave.ErrInvalidImport`, and it still wipes `material`.
 
 ## Use its handles
 
 A handle is a memory enclave with its material pages in secretmem: it is a
 `ByteAccess` and a `Freezer`, it is returned frozen, and `Destroy` wipes and
 releases it. `WipeAll` sweeps it. `handle.Backend().Name()` is
-`enclave.SecretMemoryBackendName` (`"linux-secretmem"`).
-
-```go
-var h enclave.Handle
-if imp, ok := backend.(enclave.Importer); ok {
-	h, err = imp.Import(ctx, material)
-} else {
-	// Locked memory, the fallback Detect returns, is not an Importer:
-	// allocate through the Allocator instead.
-	h, err = alloc.New(material)
-}
-if err != nil {
-	return err
-}
-```
+`enclave.SecretMemoryBackendName` (`"linux-secretmem"`). The program above
+makes one with `Import`, or with `Allocator.New` when `Detect` returned
+locked memory.
 
 `Import` and `Allocator.New` wipe `material` on every return path. A refused
 `memfd_secret`, `ftruncate`, `mmap` or first touch is a
@@ -114,6 +159,12 @@ and the sealed value stays intact; nothing falls back to locked memory.
 
 Each `*MemfdSecretError` matches `enclave.ErrMemfdSecretUnavailable`; inside
 `Detect`'s results it is wrapped in a `*ProbeError`.
+
+## Test it
+
+Contributors run `make test-linux-secretmem` for the unit tests and
+`make integration-test-linux-secretmem` for the integration suite, which
+needs Docker.
 
 ## Upgrading
 
