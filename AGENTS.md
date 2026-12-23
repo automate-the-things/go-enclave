@@ -29,8 +29,9 @@ rules.
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
 
 Run the package or feature under change, not the whole suite. The unit suite
-needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB and a readable `/proc`, and
-fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
+needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB, and fails at startup without
+it, and a readable `/proc`, without which the tests that read it fail
+([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
 
 ## Rules
 

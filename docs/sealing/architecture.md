@@ -137,8 +137,8 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   `AEAD` wraps inside the device, one with only `ByteAccess` wraps here. Data
   keys (DEKs) are generated and used in this process. When the KEK's handle has
   an `AEAD`, the DEK is handed to the device in clear to be wrapped, and comes
-  back from it at an open. Without it, those keys live in locked
-  memory. In `ModePerOperation` the sealer holds no such key, so the option only
+  back from it at an open. Without the option, the wrapping key and the KEKs
+  live in locked memory. In `ModePerOperation` the sealer holds no such key, so the option only
   feeds the strict-mode check of `WithRequireKeyScheduleErasure`, which refuses
   a configuration where an AES key schedule would stay on the heap.
 - **`SealFrom(ctx, src)`** seals material that already sits in an enclave
@@ -445,7 +445,8 @@ secure-element provider: one is outlined for go-xkms
 ([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
 `NewSealer(WithRootUnsealer(p))`, or `SetSealer`; hardware key-protector
-providers are not part of go-enclave ([scope](../SPEC.md#scope)).
+providers are out of go-enclave's [scope](../SPEC.md#scope), so the TPM and
+TrustZone ones are to leave it.
 
 Sealing is built on go-enclave's
 [locked memory](../memory-enclave/architecture.md#component-boundaries), so a
