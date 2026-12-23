@@ -795,8 +795,10 @@ request and deletes its head, so each batch cuts `row/551-maintenance` again
 from the fetched `main`, commits, opens one pull request and merges it. Two
 maintenance pull requests are never open together.
 
-Dependabot's `dependabot/...` branches are the bot's proposals, never a merge
-source ([Dependabot](#dependabot)).
+The one other dependency branch is a `dependabot/...` branch, for as long as
+its pull request waits to be carried here. That pull request carries
+`needs-owner` and is never merged, and its branch is deleted when the bump is
+carried or declined ([Dependabot](#dependabot)).
 
 A feature row still edits a `go.mod` or a workflow where its own row text
 requires it. That is the feature's branch, not a dependency or CI branch.
@@ -860,7 +862,7 @@ Dependabot alerts and the open bot pull requests, and for each bump it takes:
 
 A version the project does not take is a hold: `// held: <reason>` and the
 owner's word, by the Go modules rule above. The bot's pull request for it is
-closed the same way, pointing at the hold.
+closed the same way, pointing at the hold, and its branch is deleted.
 
 ### Checks per batch
 
