@@ -8,6 +8,25 @@ lies inside the trust boundary. The backend's handles are the root package's
 locked-memory enclaves; it adds `enclave.Confiner`, whose `ConfinesProcess`
 reports true.
 
+## Install
+
+The module has one release so far, `v0.13.0-alpha`:
+
+```sh
+go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha
+```
+
+## Device
+
+Inside an SEV-SNP guest the kernel provides `/dev/sev-guest`, root-only by
+default. Check that it exists and that the process can open it:
+
+```sh
+ls -l /dev/sev-guest
+```
+
+## First run
+
 ```go
 a, err := enclave.NewAllocator(1 << 20)
 // ...
@@ -49,5 +68,19 @@ The backend is not an `enclave.Prober`: `Detect` never selects it, and
 ## Tests
 
 Unit tests drive every detection branch through an unexported seam and run
-`backendtest.TestBackend` on the success seam; no device is needed. The run
-inside a real SEV-SNP guest is a separate, hardware job.
+`backendtest.TestBackend` on the success seam; no device is needed. From the
+repository root, they run with the other backend modules' unit tests:
+
+```sh
+make test-backend-modules
+```
+
+The hardware suite boots a fresh guest per mode and a plain KVM control. It
+runs as root, or with sudo, on an AMD EPYC host. The default,
+`AMDSEV_GUESTS='sev sev-es'`, boots no SNP guest; on an SEV-SNP host name it:
+
+```sh
+sudo make integration-test-amd-sev AMDSEV_GUESTS=snp
+```
+
+A listed mode the host cannot run fails the run.
