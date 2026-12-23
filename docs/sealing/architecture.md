@@ -123,7 +123,7 @@ sequenceDiagram
   S->>S: mu.Lock: publish root + KEK; mu.Unlock
   S->>S: release initSlot; re-check ctx
   S->>S: wrap DEK under KEK (mu.RLock); seal data under DEK, blob as AAD
-  S-->>C: Sealed (data wiped on every path)
+  S-->>C: Sealed (data wiped on every path but a read-only refusal)
 ```
 
 ## Backends and enclave sources
@@ -134,7 +134,9 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
 - **`WithBackend(b)`** chooses where a `ModeRootKey` sealer keeps its long-lived
   keys. The wrapping key and every KEK are imported into `b`; a handle with an
   `AEAD` wraps inside the device, one with only `ByteAccess` wraps here. Data
-  keys (DEKs) never leave this process. Without it, those keys live in locked
+  keys (DEKs) are generated and used in this process. When the KEK's handle has
+  an `AEAD`, the DEK is handed to the device in clear to be wrapped, and comes
+  back from it at an open. Without it, those keys live in locked
   memory. In `ModePerOperation` the sealer holds no such key, so the option only
   feeds the strict-mode check of `WithRequireKeyScheduleErasure`, which refuses
   a configuration where an AES key schedule would stay on the heap.
@@ -332,8 +334,7 @@ A PKCS#11 provider is planned for [go-xkms](https://github.com/jeremyhahn/go-xkm
 not go-enclave: keys on a secure element belong to go-xkms only
 ([SPEC scope](../SPEC.md#scope)). go-enclave ships no secure-element provider
 and gains no module, dependency or code for it. Nothing is decided beyond the
-shape; the questions go-xkms answers before it builds it are on
-[issue #264](../../../../issues/264).
+shape; the questions go-xkms answers before it builds it are open there.
 
 - **Key:** one AES-256 secret key in the token, `CKA_TOKEN`, `CKA_SENSITIVE`,
   `CKA_ENCRYPT` and `CKA_DECRYPT` true, `CKA_EXTRACTABLE` false, found by its
@@ -369,7 +370,7 @@ flowchart LR
   AEADS --> CT["ciphertext (heap)"]
   BLOB --> ENV["Sealed envelope"]
   CT --> ENV
-  SRC -.->|"Seal: wiped on every path"| GONE["zero"]
+  SRC -.->|"Seal: wiped unless refused as read-only"| GONE["zero"]
   ENV -->|"Open / OpenIn"| UNW["blob unwrapped: KEK, or wrapping key for a retired generation"]
   UNW --> DEK2["DEK, fresh, locked"]
   DEK2 --> DEC["AES-256-GCM open, blob as AAD"]
@@ -381,9 +382,12 @@ flowchart LR
   borrow) is read once. The DEK is generated into locked memory, wrapped, and
   the material is sealed under it with the blob as additional authenticated
   data. The DEK is destroyed before the call returns; `Seal` also wipes the
-  caller's slice on every path, `SealFrom` does not touch its source.
+  caller's slice on every path except the refusal of a read-only slice
+  (`ErrSealSourceReadOnly`), which it leaves as it was; `SealFrom` does not
+  touch its source.
 - **Provider calls.** `ModeRootKey` calls the `RootUnsealer` once, at the first
-  seal, then runs on in-process keys (see the sequence above). `ModePerOperation`
+  seal, then runs on the keys it derived: in locked memory, or in the backend
+  `WithBackend` names (see the sequence above). `ModePerOperation`
   calls the `KeyProtector` for the DEK on every seal (`Protect`) and open
   (`Unprotect`); the material never reaches the provider, only the 32-byte DEK.
 - **Open.** The destination is allocated first, with capacity exactly the
@@ -407,7 +411,7 @@ flowchart LR
 | XSalsa20-Poly1305 / ChaCha20-Poly1305 (no key schedule) | Not FIPS-approved. |
 | A hand-written AES whose schedule lives in locked memory | Unvalidated, unreviewed cryptography; a worse class of defect than the bounded heap exposure it removes. |
 | Shipping a `crypto.Decrypter` + signer composition | A generic adapter cannot know a device's guarantees. Each device gets its own provider, in its own module under `backends/` or outside go-enclave, held to the conformance suite. Confidentiality-only providers (bare RSA-OAEP) do not satisfy the seam. |
-| Unmarshalling foreign sealed bytes | Would make an internal, unversioned, process-scoped format accidentally permanent. There is no constructor that accepts sealed bytes. |
+| Unmarshalling foreign sealed bytes | Would make an internal, process-scoped format accidentally permanent. There is no constructor that accepts sealed bytes. |
 | Re-keying silently after a shutdown sweep | The next seal would succeed and old values would fail as `ErrSealedAuthentication`, presenting a lifecycle bug as an attack. The sealer fails closed with `ErrSealerWiped`. |
 | Sweeping `Sealed` values in `WipeAll` | They hold no locked pages; in `ModePerOperation` they remain legitimately openable. `Openable` reports the state instead. |
 | `WithProvider(any)` + `WithMode`, checked at construction | A mode/interface mismatch compiled and surfaced only at boot as an error. Typed options make it a compile error and leave one way to configure a sealer. |
