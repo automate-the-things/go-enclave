@@ -1,6 +1,6 @@
 # Provider conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -57,7 +57,8 @@ at the next boundary once `ctx` ends.
    pages, recovers it into a second locked mapping, destroys that mapping, and
    searches every readable mapping that can hold a runtime copy — anonymous,
    writable, memfd, `/dev/shm`, `/dev/zero` and unlinked (via `/proc/self/maps`
-   and `/proc/self/mem`) — for the whole needle outside its home; unreadable
+   and `/proc/self/mem`) — for the whole needle and each of its halves outside
+   its home; unreadable
    mappings, read-only views of on-disk files and `[vvar]`/`[vsyscall]` are
    skipped, and an `EIO` on a guard page is stepped over. Any other read error
    fails the whole sweep, which is relisted and retried; if every attempt
