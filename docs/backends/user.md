@@ -164,7 +164,8 @@ Arm through the Linux TEE driver (`/dev/tee0`), in pure Go
 ([design](architecture.md#arm-trustzone)). It needs Linux, an OP-TEE kernel driver
 and the trusted application whose interface engineering describes
 ([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
-`Connect` returns `*armtrustzone.PlatformError`. Its handles are byte-access memory
+`Connect` returns `*armtrustzone.PlatformError` (with `WithVaultGroup`, the
+group check runs first and can return `*VaultGroupError`). Its handles are byte-access memory
 enclaves filled from the TEE's random number generator. Install it with
 `go get github.com/jeremyhahn/go-enclave/backends/armtrustzone@v0.13.0-alpha`.
 
@@ -226,17 +227,22 @@ the group or a database cannot be read. The check reads those local files
 only, not NSS sources such as LDAP or sssd: keep the vault group and its
 account in the local files. Give the group no password (`!` in
 `/etc/gshadow`): with one, `newgrp` admits any account that knows it, and
-the check does not read `/etc/gshadow`. `Close` waits for an `Import` whose
-store is in flight, with no bound if the trusted application hangs. A full
-store is `ErrVaultFull`, an item outside 1 to 4096 bytes
+the check does not read `/etc/gshadow`. `Close` waits for every call in
+flight, an `Import`'s store included, and has no time limit if the trusted
+application hangs. A full store is `ErrVaultFull`, an item outside 1 to 4096 bytes
 `ErrVaultItemSize`, and an item the vault no longer holds
 `ErrVaultItemUnknown`.
 
 The vault's boundary is the service account: every process in the group can
 list and fetch the group's items. Binding items to one executable waits on
 the Linux TEE core, which refuses the application logins today.
-`enclave.WipeAll` does not reach vault items; `Sweep` (which never waits) or
-`Close` wipes them. The vault TA ships from trusted-firmware `v0.5.2-alpha`;
+`enclave.WipeAll` wipes vault items only when the connected `*Backend` or
+`*VaultBackend` is itself registered. It does not reach them through a
+registered `Connector` or from an unregistered backend: there, call `Sweep` or
+`Close`. Check the error `Close` returns. An item whose wipe failed stays in
+the vault, readable by the group, until the device reboots, the trusted
+application's instance ends or the vault's maintenance identity wipes it; its
+handle can no longer remove it. The vault TA ships from trusted-firmware `v0.5.2-alpha`;
 the test fixture is pinned to `v0.4.2-alpha`, which has no vault TA, so the
 vault path has run only against the fake TEE
 ([vault storage](architecture.md#arm-trustzone-vault-storage)).
@@ -296,8 +302,9 @@ if err := enclave.Register(b); err != nil {
 
 `New` returns the backend only when the guest kernel answers for SNP, through
 `/dev/sev-guest` or else the configfs-tsm `sev_guest` provider, and the
-guest's policy forbids debugging. On the host, in a plain KVM guest and in an
-SEV or SEV-ES guest without SNP it returns a nil backend and a
+guest's policy forbids debugging. On the host, in a plain KVM guest, in an SEV
+or SEV-ES guest without SNP, in an SNP guest whose policy allows debugging and
+on any system but Linux it returns a nil backend and a
 `*amdsev.GuestError`, and nothing claims confinement. It is no `Prober`, so
 `Detect` never selects it. To require the claim, test the backend for
 `enclave.Confiner`:
@@ -376,7 +383,7 @@ claims confinement. Attestation and confidential-VM sealing are go-xkms's
 | `*armtrustzone.VaultGroupError` | The vault group given to `WithVaultGroup` is not in `/etc/group`, the group or account database cannot be read, or an account other than the process's own is in the group. Correct the group: the check fails closed, and no session opens until it passes. |
 | `amdsev.ErrSNPGuestUnavailable`, `*GuestError` `Op` `open` on `/dev/sev-guest` | The device is missing (`ENOENT`: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP) or refused this process (`EACCES`: it is root-only by default). Give the process read-write access to the device: run as root, or grant its group through a udev rule. Run it inside an SEV-SNP guest whose kernel has `CONFIG_SEV_GUEST`. The configfs-tsm step creates a directory under `/sys/kernel/config/tsm/report`, which normally needs root. `Next` carries the configfs-tsm step's refusal. |
 | `*GuestError` `Op` `report` | `SNP_GET_REPORT` failed, or the firmware answered with a non-zero status or a report of the wrong size (`ErrReportRefused`). Check the guest kernel and the host firmware. |
-| `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. |
+| `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. When the report came from configfs-tsm, this error is the `Next` of the device step's: match it with `errors.Is(err, amdsev.ErrDebugPolicy)`. |
 | `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read. It is the device step's `Next`. |
 | `*GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux SEV-SNP guest can run it. |
 | `enclave.ErrAllocatorNotConstructed` from `amdsev.New` or `inteltdx.New` | `New` got a nil allocator. Pass one from `enclave.NewAllocator`. |

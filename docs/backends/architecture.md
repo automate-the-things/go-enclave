@@ -262,7 +262,7 @@ purpose fixes the contract of the handle `Import` returns:
 | Invalid backend | `ErrInvalidBackend` for a nil or typed-nil backend or an invalid name, as `ErrInvalidProvider` treats a nil provider: a lost configuration step, never a request for the default. |
 | Default | `"locked-memory"` (`LockedMemoryBackendName`), in the map from the start as a static value, not through `init`. It cannot be registered again. |
 | Name | A configuration and registry label, not an instance identity. Two instances may share a name (two devices of one module; an `Allocator` and the default), and at most one is registered. A handle's identity is the value `h.Backend()` returns; `Lookup(h.Backend().Name())` returns it only when the registered instance made `h`. |
-| Unregister | None, so a configuration binding is stable: once `main` registers a backend, every `Lookup` of that name, from any subsystem and at any time, resolves to the same instance, and a component that read `backend: tdx` at startup cannot later be handed a different backend under it. A backend's lifetime is its owner's: closing it is the module's own API, after which its handles report destroyed; the registry keeps only the reference. Tests use injection, or a unique name. |
+| Unregister | None, so a configuration binding is stable: once `main` registers a backend, every `Lookup` of that name, from any subsystem and at any time, resolves to the same instance, and a component that read `backend: tdx` at startup cannot later be handed a different backend under it. A backend's lifetime is its owner's: closing it is the module's own API, which says what becomes of its handles (arm-trustzone's `Close` wipes vault items and leaves `Random` handles usable); the registry keeps only the reference. Tests use injection, or a unique name. |
 | Cost | A map read under a read lock. Selection happens at configuration time, never on a borrow. |
 
 Registration is optional. A backend passed by `WithBackend(b)` is used
@@ -624,7 +624,10 @@ The `*VaultBackend` is an `Importer`.
    enclave is destroyed and no handle is returned.
 4. Calls to the TA are serialized on the session. A caller waiting for the
    session leaves with its context's error as soon as the context ends. A
-   cancelled `ctx` during a call issues `TEE_IOC_CANCEL`.
+   `ctx` that ends during a call issues `TEE_IOC_CANCEL`, but the call returns
+   only when the trusted application answers, and a command that finished
+   anyway keeps its result. `Connect` and a vault handle's `WithBytes`,
+   `EqualTo` and `Destroy` take no context, so a caller cannot cancel them.
 5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
    `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
    when any account other than the effective uid's is in the group, by the
@@ -643,12 +646,17 @@ The `*VaultBackend` is an `Importer`.
    `ErrVaultFull`, a size outside 1 to 4096 bytes `ErrVaultItemSize` and an
    item the vault does not hold `ErrVaultItemUnknown`.
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
-   handles, and never waits: a handle a call in flight holds, or an item
-   whose wipe finds the vault session busy or fails, counts as held.
-8. `Close` wipes the live vault items, waiting out a read in flight on each
-   and waiting for the vault session within the wipe bound, ends the
-   sessions and closes the device. It waits out a call in flight and is
-   idempotent; later calls return `ErrBackendClosed`.
+   handles. It waits for no lock: a handle a call in flight holds, or an item
+   whose wipe finds the vault session busy or fails, counts as held. It runs
+   one WIPE for each item and `ctx` does not shorten them; each is cancelled
+   after 30 seconds and returns when the trusted application answers.
+8. `Close` wipes the live vault items, waiting out a read in flight on each,
+   ends the sessions and closes the device. Each wipe has 30 seconds to get the
+   vault session and finish; then it is cancelled. `Close` as a whole has no
+   time limit: it waits for the trusted application to answer the cancel, and
+   for any call in flight. An item whose wipe fails stays in the vault, and
+   `Close` returns the failure. A second `Close` changes nothing; it and later
+   calls that reach a trusted application return `ErrBackendClosed`.
 
 ### arm-trustzone trust boundary
 
@@ -830,7 +838,8 @@ instead, which fetches and builds several GB on its first run.
 - A `RootUnsealer`: the `KeyProtector` serves `ModePerOperation` only.
 - `Attester` or `Confiner`.
 - Run on any platform but Linux: elsewhere `Connect` returns a
-  `*PlatformError` before any device I/O.
+  `*PlatformError` before any device I/O (with `WithVaultGroup`, the group
+  check runs first and can return `*VaultGroupError`).
 - Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
 - Hold `Random`'s bytes in the secure world: the vault has no random
   command, so they stay in locked normal-world pages.
