@@ -1,6 +1,6 @@
 # Linux secretmem backend — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -127,19 +127,20 @@ holds.
 
 | Failure | Where | Error |
 |---|---|---|
-| `memfd_secret` unimplemented or disabled (`ENOSYS`), filtered (`EPERM`), out of descriptors (`EMFILE`, `ENFILE`) or memory (`ENOMEM`) | probe, construction | `*MemfdSecretError{Cause}` matching `ErrMemfdSecretUnavailable`; `Cause` is the `*os.SyscallError` |
-| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused, `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, construction | the same, `Cause` naming the call |
-| A page fault at first touch (`SIGBUS` caught as a panic) | probe, construction | the same, its `Cause` the recovered fault as an error |
+| `memfd_secret` unimplemented or disabled (`ENOSYS`), filtered (`EPERM`), out of descriptors (`EMFILE`, `ENFILE`) or memory (`ENOMEM`) | probe, `Import`, `OpenIn` | `*MemfdSecretError{Cause}` matching `ErrMemfdSecretUnavailable`; `Cause` is the `*os.SyscallError` |
+| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused, `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, `Import`, `OpenIn` | the same, `Cause` naming the call |
+| A page fault at first touch (`SIGBUS` caught as a panic) | probe, `Import`, `OpenIn` | the same, its `Cause` the recovered fault as an error |
 | Non-Linux build, or a Linux architecture without the syscall | `NewSecretMemory` | `ErrMemfdSecretUnavailable` with no cause |
-| Budget refused by an `Allocator` | construction | the existing `*BudgetError` |
+| Budget refused by an `Allocator` | `Import`, `OpenIn` | the existing `*BudgetError` |
 | Anonymous guard reservation refused; `MADV_DONTDUMP`, `MADV_DONTFORK`, the canary fill or a guard `mprotect` failed; the final freeze refused | `Import`, `OpenIn` | the memory enclave's existing `*LockedMemoryError`, matching `ErrLockedMemoryUnavailable` |
 | `mprotect`, `munmap` refused; canary mismatch | `Freeze`, `Destroy` | the memory enclave's existing `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrEnclaveCorrupted` |
 
 A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and the
-memory enclave stays selected. Construction never falls back to the memory
-enclave: a backend that probed usable and then fails returns its error
+memory enclave stays selected. `Import` and `OpenIn` never fall back to the
+memory enclave: a backend that probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
-and the budget it charged is refunded.
+and the budget it charged is refunded, unless a refused `munmap` leaves the
+pages held until `WipeAll` releases them.
 
 ## Decisions
 

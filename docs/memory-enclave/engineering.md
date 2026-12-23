@@ -1,6 +1,6 @@
 # Locked-memory enclaves — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -9,22 +9,23 @@ All in package `enclave` (import path `github.com/jeremyhahn/go-enclave`).
 
 | Identifier | Contract |
 |---|---|
-| `NewMemory(data []byte) (ByteAccess, error)` | Moves `data` in and **wipes the caller's slice on every return path**. Result is frozen read-only. Each constructor returns its enclave as a `ByteAccess`, and a nil interface on failure. |
+| `NewMemory(data []byte) (ByteAccess, error)` | Moves `data` in and **wipes the caller's slice on every return path**, except a read-only `data`, which it refuses with `ErrSourceReadOnly` and leaves as it was. Result is frozen read-only. Each constructor returns its enclave as a `ByteAccess`, and a nil interface on failure. |
 | `NewMemoryCopy(src []byte) (ByteAccess, error)` | Copies `src` in and leaves it **untouched on every path**. Result is frozen. The heap copy in `src` is the caller's to wipe. |
 | `NewMemorySized(n int) (ByteAccess, error)` | `n` zeroed, **writable** bytes to fill through `WithBytes`; call `Freeze`, through the `Freezer` capability (`As`), when the fill is done. |
-| `ByteAccess.WithBytes(fn func([]byte) error) error` | The only access. Holds the read lock across `fn`; returns `fn`'s error. A nil `fn` is `ErrNilFunc`. |
+| `ByteAccess.WithBytes(fn func([]byte) error) error` | The only access. Holds the read lock across `fn`; returns `fn`'s error. A nil `fn` is `ErrNilFunc` on a live enclave. |
 | `ByteAccess.EqualTo(other []byte) (bool, error)` | Compare under the read lock; a destroyed enclave returns `ErrEnclaveDestroyed`. Time does not depend on the contents but does reveal whether the lengths differ. |
 | `Handle.Size() int` / `Handle.IsAlive() bool`; `String() string` | Locked accessors; `String`, not an interface method, is what `%v`, `%s` and `%#v` print, and never prints the material. |
 | `Freezer.Freeze() error`, reached with `As(e, &f)` | `mprotect` the data read-only. Idempotent, irreversible, waits out borrows. |
 | `Handle.Destroy() error` | Wipe, verify, unlock, unmap; idempotent. See below. |
 | `Handle.Backend() Backend` | The `Allocator` that admitted the enclave, else `DefaultBackend()` ([backends](../backends/engineering.md)). |
 | `LockedSize(n int) int64` | Locked bytes an `n`-byte enclave costs (page-rounded); `0` for an impossible size. |
-| `CoreDumpsDisabled() error` | What the last `HardenProcess` did to `RLIMIT_CORE`: `nil` when lowered to zero (soft and hard), else a `*CoreDumpLimitError`; `ErrCoreDumpLimitNotApplied` before one has run. |
+| `CoreDumpsDisabled() error` | What the last `HardenProcess` did to `RLIMIT_CORE`: `nil` when lowered to zero (soft and hard), else a `*CoreDumpLimitError`; `ErrCoreDumpLimitNotApplied` before one has run (on Windows, always `ErrCoreDumpLimitUnsupported`). |
 | `HardenProcess() (ProcessHardening, error)` | Opt-in, never called by the package. Lowers `RLIMIT_CORE` to 0/0 where it exists (all but Windows) and, on Linux, sets `prctl(PR_SET_DUMPABLE, 0)`; each read back. Windows: `ErrProcessHardeningUnsupported`. |
 | `ProcessHardening{NotDumpable, CoreDumpsDisabled bool}` | What `HardenProcess` verified in effect. |
 | `ProcessHardeningError{Cause error}` | A refused or ineffective hardening step, the first that failed. Matches `ErrProcessHardeningFailed`; `Unwrap` reaches the `prctl` error or a `*CoreDumpLimitError`. |
 | `CoreDumpLimitError{Cause error}` | A refused `setrlimit`, or a read-back that is not 0/0. Matches `ErrCoreDumpLimitFailed`. |
 | `Wipe(b []byte)` | Best-effort zeroing of an ordinary heap slice. |
+| `KeyScheduleErasure() bool` | Whether AES key schedules and HKDF temporaries are erased after use: true only in a `GOEXPERIMENT=runtimesecret` build on linux/amd64 or linux/arm64 (not Android) ([sealing](../sealing/engineering.md#erasure-under-runtimesecret)). |
 | `LockedMemoryError{Cause error}` | Matches `ErrLockedMemoryUnavailable`; `Unwrap` reaches the syscall error. |
 | `UnwipedReleaseError{Cause error}` | Matches `ErrReleasedWithoutWipe`; `Unwrap` reaches the `mprotect` refusal. |
 
@@ -47,7 +48,8 @@ replacements are in [Upgrading](../README.md#upgrading).
    rather than being dropped. No failure path unmaps or wipes any other
    enclave — only that enclave's `Destroy`, or an explicit `WipeAll`, does.
 2. **Constructors wipe or preserve their source exactly as documented** —
-   `NewMemory` wipes on every path including refusal; `NewMemoryCopy`
+   `NewMemory` wipes on every path including refusal, except a read-only
+   source it refuses with `ErrSourceReadOnly` untouched; `NewMemoryCopy`
    never writes `src`.
 3. **Borrows are safe against `Destroy`, `Freeze` and `WipeAll`.** Each of those
    needs the write lock (the sweep only `TryLock`s it), so pages are never
@@ -78,14 +80,15 @@ replacements are in [Upgrading](../README.md#upgrading).
 | Error | Returned by | Meaning / fail-closed behavior |
 |---|---|---|
 | `ErrEmptyEnclave` | `NewMemory`, `NewMemoryCopy` | Zero-length material; nothing mapped. |
+| `ErrSourceReadOnly` | `NewMemory` | `data` is memory this process cannot write, such as a frozen enclave's view inside its `WithBytes`. Checked first; `data` is left as it was and nothing is mapped. Use `NewMemoryCopy`. |
 | `ErrInvalidSize` | `NewMemorySized` | `n <= 0` or too large to map (data + two guard pages overflow `int`); decided before `mmap`. |
 | `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again) **only if the error does not also match `ErrReleasedWithoutWipe`** — see below. |
 | `ErrEnclaveDestroyed` | `WithBytes`, `EqualTo`, `Freeze` | Material gone (destroyed, swept, or wiped-but-held). |
-| `ErrNilFunc` | `WithBytes` | `fn` is nil on an enclave that exists, live, destroyed or swept (checked before the destroyed check); nothing is borrowed. |
+| `ErrNilFunc` | `WithBytes` | `fn` is nil on a live enclave; nothing is called. A destroyed, swept or wiped-but-held enclave returns `ErrEnclaveDestroyed` instead (checked first). |
 | `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy` only | `mprotect` denied on a frozen enclave, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
 | `ErrEnclaveCorrupted` | `Destroy`; also counted by the next `WipeAll` | Canary or guard mismatch. See below. |
 | `ErrCoreDumpLimitUnsupported` | `CoreDumpsDisabled` | Windows: no process-wide core-dump limit exists. |
-| `ErrCoreDumpLimitNotApplied` | `CoreDumpsDisabled` | `HardenProcess` has not run; importing the package leaves `RLIMIT_CORE` alone. |
+| `ErrCoreDumpLimitNotApplied` | `CoreDumpsDisabled` | `HardenProcess` has not run (not Windows); importing the package leaves `RLIMIT_CORE` alone. |
 | `ErrCoreDumpLimitFailed` (`*CoreDumpLimitError`) | `CoreDumpsDisabled`; `HardenProcess` (as its `Cause`) | `setrlimit(RLIMIT_CORE)` refused, or the read-back is not 0/0. |
 | `ErrProcessHardeningUnsupported` | `HardenProcess` | Windows: neither step exists, nothing applied. |
 | `ErrProcessHardeningFailed` (`*ProcessHardeningError`) | `HardenProcess` | `PR_SET_DUMPABLE` or the `RLIMIT_CORE` step refused, or its read-back disagrees; the steps that took are still reported. |
