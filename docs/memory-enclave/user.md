@@ -14,6 +14,12 @@
   `4`); a sealer needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
   `--ulimit memlock=<soft>:<hard>` for a container, or `CAP_IPC_LOCK` on
   Linux.
+- `CAP_IPC_LOCK` lifts the limit only in the initial user namespace. In a
+  rootless container, or where `/proc/self/uid_map` cannot be read, a finite
+  soft limit still binds: raise the limit itself.
+- `mlock` keeps pages out of swap, not out of a hibernation image or a VM
+  snapshot: disable hibernation and restrict snapshots on hosts that hold
+  keys.
 - On AIX, Solaris and illumos `mlock` needs privilege; an unprivileged process
   cannot create enclaves there.
 
