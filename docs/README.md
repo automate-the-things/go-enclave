@@ -54,7 +54,7 @@ Each is its own Go module and requires the root module, never the reverse.
 
 | Page | What it covers |
 |---|---|
-| [build and release](build-and-release/engineering.md) | How a change is built and gated, and how a signed release is cut, verified and published |
+| [build and release](build-and-release/engineering.md) | How a change is built and gated, how a signed release is cut, verified and published, and when a green push to `main` is tagged and published as an `-alpha` pre-release |
 | [integration coverage](../test/integration/COVERAGE.md) | Which integration test covers which feature |
 | [reference](reference/README.md) | The standards the code implements, copied and indexed by implementing symbol |
 
@@ -153,9 +153,13 @@ release that removes each API adds its migration steps here.
 repository: the i.MX 95 EdgeLock Enclave holds keys only, so it moved to
 [go-xkms](https://github.com/jeremyhahn/go-xkms) ([SPEC scope](SPEC.md#scope)).
 On the i.MX 95, go-enclave's backend is `backends/armtrustzone`
-(TrustZone/OP-TEE), but today it holds bytes in normal-world memory, readable
-by the process and kernel; secure-world storage (the vault trusted
-application) is planned.
+(TrustZone/OP-TEE). Its `Random` handles are normal-world memory, readable by
+the process and kernel. On `main`, a backend connected with `WithVaultGroup`
+can also [keep items in the vault](backends/user.md#keep-items-in-the-vault):
+`VaultBackend.Import` stores material in the secure-world RAM of
+trusted-firmware's vault trusted application, and each use reads it into a
+locked normal-world buffer that is destroyed afterwards. That path has run
+only against a fake TEE, and the module's `v0.13.0-alpha` tag does not have it.
 
 #### Go version
 
