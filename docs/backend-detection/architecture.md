@@ -126,9 +126,11 @@ as the backend wrote them, and the backend name in a `ProbeError` is quoted.
 
 - The root module ships two backends: locked memory (rank 0) and
   [linux-secretmem](../linux-secretmem/architecture.md) (rank 1), which `main`
-  registers itself. No backend module in this repository is a `Prober` yet:
-  the arm-trustzone backend is planned at rank 2
-  ([design](../backends/arm-trustzone-design.md)). With no hardware backend registered, detection
+  registers itself. Of the backend modules, the arm-trustzone module's
+  connected `*Backend` is a `Prober` of rank 2
+  ([design](../backends/arm-trustzone-design.md)). The `amdsev` and
+  `inteltdx` backends are not Probers, so `Detect` never selects them. With
+  no hardware backend registered, detection
   selects linux-secretmem if `main` registered it and the host allows
   `memfd_secret`, and locked memory otherwise.
 - Attestation is out of scope: `Detect` neither attests nor compares
