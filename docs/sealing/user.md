@@ -1,6 +1,6 @@
 # Sealing and the provider seam — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Choose the type by access pattern
@@ -228,6 +228,8 @@ The TPM provider is its own module (`go get
 github.com/jeremyhahn/go-enclave/backends/tpm`), Linux only. It seals each key
 under a parent derived from the owner hierarchy and keeps nothing in the TPM;
 clearing the TPM makes every earlier blob fail with `ErrSealedAuthentication`.
+The TPM and TrustZone providers are planned to move to go-xkms
+([SPEC](../SPEC.md#features), keyprotector-providers).
 
 **Troubleshooting `/dev/tpmrm0`.** `tpm.Open` returning `ErrDeviceUnavailable`
 with "permission denied" means the process may not open the resource manager.

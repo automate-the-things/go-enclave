@@ -1,6 +1,6 @@
 # Backends — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > The backend seam. The declarations in [backend.go](../../backend.go) and [errors.go](../../errors.go) are canonical; exact signatures are in [engineering.md](engineering.md#interface-signatures) and the conformance suite is [backend-conformance](../backend-conformance/architecture.md). Conflicts with this document are defects.
 
 ## Problem
@@ -155,7 +155,7 @@ its `ByteAccess`.
     TPM support in this repository is a `KeyProtector` provider, the nested
     module `backends/tpm` ([hardware providers](../sealing/hardware-providers.md#tpm-provider)).
 
-Two backends ship beside the locked-memory default:
+Four backends ship beside the locked-memory default:
 
 - The [secretmem backend](../linux-secretmem/architecture.md)
   (`NewSecretMemory`, in this module) is locked memory in `memfd_secret(2)`
@@ -164,9 +164,15 @@ Two backends ship beside the locked-memory default:
 - The [arm-trustzone backend](arm-trustzone-design.md) (the nested module
   `backends/armtrustzone`) reaches a trusted application in OP-TEE. Its
   `Prober` ranks 2. Its handles are `ByteAccess` memory enclaves filled with
-  random bytes from the secure world by its native `Random`. It is no
-  `Importer`, so `OpenIn` and `WithBackend` refuse it with a
-  `*CapabilityError`. Its key sealing is a separate `KeyProtector`.
+  random bytes from the secure world by its native `Random`. Its `*Backend`
+  is no `Importer`, so `OpenIn` and `WithBackend` refuse it with a
+  `*CapabilityError`. With a vault group, its `*VaultBackend` is an
+  `Importer` too. Its key sealing is a separate `KeyProtector`.
+- The [amd-sev-snp backend](amd-sev-snp.md) (the nested module
+  `backends/amdsev`, named `"sev-snp"`) and the
+  [intel-tdx backend](intel-tdx.md) (the nested module `backends/inteltdx`,
+  named `"tdx"`) are `Importer`s that claim `Confiner`. Their handles are the
+  root's locked-memory enclaves. Neither is a `Prober`.
 
 ### Opaque operations
 
@@ -555,7 +561,7 @@ is the same. The sketch shows the seam's mechanics only. go-enclave's TDX
 backend is the nested module `backends/inteltdx` ([design](intel-tdx.md)):
 `inteltdx.New(a)` proves a trust domain through `/dev/tdx_guest`
 (`TDX_CMD_GET_REPORT0`, a TDX report type and the `DEBUG` attribute clear) and
-returns an `Importer` that claims `Confiner`, registered as `"tdx"` and no
+returns an `Importer` that claims `Confiner`, named `"tdx"` and no
 `Prober`. Unlike the sketch, it does not attest, because attestation is
 go-xkms's. Its handles
 are the root's locked-memory enclaves, which inside a trust domain are
@@ -680,7 +686,9 @@ along with [locked memory](../memory-enclave/architecture.md#component-boundarie
 Hardware support ships as nested modules, each with its own `go.mod` that
 requires the root module and never the reverse:
 [`backends/armtrustzone`](../../backends/armtrustzone) (a backend and a
-`KeyProtector`) and [`backends/tpm`](../../backends/tpm) (a `KeyProtector`).
+`KeyProtector`), [`backends/amdsev`](../../backends/amdsev) and
+[`backends/inteltdx`](../../backends/inteltdx) (backends), and
+[`backends/tpm`](../../backends/tpm) (a `KeyProtector`).
 A hardware module implements this seam rather than extending it. This module
 carries attestation evidence as `Evidence` and never parses or appraises it.
 
