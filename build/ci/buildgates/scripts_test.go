@@ -725,7 +725,7 @@ var toolOutputs = []struct {
 	{"govulncheck", "v1.8.0", "Go: go1.27.1\nScanner: govulncheck@v1.8.0\nDB: https://vuln.go.dev"},
 	{"cyclonedx-gomod", "v1.12.0", "Version:\tv1.12.0\nModuleSum:\th1:x\nGoVersion:\tgo1.27.5\nOS:\t\tlinux\nArch:\t\tamd64"},
 	{"trivy", "v0.75.0", "Version: 0.75.0\nVulnerability DB:\n  Version: 2"},
-	{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net"},
+	{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net"},
 }
 
 // pinBinary pins the SHA-256 of the file at p as the binary hash of tool on
@@ -771,10 +771,10 @@ func TestScriptsToolResolve_FailsClosedOnAnythingElse(t *testing.T) {
 		{name: "unversioned gosec", tool: "gosec", version: "v2.29.0", output: "Version: dev\nGit tag: ", wantMsg: "does not report a version"},
 		{name: "unversioned trivy", tool: "trivy", version: "v0.75.0", output: "Version: dev", wantMsg: "does not report a version"},
 		{name: "unparseable", tool: "staticcheck", version: "v0.8.1", output: "staticcheck (devel)", wantMsg: "does not report a version"},
-		{name: "shellcheck from another distro", tool: "shellcheck", version: "v0.11.0", output: "ShellCheck - shell script analysis tool\nversion: 0.10.0", wantMsg: "is v0.10.0, but the Makefile pins v0.11.0"},
+		{name: "shellcheck from another distro", tool: "shellcheck", version: "v0.12.0", output: "ShellCheck - shell script analysis tool\nversion: 0.10.0", wantMsg: "is v0.10.0, but the Makefile pins v0.12.0"},
 		{name: "built by another Go", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOLCHAIN": "go1.28.0"}, wantMsg: "was built with 'go1.27.1', but this module's toolchain is go1.28.0"},
 		{name: "absent", tool: "govulncheck", version: "v1.8.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
-		{name: "absent shellcheck", tool: "shellcheck", version: "v0.11.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
+		{name: "absent shellcheck", tool: "shellcheck", version: "v0.12.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
 		{name: "TOOL_INSTALL unset", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOL_INSTALL": ""}, wantMsg: "TOOL_INSTALL must be 0"},
 		{name: "TOOL_INSTALL yes", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOL_INSTALL": "yes"}, wantMsg: "TOOL_INSTALL must be 0"},
 		{name: "unknown tool", tool: "sh", version: "v1.0.0", output: "", wantMsg: "unknown tool"},
@@ -809,7 +809,7 @@ func TestScriptsToolResolve_FailsClosedOnAnythingElse(t *testing.T) {
 func TestScriptsToolResolve_ArchiveToolOnPathMustHashToThePin(t *testing.T) {
 	for _, tc := range []struct{ tool, version, output string }{
 		{"trivy", "v0.75.0", "Version: 0.75.0"},
-		{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0"},
+		{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			bin := t.TempDir()
@@ -1269,7 +1269,7 @@ func sha256Hex(t *testing.T, p string) string {
 func TestScriptsToolResolve_ArchiveToolsAreTrustedOnlyThroughPinnedHashes(t *testing.T) {
 	requireLinuxInstallPath(t)
 	for _, tc := range []struct{ tool, version, output, prefix string }{
-		{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0", "SHELLCHECK"},
+		{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0", "SHELLCHECK"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "curl.log")
@@ -1360,7 +1360,7 @@ func TestScriptsToolResolve_UsesAVerifiedCopyOnPath(t *testing.T) {
 	t.Run("archive tool", func(t *testing.T) {
 		log := filepath.Join(t.TempDir(), "curl.log")
 		bin := fakeCurlDir(t, "not the release", log)
-		onPath := fakeTool(t, bin, "shellcheck", "ShellCheck - shell script analysis tool\nversion: 0.11.0")
+		onPath := fakeTool(t, bin, "shellcheck", "ShellCheck - shell script analysis tool\nversion: 0.12.0")
 		tools := t.TempDir()
 		env := toolEnv(t, bin, map[string]string{"TOOL_INSTALL": "1", "TOOLS_DIR": tools})
 		pinned := mergeEnv(env, map[string]string{
@@ -1368,13 +1368,13 @@ func TestScriptsToolResolve_UsesAVerifiedCopyOnPath(t *testing.T) {
 			"SHELLCHECK_BIN_SHA256_LINUX_ARM64": sha256Hex(t, onPath),
 		})
 
-		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "shellcheck", "v0.11.0")
+		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "shellcheck", "v0.12.0")
 		if _, err := os.Stat(log); !ok || strings.TrimSpace(out) != onPath || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("did not use the copy on PATH matching the pinned hash (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
 		// The same self-reported version with other bytes is downloaded
 		// instead, and the tampered download refused.
-		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "shellcheck", "v0.11.0")
+		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "shellcheck", "v0.12.0")
 		if _, err := os.Stat(log); ok || err != nil || !strings.Contains(out, "CHECKSUM MISMATCH") {
 			t.Fatalf("trusted a copy on PATH on its self-reported version (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
@@ -2680,7 +2680,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	}
 
 	// lint-scripts resolves shellcheck on PATH; its operands are literal.
-	operandLogger(t, fakes, "shellcheck", log, "[ \"$1\" = --version ] && printf 'version: 0.11.0\\n'\nexit 0\n")
+	operandLogger(t, fakes, "shellcheck", log, "[ \"$1\" = --version ] && printf 'version: 0.12.0\\n'\nexit 0\n")
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
