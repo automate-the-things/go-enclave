@@ -192,7 +192,7 @@ a TA without them, `Connect` and `Random` work but the first seal fails with a
 ## amd-sev-snp
 
 `github.com/jeremyhahn/go-enclave/backends/amdsev` is the backend for a
-process inside an AMD SEV-SNP guest ([design](amd-sev-snp.md)). Its handles
+process inside an AMD SEV-SNP guest ([design](architecture.md#amd-sev-snp)). Its handles
 are the root's locked-memory enclaves, drawn on the allocator you give it;
 what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
