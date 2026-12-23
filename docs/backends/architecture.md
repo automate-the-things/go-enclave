@@ -350,7 +350,8 @@ in [locked-memory-budget](../locked-memory-budget/architecture.md).
   wiped, since it may be frozen. Material that never leaves its device cannot
   be sealed here; exporting it wrapped is the device's own feature, reached
   through its native interface.
-- **A frozen source.** `Seal` and `NewSealed` wipe `data` on every path. A
+- **A frozen source.** `Seal` and `NewSealed` wipe `data` on every path except the refusal
+  of a read-only slice. A
   `data` that is a view into a frozen enclave (passed from inside `WithBytes`)
   makes that wipe fault, and a fault on a protected page kills the process.
   `Seal` first probes `data`: it writes each end back unchanged with
@@ -625,8 +626,9 @@ The `*VaultBackend` is an `Importer`.
    cancelled `ctx` during a call issues `TEE_IOC_CANCEL`.
 5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
    `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
-   unless the group's only member, by member list and by primary gid, is the
-   effective uid's account; a missing group or an unreadable database is a
+   when any account other than the effective uid's is in the group, by the
+   member list of every group record with the gid or by primary gid; a group
+   with no members is accepted. A missing group or an unreadable database is a
    refusal too. It then opens a second session, on the vault TA's UUID with
    `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
    the option no vault session opens, `*Backend` implements no `Import`
@@ -641,7 +643,7 @@ The `*VaultBackend` is an `Importer`.
    item the vault does not hold `ErrVaultItemUnknown`.
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
    handles, and never waits: a handle a call in flight holds, or an item
-   whose wipe finds the vault session busy, counts as held.
+   whose wipe finds the vault session busy or fails, counts as held.
 8. `Close` wipes the live vault items, waiting out a read in flight on each
    and waiting for the vault session within the wipe bound, ends the
    sessions and closes the device. It waits out a call in flight and is
@@ -693,7 +695,7 @@ is in [engineering](engineering.md#the-arm-trustzone-keyprotector).
 ### arm-trustzone vault storage
 
 Material held in secure-world RAM by trusted-firmware's vault TA, reached
-over OP-TEE, is on main: the client's vault commands and the backend's vault
+over OP-TEE, ships: the client's vault commands and the backend's vault
 handle (`WithVaultGroup`, `Vault`, `VaultBackend.Import`, `Sweep`, `Close`)
 build to the interface trusted-firmware publishes at `v0.5.2-alpha` in
 `tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), as written. It has
@@ -714,7 +716,7 @@ The published interface settles:
 | Item | Published value |
 |---|---|
 | UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA that serves `Random` and SEAL |
-| Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. Which logins the driver accepts, and how it fills the identity OP-TEE reports, is driver code no copied text shows. So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
+| Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. The Linux TEE core refuses the three application logins with `EINVAL` ([trust boundary](#arm-trustzone-trust-boundary)). So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
 | Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
 | Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
 | Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |
@@ -824,11 +826,10 @@ instead, which fetches and builds several GB on its first run.
 
 ### What arm-trustzone does not do
 
-- A `RootUnsealer`: the `KeyProtector` serves `ModePerOperation` only, and no
-  key is kept in the secure world for go-enclave beyond the TA's sealing key.
+- A `RootUnsealer`: the `KeyProtector` serves `ModePerOperation` only.
 - `Attester` or `Confiner`.
 - Run on any platform but Linux: elsewhere `Connect` returns a
-  `*PlatformError` before any I/O.
+  `*PlatformError` before any device I/O.
 - Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
 - Hold `Random`'s bytes in the secure world: the vault has no random
   command, so they stay in locked normal-world pages.
