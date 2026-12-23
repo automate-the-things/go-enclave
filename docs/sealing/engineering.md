@@ -7,7 +7,7 @@
 
 | Identifier | Contract |
 |---|---|
-| `NewSealed(ctx context.Context, data []byte) (Sealed, error)` | Seals under the process sealer (lazily the software default). Wipes `data` on every path. `Sealed` is an interface whose implementation is internal; a failure returns a nil interface. |
+| `NewSealed(ctx context.Context, data []byte) (Sealed, error)` | Seals under the process sealer (lazily the software default). Wipes `data` on every path but the `ErrSealSourceReadOnly` refusal, which leaves it as it was. `Sealed` is an interface whose implementation is internal; a failure returns a nil interface. |
 | `NewSealer(opts ...SealerOption) (Sealer, error)` | No options: `SoftwareProvider`, `ModeRootKey`, cannot fail. Touches no provider and no locked memory until the first seal. Returns the `Sealer` interface, a nil one on every refusal; the implementation is internal. |
 | `WithKeyProtector(kp KeyProtector) SealerOption` | Selects `ModePerOperation` over `kp`. Nil or typed-nil: `ErrInvalidProvider`. |
 | `WithRootUnsealer(ru RootUnsealer) SealerOption` | Selects `ModeRootKey` over `ru`. Nil or typed-nil: `ErrInvalidProvider`. Giving both provider options is `ErrInvalidProvider` too. |
@@ -265,7 +265,8 @@ This section is normative. The design is
 ## Invariants
 
 1. **Recovered plaintext only in locked pages.** `Seal` reads the caller's
-   slice and wipes it on every return path; this package makes no other copy of
+   slice and wipes it on every return path but the `ErrSealSourceReadOnly`
+   refusal, which cannot write it; this package makes no other copy of
    the plaintext. `Open` allocates the destination first,
    with capacity exactly the plaintext length, and decrypts in place; a length
    mismatch is refused **before** decrypting. `ErrPlaintextEscaped` guards the
@@ -383,7 +384,8 @@ This section is normative. The design is
 | `ErrSealerNotConstructed` | `SetSealer` | The `Sealer` was not built by `NewSealer` (another implementation of the interface). `Open` never returns it: a `Sealed` always holds the sealer that built it, and a destroyed `Sealed` reports `ErrEnclaveDestroyed`. |
 | `ErrInvalidProvider` | `NewSealer` | A provider option was given nil or a typed nil, or both provider options were given. |
 | `ErrSealerExhausted` | `Seal` (`ModeRootKey`), as the `Cause` of a `*SealError` | A rotation would need a KEK generation past 2^31, the bound on the sealer's own wrapping key. Nothing is minted; existing values keep opening; new seals need a new `Sealer`. |
-| `ErrInvalidSealerOption` | `NewSealer` | A `SealerOption` in the list was nil. |
+| `ErrInvalidSealerOption` | `NewSealer` | A `SealerOption` in the list was nil, or `WithKEKDerivation` was given for `ModePerOperation`, which derives no KEK. |
+| `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend without the capability the call needs (`CapabilityImport`, or `CapabilityBytes` for `SealFrom`). See [Exported surface](#exported-surface). |
 | `ErrSealSourceReadOnly` | `Seal`, `NewSealed` | The data is a view this process cannot write (such as a frozen memory enclave's bytes inside its `WithBytes`); `Seal` wipes its input, so it is refused before any key is touched and the data is left as it was. Use `SealFrom`. |
 | `ErrKeyScheduleExposed` (`*KeyScheduleExposedError`) | `NewSealer` with `WithRequireKeyScheduleErasure` | A key class would leave its AES key schedule on the heap unerased. `Name` is the first one found: `wrapping-key` or `dek` ([which](../backends/architecture.md#key-schedule-exposure)). |
 | `ErrInvalidRotationLimit` | `NewSealer` | `WithKEKRotationLimit` of zero, above 2^31, or given for `ModePerOperation`. |
