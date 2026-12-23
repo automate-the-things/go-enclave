@@ -179,6 +179,8 @@ was overwritten, after wiping the material and releasing the pages. Treat it as
 a security incident: something wrote into memory it did not own, and every
 other key in the process is in its reach. A `defer e.Destroy()` that discards
 the error does not lose it: the next `WipeAll` reports it in its `SweepError`.
+A size that is a whole number of pages leaves no room for a canary; an
+underflow there faults on the guard page instead.
 
 ## Fork children
 
