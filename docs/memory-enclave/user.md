@@ -7,7 +7,7 @@
 
 - Go 1.27.5 or later.
 - The module, added to your own module with `go get`. Every current release
-  is an alpha; `v0.13.6-alpha` is the newest at the time of writing:
+  is an alpha, so name the version:
   `go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha`.
 - A locked-memory allowance. `ulimit -l` prints it in KiB, or `unlimited`.
   One enclave needs at least one page (4 KiB on most hosts, so at least

@@ -71,7 +71,9 @@ with a breaking change and no section of its own is refused.
 
 ### Unreleased (from v0.13.0-alpha)
 
-The pre-release tags after `v0.13.0-alpha` already carry these changes.
+The root module's changes below are in `v0.13.1-alpha` and every later
+pre-release tag. The backend modules have no tag after `v0.13.0-alpha`, so
+their changes are on `main` only.
 
 - **Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
   (was `1.27.4`), for CVE-2026-97044, CVE-2026-97048, CVE-2026-97049,
