@@ -105,7 +105,7 @@
 
 | Error | When | Fail-closed? |
 |---|---|---|
-| `ErrBudgetExhausted` (`*BudgetError`) | `New`/`NewSized`/`OpenIn` would exceed the budget | Yes — refused before any locked memory is requested. |
+| `ErrBudgetExhausted` (`*BudgetError`) | `New`/`NewSized`/`Import`/`OpenIn` would exceed the budget | Yes — refused before any locked memory is requested. |
 | `ErrInvalidBudget` | `maxBytes <= 0` at construction; negative `SetLimit`/`ForceLimit`; a transfer that would overflow `dst`'s `int64` budget | Yes |
 | `ErrBudgetInUse` (`*BudgetInUseError`) | Lowering (or transferring away) below current reservations | Yes — nothing changed. |
 | `ErrInvalidTransfer` | `n <= 0`, `dst == nil`, or `dst` is the source or a copy of it | Yes |
@@ -141,6 +141,17 @@ unit-tested against both `RLIM_INFINITY` sentinels.
 None. Budgets are set in code. Nothing is persisted.
 
 ## Test strategy
+
+Each command runs from a clone of the repository.
+
+- `make test-locked-memory-budget` runs the unit tests: the whole root
+  package with `-race` at `-cpu=1,2,8`, the same run as every other feature's
+  unit target, not this feature's tests alone. It needs a soft
+  `RLIMIT_MEMLOCK` of at least 2 MiB
+  ([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+- `make integration-test-locked-memory-budget` runs the user-namespace test
+  first, then this feature's integration tests, selected by name, in the
+  devcontainer; it needs Docker.
 
 - Unit and race tests (`make test`, `make coverage`) across `-cpu=1,2,8`.
 - `allocatorState.stalled` — a nil-in-production hook in `withdrawLocked`'s CAS
