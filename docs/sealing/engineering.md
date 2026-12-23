@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -531,7 +531,7 @@ heap. Per key class, and when its schedule reaches the heap:
 |---|---|---|
 | DEK | Every seal and every open of that value, in every mode | That value (its ciphertext is on the heap too) |
 | KEK (`ModeRootKey`) | Every DEK wrap (seal) and unwrap (open) under it | Every value of its generation |
-| Root (`ModeRootKey`) | Once, at initialization: the HMAC state of the wrapping-key derivation (`deriveWrappingKey`) | Everything this provider's root keys, in any sealer |
+| Root (`ModeRootKey`) | Once, at initialization: the HMAC state of the wrapping-key derivation (`deriveWrappingKeyWith`) | Everything this provider's root keys, in any sealer |
 | Wrapping key (`ModeRootKey`) | Every KEK mint — the first seal and each rotation (`newGeneration`) — and every open of a value under a retired generation | Everything this sealer sealed |
 | `SoftwareProvider` root (`ModePerOperation`) | Once, at the first `Protect`: the HMAC state of the Protect-key derivation (`deriveProtectKey`) | Everything |
 | `SoftwareProvider` Protect key (`ModePerOperation`) | Every `Protect` and `Unprotect` | Everything this provider protected |
@@ -556,7 +556,7 @@ refused, Windows has none, and a Linux `core_pattern` pipe ignores it.
 
 Built with `GOEXPERIMENT=runtimesecret` for `linux/amd64` or `linux/arm64` (not Android),
 every AES operation in the package (`withAEAD`), and the derivation of a
-`ModeRootKey` sealer's wrapping key from its root (`deriveWrappingKey`), and
+`ModeRootKey` sealer's wrapping key from its root (`deriveWrappingKeyWith`), and
 the `SoftwareProvider`'s HKDF derivation of its Protect key from its root
 (`deriveProtectKey`), runs
 under `runtime/secret.Do`, which erases the operation's registers and stack when it returns
@@ -577,8 +577,9 @@ same operations through `withAEAD` must leave nothing.
 
 Three different claims, and this package makes only the first two:
 
-1. **Approved algorithms.** Every encryption is AES-256-GCM through
-   `cipher.NewGCMWithRandomNonce`, and a `ModeRootKey` sealer derives its
+1. **Approved algorithms.** Every encryption in this process is AES-256-GCM
+   through `cipher.NewGCMWithRandomNonce` (a key `WithBackend` puts in a
+   handle with `AEAD` wraps in the device, under the device's algorithm), and a `ModeRootKey` sealer derives its
    wrapping key with HKDF over SHA-256, SHA-384 or SHA-512 (`crypto/hkdf`,
    a 32-byte key and salt); all are approved algorithms in Go's FIPS 140-3
    module. ChaCha20-Poly1305, not approved, is refused for sealing and
