@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-22
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -24,7 +24,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **provider-conformance** — `providertest` verifies a provider retains nothing, sweeps file-backed mappings and fails closed — [#64](../../issues/64) — done
 - **backends** — the backend seam: registry, injection, capabilities, `Allocator` as the locked-memory backend, sealing wiring — [#135](../../issues/135) — done
 - **backend-conformance** — `backendtest`, typed errors and `memscan` fail closed — [#146](../../issues/146) — done
-- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, `make release VERSION=…` for every release kind, release safety and build gates, signed releases — [#48](../../issues/48) — done
+- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, `make release`, `make release-candidate` and `make release-alpha`, one per release kind, release safety and build gates, signed releases — [#48](../../issues/48) — done
 - **backend-detection** — `Detect`, on an explicit call from `main`, selects the most secure of the registered backends by the rank each reports, the memory enclave when nothing else is usable — [#190](../../issues/190) — done
 - **enclave-interface** — the one public interface callers consume; constructors return it — [#138](../../issues/138) — done
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
@@ -57,7 +57,7 @@ None.
 
 ## Dependencies
 
-- Up: the root module requires only `golang.org/x/sys` v0.51.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.12.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
+- Up: the root module requires only `golang.org/x/sys` v0.51.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.13.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
 - Down: every layer above, from go-quicraft up, consumes the enclave interface and re-exports it through its own SDK — enclave-interface, sealing.
 - go-xkms: its `EnclaveBackend` keeps key material in `Sealed` envelopes; keys, key operations (TPM, PKCS#11, secure elements, cloud KMS) and attestation live in go-xkms, which takes over the hardware providers go-enclave is to remove — keyprotector-providers.
 - trusted-firmware: supplies the OP-TEE trusted application the TrustZone backend binds to, pinned at v0.4.2-alpha in `scripts/tool-pins.sh`; its vault trusted application holds the secure-world memory — arm-trustzone.
