@@ -36,7 +36,7 @@ The suite holds a backend to the contract in
 | `Handles []HandleCase` | Required, at least one. |
 | `SkipResidueSweep string` | If set, the reason the residue sweep may not run; the result is a note on `Logf` instead of a `*NotMeasuredError`. |
 | `VerifyEvidence func(nonce []byte, evidence enclave.Evidence) error` | Returns nil when the evidence binds `nonce`, an error when it does not, as the attestation's relying party would judge it. Without it every `Attester` the suite meets is an `*UncheckedCapabilityError`: attestation binding is certified only with it. |
-| `Logf func(format string, args ...any)` | Receives notes about skipped optional measurements. May be nil. |
+| `Logf func(format string, args ...any)` | Receives notes: about skipped optional measurements, one for each residue sweep that ran, one when the `Sweeper` held-borrow probe is skipped, and one when a release of the residue check's own enclave is refused. May be nil. |
 
 ### `HandleCase`
 
@@ -59,8 +59,10 @@ The suite holds a backend to the contract in
 ## Invariants
 
 1. **Fails closed.** A check that cannot run is a `*NotMeasuredError` or an
-   `*UncheckedCapabilityError`, never a pass. `SkipResidueSweep` is the only
-   waiver, and it leaves a note on `Logf`.
+   `*UncheckedCapabilityError`, never a pass, with two exceptions that each
+   leave a note on `Logf`: `SkipResidueSweep`, the waiver a caller sets, and
+   the `Sweeper` held-borrow probe, which does not run when no case claims
+   `CapabilityBytes`.
 2. **Typed errors only.** Every error is declared in
    [backendtest/errors.go](../../backendtest/errors.go). A `Config` it refuses
    before any check is a bare `*ConfigError` or `*UncheckedCapabilityError`;
@@ -95,8 +97,9 @@ Match with `errors.Is` and `errors.As`, never the text.
 ## What it checks
 
 Each bold name is the `Property` of the `*PropertyError` the check reports;
-the `Property` of backend identity, handle lifecycle, concurrent use and
-residue is in lower case. A check that panics is reported as **panic safety**, including a panic in one
+the `Property` of backend identity, backend capabilities are exact, handle
+capabilities are exact, handle lifecycle, concurrent use and residue is in
+lower case. A check that panics is reported as **panic safety**, including a panic in one
 of the concurrent-use goroutines.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
@@ -120,9 +123,11 @@ of the concurrent-use goroutines.
    After `Destroy` twice, `IsAlive` is false and `Size` is 0. Only a nil
    return obliges the handle to be dead: a `Destroy` that returns
    `ErrLockedMemoryUnavailable`, which the seam documents as resumed by a
-   retry, is called again, up to four calls in all, and any other error, or that
-   one on every attempt, is a failure; so is an error that leaves the handle
-   alive. The same rule judges every `Destroy` the suite calls. Every
+   retry, is called again, up to four calls in all. The check fails a nil
+   return that leaves the handle alive, `ErrLockedMemoryUnavailable` on all
+   four attempts, and any error that leaves the handle alive; another error
+   with the handle dead passes it. The `Destroy` of a derived handle, and the
+   one that ends a handle in the residue sweep, fail on any error. Every
    error-returning method the handle has then returns `ErrEnclaveDestroyed`:
    `WithBytes` (without calling fn), `EqualTo`, `Freeze`, `Derive` (with no
    handle), `Sign`, `Decrypt`, `Seal`, `Open` and `Attest`. `NonceSize`,
@@ -181,7 +186,9 @@ of the concurrent-use goroutines.
      second `Sweep` returns 0 and nil again. With a `ByteAccess` handle's
      borrow held open, `Sweep` under a nil and an ended `ctx` returns within
      the bound, counts the held handle, leaves its material intact, and a
-     later `Sweep` destroys it.
+     later `Sweep` destroys it. When no case claims `CapabilityBytes` there is
+   no borrow to hold: that probe does not run, and the suite leaves a note on
+   `Logf` instead of a finding.
    - **Confiner**: `ConfinesProcess` gives the same answer every time.
    - **Prober**: `Rank` gives the same answer every time, and `Probe` gives
      one verdict, nil or an error, under the run context and a nil one,
@@ -385,5 +392,7 @@ new image: the image and the `TRUSTED_FIRMWARE_*` pins move together.
 ## Observability
 
 `Config.Logf` receives a note for each measurement the config allowed to be
-skipped. Log the result of `TestBackend` with `t.Fatal(err)`: `FindingsError`
+skipped, for each residue sweep that ran (the mappings that held the material
+and the guard pages it skipped), for a skipped `Sweeper` held-borrow probe,
+and for a refused release of the residue check's own enclave. Log the result of `TestBackend` with `t.Fatal(err)`: `FindingsError`
 prints one finding per line.

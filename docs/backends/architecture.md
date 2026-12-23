@@ -207,8 +207,10 @@ outside this module, which never parses evidence. `Attester` does not embed
 
 A type assertion answers "does it have it" with `ok`. An operation of this
 package that needs a capability (sealing from a handle, opening into a
-backend) returns `&CapabilityError{Backend: h.Backend().Name(), Capability: …}`
-before touching anything, matching `ErrCapabilityUnsupported`. It never
+backend) returns `&CapabilityError{Backend: h.Backend().Name(), Capability: …}`,
+matching `ErrCapabilityUnsupported`. A capability of the backend or of the
+source handle is refused before anything is touched; a capability of the
+handle `Import` returns is refused once that handle exists, as below. It never
 substitutes another backend: a sealed value opened into a secure element that
 cannot import fails; it does not quietly open into locked memory.
 
@@ -524,8 +526,9 @@ flowchart TD
   SC -->|"Importer.Import inside a borrow,<br/>wipes the scratch"| BH["Handle of b"]
 ```
 
-A missing capability on any step is a `*CapabilityError` before anything is
-touched.
+A missing capability of `b` is a `*CapabilityError` before anything is
+decrypted. A handle from `Import` without `ByteAccess` is destroyed, and the
+open returns a `*CapabilityError` naming `CapabilityBytes`.
 
 **Shutdown.** `WipeAll` sweeps locked memory, then calls each registered
 non-default `Sweeper` outside the registry lock and folds their failures into
@@ -897,7 +900,8 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   at import, and nothing is registered: `main` calls `enclave.Register` with
   the value `New` returned.
 - **The name `sev-snp`** (`amdsev.Name`): the name the backend registers
-  under and the `Backend` field of its errors.
+  under and the `Backend` field of the `*enclave.CapabilityError` its `Import`
+  returns. Its `*GuestError` has no `Backend` field.
 - **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
   `ConfinesProcess()` returns true: `New` succeeded only inside an SNP guest
   the host cannot debug, whose private memory holds the whole process. The
@@ -908,7 +912,7 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
-  `enclave.As[enclave.Confiner]`.
+  a type assertion to `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no SNP guest interface exists, and `New` refuses as it
@@ -989,7 +993,8 @@ waits for a host with Intel TDX, and until then the unit tests run.
   import, and nothing is registered: `main` calls `enclave.Register` with the
   value `New` returned.
 - **The name `tdx`** (`inteltdx.Name`): the name the backend registers under
-  and the `Backend` field of its errors.
+  and the `Backend` field of the `*enclave.CapabilityError` its `Import`
+  returns. Its `*GuestError` has no `Backend` field.
 - **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
   `ConfinesProcess()` returns true: `New` succeeded only inside a TD the host
   cannot debug, whose private memory holds the whole process. The answer is
@@ -999,7 +1004,7 @@ waits for a host with Intel TDX, and until then the unit tests run.
   `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
-  `enclave.As[enclave.Confiner]`.
+  a type assertion to `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no TDX guest device exists, and `New` refuses as it does
@@ -1146,11 +1151,18 @@ func (b *Backend) ConfinesProcess() bool { return true }
 
 // Import satisfies enclave.Importer: the material goes into locked memory
 // inside the TD. A locked-memory handle has ByteAccess, which meets every
-// purpose's contract, so any valid spec is accepted.
+// purpose's contract, so any valid spec is accepted; an AES-256-GCM key
+// that is not 32 bytes is refused, as every Importer refuses a length the
+// algorithm does not take.
 func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
-	if _, err := enclave.NewImportSpec(opts...); err != nil {
+	spec, err := enclave.NewImportSpec(opts...)
+	if err != nil {
 		enclave.Wipe(material)
 		return nil, err
+	}
+	if spec.Algorithm == enclave.AlgorithmAES256GCM && len(material) != 32 {
+		enclave.Wipe(material)
+		return nil, enclave.ErrInvalidImport
 	}
 	if err := ctx.Err(); err != nil {
 		enclave.Wipe(material)
@@ -1191,6 +1203,12 @@ func (h *Handle) Freeze() error                         { return h.f.Freeze() }
 
 // As exposes the wrapped enclave, so enclave.As reaches its capabilities.
 func (h *Handle) As(target any) bool { return enclave.As(h.m, target) }
+
+// noCopy makes go vet's copylocks check report a copied Handle.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
 
 var (
 	_ enclave.Importer   = (*Backend)(nil)
