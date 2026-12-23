@@ -274,8 +274,8 @@ root module never requires it
 ([design](arm-trustzone-design.md#a-nested-module)). The other nested backend
 modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
 the same released root the same way. The `amdsev` and `inteltdx` contracts,
-their identifiers and their errors are in [amd-sev-snp.md](amd-sev-snp.md) and
-[intel-tdx.md](intel-tdx.md); the `tpm` provider's are in
+their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
+[intel-tdx](#intel-tdx); the `tpm` provider's are in
 [hardware-providers.md](../sealing/hardware-providers.md).
 
 | Identifier | Contract |
@@ -345,6 +345,301 @@ not a measurement. Fixture figures are not hardware figures
 ([design](arm-trustzone-design.md#benchmark)). `make lint-go`, `tidy-check`, `govulncheck`,
 `test-backend-modules` and `cross-build` run in the module (`BACKEND_MODULES`);
 `make coverage` runs its tests but does not measure its coverage.
+
+## amd-sev-snp
+
+The mechanism, errors and tests of the `backends/amdsev` backend. Its design,
+scope and claim are in [architecture](architecture.md#amd-sev-snp).
+
+### Detecting an SNP guest
+
+`New` asks two kernel interfaces for an attestation report, in order, and the
+first that returns one decides:
+
+1. **`/dev/sev-guest`** (`CONFIG_SEV_GUEST`, Linux 5.19). The kernel registers
+   the `sev-guest` platform device only when SNP is active in the guest, and
+   the driver binds only then: it needs the secrets page and the VM platform
+   communication keys (VMPCKs) that the AMD Secure Processor places in an SNP
+   guest at launch, and that encrypt and authenticate each guest request. `New`
+   opens the device read-write, as its ioctls require (the device is root-only
+   by default), and issues `SNP_GET_REPORT` at VMPL 3, the least privileged of
+   the guest's four VM Privilege Levels, with zero report data. The firmware's
+   `MSG_REPORT_RSP` must carry status 0 and a report of 1184 bytes; `New` then
+   closes the device.
+2. **The configfs-tsm `sev_guest` provider** (`CONFIG_TSM_REPORTS`, Linux 6.7,
+   `/sys/kernel/config/tsm/report`), tried when the device step fails. `New`
+   creates a report entry, reads its `provider` attribute, which must be
+   `sev_guest` (a TDX guest reads `tdx_guest` here and is refused), writes
+   `privlevel` 3 and 64 zero bytes to `inblob`, reads the 1184-byte report
+   from `outblob`, and removes the entry. A failed `mkdir`, whether configfs
+   is missing or refuses (`ENOENT`, `EACCES`, `EPERM`), is a refusal, never a
+   skip. Entries are root's as the kernel creates them.
+
+**The guest policy.** Whichever interface returns the report, `New` reads its
+64-bit `POLICY` field (offset `08h` of `ATTESTATION_REPORT`) and refuses when
+the `DEBUG` bit, bit 19, is set. A device report with `DEBUG` set is final;
+`New` does not try configfs-tsm after it.
+
+### amd-sev-snp errors
+
+Every refusal is a typed error from the module's own `errors.go`, in the shape
+the root uses ([errors.go](../../errors.go)):
+
+| Failure | Error |
+|---|---|
+| `/dev/sev-guest` cannot be opened: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Path: "/dev/sev-guest", Op: "open", Cause}` matching `ErrSNPGuestUnavailable`; `Cause` the `*os.PathError` |
+| `SNP_GET_REPORT` fails, or the firmware answers with a non-zero status or a report of the wrong size | `*GuestError{Op: "report", Cause}`; `Cause` the `*os.SyscallError`, or a `*ReportError` matching `ErrReportRefused` |
+| The report's `POLICY` has `DEBUG` set, from either interface | `*GuestError{Op: "policy", Cause}`; `Cause` a `*PolicyError` matching `ErrDebugPolicy`, carrying the policy |
+| configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, an unreadable or short `outblob` (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
+| Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrSNPGuestUnavailable` |
+| A nil allocator | `enclave.ErrAllocatorNotConstructed` |
+| The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The handle the allocator's `Import` returns lacks byte access or freezing; `Import` destroys it | `*enclave.CapabilityError{Backend: "sev-snp", Capability: enclave.CapabilityBytes}` |
+
+Every `*GuestError` matches `ErrSNPGuestUnavailable`. It has `Is` and
+`Unwrap`, which returns `Cause` and `Next`, so `errors.Is` also matches the
+errno and the cause's own sentinel.
+
+### amd-sev-snp test plan
+
+The backend is proven inside a real SEV-SNP guest on an AMD EPYC host with
+SEV-SNP (Zen 3 or later: EPYC 7003, Milan, or later; EPYC 7002, Rome, has SEV
+and SEV-ES only). No simulator or emulated platform stands in for it. QEMU is
+the VMM driving KVM on that CPU, never TCG. The plan runs as the self-hosted
+hardware job, `make integration-test-amd-sev`; unit tests cover only what
+touches no device: every detection step and refusal, including a report with
+the `DEBUG` policy bit from each interface, through a fake of the kernel
+calls, and the error texts and unwrapping.
+
+**Hardware.** The BIOS enables SME, SEV-SNP and the IOMMU, and the host
+kernel loads AMD Secure Processor firmware with SNP support; its version is
+part of the TCB a report carries. The host is untrusted by design, and is
+listed because the test fixture is one: Linux 6.11 or later with KVM's SNP
+support, QEMU 9.1 or later with KVM (the `sev-snp-guest` object), and OVMF
+built for SNP.
+
+1. **Record the host.** Each run records the CPU family, model and stepping,
+   the AMD Secure Processor firmware's SNP API version, the host kernel
+   version (KVM with SNP support, `kvm_amd` `sev_snp=1`), and the QEMU and
+   OVMF versions, in the job log.
+2. **A fresh, pinned guest image per run.** The image's inputs are pinned by
+   version and checksum: an OVMF build with SEV-SNP support (edk2
+   `OvmfPkg/AmdSev`), a direct-boot guest kernel with `CONFIG_SEV_GUEST`,
+   `CONFIG_TSM_REPORTS` and `CONFIG_AMD_MEM_ENCRYPT`, an initrd that carries
+   the test binaries and runs them, and the kernel command line. QEMU boots it
+   with the `sev-snp-guest` object and kernel hashes on, guest policy debug
+   off, no migration agent. Each run boots a new guest and discards it.
+3. **`backendtest` in the guest.** `backendtest.TestBackend` runs inside the
+   SNP guest as root, with `BackendCapabilities` exactly `CapabilityConfine`
+   and `CapabilityImport`. It passes, `ConfinesProcess()` is true and stable,
+   and the same run as a non-root user gets the `open` refusal, with the
+   configfs-tsm step's refusal as its `Next`, where both deny it.
+4. **The host scan and its control.** In the SNP guest the test holds a fresh
+   random needle in an enclave from the backend, and signals readiness over
+   the serial console without writing the needle anywhere. On the host, as
+   root, a scan of the VMM process's memory (`/proc/<pid>/maps` and
+   `/proc/<pid>/mem`, the scan `internal/memscan` does in-process) must not
+   find the needle. The control boots the same image as a plain KVM guest,
+   where the same scan must find it; a control that does not find it fails
+   the job, because then the scan proves nothing.
+5. **The refusal cases.** `New` returns `ErrSNPGuestUnavailable` with the
+   step named, and claims nothing, on the host itself, in a plain KVM guest,
+   in an SEV guest and in an SEV-ES guest booted from the same image.
+
+### Running the amd-sev-snp suite
+
+The suite is `backends/amdsev/integration`, in the `backends/amdsev` module
+behind the `amdsev` build tag, so neither the root module nor
+`make test-backend-modules` builds a test that needs the hardware.
+`make integration-test-amd-sev` runs it through `scripts/amd-sev-snp/run.sh`
+on the host. `AMDSEV_GUESTS` lists the encrypted guests to boot, from `sev`,
+`sev-es` and `snp` (default `sev sev-es`); the plain KVM control always boots
+beside them. The hardware host provides SEV and SEV-ES, so the job runs the
+refusal cases (item 5) and the host scan in those guests; the SEV-SNP tests
+(items 3 and 4 in an SNP guest) run where SNP is available, with `snp`
+listed. A host that cannot run a listed mode fails the run naming what is
+missing.
+
+The workflow `.github/workflows/amd-sev.yml` has two hardware jobs. The
+`amd-sev` job runs the target for `sev sev-es` on the self-hosted runner
+labelled `amd-sev`, and starts only while the repository variable
+`AMD_SEV_RUNNER` is `online`. That host has SEV and SEV-ES and no SEV-SNP,
+and the job runs no SNP step.
+
+The `amd-sev-snp` job runs the target with `AMDSEV_GUESTS=snp`, the SNP guest
+and its plain KVM control, on the self-hosted runner labelled `amd-sev-snp`.
+It starts only while the repository variable `AMD_SEV_SNP_RUNNER` is
+`online`. After it records the host, a check fails the job, with an error
+annotation, unless `kvm_amd` reports `sev_snp` as `Y` or `1`: a green run of
+it is an SNP run.
+
+**Acceptance.** The [SPEC row](../SPEC.md#features) names three
+acceptances. Hardware acceptance, SEV and SEV-ES, is what the `amd-sev` job
+checks: the refusal cases (item 5) on the host and in an SEV and an SEV-ES
+guest, and the host scan of item 4 in those guests, where the needle must not
+be found, with the plain KVM control, where it must be. Hardware acceptance,
+SEV-SNP, is the gated `amd-sev-snp` job: items 3 and 4 inside an SNP guest,
+with the plain KVM control. It runs once an SEV-SNP host is registered as that
+runner and the variable is set. Cloud acceptance is `backendtest.TestBackend`
+inside a provider's SEV-SNP guest, in a separately named job that runs only
+when an account and a cost ceiling are configured; with none configured it
+skips and says so, and neither fails nor passes. No such job is in
+`.github/workflows/amd-sev.yml` yet. There is no fixture acceptance: the
+backend returns no evidence.
+
+### amd-sev-snp references
+
+- [AMD SEV-SNP firmware ABI specification](https://www.amd.com/en/developer/sev.html)
+  (AMD publication 56860, revision 1.58, pinned in the
+  [reference index](../reference/README.md#amd-sev-snp)): the guest messages,
+  `MSG_REPORT_RSP`, the `ATTESTATION_REPORT` and its `POLICY` field, the
+  guest policy's `DEBUG` bit and the `SEV_STATUS` MSR.
+- Linux `include/uapi/linux/sev-guest.h`
+  ([copy](../reference/linux-uapi-sev-guest.h)): `SNP_GET_REPORT` and its
+  request and response structs.
+- Linux `Documentation/virt/coco/sev-guest.rst`
+  ([The Definitive SEV Guest API Documentation](https://docs.kernel.org/virt/coco/sev-guest.html)):
+  `/dev/sev-guest`.
+- Linux `Documentation/ABI/testing/configfs-tsm`: the configfs-tsm report
+  interface and its `provider`, `privlevel`, `inblob` and `outblob`
+  attributes.
+- [AMD Memory Encryption](https://docs.kernel.org/arch/x86/amd-memory-encryption.html),
+  the kernel's guide to SME, SEV and SNP.
+
+## intel-tdx
+
+The mechanism, errors and tests of the `backends/inteltdx` backend. Its
+design, scope and claim are in [architecture](architecture.md#intel-tdx).
+
+**Files:** `doc.go`, `backend.go` (the backend, its handles and capabilities),
+`detect.go` (the detection steps and the attributes check, over the kernel
+calls below), `detect_linux.go` (the device and the ioctl), `detect_other.go`
+(the stub off Linux), `errors.go`, `README.md`, and unit tests beside them.
+`newBackend(a, guestOS)` does the work. `guestOS` is a struct of functions,
+the kernel calls detection makes (open the device, issue the report ioctl,
+close the device), as in `backends/amdsev`; `New` passes the real ones, and
+unit tests pass fakes, so every step and refusal is covered without a device.
+The hardware suite, `backends/inteltdx/integration` behind the build tag
+`inteltdx`, is planned.
+
+### Detecting a TD
+
+The interface is the Linux TDX guest driver's user API,
+`include/uapi/linux/tdx-guest.h`
+([copy](../reference/linux-uapi-tdx-guest.h)):
+
+1. **Open `/dev/tdx_guest`** (`CONFIG_TDX_GUEST_DRIVER`, Linux 6.2) read-write.
+   The kernel registers the device only when it runs as a TD; on the host, in
+   a plain KVM guest and in an AMD guest the open fails (`ENOENT`). The device
+   is root-only by default, and a process it refuses gets `EACCES`.
+2. **Issue `TDX_CMD_GET_REPORT0`** (`_IOWR('T', 1, struct tdx_report_req)`)
+   with a `struct tdx_report_req` whose `reportdata` is `TDX_REPORTDATA_LEN`
+   (64) zero bytes. The kernel runs `TDCALL[TDG.MR.REPORT]` and fills
+   `tdreport` with the `TDX_REPORT_LEN` (1024) byte TDREPORT. The ioctl returns
+   0 on success and `EIO` when the TDCALL fails. `New` then closes the device.
+3. **Check the report type.** `New` refuses a TDREPORT whose
+   `REPORTMACSTRUCT.REPORTTYPE.TYPE`, byte 0 of the report, is not `0x81`
+   (TDX; `0x00` is SGX and every other value is reserved). `SUBTYPE` and
+   `VERSION` are not checked, so a module that raises `VERSION` is accepted.
+4. **Check the attributes.** `New` reads the TD's `ATTRIBUTES` field from the
+   TDREPORT's `TDINFO` and refuses when its `DEBUG` bit is set.
+
+The copied header defines the ioctl and the request struct but not the
+TDREPORT's layout, which the Intel TDX module defines
+([excerpt](../reference/intel-tdx-module-tdreport.h), pinned at the module's
+source release `TDX_MODULE_2.0.20` in the
+[reference index](../reference/README.md#intel-tdx-module)). The TDREPORT is
+`REPORTMACSTRUCT` (256 bytes), `TEE_TCB_INFO` (239 bytes), 17 reserved bytes
+and `TDINFO_STRUCT` (512 bytes), packed. `TDINFO.ATTRIBUTES` is the first
+field of `TDINFO_STRUCT`: the 64-bit little-endian value at byte offset 512 of
+the TDREPORT, bytes 512 to 519. Its bit 0 is `DEBUG`.
+
+### intel-tdx errors
+
+Every refusal is a typed error from the module's own `errors.go`, in the shape
+the root uses ([errors.go](../../errors.go)):
+
+| Failure | Error |
+|---|---|
+| `/dev/tdx_guest` cannot be opened: the host, a plain KVM guest, an AMD guest (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Op: "open", Path: "/dev/tdx_guest", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` the `*os.PathError` |
+| `TDX_CMD_GET_REPORT0` fails (`EIO` from the TDCALL, or another errno) | `*GuestError{Op: "report", Path: "/dev/tdx_guest", Cause}`; `Cause` the `*os.SyscallError` |
+| The TDREPORT's `REPORTTYPE.TYPE` is not `0x81` (TDX) | `*GuestError{Op: "reporttype", Cause}` matching `ErrTDXGuestUnavailable`; `Cause` a `*ReportTypeError` carrying the `TYPE` byte |
+| The TDREPORT's `TDINFO.ATTRIBUTES` has `DEBUG` set | `*GuestError{Op: "attributes", Cause}`; `Cause` an `*AttributesError` matching `ErrDebugTD`, carrying the attributes |
+| Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrTDXGuestUnavailable` |
+| A nil allocator | `enclave.ErrAllocatorNotConstructed` |
+| The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |
+| The handle the allocator's `Import` returns lacks byte access or freezing; `Import` destroys it | `*enclave.CapabilityError{Backend: "tdx", Capability: enclave.CapabilityBytes}` |
+
+Every `*GuestError` names the refused step in `Op` and matches
+`ErrTDXGuestUnavailable`. It has `Is` and `Unwrap`, which returns `Cause`, so
+`errors.Is` also matches the errno and the cause's own sentinel.
+
+### intel-tdx test plan
+
+The backend is proven inside a real TD on an Intel Xeon with TDX. No simulator
+or emulated platform stands in for it, and QEMU drives KVM on that CPU, never
+TCG. Unit tests cover only what touches no device: every detection step and
+refusal, including a TDREPORT with `DEBUG` set and one whose report type is not
+TDX, through a fake `guestOS`, and the error texts and unwrapping. They run in
+`make test-backend-modules` and need no hardware.
+
+The hardware suite is planned. It follows the
+[amd-sev-snp test plan](#amd-sev-snp-test-plan):
+
+1. **Record the host:** the CPU family, model and stepping, the TDX module
+   version, the host kernel version (KVM with TDX), and the QEMU and TDVF
+   (OVMF with TDX support) versions, in the job log.
+2. **A fresh, pinned guest image per run:** a TDVF build, a direct-boot guest
+   kernel with `CONFIG_INTEL_TDX_GUEST` and `CONFIG_TDX_GUEST_DRIVER`, an
+   initrd that carries the test binaries and runs them, and the kernel command
+   line, each pinned by version and checksum. QEMU boots it as a TD with debug
+   off. Each run boots a new TD and discards it.
+3. **`backendtest` in the TD.** `backendtest.TestBackend` runs inside the TD as
+   root, with `BackendCapabilities` exactly `CapabilityConfine` and
+   `CapabilityImport`. It passes, `ConfinesProcess()` is true and stable, and
+   the same run as a non-root user gets the `open` refusal.
+4. **The host scan and its control.** In the TD the test holds a fresh random
+   needle in an enclave from the backend; on the host, as root, the host scan
+   of the VMM process's memory must not find it. The control boots the same
+   image as a plain KVM guest, where the same scan must find it. The scan is
+   the `integration/hostscan` package of the released `backends/amdsev`
+   module, imported by test code only.
+5. **The refusal cases.** `New` returns `ErrTDXGuestUnavailable` with the step
+   named, and claims nothing, on the host, in a plain KVM guest, and in a TD
+   launched with `DEBUG` set.
+
+**Hardware.** A 5th Gen Xeon Scalable or Xeon 6 CPU, with TME-MK and TDX on in
+the BIOS and the TDX module loaded; a host kernel with KVM TDX support (Linux
+6.16 or later); and a QEMU that launches TDs. No quoting service is needed.
+The hardware suite waits for a host with Intel TDX; until then the unit tests
+run.
+
+**Acceptance.** The [SPEC row](../SPEC.md#features) names three
+acceptances. Fixture acceptance: guest detection and the debug-policy refusal
+pass against recorded trust-domain samples, and construction outside a TD
+refuses with the typed error. The unit tests drive detection with TDREPORTs
+they build, through a fake `guestOS`; the tree holds no recorded samples.
+Hardware acceptance: `backendtest` passes inside a TD with debugging off on a
+host of the project's own, and construction refuses in a debuggable TD; it
+waits for a TDX host, and `backendtest` has not run inside a TD. Cloud
+acceptance: the same inside a provider's TDX guest, in a separately named job
+that runs only when an account and a cost ceiling are configured; with none
+configured it skips and says so, and neither fails nor passes. No workflow
+runs either hardware or cloud job yet.
+
+### intel-tdx references
+
+- Linux `include/uapi/linux/tdx-guest.h`
+  ([copy](../reference/linux-uapi-tdx-guest.h), pinned in the
+  [reference index](../reference/README.md)): `TDX_CMD_GET_REPORT0`,
+  `struct tdx_report_req`, `TDX_REPORTDATA_LEN` and `TDX_REPORT_LEN`.
+- Linux `Documentation/virt/coco/tdx-guest.rst`
+  ([TDX guest API](https://docs.kernel.org/virt/coco/tdx-guest.html)):
+  `/dev/tdx_guest`; [Intel TDX guest support](https://docs.kernel.org/arch/x86/tdx.html).
+- Intel TDX module source release `TDX_MODULE_2.0.20`, `include/tdx_api_defs.h`
+  ([excerpt](../reference/intel-tdx-module-tdreport.h), pinned in the
+  [reference index](../reference/README.md#intel-tdx-module)): the TDREPORT,
+  `TDINFO`, `ATTRIBUTES` and its `DEBUG` bit.
 
 ## Observability
 

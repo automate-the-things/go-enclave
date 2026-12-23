@@ -220,8 +220,10 @@ envelope](#sealed-envelope) and changes nothing else in contract v1.
 
 ## Sealing parameters
 
-This section is normative. The design is
-[aead-parameters.md](aead-parameters.md).
+This section is normative. The sealing AEAD and the KEK derivation are
+recorded identifiers in the header of every
+[version 3 envelope](#envelope-version), so a sealed value names what opens
+it. Contract v1 gains no byte.
 
 | Identifier | AEAD (`SealingAEAD`) | KEK derivation (`KEKDerivation`) |
 | --- | --- | --- |
@@ -245,9 +247,14 @@ This section is normative. The design is
   `deriveWrappingKeyWith`). HKDF-SHA-256 gives the same key as before.
 - **ChaCha20-Poly1305** is in the allowed set outside FIPS 140 mode, but the
   root module depends only on `golang.org/x/sys` and the standard library
-  exports no ChaCha20-Poly1305, so this build does not provide it. Sealing
-  and opening refuse it with `ErrAlgorithmUnavailable` before any key is
-  touched.
+  exports no ChaCha20-Poly1305, so this build does not provide it. Where an
+  implementation would come from is not decided; until it is, the identifier
+  is reserved, and sealing and opening refuse it with
+  `ErrAlgorithmUnavailable` before any key is touched. Under FIPS 140 mode it
+  stays refused once it is provided, since it is not an approved algorithm.
+  The row's acceptance for ChaCha20-Poly1305 with HKDF-SHA-384 waits on it;
+  AES-256-GCM with each HKDF hash opens after a rebuilt sealer
+  (`aead_parameters_test.go`).
 - **Opening** (`sealer.go` `opensWith`) reads the header before the
   destination is allocated or any key is touched: an identifier outside the
   allowed set is `ErrUnsupportedAlgorithm`, an unavailable AEAD
@@ -676,6 +683,316 @@ process-lifetime `Sealer` (an AST guard test keeps it that way).
   `-race` against it, and stops it on exit. Without `swtpm` on `PATH` the
   target fails; it does not skip. CI runs it on the full tier.
 - `make test-fips` runs the suite in FIPS strict mode (`GOFIPS140=latest`; see [FIPS 140-3](#fips-140-3)).
+
+## TPM provider (`backends/tpm`)
+
+The mechanism of the TPM `KeyProtector`; its design and threat model are in
+[architecture.md](architecture.md#tpm-provider), its names in
+[api.md](api.md#tpm-provider-backendstpm).
+
+### TPM open
+
+`Open("")` opens `DefaultPath`, `/dev/tpmrm0`; on Linux, `Open` also takes
+another device path such as `/dev/tpm0`, or a simulator's command socket as
+`unix:<path>` or `tcp:<host:port>` ([TPM transports](#tpm-transports)). On
+other systems `Open` returns an error matching `ErrUnsupportedPlatform`. On
+Linux, an `Open` that cannot map and lock its response buffer (typically a
+too-small `RLIMIT_MEMLOCK`) returns an error matching `ErrLockedMemory`. The
+retries of [TPM error mapping](#tpm-error-mapping) default to 5 attempts with a
+20 ms back-off that doubles after each attempt; `WithRetry` sets both. A call
+waiting for the provider when `Close` starts, and a call after `Close`, returns
+`ErrClosed` without reaching the device.
+
+### TPM Protect
+
+1. Refuse an ended context with `ctx.Err()`; refuse a key that is empty or
+   longer than `MAX_SYM_DATA` (128 bytes, the bound of
+   `TPM2B_SENSITIVE_DATA`) with `ErrKeySize`. Both happen before any device
+   work.
+2. Copy `key` into a locked transient; from here on the provider never reads
+   the caller's slice again.
+3. Create the [parent](architecture.md#tpm-parent), then start an HMAC session
+   salted to it (`TPM2_StartAuthSession` with the parent as `tpmKey`, ECDH
+   salt), with AES-128 CFB parameter encryption of the first command
+   parameter (`decrypt` session attribute).
+4. `TPM2_Create` under the parent, authorized by that session, of a sealed
+   data object: a `TPM_ALG_KEYEDHASH` object with scheme `TPM_ALG_NULL`,
+   nameAlg SHA-256, empty `authPolicy`, `objectAttributes` = `fixedTPM |
+   fixedParent | userWithAuth | noDA`, `inSensitive.userAuth` empty and
+   `inSensitive.data` = the transient. `sensitiveDataOrigin`, `sign` and
+   `decrypt` stay clear: the TPM refuses a sealed data object whose
+   `sensitiveDataOrigin` is set while the caller supplies the data.
+5. Flush the session and the parent on every path, and wipe the transient.
+   Return the blob only as the last step: a context that ended or a flush
+   that failed returns `ctx.Err()` or the provider's own error, and the blob
+   is discarded.
+
+### TPM blob layout
+
+The blob is the provider's own, opaque to go-enclave
+([Generic providers](#generic-providers)). Every multi-byte integer is
+big-endian, as the TPM marshals it:
+
+| Offset | Length | Field |
+| --- | --- | --- |
+| 0 | 1 | version: `tpmBlobVersion` = 1 |
+| 1 | 2 | p: size of `TPMT_PUBLIC` (the `TPM2B_PUBLIC` size field) |
+| 3 | p | `TPMT_PUBLIC` of the sealed object, as `TPM2_Create` returned it |
+| 3 + p | 2 | q: size of the private area (the `TPM2B_PRIVATE` size field) |
+| 5 + p | q | `TPM2B_PRIVATE` buffer: the integrity HMAC and the encrypted sensitive area, under the parent's seed |
+
+The length prefixes are the TPM2B size fields themselves, so the blob is the
+version byte followed by the two structures exactly as the TPM marshals them.
+Nothing may follow the private area. A private area over 254 bytes
+(`maxPrivateBytes`), the size for a `maxKeyBytes` (128-byte) DEK, is refused as
+a sealed-authentication failure before any command reaches the TPM. For an
+n-byte DEK under the SHA-256, AES-128 parent the blob is 177 + n bytes, 209 for
+a 32-byte DEK, and the swtpm test pins it:
+
+| Field | Bytes |
+| --- | --- |
+| version | 1 |
+| `TPM2B_PUBLIC` size field | 2 |
+| `TPMT_PUBLIC`: type 2, nameAlg 2, objectAttributes 4, `authPolicy` 2+0, scheme 2, `unique` 2+32 | 46 |
+| `TPM2B_PRIVATE` size field | 2 |
+| integrity HMAC, a `TPM2B_DIGEST` of the parent's nameAlg | 2+32 |
+| outer wrap IV, a `TPM2B_IV` of the AES block | 2+16 |
+| `TPM2B_SENSITIVE` size field | 2 |
+| `TPMT_SENSITIVE`: sensitiveType 2, `authValue` 2+32, `seedValue` 2+32, `sensitive` 2+n | 72 + n |
+
+The private area is the reference TPM's (and libtpms'): its outer wrap carries
+the CFB IV in clear, and it pads an empty `authValue` with zeros to the
+nameAlg's digest size before it encrypts the sensitive area, so the area's size
+does not tell the authValue's.
+
+### TPM Unprotect
+
+1. Refuse an ended context with `ctx.Err()`, before device work.
+2. Parse the blob without the device: refuse, with an error matching
+   `enclave.ErrSealedAuthentication`, a version other than 1, a size field
+   that runs past the end or leaves bytes after the private area, a
+   `TPMT_PUBLIC` that does not unmarshal, and a public area that differs from
+   the provider's sealed-object template in anything but `unique` (type,
+   nameAlg, attributes, an empty `authPolicy`, the `TPM_ALG_NULL` scheme, a
+   32-byte `unique`). Refuse a `key` that is empty or longer than 128 bytes the
+   same way: no blob `Protect` made unseals into it.
+3. Create the parent and start a session salted to it, with response
+   parameter encryption (`encrypt` session attribute).
+4. `TPM2_Load` the public and private areas under the parent, then
+   `TPM2_Unseal` the loaded object under the session. The unsealed data is
+   received into a locked transient and stays there; `key` is not touched.
+5. Flush the object, the session and the parent. Every handle the call holds
+   is flushed on every path, after a failure or a cancellation too, and each
+   flush's result is kept.
+6. Decide the result, in this order: a context that has ended returns an
+   error matching `ctx.Err()`; a failed flush returns the provider's own
+   error; an unsealed length other than `len(key)` returns an error matching
+   `enclave.ErrSealedAuthentication`. On any of these, wipe the transient and
+   return.
+7. Copy the transient into `key`, wipe the transient, and return nil.
+
+`key` is written only in step 7, the last step, after cleanup succeeded and
+every check passed, so every refused call (authentication, a failed flush, a
+cancellation at any point) leaves `key` untouched. The transient is wiped on
+every path. The blob is read, never kept or modified.
+
+A flush that fails after a successful unseal refuses the call, even when a
+lost transport's reopen and reclaim then succeed: the call returns the flush's
+failure joined with the reclaim's result. The seam gives an error one meaning,
+no key material written (contract item 5), so the call cannot both report the
+failure and deliver the key; and returning nil would hide a handle the
+provider believes it left loaded. The refusal costs nothing: the blob is
+unchanged and a later call can open it.
+
+### TPM error mapping
+
+Results are mapped by the command that returned them, so an authorization
+failure on the provider's own parent is never mistaken for a bad blob. go-tpm
+reports a format-one response code with its parameter, handle or session
+number; the mapping compares the code with that number masked out, except
+where the table names a parameter.
+
+| Source | Result | Error |
+| --- | --- | --- |
+| blob parse | wrong version, bad size field, trailing bytes, public area not the template | matches `ErrSealedAuthentication` |
+| `key` length | empty, over 128 bytes, or not the unsealed length | matches `ErrSealedAuthentication` |
+| `TPM2_Load` | `TPM_RC_INTEGRITY` | matches `ErrSealedAuthentication` |
+| `TPM2_Load` | any other format-one code on parameter 1 (`inPrivate`) or 2 (`inPublic`), such as `TPM_RC_SIZE` | matches `ErrSealedAuthentication` |
+| `TPM2_Unseal` | `TPM_RC_BAD_AUTH`, `TPM_RC_AUTH_FAIL`, `TPM_RC_POLICY_FAIL` | matches `ErrSealedAuthentication` |
+| any command | `TPM_RC_RETRY`, `TPM_RC_YIELDED`, `TPM_RC_TESTING` | retried with back-off; once the retries are spent, the provider's own error |
+| any command | `TPM_RC_LOCKOUT` | the provider's own error |
+| `TPM2_CreatePrimary`, `TPM2_StartAuthSession`, `TPM2_Create`, `TPM2_FlushContext` | any error code | the provider's own error |
+| transport | open, read or write failure on `/dev/tpmrm0` | the provider's own error |
+| any command | every other response code | the provider's own error |
+
+Every format-one code on `TPM2_Load`'s parameters 1 and 2 maps to
+`ErrSealedAuthentication`, not `TPM_RC_INTEGRITY` alone: a tampered blob can
+fail to load with another code on its own parameters (`TPM_RC_SIZE`, for
+example), and contract item 1 requires that refusal to match
+`ErrSealedAuthentication` too. The public area is also checked against the
+template before device work.
+
+The provider's own errors wrap the go-tpm error, so a caller can still read the
+response code. A failed command is a `*CommandError` matching
+`ErrCommandFailed`; a transport failure is a `*DeviceError` matching
+`ErrDeviceUnavailable`. A key `Protect` cannot seal is a `*KeySizeError`
+matching `ErrKeySize`, and `Open` on another system is a `*PlatformError`
+matching `ErrUnsupportedPlatform`. A cleared TPM reports
+`ErrSealedAuthentication` for every earlier blob
+([TPM threat model](architecture.md#tpm-threat-model)).
+
+### TPM provider contract
+
+How the TPM provider meets each item of the
+[provider contract](#provider-contract):
+
+| Item | How the TPM provider meets it |
+| --- | --- |
+| 1. Authenticated | The private area's integrity HMAC under the label-bound parent's seed; the template check, the blob framing and the length check refuse the rest, all as `ErrSealedAuthentication` ([TPM error mapping](#tpm-error-mapping)). |
+| 2. Recover into the caller's buffer | Unseal lands in a locked transient, checked against `len(key)`, then copied into `key`. |
+| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with `ErrLockedMemory` wrapping the refusal, and the call fails before it sends its own commands; the TPM keeps no object after the flush. |
+| 4. Blob is opaque | Non-empty by construction; the provider parses a copy-free view of the blob and never writes it or keeps it. |
+| 5. Honor the context | Refused at entry before device work and while waiting for the mutex; a context ending mid-command interrupts the exchange on a simulator socket or a pollable device (on a device without deadlines, the command in flight completes first), and the call returns `ctx.Err()` after the flushes or the abandonment of its handles, and the wipes, with `key` unwritten: `Unprotect` writes `key` only as its last step, after cleanup succeeded ([TPM Unprotect](#tpm-unprotect), [TPM concurrency](#tpm-concurrency)). |
+| 6. Infrastructure failures | Every result outside the authentication rows of [TPM error mapping](#tpm-error-mapping) is the provider's own error. |
+| 7. Concurrent calls | Safe: the mutex serializes the command sequences, and each call owns its transients and handles. |
+| 8. `Health` does not block | `Health` returns nil unconditionally: the key lives in the TPM. |
+
+### TPM concurrency
+
+A call holds the provider's mutex for its whole command sequence (create
+parent, session, create or load and unseal, flushes), because the sequence's
+transient handles are only meaningful together. The mutex is a one-slot
+semaphore, so a waiting call also selects on `ctx.Done()` and returns
+`ctx.Err()` without touching the device. `Close` marks the provider closing
+before it waits for the mutex, so a call waiting when `Close` starts, or one
+that takes the mutex after, returns `ErrClosed` without reaching the device,
+and `Close` takes the mutex after at most the one call it interrupts.
+
+Every exchange with the device takes the call's context. The command sequence
+runs on the calling goroutine, and the provider checks the context before every
+command it sends. When the context ends during an exchange, the provider sets a
+deadline in the past on the stream: a simulator socket, or a device file the
+runtime can poll, ends the read or write at once. The kernel cannot cancel a
+TPM command once it is sent, so on a device file without deadlines the command
+in flight runs to completion first; a `TPM2_CreatePrimary` may take a large
+part of a second on a discrete TPM. This is the case the seam's "as far as the
+underlying API allows" covers. When the context has ended:
+
+1. no further command of the sequence is sent: only `TPM2_FlushContext` for
+   each handle the call holds (object, session, parent), under a context of
+   its own bounded at 5 seconds;
+2. if the context ended during an exchange, the stream is out of step (the
+   interrupted command's response may still arrive, and the command may still
+   create a handle), so the provider reclaims instead of flushing, within the
+   same 5-second bound ([TPM transports](#tpm-transports));
+3. the provider wipes every transient that holds key material: `Protect`'s
+   copy of `key`, `Unprotect`'s unsealed transient, and the parameter, command
+   and response buffers it marshals `TPM2_Create` and `TPM2_Unseal` in;
+4. only then does the call release the mutex and return an error matching
+   `ctx.Err()`.
+
+No goroutine outlives the call, and no copy of the key survives its return. A
+context that ends during a flush does not stop the remaining flushes, and the
+call still returns `ctx.Err()`. A cancelled `Unprotect` never writes `key`,
+even when `TPM2_Unseal` completed or the context ended only during the
+flushes: the context is checked after cleanup and before the copy (step 6 of
+[TPM Unprotect](#tpm-unprotect)), and the unsealed transient is wiped, not
+copied.
+
+`Close` waits up to 2 seconds for the call in progress, then interrupts its
+exchange the same way and waits for it to return: at once on a socket or a
+pollable device, and on a device file without deadlines within the kernel's
+TPM command timeout. A call `Close` interrupts while its context is live
+returns a `*DeviceError`. The interrupted call's reclaim then takes at most 5
+seconds more, and without a resource manager the reclaim `Close` finishes
+before it closes the stream at most 5 seconds after that. A second `Close`
+returns nil.
+
+Calls on different providers over the same TPM are serialized by the TPM
+itself; the resource manager keeps their handles apart.
+
+#### TPM transports
+
+The reclaim depends on the transport:
+
+- **`/dev/tpmrm0`**, or a link to it: the kernel's resource manager flushes
+  every handle a closed stream held. After an interrupt the provider closes
+  the stream and opens a fresh one, and lists no handles.
+- **`/dev/tpm0` and a simulator socket** (`unix:` or `tcp:`): nothing flushes
+  a closed stream's handles, and an interrupted command may still create one
+  in the TPM. The provider must be the TPM's only user. Before its first
+  command, a call lists the TPM's transient objects and loaded sessions with
+  `TPM2_GetCapability` (`TPM_CAP_HANDLES`). After an interrupt the provider
+  reopens the stream, lists them again, and flushes each handle the first list
+  lacks; it never flushes a handle that list holds. The TPM runs one command
+  at a time, so the second list follows the interrupted command. A reclaim the
+  TPM refuses, or that runs past the 5-second bound, stays due: the next call
+  finishes it before it sends a command, and fails if it cannot. With no next
+  call, `Close` finishes it within 5 seconds before it closes the stream,
+  which it closes whatever the reclaim returns, and returns the reclaim's
+  failure.
+
+On every transport, a `TPM2_FlushContext` the TPM answers with an error
+(`TPM_RC_RETRY` after every retry, or any other response code) leaves its
+handle loaded on a stream still in step. The call returns its error and the
+provider keeps the handle: the next call flushes it before it sends a command,
+and fails while the TPM still lists it; one the TPM no longer lists is gone.
+Without a resource manager, `Close` flushes it within the same 5 seconds as
+the reclaim, since closing the stream does not drop the handle, and returns a
+failure; behind one, a reopen or `Close` drops it. The provider keeps only
+handles it made.
+
+The interrupted call returns an error matching `ctx.Err()` either way.
+
+### TPM tests
+
+- **Unit tests, pure functions, every platform:** the blob framing (round
+  trip; each truncation; a wrong version; trailing bytes; a size field past
+  the end; each template field changed), and the result-code mapping (each row
+  of the [TPM error mapping](#tpm-error-mapping), including a format-one code
+  on a handle or session number, which must not count as a parameter).
+- **Mid-command cancellation, unit test, every platform:** `providertest`
+  refuses only a context already ended at entry, so the provider's own test
+  measures the rest. A fake go-tpm transport blocks inside a chosen command
+  until the test releases it; the test cancels the context while it blocks,
+  then releases it. For `Protect` and `Unprotect`, and for each command of
+  their sequences in turn, the test checks that the call does not return
+  before every key-bearing transient is wiped (the fake observes the wipe
+  through the provider's transient allocator), that no command but the
+  `TPM2_FlushContext` of the held handles reaches the transport after the
+  blocked one, that the error matches `ctx.Err()`, and that a cancelled
+  `Unprotect` leaves `key` holding the canary bytes the test filled it with.
+  The blocked command includes each `TPM2_FlushContext` after a successful
+  `TPM2_Unseal`: a cancel during a flush still sends the remaining flushes,
+  returns `ctx.Err()` and leaves `key` unchanged. A fake flush that fails
+  after a successful unseal, with the context live, returns the provider's
+  own error and also leaves `key` unchanged.
+- **Interrupted exchange, unit test, Linux:** over a socket that accepts
+  commands and never answers, `Protect` and `Unprotect` return `ctx.Err()`
+  within 2 seconds of the context's end, `Close` interrupts a call stuck with
+  a live context, and the goroutine count returns to its value before the
+  test.
+- **Residue, unit test, Linux** (`residue_linux_test.go`): a fake TPM checks
+  the session HMACs, decrypts `TPM2_Create`'s `inSensitive` and encrypts
+  `TPM2_Unseal`'s response; after each call the test sweeps this process's
+  anonymous and writable mappings through `/proc/self/mem` for the key, which
+  may remain only in the fake's own locked buffer. It runs with no skip.
+- **Conformance against a software TPM** (`conformance_swtpm_test.go`, the
+  `swtpm` tag): `TestProviderConformance_OnSWTPM` runs
+  `providertest.TestProvider` with `Modes` = `ModePerOperation`, its residue
+  sweep included with no skip. The `Forge` hook seals a key with the same TPM
+  under the standard storage template (no label), and `Unprotect` must refuse
+  that blob with `ErrSealedAuthentication`: the suite thereby measures the
+  label binding. `TestBlobLength_OnSWTPM` checks that a 32-byte key seals into
+  a blob of the fixed length the provider expects.
+  `TestReclaimAfterInterrupt_OnSWTPM` interrupts each handle-bearing command
+  of `Protect` and `Unprotect`, right after it reaches the TPM, more times
+  than swtpm has transient-object and session slots; the counts of transient
+  objects and loaded sessions must end where they began, and the next
+  `Protect` and `Unprotect` must succeed. `make integration-test-tpm` runs
+  them ([Test strategy](#test-strategy)).
+- **No hardware TPM in CI.** A hardware TPM is a manual check, documented in
+  the [user guide](user.md#install-a-hardware-provider).
 
 ## Observability
 
