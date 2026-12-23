@@ -29,10 +29,13 @@ GitHub's REST API (`https://api.github.com`).
   cross-build` compiles, vets and links the test binaries of every package for
   every `CROSS_TARGETS` entry, and nothing runs there
   ([test status](../memory-enclave/engineering.md#test-status)).
-- **A release is a signed tag on `main`.** The version is explicit, never
-  derived. The release commit reaches `main` through a pull request, like any
-  other change, and the tag follows the merge. The tag hands off to `release.yml`, which gates the tagged commit
-  again before the tag is announced.
+- **A release cut by hand is a signed tag on `main`.** Its version is explicit,
+  never derived. The release commit reaches `main` through a pull request, like
+  any other change, and the tag follows the merge. The tag hands off to
+  `release.yml`, which gates the tagged commit again before the tag is
+  announced.
+- **A pre-release published on a green push has a derived version and a tag
+  that is not signed** ([publish on push](#publish-on-push)).
 
 ## Release flow
 
@@ -69,12 +72,15 @@ as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
 the commits since the previous `v*` tag (`git log`). go-enclave is a library and
 builds no binary or image, so the release has no assets. A release that already
 exists is left as it is, so a re-run publishes nothing twice. A red run
-publishes nothing: `publish` runs only when every gate job passed.
+creates no GitHub release: `publish` runs only when every gate job passed. The
+tag exists before the run and stays after a red one, so `go get` can still
+resolve it.
 
 ### Publish on push
 
-Every push to `main` whose `CI` run is green is published as an `-alpha`
-pre-release, with no hand step. `release-on-push.yml` runs on `workflow_run` of
+A push to `main` whose `CI` run is green is tagged as the next `-alpha`, with no
+hand step, unless step 1 or 2 below stops it. The GitHub pre-release follows
+when `release.yml` passes on that tag. `release-on-push.yml` runs on `workflow_run` of
 `CI` (completed, branch `main`) and goes on only on github.com, when the run's
 conclusion is `success` and its event is `push`. It checks out the run's
 `head_sha` with full history and fails when that commit is not on `main`, then:
@@ -89,15 +95,17 @@ conclusion is `success` and its event is `push`. It checks out the run's
    is never lower than the last tag and never leaves alpha (no `-rc.N`, no
    plain `vX.Y.Z`). Go module versions carry no `+metadata`, so no
    build-metadata form is used.
-4. It creates that tag on `head_sha` through the API. A tag that already exists
-   fails the run; it is never moved.
+4. It creates that tag on `head_sha` through the API. The tag is lightweight
+   and not signed. A tag that already exists fails the run; it is never moved.
 5. A tag written with the workflow token starts no workflow, so it dispatches
    `release.yml` on the tag (`gh workflow run release.yml --ref <tag>`).
 
 Only the root module's `v*` tags are read and written; the backend modules'
 `backends/<module>/v*` tags are still cut by `make release-tag-modules`. The
-workflow has one concurrency group, `release-on-push`, never cancelled, so two
-pushes are tagged one after the other and never take the same version.
+workflow has one concurrency group, `release-on-push`, and a running job is
+never cancelled, so two pushes are tagged one after the other and never take
+the same version. GitHub keeps one waiting run per group: a newer run replaces
+it, and the replaced run's commit gets no tag of its own.
 
 On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
 `VERSION` names gets the full `make release-verify`; any other must be
@@ -191,9 +199,9 @@ pull request whose `CI Gate` check passed, and nobody pushes `main` directly:
 Each of the three preparing targets accepts only its own kind and refuses the
 other two; all three run `scripts/release.sh`. `make release-tag` runs
 `scripts/release-tag.sh`. An `-alpha` or `-rc.N` tag is published as a
-pre-release by `release.yml`'s `publish` job. Between hand releases, every green
-push to `main` is published as the next PATCH `-alpha`
-([publish on push](#publish-on-push)).
+pre-release by `release.yml`'s `publish` job. Between hand releases, a green
+push to `main` is tagged as the next PATCH `-alpha` and published once its
+release run passes ([publish on push](#publish-on-push)).
 
 | Variable | Meaning |
 |---|---|
@@ -316,6 +324,10 @@ git verify-commit "vX.Y.Z-alpha^{commit}"
 make release-verify TAG=vX.Y.Z-alpha MAIN_REF=dev/main
 make consumer-check TAG=vX.Y.Z-alpha
 ```
+
+These commands are for a tag cut by hand. A
+[publish-on-push](#publish-on-push) tag is not signed and `VERSION` does not
+name it, so `git verify-tag` and `make release-verify` refuse it.
 
 ### The first public release
 
