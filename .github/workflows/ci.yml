@@ -6675,7 +6675,8 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7   CUSTOMIZE: a newer v7 commit than the template's; never downgraded
+      # CUSTOMIZE: setup-go at a newer v7 commit than the template's; never downgraded
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: ${{ runner.environment != 'self-hosted' }}
@@ -7074,7 +7075,8 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7   CUSTOMIZE: a newer v7 commit than the template's; never downgraded
+      # CUSTOMIZE: setup-go at a newer v7 commit than the template's; never downgraded
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         if: ${{ env.TPM_SELECTED == 'true' }}
         with:
           go-version-file: backends/tpm/go.mod
