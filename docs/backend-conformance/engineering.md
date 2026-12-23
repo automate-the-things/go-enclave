@@ -11,7 +11,7 @@ The suite holds a backend to the contract in
 
 | Identifier | Contract |
 |---|---|
-| `TestBackend(ctx, cfg) error` | Runs every check once against fresh backends. A nil `ctx` is `context.Background()`. Returns nil, or one of the errors below; never panics on a backend's panic. |
+| `TestBackend(ctx, cfg) error` | Runs every check once against fresh backends. A nil `ctx` is `context.Background()`. Returns nil, or one of the errors below; a backend's panic is a finding, except one raised in the goroutines of the `Sweeper` held-borrow probe, which ends the test process. |
 | `Config` | The run's input ([fields](#config)). |
 | `HandleCase` | One kind of handle the backend makes ([fields](#handlecase)). |
 | `ErrInvalidConfig`, `ConfigError{Field, Reason}` | The `Config` cannot be run; no backend was tested. Returned on its own, not inside a `FindingsError`. Text: `backendtest: Config.<Field> <Reason>`. |
@@ -34,7 +34,7 @@ The suite holds a backend to the contract in
 | `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it once, or once for each `HandleCase` it covers, so it must tolerate repeated calls. A nil backend, typed nil included, is a finding. |
 | `BackendCapabilities []enclave.Capability` | Exactly what the backend itself claims: `CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityAttest`, `CapabilityProbe`. |
 | `Handles []HandleCase` | Required, at least one. |
-| `SkipResidueSweep string` | If set, the reason the residue sweep may not run; the result is a note on `Logf` instead of a `*NotMeasuredError`. |
+| `SkipResidueSweep string` | If set, the residue sweep does not run and the reason goes to `Logf`; it is not a `*NotMeasuredError`. |
 | `VerifyEvidence func(nonce []byte, evidence enclave.Evidence) error` | Returns nil when the evidence binds `nonce`, an error when it does not, as the attestation's relying party would judge it. Without it every `Attester` the suite meets is an `*UncheckedCapabilityError`: attestation binding is certified only with it. |
 | `Logf func(format string, args ...any)` | Receives notes: about skipped optional measurements, one for each residue sweep that ran, one when the `Sweeper` held-borrow probe is skipped, and one when a release of the residue check's own enclave is refused. May be nil. |
 
@@ -62,7 +62,9 @@ The suite holds a backend to the contract in
    `*UncheckedCapabilityError`, never a pass, with two exceptions that each
    leave a note on `Logf`: `SkipResidueSweep`, the waiver a caller sets, and
    the `Sweeper` held-borrow probe, which does not run when no case claims
-   `CapabilityBytes`.
+   `CapabilityBytes`. A third exception leaves no note: the residue sweep
+   covers only cases that claim `CapabilityBytes`, so residue of an opaque
+   handle's material is neither measured nor reported.
 2. **Typed errors only.** Every error is declared in
    [backendtest/errors.go](../../backendtest/errors.go). A `Config` it refuses
    before any check is a bare `*ConfigError` or `*UncheckedCapabilityError`;
@@ -75,8 +77,10 @@ The suite holds a backend to the contract in
    `Config.New` afresh.
 5. **No import of `testing`, no new dependency**, and nothing in the root
    package depends on `backendtest`.
-6. **The suite wipes what it holds.** It wipes the random material it imports
-   and the buffer its residue sweep scans.
+6. **The residue check wipes what it holds**: its locked import source, its
+   locked needle and the buffer its sweep scans. Other checks leave heap copies
+   of a handle's material unwiped, so a `HandleCase` must never make a handle
+   that holds a real key.
 
 ## Error semantics
 
@@ -100,7 +104,9 @@ Each bold name is the `Property` of the `*PropertyError` the check reports;
 the `Property` of backend identity, backend capabilities are exact, handle
 capabilities are exact, handle lifecycle, concurrent use and residue is in
 lower case. A check that panics is reported as **panic safety**, including a panic in one
-of the concurrent-use goroutines.
+of the concurrent-use goroutines. The held-borrow probe of the `Sweeper` check
+is the exception: its `WithBytes` and `Sweep` calls run on goroutines that do
+not recover, so a panic there ends the test process.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
    empty; case names are non-empty and unique; each case sets exactly one of
@@ -120,8 +126,9 @@ of the concurrent-use goroutines.
    handle whose dynamic type is a pointer. `Backend()` is non-nil and is the
    backend under test (by `As`), before and after `Destroy`. A new handle is
    alive with a positive `Size`, and an imported one is the material's size.
-   After `Destroy` twice, `IsAlive` is false and `Size` is 0. Only a nil
-   return obliges the handle to be dead: a `Destroy` that returns
+   After `Destroy` twice, `IsAlive` is false and `Size` is 0. The handle
+   must be dead after `Destroy` returned nil or any error but one: a `Destroy`
+   that returns
    `ErrLockedMemoryUnavailable`, which the seam documents as resumed by a
    retry, is called again, up to four calls in all. The check fails a nil
    return that leaves the handle alive, `ErrLockedMemoryUnavailable` on all
@@ -217,8 +224,10 @@ of the concurrent-use goroutines.
    control misses, the sweep fails, locked memory for the needle is
    unavailable, the material is under 16 bytes, or the
    material is one repeated byte (a needle that would match any fill), the
-   result is a `*NotMeasuredError`. `SkipResidueSweep` turns this into a note
-   logged through `Logf`.
+   result is a `*NotMeasuredError`. For an imported case, locked memory
+   unavailable for the import source is a `*PropertyError` for residue instead:
+   raise `RLIMIT_MEMLOCK` first. With `SkipResidueSweep` set the sweep does not
+   run at all, even where it could, and one note goes to `Logf`.
 
 ## What `CheckRefusal` checks
 
@@ -259,8 +268,9 @@ comparison and has its constants checked only.
 ## Cost
 
 Linear in the number of cases: each case builds a handful of handles per
-check, plus 32 goroutines for the concurrency check and one scan of the
-process's readable mappings per residue measurement. The concurrency check
+check, plus 32 goroutines for the concurrency check and two scans of the
+process's readable mappings per residue measurement, one with the handle alive
+and one after it ends. The concurrency check
 holds one borrow open for at most 20 ms per case.
 
 ## Configuration and persistence
