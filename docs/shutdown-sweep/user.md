@@ -30,8 +30,7 @@ go mod init example.com/hello-sweep
 go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
-Every current release is an alpha; `v0.13.6-alpha` is the newest at the time
-of writing. Save this as `main.go`:
+Every current release is an alpha, so name the version. Save this as `main.go`:
 
 ```go
 package main
