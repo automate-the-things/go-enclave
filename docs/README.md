@@ -47,18 +47,6 @@ Each is its own Go module and requires the root module, never the reverse.
 | `github.com/jeremyhahn/go-enclave/backends/amdsev` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/amdsev), [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
 | `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/architecture.md#intel-tdx) |
 
-### Withdrawn proposals
-
-Designs for features the [SPEC scope](SPEC.md#scope) has since removed: their
-platforms hold keys or attest, which belong to go-xkms, or run the process
-inside the protected environment, which the
-[confiner](../ROADMAP.md#future) row now covers. Kept for reference; none is
-implemented.
-
-| Proposal | What it covers |
-|---|---|
-| [confidential-vm](backends/confidential-vm.md) | Superseded proposal: attestation and, on SEV-SNP, a derived-key `KeyProtector` for a process in an AMD SEV-SNP or Intel TDX confidential VM. Both are go-xkms's (its `confidential-vm-provider` feature); nothing of it is implemented here. Not a backend |
-
 ### Project
 
 | Page | What it covers |
