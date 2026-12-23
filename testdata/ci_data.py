@@ -93,4 +93,5 @@ KNOWN_KEYS = {
     "it_build_target", "it_shards", "schedule",
     "script_paths", "cache_cmd", "resolve_token", "build_step_jobs", "it_apk_sum",
     "output_gates", "once_skip_queue", "lint_gates", "coverage_job", "actions_write_jobs",
+    "review_not_code_paths",
 }

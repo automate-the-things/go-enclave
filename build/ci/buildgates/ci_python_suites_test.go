@@ -42,6 +42,9 @@ var ciPythonSuites = []string{
 	// integration image handovers, ci-image-cache.sh v6, the hosted Go cache
 	// and the cache trust classes.
 	"testdata/ci-v185-tests.py",
+	// Artifact downloads (v1.86.2, v1.86.3): the ten-minute limit, the one
+	// retry, the summary line and the gated IMAGE_TAR.
+	"testdata/ci-download-timeout-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
