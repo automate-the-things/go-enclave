@@ -24,7 +24,7 @@ Start from an empty directory:
 
 ```sh
 go mod init example.com/app
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 The root module holds locked memory and linux-secretmem. Each hardware backend

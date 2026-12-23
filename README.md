@@ -72,7 +72,7 @@ the version. In a new module:
 ```sh
 mkdir hello-enclave && cd hello-enclave
 go mod init example.com/hello-enclave
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Requires Go 1.27.5 or later. The root module depends only on

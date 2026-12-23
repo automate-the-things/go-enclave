@@ -17,7 +17,7 @@ Start from an empty directory:
 ```sh
 mkdir hello-budget && cd hello-budget
 go mod init example.com/hello-budget
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Every current release is an alpha, so name the version. Save this as `main.go`:

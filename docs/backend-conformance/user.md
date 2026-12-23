@@ -19,7 +19,7 @@ and runs in your own test binary ([architecture](architecture.md)).
 ## Install
 
 ```sh
-go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 `backendtest` is a package of the root module. It needs Go 1.27.5 or later.
