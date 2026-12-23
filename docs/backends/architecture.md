@@ -702,8 +702,9 @@ Two things remain, both planned ([SPEC](../SPEC.md#features)):
 
 - **A fixture image that carries the vault TA.** The pinned fixture's
   trusted-firmware release, `v0.4.2-alpha`, has no vault TA, so conformance
-  and benchmarks over vault handles on OP-TEE wait on the `v0.5.2-alpha`
-  fixture image ([decision 5](#arm-trustzone-decisions)).
+  over vault handles and the `Vault` benchmark bodies on OP-TEE wait on the
+  `v0.5.2-alpha` fixture image ([decision 5](#arm-trustzone-decisions)).
+  The `Vault` bodies already run on the fake TEE.
 - **The i.MX 95 figures.** The benchmark has run only on the fake TEE and the
   emulated fixture; no figure from an i.MX 95 is recorded
   ([benchmark](engineering.md#arm-trustzone-benchmark)).
