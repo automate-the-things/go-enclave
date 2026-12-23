@@ -1,6 +1,6 @@
 # Provider conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -30,7 +30,7 @@ Package `providertest` (import path `github.com/jeremyhahn/go-enclave/providerte
 |---|---|---|
 | mode/interface pairing | both | The provider must implement each claimed mode's interface (and `NewSealer` must accept it through `WithKeyProtector`/`WithRootUnsealer`), and must NOT implement an unclaimed mode's. |
 | Protect/Unprotect round trip | per-operation | Recovers the key (exact compare); `Protect` does not mutate its input; the blob contains no run of 8 consecutive key bytes. |
-| Unprotect leaves the blob it is handed unchanged | per-operation | Compares the blob with a copy taken before the call, after a successful `Unprotect` and after one refused for a wrong-length destination; a second `Unprotect` of the same blob must recover the key. |
+| Unprotect leaves the blob it is handed unchanged | per-operation | Compares the blob with a copy taken before the call, after a successful `Unprotect` and after one with a wrong-length destination, accepted or refused; a second `Unprotect` of the same blob must recover the key. |
 | Protect does not retain the caller's key slice | per-operation | Spy |
 | Unprotect does not write into a destination the caller has finished with | per-operation | Spy, with populated-destination control; the later call's destination must hold its own key |
 | a later provider call does not disturb an earlier destination | per-operation | Spy; the later call's destination must hold its own key |
@@ -182,7 +182,8 @@ integration suite (`test/integration/enclave/provider_test.go`) runs it against
 `test/integration/enclave/provider_failure_test.go` runs it against defective
 providers and configurations: it checks that invalid `Config`s are refused
 before any provider runs, that each `KeyProtector` and `RootUnsealer` fault,
-a forged blob, and a missing provider or seam is reported, that an ended run
+a forged blob, an `Unprotect` that changes or spends the blob, and a missing
+provider or seam is reported, that an ended run
 context aborts the run without also reporting the unmeasured sweep, and that
 short locked memory is reported as not measured.
 
@@ -190,4 +191,4 @@ short locked memory is reported as not measured.
 
 `Config.Logf` is the only output besides the returned error: what was measured,
 what was skipped and why (residue sweep, forged-blob check, concurrency check,
-single-use root, non-Linux host), and the residue sweep's mapping counts.
+single-use root, non-Linux host), and the residue sweep's mapping and guard-page counts.

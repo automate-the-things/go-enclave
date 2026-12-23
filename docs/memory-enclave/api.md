@@ -1,6 +1,6 @@
 # Locked-memory enclaves — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -27,6 +27,7 @@ transport own those surfaces.
 | Core-dump limit status (after `HardenProcess`) | `enclave.CoreDumpsDisabled() error` | N/A |
 | Opt-in process hardening | `enclave.HardenProcess() (ProcessHardening, error)` | N/A |
 | Zero a heap slice | `enclave.Wipe(b)` | N/A |
+| Key-schedule erasure status | `enclave.KeyScheduleErasure() bool` | N/A |
 
 The constructors return the `ByteAccess` interface, the type callers hold; the
 enclave behind it is internal and is also a `Freezer`, reached with `As`. Its
@@ -45,7 +46,7 @@ why hardening is opt-in: [architecture.md](architecture.md#process-hardening).
 
 ## Errors
 
-Sentinels: `ErrEmptyEnclave`, `ErrEnclaveDestroyed`, `ErrInvalidSize`,
+Sentinels: `ErrEmptyEnclave`, `ErrSourceReadOnly`, `ErrEnclaveDestroyed`, `ErrInvalidSize`,
 `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrCleanupFailed`,
 `ErrEnclaveCorrupted`, `ErrNilFunc`, `ErrCoreDumpLimitUnsupported`,
 `ErrCoreDumpLimitNotApplied`, `ErrCoreDumpLimitFailed`,

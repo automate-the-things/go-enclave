@@ -1,6 +1,6 @@
 # amd-sev-snp backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. The module `backends/amdsev` is canonical: where it and this document disagree, fix this document to match it.
 > The design and test plan of SPEC row [confiner-sev-snp](../SPEC.md#features): a backend that implements the [backend seam](architecture.md) and `Confiner` for a process inside an AMD SEV-SNP guest. It supersedes the Attester and KeyProtector parts of the earlier [confidential-vm proposal](confidential-vm.md).
 
@@ -16,8 +16,9 @@ inside an SNP guest the same pages are also out of the host's reach.
 
 The backend seam has a capability for exactly this: `Confiner`
 (`ConfinesProcess`), which reports that the process runs inside the
-backend's boundary. Nothing in the tree claims it today. This backend claims
-it, and only where it is true.
+backend's boundary. Of the tree's backends, only this one and
+[intel-tdx](intel-tdx.md) claim it. This backend claims it, and only where it
+is true.
 
 ## Scope
 
@@ -30,7 +31,8 @@ it, and only where it is true.
   Both belong to go-xkms ([SPEC scope](../SPEC.md#scope)). The backend
   requests a report only during detection, to read its own guest's policy;
   it verifies no signature, returns no report and derives no key.
-- **Out:** Intel SGX, Intel TDX and Arm CCA, which stay in the `confiner` row.
+- **Out:** Intel TDX, Arm CCA and Intel SGX, which are the rows `confiner-tdx`,
+  `confiner-cca` and `confiner-sgx`.
 
 ## Shape
 
@@ -189,16 +191,23 @@ and the job runs no SNP step.
 The `amd-sev-snp` job runs the target with `AMDSEV_GUESTS=snp`, the SNP guest
 and its plain KVM control, on the self-hosted runner labelled `amd-sev-snp`.
 It starts only while the repository variable `AMD_SEV_SNP_RUNNER` is
-`online`, and its first check fails the job, with an error annotation, unless
+`online`. After it records the host, a check fails the job, with an error
+annotation, unless
 `kvm_amd` reports `sev_snp` as `Y` or `1`: a green run of it is an SNP run.
 
-**Acceptance.** The row's acceptance is what the `amd-sev` job checks on SEV
-and SEV-ES guests today: the refusal cases (item 5), and the host scan of
-item 4 in those guests, where the needle must not be found, with the plain
-KVM control, where it must be. The SNP conformance, items 3 and 4 inside an
-SNP guest with the plain KVM control, waits on an SEV-SNP host and the gated
-`amd-sev-snp` job, which runs once such a host is registered as that runner
-and the variable is set; it is not part of the row's acceptance.
+**Acceptance.** The [SPEC row](../SPEC.md#features) names three
+acceptances. Hardware acceptance, SEV and SEV-ES, is what the `amd-sev` job
+checks: the refusal cases (item 5) on the host and in an SEV and an SEV-ES
+guest, and the host scan of item 4 in those guests, where the needle must not
+be found, with the plain KVM control, where it must be. Hardware acceptance,
+SEV-SNP, is the gated `amd-sev-snp` job: items 3 and 4 inside an SNP guest,
+with the plain KVM control. It runs once an SEV-SNP host is registered as that
+runner and the variable is set. Cloud acceptance is `backendtest.TestBackend`
+inside a provider's SEV-SNP guest, in a separately named job that runs only
+when an account and a cost ceiling are configured; with none configured it
+skips and says so, and neither fails nor passes. No such job is in
+`.github/workflows/amd-sev.yml` yet. There is no fixture acceptance: the
+backend returns no evidence.
 
 ## What it does not do
 

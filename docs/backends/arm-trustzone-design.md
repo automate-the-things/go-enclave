@@ -1,6 +1,6 @@
 # arm-trustzone backend — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. The code in [`backends/armtrustzone`](../../backends/armtrustzone) is canonical: fix this document to match it.
 > The design of the backend that reaches OP-TEE through the [backend seam](architecture.md). Its API is in [user](user.md#arm-trustzone) and [engineering](engineering.md#arm-trustzone); its integration harness is [backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
 
@@ -13,37 +13,46 @@ Trusted Execution Environment (TEE) such as OP-TEE. Code and keys in the
 secure world are out of reach of the normal-world kernel and of every process.
 
 The `arm-trustzone` backend connects go-enclave to a Trusted Application (TA)
-in OP-TEE. It provides two things:
+in OP-TEE. It provides three things:
 
 - **Random bytes from the secure world.** `Random(ctx, n)` fills a memory
   enclave handle with bytes the TA's random number generator produced.
 - **Key sealing in the secure world.** `KeyProtector()` returns an
   `enclave.KeyProtector` whose sealing key lives in the TA, so a sealer's
   data-encryption keys are wrapped by a key the normal world never holds.
+- **Material held in the secure world.** With `WithVaultGroup(gid)`, the
+  `*VaultBackend`'s `Import` stores material in the RAM of trusted-firmware's
+  vault trusted application ([Vault storage](#vault-storage)).
 
-Neither keeps the caller's bytes in the secure world. A handle from `Random`
+Neither of the first two keeps the caller's bytes in the secure world. A handle from `Random`
 is normal-world memory from `enclave.NewMemorySized`, readable by the
-normal-world process and kernel like any memory enclave. Holding material in
-secure-world RAM through trusted-firmware's vault trusted application is
-planned ([SPEC](../SPEC.md#features)); the `KeyProtector` is to move to
+normal-world process and kernel like any memory enclave. The vault path
+builds to the vault TA's published interface and has run only against the
+fake TEE: the pinned fixture's trusted-firmware release has no vault TA, and
+the vault on the fixture and on the i.MX 95 is planned
+([SPEC](../SPEC.md#features)). The `KeyProtector` is to move to
 go-xkms ([removal](../SPEC.md#key-operation-api-removal)).
 
 ## Shape
 
 | Piece | What it is |
 |---|---|
-| `Connect(endpoint) (*Backend, error)` | Opens the TEE device, checks it is a GlobalPlatform TEE, opens a session with the TA by UUID and checks its interface with GET_INFO. |
-| `*Backend` | An `enclave.Backend` and `enclave.Prober` named `arm-trustzone`, rank 2. Its native API is `Random`, `KeyProtector` and `Close`. |
-| `Connector` | A value to register by name before connecting. Its `Connect` returns the backend as an `enclave.Backend`. It is no `Prober`. |
+| `Connect(endpoint, opts...) (*Backend, error)` | Opens the TEE device, checks it is a GlobalPlatform TEE, opens a session with the TA by UUID and checks its interface with GET_INFO. With `WithVaultGroup`, it also opens the vault session. |
+| `WithVaultGroup(gid) Option` | The gid of the dedicated group the vault session logs in with. Without it no vault session opens. |
+| `*Backend` | An `enclave.Backend`, `enclave.Prober` and `enclave.Sweeper` named `arm-trustzone`, rank 2. Its native API is `Random`, `KeyProtector`, `Vault`, `Sweep` and `Close`. |
+| `*VaultBackend` | The `*Backend` with its vault session open, from `Backend.Vault`, `Connector.Connect` or `enclave.As`. It adds `Import`, so it is an `enclave.Importer`. |
+| `Connector` | A value to register by name before connecting. Its `Options` are passed to `Connect`. Its `Connect` returns the `*VaultBackend` when the vault session is open and the `*Backend` otherwise, as an `enclave.Backend`. It is no `Prober`. |
 | handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. |
+| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. |
 | `*KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`, over the TA's SEAL and UNSEAL commands. |
 
 The backend implements `Prober`, so [`Detect`](../backend-detection/architecture.md)
 can select it. Rank 2 places it above secretmem (1) and locked memory (0):
 its random bytes come from the secure world, beyond the reach of this
-process's memory. It is not an `Importer`, `Sweeper`, `Attester` or
-`Confiner`, so `OpenIn` and `WithBackend` refuse it with a
+process's memory. `*Backend` is a `Sweeper`, but not an `Importer`,
+`Attester` or `Confiner`, so `OpenIn` and `WithBackend` refuse it with a
 `*CapabilityError` ([a missing capability](architecture.md#a-missing-capability)).
+The `*VaultBackend` is an `Importer`.
 
 ## The TA interface
 
@@ -73,7 +82,8 @@ by an older client.
 
 trusted-firmware `v0.5.2-alpha` adds a second TA, the vault, with its own header
 `tfw_vault_ta.h` ([copy at v0.5.2-alpha](../reference/tfw_vault_ta.h)). The
-client does not drive it yet ([Vault storage](#vault-storage)):
+client drives its `GET_INFO`, `STORE`, `FETCH` and `WIPE`, and sends no
+`LIST`, `MAINT_STATS` or `MAINT_WIPE_ALL` ([Vault storage](#vault-storage)):
 
 | Item | Value | Parameters |
 |---|---|---|
@@ -370,9 +380,9 @@ These are settled for the vault:
    intended end state; the Linux TEE core refuses them today with `EINVAL`.
 5. **The fixture image is built from the trusted-firmware release.**
    trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
-   repository's `ghcr-optee-fixture` workflow, dispatched by a person, builds
-   the image from the release with `scripts/optee-fixture.sh` and
-   go-enclave pins it by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
+   repository's `ghcr-optee-fixture` workflow, dispatched by a person,
+   publishes an image of the release's stack from a `docker save` archive,
+   checked against its `CONFIG_DIGEST`, and go-enclave pins it by digest ([the fixture](#the-fixture-runs-in-its-own-image)).
    The fixture stays on `v0.4.2-alpha` until that image exists:
    `TRUSTED_FIRMWARE_TAG`, `TRUSTED_FIRMWARE_COMMIT` and `OPTEE_FIXTURE_IMAGE`
    then move to `v0.5.2-alpha` together, in the commit that carries the new
@@ -422,8 +432,9 @@ types, `TEEC_UUID`). It does not use cgo over OP-TEE's `libteec`.
 ### The fixture runs in its own image
 
 The `optee` CI job runs in a prebuilt OP-TEE QEMU fixture image, not in
-go-enclave's toolchain image. trusted-firmware builds and publishes that
-image in its release, and go-enclave pins it by digest. The fixture's host
+go-enclave's toolchain image. The `ghcr-optee-fixture` workflow publishes that
+image, built from the trusted-firmware release, and go-enclave pins it by
+digest. The fixture's host
 packages belong to the fixture; copying them into the toolchain image would
 grow every other job's image and drift from the pin. A local run without `OPTEE_FIXTURE_IMAGE` builds
 the stack on the host instead, which fetches and builds several GB on its
@@ -442,7 +453,9 @@ first run.
 - Bind vault items to one executable or one process: under `GROUP` login
   every process of the service account reaches them, until the Linux TEE
   core accepts the application logins ([Trust boundary](#trust-boundary)).
-- Reach vault items from `enclave.WipeAll`: `Sweep` or `Close` wipes them.
+- Reach vault items from `enclave.WipeAll` through a registered `Connector`,
+  which is no `Sweeper`: `WipeAll` sweeps a registered `*Backend` or
+  `*VaultBackend`, and otherwise `Sweep` or `Close` wipes them.
 
 ## References
 

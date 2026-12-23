@@ -1,6 +1,6 @@
 # Backend conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 The suite holds a backend to the contract in
@@ -94,8 +94,9 @@ Match with `errors.Is` and `errors.As`, never the text.
 
 ## What it checks
 
-Each bold name is the `Property` of the `*PropertyError` the check reports.
-A check that panics is reported as **panic safety**, including a panic in one
+Each bold name is the `Property` of the `*PropertyError` the check reports;
+the `Property` of backend identity, handle lifecycle, concurrent use and
+residue is in lower case. A check that panics is reported as **panic safety**, including a panic in one
 of the concurrent-use goroutines.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
@@ -161,7 +162,9 @@ of the concurrent-use goroutines.
      unchecked, because evidence that merely differs between calls need not
      bind the nonce.
    - **Importer**: the source is wiped on success, on invalid options (a nil
-     option, a wrong AES-256-GCM key length; both `ErrInvalidImport`) and on
+     option, `ErrInvalidImport`; a wrong AES-256-GCM key length, `ErrInvalidImport`
+     or, when no case imports an AES-256-GCM key, a `*CapabilityError` for
+     `CapabilityImport`) and on
      an ended context (an error matching its own). None of these refusals
      returns a live handle; the seam does not require the handle to be nil,
      so a dead one passes, and any handle a refusal returns is destroyed. An
@@ -170,7 +173,7 @@ of the concurrent-use goroutines.
      `ByteAccess` or `AEAD`; `ByteAccess` holds the material; an AES-256-GCM
      `AEAD` reports `Overhead` 16 and `NonceSize` 12 (or 0) and, at 12, opens
      what an in-process GCM sealed with the imported key. An `AEAD` handle
-     without `ByteAccess` that is not such a key, so the suite cannot see its
+     without `ByteAccess` that is not such a key with a 12-byte nonce, so the suite cannot see its
      material, is refused as unchecked.
    - **Sweeper**: under a nil and an ended `ctx`, with one handle of every
      case live, `Sweep` returns 0 and nil, every handle is destroyed as item 4
@@ -204,7 +207,8 @@ of the concurrent-use goroutines.
    outside the needle. After `Destroy`, a second sweep must find it nowhere. A
    backend that claims `CapabilitySweep` is measured again on a fresh handle
    ended by `Sweep` instead of `Destroy`. If the platform has no sweep, the
-   control misses, the sweep fails, the material is under 16 bytes, or the
+   control misses, the sweep fails, locked memory for the needle is
+   unavailable, the material is under 16 bytes, or the
    material is one repeated byte (a needle that would match any fill), the
    result is a `*NotMeasuredError`. `SkipResidueSweep` turns this into a note
    logged through `Logf`.
@@ -342,7 +346,8 @@ binary.
 - **What it asks of the backend.** The registered backend has
   `Connect(endpoint string) (enclave.Backend, error)`, and `Config.New` calls it
   for a fresh backend per check. The connected backend claims
-  `CapabilityProbe`, behind the TA's version command (0x1). Its one handle case,
+  `CapabilityProbe`, behind the TA's version command (0x1), and
+  `CapabilitySweep`. Its one handle case,
   `rng`, is `Random(ctx, 32)`: a `CapabilityBytes` handle filled by the TA's
   rng command (0x2). `TestKeyProtectorConformance_OnOPTEE` runs the provider
   suite (`providertest.TestProvider`, `ModePerOperation`) against

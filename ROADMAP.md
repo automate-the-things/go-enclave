@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-22
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -24,7 +24,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **provider-conformance** — `providertest` verifies a provider retains nothing, sweeps file-backed mappings and fails closed — [#64](../../issues/64) — done
 - **backends** — the backend seam: registry, injection, capabilities, `Allocator` as the locked-memory backend, sealing wiring — [#135](../../issues/135) — done
 - **backend-conformance** — `backendtest`, typed errors and `memscan` fail closed — [#146](../../issues/146) — done
-- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, `make release VERSION=…` for every release kind, release safety and build gates, signed releases — [#48](../../issues/48) — done
+- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, `make release`, `make release-candidate` and `make release-alpha`, one per release kind, release safety and build gates, signed releases — [#48](../../issues/48) — done
 - **backend-detection** — `Detect`, on an explicit call from `main`, selects the most secure of the registered backends by the rank each reports, the memory enclave when nothing else is usable — [#190](../../issues/190) — done
 - **enclave-interface** — the one public interface callers consume; constructors return it — [#138](../../issues/138) — done
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
@@ -39,6 +39,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **confiner-sev-snp** — the `Confiner` capability for a process inside an AMD SEV-SNP guest: the nested module `backends/amdsev`, whose handles are the root's locked-memory enclaves, refusing with a typed error outside an SNP guest; it returns no evidence (go-xkms `confidential-vm-provider`); hardware acceptance on SEV and SEV-ES guests is the `amd-sev` job (`make integration-test-amd-sev`): the refusal there and on the host, and a host scan of the VMM's memory that does not find the guest's needle, with a plain KVM control that does; hardware acceptance on SEV-SNP is `backendtest` and the host scan inside an SNP guest on the project's own SEV-SNP host (`amd-sev-snp` job); cloud acceptance in a provider SEV-SNP guest runs only when an account is configured; design [docs/backends/amd-sev-snp.md](docs/backends/amd-sev-snp.md) — open
 - **confiner-tdx** — the `Confiner` capability for a process inside an Intel TDX trust domain: the nested module `backends/inteltdx`, whose handles are the root's locked-memory enclaves, refusing with a typed error outside a trust domain with debugging off; it returns no evidence (go-xkms `confidential-vm-provider`); the module is in the tree, its hardware suite is not written; design [docs/backends/intel-tdx.md](docs/backends/intel-tdx.md) — [#550](../../issues/550) — open: fixture acceptance on recorded trust-domain samples; hardware acceptance in a trust domain on a host of the project's own; cloud acceptance in a provider TDX guest when an account is configured
 - **maintenance** — the standing maintenance row: dependency updates (dependabot and manual bumps) and CI configuration (`ci.yml` template adoptions, workflow fixes) land from its standing row branch; no dependency or CI branch lives outside it; it never closes and gates no release — [#551](../../issues/551) — open
+- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
 
 ## Next
 
@@ -47,7 +48,7 @@ None.
 ## Later
 
 - **enclave-aead-parameters** — the sealing AEAD and KEK derivation recorded in every sealed blob — [docs/sealing/aead-parameters.md](docs/sealing/aead-parameters.md) — open
-- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
+- **docs-match-main** — the SPEC statuses, every docs/<feature>/ folder, the README, the API and SDK reference and the operator guides describe what main does today — [#729](../../issues/729) — open
 
 ## Future
 
@@ -56,7 +57,7 @@ None.
 
 ## Dependencies
 
-- Up: the root module requires only `golang.org/x/sys` v0.51.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.12.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
+- Up: the root module requires only `golang.org/x/sys` v0.51.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.13.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
 - Down: every layer above, from go-quicraft up, consumes the enclave interface and re-exports it through its own SDK — enclave-interface, sealing.
 - go-xkms: its `EnclaveBackend` keeps key material in `Sealed` envelopes; keys, key operations (TPM, PKCS#11, secure elements, cloud KMS) and attestation live in go-xkms, which takes over the hardware providers go-enclave is to remove — keyprotector-providers.
 - trusted-firmware: supplies the OP-TEE trusted application the TrustZone backend binds to, pinned at v0.4.2-alpha in `scripts/tool-pins.sh`; its vault trusted application holds the secure-world memory — arm-trustzone.
