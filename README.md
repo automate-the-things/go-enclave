@@ -60,6 +60,9 @@ library that handles key material can share one implementation.
   HKDF with SHA-256, SHA-384 or SHA-512 as `WithKEKDerivation` selects) and runs under Go's native FIPS 140-3 module in strict mode
   (`GOFIPS140=latest GODEBUG=fips140=only`). This is tested compatibility, not
   a validation ([details](docs/sealing/engineering.md#fips-140-3)).
+  `fips140=only` is a testing aid: a deployment builds with `GOFIPS140` set
+  to a module version whose certificate it has checked and runs with
+  `GODEBUG=fips140=on` ([a validated deployment](docs/sealing/engineering.md#fips-140-3)).
 
 ## Install
 
@@ -124,7 +127,7 @@ import (
 
 func main() {
 	secret := []byte("correct horse battery staple")
-	e, err := enclave.NewMemory(secret) // secret is wiped, on every path
+	e, err := enclave.NewMemory(secret) // secret is wiped on every path; a read-only one is refused
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -156,7 +159,8 @@ The fragments below show the rest of the API.
 ```go
 import "github.com/jeremyhahn/go-enclave"
 
-// Bring existing material in. keyPEM is wiped on every path.
+// Bring existing material in. keyPEM is wiped on every path, except a
+// read-only source, which is refused (ErrSourceReadOnly).
 e, err := enclave.NewMemory(keyPEM)
 if err != nil {
 	return err

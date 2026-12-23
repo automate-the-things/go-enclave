@@ -43,6 +43,9 @@ contracts are in [engineering.md](engineering.md#exported-surface).
 | `LimitNotEnforced` | A finite limit was read, but the calling thread holds `CAP_IPC_LOCK` in the initial user namespace (Linux). | no |
 | `LimitUnsupported` | The platform has no per-process locked-memory limit (Windows, AIX, Solaris, illumos); nothing was read. | no |
 
+`LimitSource.String()` names the source for logs, such as `RLIMIT_MEMLOCK`
+for `LimitRLimit` and `unknown` for `LimitUnknown`.
+
 Per-platform discovery: [engineering.md](engineering.md#platform-contract-for-discovery).
 
 ## Errors

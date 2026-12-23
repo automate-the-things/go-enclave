@@ -69,6 +69,29 @@ not yet released go under `### Unreleased (from <previous version>)`; the
 release commit stamps that heading with the version it releases, and a release
 with a breaking change and no section of its own is refused.
 
+### Unreleased (from v0.13.0-alpha)
+
+The pre-release tags after `v0.13.0-alpha` already carry these changes.
+
+- **Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
+  (was `1.27.4`), for CVE-2026-97044, CVE-2026-97048, CVE-2026-97049,
+  CVE-2026-97050 and CVE-2026-97053 in the go1.27.4 standard library, and
+  [README.md](../README.md#install) states the same minimum. The nested
+  backend modules carry the same line.
+- `NewMemory`, `Allocator.New` and `Allocator.Import` return
+  `ErrSourceReadOnly` for a read-only source, such as a read-only mapping,
+  and leave the source unwiped. Pass a writable copy.
+- `WithBytes(nil)` on a destroyed enclave returns `ErrEnclaveDestroyed`, was
+  `ErrNilFunc`. Match the error with `errors.Is`.
+- **Nothing to change** for the envelope: every new seal writes envelope
+  [version 3](sealing/engineering.md#envelope-version). No `Sealed` outlives
+  the process that sealed it, so no older release ever sees one.
+- `armtrustzone.Connect` takes options. A call compiles unchanged; a variable
+  or parameter of its old function type does not, so give it the new type or
+  wrap the call in a function literal.
+- `providertest.TestProvider` fails a provider whose `Unprotect` modifies the
+  protected blob it is given. Leave the caller's blob as it was passed.
+
 ### v0.13.0-alpha (from v0.12)
 
 **Nothing to change for Go callers.** No exported name or signature changes.
@@ -84,6 +107,21 @@ re-run its suite:
 - A `providertest.FindingsError` with no findings renders
   `providertest: no findings`, was an empty message. Match it with
   `errors.As`, not by its text.
+
+#### Backend modules
+
+This is the first tag of each backend module: `tpm` and `armtrustzone`, and
+the new `amdsev` and `inteltdx`. Each has its own `go.mod` and requires the
+root at `v0.13.0-alpha` or later and Go 1.27.4. The root module requires none
+of them, so a caller that wants one requires it by its own module path.
+
+| Module | What it gives | Docs |
+|---|---|---|
+| `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/architecture.md#intel-tdx) |
+
+A caller that uses none of them has nothing to change: the root module's
+dependencies are still `golang.org/x/sys` alone.
 
 ### v0.12.0-alpha (from v0.11)
 
@@ -110,12 +148,8 @@ application) is planned.
 
 #### Go version
 
-**Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
-(was `1.27.3`), for GO-2026-6859 in the go1.27.3 standard library and
-CVE-2026-97044, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and
-CVE-2026-97053 in the go1.27.4 standard library, and
-[README.md](../README.md#install) states the same minimum. The nested backend modules below carry the same
-line.
+**Build with Go 1.27.4 or later** (was 1.27.3), for GO-2026-6859 in the
+go1.27.3 standard library: the `go` line of `go.mod` is `1.27.4`.
 
 #### Sealed envelope version 2
 
@@ -136,19 +170,18 @@ order: no process can hand its envelopes to another, whatever the release.
 
 #### Backend modules
 
-Four backends ship as nested modules of this repository, each with its own
-`go.mod`. The root module requires none of them, so a caller that wants one
-requires it by its own module path; each requires the root at `v0.12.0-alpha`
-or later and Go 1.27.5.
+Two backends ship as nested modules of this repository at this release, each
+with its own `go.mod`: `tpm` and `armtrustzone`. The root module requires
+neither, so a caller that wants one requires it by its own module path. The
+first tag of each backend module is `v0.13.0-alpha`
+([v0.13.0-alpha](#v0130-alpha-from-v012)).
 
 | Module | What it gives | Docs |
 |---|---|---|
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | the `arm-trustzone` backend over OP-TEE (`Connect`, `Connector`), and a TrustZone `KeyProtector` from `(*Backend).KeyProtector()` | [backends](backends/user.md#arm-trustzone) |
 | `github.com/jeremyhahn/go-enclave/backends/tpm` | a TPM 2.0 `enclave.KeyProtector` for Linux, `tpm.Open("")` on `/dev/tpmrm0` | [install a hardware provider](sealing/user.md#install-a-hardware-provider) |
-| `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
-| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/architecture.md#intel-tdx) |
 
-A caller that uses none of them has nothing to change: the root module's
+A caller that uses neither has nothing to change: the root module's
 dependencies are still `golang.org/x/sys` alone.
 
 ### v0.11.1-alpha (from v0.11.0)

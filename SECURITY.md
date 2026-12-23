@@ -18,9 +18,10 @@ bump, so upgrading to get a fix can require the steps in
 | Latest release | Yes |
 | Anything older | No, upgrade |
 
-This covers the root module and the two modules in this repository under
-`backends/`: the TPM provider (`backends/tpm`) and the arm-trustzone backend
-and provider (`backends/armtrustzone`). Reports against the BSDs and Windows
+This covers the root module and the four modules in this repository under
+`backends/`: the TPM provider (`backends/tpm`), the arm-trustzone backend
+and provider (`backends/armtrustzone`), and the AMD SEV-SNP and Intel TDX
+guest backends (`backends/amdsev`, `backends/inteltdx`). Reports against the BSDs and Windows
 are in scope, though they are build-only
 ([test status](docs/memory-enclave/engineering.md#test-status)).
 
@@ -37,8 +38,8 @@ This is the repository's **Security** tab, then **Report a vulnerability**.
 
 Please include:
 
-- the go-enclave version (tag or commit), the module (root, `backends/tpm` or
-  `backends/armtrustzone`), Go version, GOOS/GOARCH, and whether FIPS mode
+- the go-enclave version (tag or commit), the module (root, `backends/tpm`,
+  `backends/armtrustzone`, `backends/amdsev` or `backends/inteltdx`), Go version, GOOS/GOARCH, and whether FIPS mode
   (`GOFIPS140`, `GODEBUG=fips140=only`) was in use;
 - the affected API, the sealing mode (`ModeRootKey` or `ModePerOperation`) and
   the provider or backend, if any;
@@ -71,7 +72,10 @@ In scope:
 - **The in-repo hardware modules.** The TPM provider (`backends/tpm`) and the
   arm-trustzone backend and provider (`backends/armtrustzone`): key material
   left outside locked memory, a blob accepted after tampering or under another
-  parent, or a device response that is trusted without being checked.
+  parent, or a device response that is trusted without being checked. The
+  AMD SEV-SNP and Intel TDX guest backends (`backends/amdsev`,
+  `backends/inteltdx`): a `Confiner` claim made outside a guest, or in one
+  with debugging on.
 - **Admission-control bypass.** Admitting allocations past an `Allocator`
   budget beyond what its documentation allows (the over-subscription
   `ForceLimit` reports, and `OpenIn`'s unadmitted transient key pages), or one
