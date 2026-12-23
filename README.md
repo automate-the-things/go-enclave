@@ -154,7 +154,9 @@ caller's slice wiped: true
 borrowed length: 28
 ```
 
-The fragments below show the rest of the API.
+The fragments below show the rest of the API. Each but the last, which goes in
+`main`, is part of a function that returns an `error`. `ctx`, `keyPEM`,
+`certPEM` and `credential` are your own, and most imports are left out.
 
 ```go
 import "github.com/jeremyhahn/go-enclave"
@@ -167,11 +169,16 @@ if err != nil {
 }
 defer e.Destroy()
 
-err = e.WithBytes(func(key []byte) error {
+if err := e.WithBytes(func(key []byte) error {
 	cert, err := tls.X509KeyPair(certPEM, key)
+	if err != nil {
+		return err
+	}
 	_ = cert // use it here; the borrow ends with the callback
+	return nil
+}); err != nil {
 	return err
-})
+}
 ```
 
 Generate new material straight into locked memory, then make it read-only:
@@ -205,6 +212,8 @@ s, err := enclave.NewSealed(ctx, credential) // credential is wiped
 if err != nil {
 	return err
 }
+defer s.Destroy()
+
 p, err := s.Open(ctx) // plaintext decrypted into locked pages
 if err != nil {
 	return err
@@ -228,7 +237,11 @@ if err != nil {
 }
 defer sealer.Destroy()
 
-s, err := sealer.Seal(ctx, credential)
+s, err := sealer.Seal(ctx, credential) // credential is wiped
+if err != nil {
+	return err
+}
+defer s.Destroy()
 ```
 
 Sweep at shutdown, in `main` and never in a library, with a deadline taken

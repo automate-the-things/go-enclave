@@ -81,3 +81,5 @@ Contributors run the guards by hand from a clone:
 
 On a good release `make consumer-check` ends with
 `consumer-check: github.com/jeremyhahn/go-enclave@<tag> builds and runs in a fresh consumer`.
+With `MODULE=backends/<m>` it ends with
+`consumer-check: github.com/jeremyhahn/go-enclave/backends/<m>@<version> builds every package against github.com/jeremyhahn/go-enclave@<root version> in a fresh consumer`.

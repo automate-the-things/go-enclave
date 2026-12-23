@@ -126,6 +126,9 @@ Every enclave costs at least one page. Size with `LockedSize`:
 
 ```go
 budget, err := enclave.NewAllocator(100 * enclave.LockedSize(32)) // 100 small credentials = 100 pages
+if err != nil {
+	return err
+}
 ```
 
 Runnable form: [`NewAllocator`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-NewAllocator).
@@ -143,6 +146,9 @@ if limit.Bounded {
 }
 log.Printf("locked-memory budget %d bytes (source: %s)", size, limit.Source)
 budget, err := enclave.NewAllocatorWithinRLimit(size)
+if err != nil {
+	return err // size is not positive or is above the ceiling, or the ceiling could not be read
+}
 ```
 
 When `Bounded` is false — `Source` prints as `RLIMIT_MEMLOCK unlimited`,

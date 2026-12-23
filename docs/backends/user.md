@@ -126,10 +126,16 @@ Every enclave is an `enclave.Handle`: `Size`, `IsAlive`, `Destroy` and
 
 ```go
 if ba, ok := h.(enclave.ByteAccess); ok {
-	err = ba.WithBytes(func(b []byte) error { return use(b) })
+	if err := ba.WithBytes(func(b []byte) error { return use(b) }); err != nil {
+		return err
+	}
 }
 if signer, ok := h.(crypto.Signer); ok {
-	sig, err = signer.Sign(rand.Reader, digest, crypto.SHA256)
+	sig, err := signer.Sign(rand.Reader, digest, crypto.SHA256)
+	if err != nil {
+		return err
+	}
+	return send(sig) // use and send are your own
 }
 ```
 
@@ -177,6 +183,10 @@ if err != nil {
 }
 defer b.Close()
 h, err := b.Random(ctx, 32) // 32 bytes from the secure world
+if err != nil {
+	return err
+}
+defer h.Destroy() // runs before b.Close
 ```
 
 To register it by name without connecting, pass `armtrustzone.Connector{}` to
@@ -213,6 +223,10 @@ if err != nil {
 	return err
 }
 h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped; a read-only one is refused (enclave.ErrSourceReadOnly)
+if err != nil {
+	return err
+}
+defer h.Destroy() // runs before b.Close
 ```
 
 `Connector{Options: []armtrustzone.Option{armtrustzone.WithVaultGroup(gid)}}`
@@ -263,6 +277,7 @@ s, err := enclave.NewSealer(enclave.WithKeyProtector(b.KeyProtector())) // ModeP
 if err != nil {
 	return err
 }
+defer s.Destroy()
 ```
 
 A blob opens only on the device and TA that sealed it. The TA release the

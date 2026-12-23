@@ -172,7 +172,7 @@ if err := e.Destroy(); err != nil {
 }
 ```
 
-Runnable form: [`Handle` (Destroy)](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-Handle-destroy).
+Runnable form: `ExampleHandle_destroy` in [`example_test.go`](../../example_test.go).
 
 `Destroy` returns an error matching `ErrEnclaveCorrupted` if the guard canary
 was overwritten, after wiping the material and releasing the pages. Treat it as

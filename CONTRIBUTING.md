@@ -34,7 +34,9 @@ so they do not run under `make docker-run`:
 make docker-run CMD='make test'
 ```
 
-`make docker-run` builds the images first.
+Run it from a clone ([below](#get-the-source)). It builds the images first.
+The container sets its own locked-memory limit, but it shares the host's
+kernel, which must meet the [prerequisites](#unit-test-prerequisites).
 
 ## Get the source
 
@@ -97,7 +99,7 @@ make test
 | `make test` | Unit tests with `-race` across `-cpu=1,2,8`, then the backend modules' unit tests |
 | `make coverage` | The same run with coverage. Fails when any package, or the total, is below 90% |
 | `make coverage-report` | An HTML report at `coverage/coverage.html`, with no threshold |
-| `make test-fips` | Build and test under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
+| `make test-fips` | Build and test the root module under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
 | `make bench` | Benchmarks with allocation counts |
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
@@ -120,8 +122,10 @@ Run the package or feature you are changing, not the whole suite:
 | `make test-<feature>` | All unit tests of the package that holds the feature. A feature is a directory under `docs/`, such as `sealing` or `linux-secretmem` |
 | `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
-Pass extra test flags with `TESTFLAGS`, for example
-`make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
+`TESTFLAGS` on the command line replaces the default test flags
+(`-count=1 -cpu=1,2,8 -timeout=900s`); `-race` is kept. Repeat the defaults
+you want:
+`make test-enclave TESTFLAGS='-count=1 -cpu=1,2,8 -timeout=900s -run=TestSealer'`.
 
 ## Integration tests
 
