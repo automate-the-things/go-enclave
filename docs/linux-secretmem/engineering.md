@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-09
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -27,7 +27,7 @@ type MemfdSecretError struct {
 | `Name` | `SecretMemoryBackendName`. |
 | `Rank` | 1: above locked memory, below every hardware backend. |
 | `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, or a `*MemfdSecretError`. It leaves nothing behind, never panics, and is safe for concurrent use. |
-| `Import` | Wipes `material` on every return path. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping. |
+| `Import` | Wipes `material` on every return path. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping, unless releasing the mapping is refused: then the pages and their charge stay held until `WipeAll` releases them. |
 | `MemfdSecretError` | A refused `memfd_secret`, `ftruncate`, `mmap`, `close` or `munmap`, with `Cause` the `*os.SyscallError` naming the call. For a fault at first touch, `Cause` is the recovered `runtime.Error`. |
 
 ## Invariants
@@ -84,8 +84,8 @@ None beyond the `Allocator` passed in. The backend keeps no state but the
 ## Test strategy
 
 `secretmem_linux_test.go` runs on any Linux kernel. It injects refusals through
-the `memfdSecret` seam: `ENOSYS`, `EPERM`, `ENOMEM` and `EMFILE` at the probe
-and at `Import`, with the budget refunded. A `memfd_create` file stands in for a
+the `memfdSecret` seam: `ENOSYS`, `EPERM`, `ENOMEM` and `EMFILE` at the probe,
+and `ENOSYS`, `EPERM` and `ENOMEM` at `Import`, with the budget refunded. A `memfd_create` file stands in for a
 secretmem one, so the success paths and the `ftruncate` and `mmap` refusals
 (by `F_SEAL_GROW` and `F_SEAL_WRITE`) run where the kernel refuses secretmem.
 It also covers the name and rank, construction without a system call, the
@@ -103,7 +103,10 @@ call helpers directly over the `memfdSecret` seam: `secretFile` sizing the
 file, a refused seam, and an `ftruncate` failure closing the descriptor;
 `closeSecret` on an open and on a closed descriptor; `mapSecret` over a
 `memfd_create` file, a refused seam and an unaligned length; and
-`touchSecret` on an empty range. `secretmem_open_linux_test.go` covers
+`touchSecret` on an empty range. `secretmem_held_linux_test.go` covers a
+refused `munmap`: after a failed `Import` and after `Destroy`, the pages and
+their charge stay held, `munlock` is never called on them, and the sweep or a
+second `Destroy` releases them. `secretmem_open_linux_test.go` covers
 `Sealed.OpenIn` into secretmem: it decrypts into secret pages, refuses
 tampered and forged values, honours cancellation, refuses with a typed error
 and no fallback, refuses on the budget, and opens into a real

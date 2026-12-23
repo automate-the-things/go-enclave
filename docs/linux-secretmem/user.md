@@ -1,6 +1,6 @@
 # Linux secretmem backend — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.NewSecretMemory` is a software [backend](../backends/user.md) that
@@ -81,8 +81,12 @@ if err != nil {
 }
 ```
 
-`Import` and `Allocator.New` wipe `material` on every return path. A refusal is a
-`*enclave.MemfdSecretError`, never a memory enclave in its place.
+`Import` and `Allocator.New` wipe `material` on every return path. A refused
+`memfd_secret`, `ftruncate`, `mmap` or first touch is a
+`*enclave.MemfdSecretError`; a refusal in the steps the backend shares with
+locked memory (guard pages, `madvise`, freeze) matches
+`enclave.ErrLockedMemoryUnavailable`. Neither returns a memory enclave in its
+place.
 
 ## Open sealed values into it
 

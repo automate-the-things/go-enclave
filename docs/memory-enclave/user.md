@@ -1,6 +1,6 @@
 # Locked-memory enclaves — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
@@ -168,6 +168,7 @@ always `ErrCoreDumpLimitUnsupported`.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `ErrLockedMemoryUnavailable` from a constructor | `RLIMIT_MEMLOCK` reached (or no privilege on AIX/Solaris/illumos), or a sandbox denies `mlock`/`madvise` | Raise the limit; destroy enclaves you no longer need; budget them ([locked-memory-budget](../locked-memory-budget/user.md)). |
+| `ErrSourceReadOnly` from `NewMemory` | `data` is memory the process cannot write, such as a frozen enclave's view inside `WithBytes`; it was left as it was | Use `NewMemoryCopy`. |
 | `ErrInvalidSize` | `NewMemorySized(n)` with `n <= 0` or absurdly large | Fix the size computation. |
 | `ErrEnclaveDestroyed` on an enclave you did not destroy | A shutdown `WipeAll` ran, or the constructor raced one | Stop workers before the shutdown sweep. |
 | `ErrReleasedWithoutWipe` from `Destroy` | `mprotect` denied by seccomp or a sandbox, on a frozen enclave | Allow `mprotect` on the process's own memory. The pages were released (never swapped; zeroed by the kernel before reuse), but the in-process wipe was skipped. It does not match `ErrLockedMemoryUnavailable`, which means the pages are still held. |
