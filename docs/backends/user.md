@@ -20,6 +20,8 @@ its module and the hardware. Go 1.27.5 or later.
 
 ## Install
 
+Start from an empty directory:
+
 ```sh
 go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
@@ -32,7 +34,7 @@ is its own module, installed by its own `go get` line (see its section below).
 
 This program lists the registered backends, lets `Detect` pick one, looks up
 locked memory by name, and opens and destroys one enclave. It needs no
-hardware:
+hardware. Save it as `main.go`:
 
 ```go
 package main

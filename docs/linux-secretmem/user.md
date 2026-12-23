@@ -28,6 +28,8 @@ Elsewhere the backend still builds: `NewSecretMemory` returns
 
 ## Install
 
+Start from an empty directory:
+
 ```sh
 go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
@@ -40,7 +42,8 @@ The backend is part of the root module. It needs Go 1.27.5 or later.
 Nothing registers the backend on import. `main` installs an `Allocator` as
 the process allocator with `SetAllocator`, so the backend and locked memory
 share its one budget, builds the backend over it, registers it, calls
-`Detect`, and moves material into the backend `Detect` returns:
+`Detect`, and moves material into the backend `Detect` returns. Save it as
+`main.go`:
 
 ```go
 package main

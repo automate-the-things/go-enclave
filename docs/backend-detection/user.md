@@ -20,6 +20,8 @@ selects them; select them by name with `enclave.Lookup`. Go 1.27.5 or later.
 
 ## Install
 
+Start from an empty directory:
+
 ```sh
 go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
@@ -29,7 +31,7 @@ go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 
 Register what you link in, then call `Detect` once from `main`. Nothing
 detects on import. This program registers linux-secretmem, which the root
-module ships, and prints what `Detect` found:
+module ships, and prints what `Detect` found. Save it as `main.go`:
 
 ```go
 package main

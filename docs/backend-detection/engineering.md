@@ -35,7 +35,7 @@ type ProbeError struct {
 
 | Symbol | Contract |
 |---|---|
-| `Prober.Rank` | How secure the backend is; higher is more secure, and locked memory is 0. Fixed for the backend's life, never blocks, never panics. |
+| `Prober.Rank` | How secure the backend is; higher is more secure, and locked memory is 0. Fixed for the backend's life; never blocks. |
 | `Prober.Probe` | Nil when this host can run the backend, else the backend's own typed error. It is safe to call repeatedly and concurrently, and its verdict is stable. It changes no lasting state and never panics. A nil `ctx` never ends. |
 | `Detect` | Returns the usable `Prober` with the highest rank, or `DefaultBackend()` when none ranks above 0. The results hold one entry per registered backend, the default included, in byte order of name. It never fails, runs only when called and is safe for concurrent use. |
 | `ProbeResult` | `Backend` is the registered name. `Rank` is the reported rank, or 0 for a backend that is no `Prober`. `Err` is nil when usable, else why the backend was passed over. |

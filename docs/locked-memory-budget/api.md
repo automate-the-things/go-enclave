@@ -56,7 +56,7 @@ Sentinels: `ErrBudgetExhausted`, `ErrInvalidBudget`, `ErrBudgetInUse`,
 `ErrAllocatorInstalled`, `ErrBudgetExceedsRLimit`, `ErrLimitDiscoveryFailed`.
 Types: `*BudgetError` (`Requested`, `InUse`, `Limit`), `*BudgetInUseError`
 (`Requested`, `InUse`, `Limit`), `*RLimitError` (`Requested`, `Limit`),
-`*LimitDiscoveryError`. Match with `errors.Is` / `errors.As`; when each is
+`*LimitDiscoveryError` (`Cause`). Match with `errors.Is` / `errors.As`; when each is
 returned and what its fields hold: [engineering.md](engineering.md#error-semantics).
 `ErrLockedMemoryUnavailable` also reaches this feature (admitted, then refused by
 the kernel); it belongs to [memory-enclave](../memory-enclave/api.md#errors).

@@ -192,3 +192,7 @@ config that claims what the suite cannot exercise, and inside a
 Contributors run `make test-backend-conformance` for the unit tests and
 `make integration-test-backend-conformance` for the integration suite, which
 needs Docker.
+
+## Upgrading
+
+Migration guidance lives in one place: [Upgrading](../README.md#upgrading).

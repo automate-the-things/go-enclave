@@ -39,15 +39,16 @@ Schemas and error mapping: [engineering.md](engineering.md#error-semantics).
 
 Interfaces: `Handle`, `Backend`, `ByteAccess`, `Freezer`, `Deriver`, `AEAD`,
 `Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`
-(fields `Format`, `Data`), `ImportSpec`, `ImportOption`, `Purpose` (`PurposeMaterial`,
+(fields `Format`, `Data`), `ImportSpec` (fields `Purpose`, `Algorithm`), `ImportOption`, `Purpose` (`PurposeMaterial`,
 `PurposeWrappingKey`, `PurposeDataKey`), `Algorithm` (`AlgorithmAES256GCM`),
 `Capability` (`CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`,
 `CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`,
 `CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityProbe`),
 `LockedMemoryBackendName`. Functions: `WithPurpose`, `WithAlgorithm`,
 `NewImportSpec`, `DefaultBackend`, `Register`, `Lookup`, `BackendNames`, `As`.
-Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`),
-`ErrBackendExists` (`*BackendExistsError`), `ErrInvalidBackend`,
+Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`, field
+`Name`), `ErrBackendExists` (`*BackendExistsError`, field `Name`),
+`ErrInvalidBackend`,
 `ErrCapabilityUnsupported` (`*CapabilityError`), `ErrInvalidImport`,
 `ErrInvalidNonce`, `ErrAEADAuthentication`, `ErrCleanupFailed`
 (`*CleanupError`, with the fields `Failure` and `Causes`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
