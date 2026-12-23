@@ -515,7 +515,7 @@ set to `none`, so the Template Harness job runs no wrapper (below).
 The Preflight job runs on `ubuntu-latest` on every event; no variable moves it.
 Preflight then picks the runner for every job that builds or runs images
 (`runner_docker`) and for CI Gate (`runner`): `ubuntu-latest` or the
-self-hosted `bigdisk` pool, whichever is less used (Runners, below); a pull
+self-hosted `bigdisk` pool, as `CI_RUNNER_POOL` says (Runners, below); a pull
 request from a fork always runs hosted. Off github.com those jobs keep their forge labels (`bigdisk`,
 `ci-gate`).
 
@@ -542,7 +542,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 
 | Job | Tier | Runs |
 |---|---|---|
-| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` off `main` and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
+| Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` on any ref but `main` and `ci/deps-bump`, and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
 | Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`). A failed step does not stop the later ones. No security scan runs here: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run nightly on `main` in `scans.yml`, which `nightly.yml` calls |
 | Devcontainer image | PR | One job on the runner Preflight selects. It builds the images (`make docker-build`) and runs `make build` in the toolchain image. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
@@ -550,7 +550,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Coverage | PR | The test stage as a matrix of shards, one runner each, `fail-fast` off so every shard reports: `make coverage-enclave`, `make coverage-providertest`, `make coverage-backendtest`, `make coverage-memscan` and `make test-backend-modules`, each in the toolchain image with `make test`'s flags, each `coverage-<pkg>` holding its package to `COVERAGE_THRESHOLD`. `make coverage` is unchanged for local use. It skips on a docs-only pull request |
 | Lint Gates | PR | `make lint-gates` in the toolchain image on the runner Preflight selects, beside the Lint job, so lint's wall time is the longer of the two. No `-k`: the first failing gate ends the step. It builds the toolchain image alone, and only when the Makefile defines the target; the gates get no network. On a pull request off the full tier it runs only when a changed file matches `LINT_GATES_PATTERN`. Here the pattern is `.`, which every path matches, so it runs on every pull request. A pattern that cannot be searched skips nothing |
 | Template Harness [hosted, python3] | PR | The template's harness scripts (`testdata/*-tests.py`) through the repository's Go wrappers, on a hosted `ubuntu-latest` runner, which has python3 (the toolchain image has none, so the wrappers skip there). It installs Go from `go.mod` with `setup-go` and runs `go test -count=1 -v $TEMPLATE_HARNESS_TEST` with `CI_REQUIRE_PYTHON3=1`, under which a wrapper that finds no python3 fails instead of skipping; it also fails when python3 is missing, when a wrapper still reports a python3 skip, or when the pattern matches no test. An empty `TEMPLATE_HARNESS_TEST` fails the job; here it is `none`, so the job prints that and passes. `make lint-gates` runs the same scripts with python3 (`check-ci-python-suites`). It skips on a docs-only pull request |
-| Gitleaks [pull request diff] | diff | `gitleaks` at a pinned release, its SHA-256 checked, on a hosted `ubuntu-latest` runner with a read-only token. It scans only the commits the pull request adds, or on `merge_group` the queue's base to head, and fails on a finding. It runs on `pull_request` and `merge_group` only; CI Gate requires it there and accepts its skip on any other event |
+| Gitleaks [pull request diff] | diff | `gitleaks` at a pinned release, its SHA-256 checked, on a hosted `ubuntu-latest` runner (`batch` off github.com) with a read-only token. It scans only the commits the pull request adds, or on `merge_group` the queue's base to head, and fails on a finding. It runs on `pull_request` and `merge_group` only; CI Gate requires it there and accepts its skip on any other event |
 | FIPS | full | `make test-fips` in the toolchain image |
 | Integration | full | `make ci-integration` on the runner Preflight selects: the user-namespace, default and FIPS strict suites, on one scanned integration image |
 | Soak | nightly | `make ci-integration` looped on the runner Preflight selects for 30 minutes, each iteration its own compose project |
@@ -582,7 +582,10 @@ refuses it). The full-tier jobs repeat `CI_FULL_TIER`'s condition in their
 things: it selects the full tier, and it turns off the docs-only and Lint
 Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
 request runs the Integration job only when a changed file matches
-`INTEGRATION_PATTERN`; here the pattern is `.`, which every path matches. Label
+`INTEGRATION_PATTERN`: a non-markdown file under `test/integration/`,
+`test/internal/`, `internal/`, `backendtest/`, `providertest/` or
+`build/docker/`, a root `.go` file, `go.mod`, `go.sum`, the `Makefile`,
+`ci.yml`, or one of the build and integration scripts it names. Label
 a PR `ci:full` when it changes the API or fixes the integration suite. One
 full-tier job also runs on a pull request without the label: the OP-TEE job
 runs whenever the Preflight `optee` path scope (`scripts/optee-selected.sh`)
@@ -592,7 +595,7 @@ accepts that skip. The label takes effect on
 the PR's next push or update-branch, because a label change starts no run
 (`pull_request` lists only `opened`, `synchronize`, `reopened` and
 `ready_for_review`). A manual
-`workflow_dispatch` runs only on `main`: on any other ref the schedule guard
+`workflow_dispatch` runs only on `main` and `ci/deps-bump`: on any other ref the schedule guard
 refuses the run, no job that checks out the branch starts and CI Gate fails.
 A pull request without `ci:full` whose every changed file is markdown or
 under `docs/` (a docs-only pull request) runs the Lint job and the Lint
@@ -602,44 +605,60 @@ accepts that skip. A tree that already has a green full-tier run skips the
 jobs that would run on the self-hosted pool, and CI Gate passes on that
 proof; a proof that cannot be read runs the full tier.
 
-**Runners.** Preflight picks the runner of every later job. On github.com it
-counts this repository's jobs through the Actions API and balances the use of
-two pools, read from three repository variables the Infra Department sets:
+**Runners.** Preflight picks the runner of every later job. On github.com the
+repository variable `CI_RUNNER_POOL` decides, and a repository administrator
+sets it and the other runner variables. It must be `hosted`, `self-hosted` or
+`balanced`; any other value, unset or empty included, fails Preflight, so no
+pool is picked by default. `hosted` runs every job on `ubuntu-latest` with no
+API call. A pull request from a fork, or one whose head repository is gone,
+always runs hosted: every job runs on `ubuntu-latest` with no API call, so no
+fork's code reaches a self-hosted runner. The self-hosted pools take only a
+push to `main`, a pull request and a `merge_group` run on its queue ref; every
+other event runs hosted. A push to `main` runs on the main-only runners
+`[self-hosted, linux, x64, <label>]` when both `CI_MAIN_RUNNER_LABEL` and
+`CI_MAIN_RUNNER_LABEL_DOCKER` are set to valid runner labels, with no count;
+an invalid one gives a warning and the pool rules below decide. `self-hosted`
+then runs every job on the self-hosted `bigdisk` pool (`bigdisk-docker` for
+the Docker jobs) whatever its load, with no count.
+
+`balanced` counts this repository's jobs through the Actions API and balances
+the use of two pools, read from three more repository variables:
 `CI_HOSTED_SHARE` (HS, this repository's share of the account's hosted
 runners), `CI_SELF_HOSTED_BIGDISK` (C1) and `CI_SELF_HOSTED_BIGDISK_DOCKER`
-(C2), the units of each self-hosted label. H, S1 and S2 count this
-repository's jobs of other runs that are in progress or queued: H on hosted
-runners, S1 on `bigdisk`, S2 on `bigdisk-docker`. Hosted use is H/HS;
-self-hosted use is the larger of S1/C1 and S2/C2. The hosted pool is full when
-H reaches HS, the self-hosted pool when S1 reaches C1 or S2 reaches C2.
-Ahead of every other choice, a public repository applies the two-way
-overflow: a pool is backlogged when one of this repository's jobs has been
-queued on it for more than 90 seconds (`OW`). Self-hosted backlogged and
-hosted not, the run goes hosted, whatever `CI_HOSTED_SHARE` says; hosted
-backlogged and self-hosted not and below C1 and C2, the run goes
-self-hosted. With both or neither backlogged, and in a private repository,
-the rules that follow decide. With
-both pools below their limit, self-hosted wins when its use is at or below
-hosted use, so a tie goes self-hosted (two empty pools pick self-hosted); with
-one pool full the jobs go to the other; with both full they go to the pool
-with fewer queued jobs (`bigdisk` and `bigdisk-docker` counted together), and
-a tie again goes self-hosted. Self-hosted means `bigdisk-docker` for the Docker jobs and
-`bigdisk` for CI Gate. `CI_HOSTED_SHARE` unset, 0 or not a whole number gives a
-warning and HS=12; either self-hosted variable unset, 0 or not a whole number
-picks `ubuntu-latest` with a warning. An API error, a reply it cannot read or
-a list short of its total picks `ubuntu-latest` with a warning naming why.
-One decision holds for every job of the run. A pull request from a fork, or
-one whose head repository is gone, always runs hosted: it runs
-every job on `ubuntu-latest` with no API call, and its Preflight runs there
-too, so no fork's code reaches a self-hosted runner. Preflight itself runs on
-`ubuntu-latest` for every pull request and every push. FIPS, TPM swtpm Conformance, OP-TEE and Template
-Harness always run on `ubuntu-latest` (Template Harness on `batch` off
-github.com); Publish CI images runs on the self-hosted `release`
-runner. Off github.com the jobs keep the forge's labels (`bigdisk`,
-`ci-gate`). `make lint-gates` runs `testdata/runner-select-tests.py`, which
-runs Preflight's selection step from `ci.yml` against a stub Actions API:
-forks, a deleted fork, the balance between the pools and each lookup
-failure, and the two-way overflow.
+(C2), the units of each self-hosted label. Each must be a whole number above
+0, or Preflight fails. H, S1 and S2 count this repository's jobs of other runs
+that are in progress or queued: H on hosted runners, S1 on `bigdisk`, S2 on
+`bigdisk-docker`. The hosted pool is full when H reaches HS. The self-hosted
+pool is full when S1 reaches C1, when S2 plus this run's own `bigdisk-docker`
+jobs (`RUN_D`, 13) would pass C2, or when any of this repository's jobs is
+queued on it. Ahead of every other choice, a public repository applies the
+two-way overflow: the self-hosted pool is backlogged when one of this
+repository's jobs has been queued on it for more than 90 seconds (`OW`), and
+the hosted pool when such a job has waited that long on it and the hosted pool
+is full. Self-hosted backlogged and hosted not, the run goes hosted, whatever
+`CI_HOSTED_SHARE` says; hosted backlogged, self-hosted not and the self-hosted
+pool not full, the run goes self-hosted. Otherwise, and in a private
+repository, the rules that follow decide. With both pools below their limit
+the run goes hosted; with one pool full the jobs go to the other; with both
+full they go to the pool with fewer queued jobs (`bigdisk` and
+`bigdisk-docker` counted together), and a tie goes self-hosted. Self-hosted
+means `bigdisk-docker` for the Docker jobs and `bigdisk` for CI Gate. An API
+error, a reply it cannot read or a list short of its total picks
+`ubuntu-latest` with a warning naming why.
+
+On a `merge_group` run, a valid `CI_QUEUE_RUNNER_LABEL` is appended to every
+self-hosted label list, so a queue job runs only on a runner that carries both
+its pool label and the queue label; an invalid value gives a warning and is
+not used. One decision holds for every job of the run. Preflight itself runs
+on `ubuntu-latest` for every event. TPM swtpm Conformance, OP-TEE, Template
+Harness and Gitleaks always run on `ubuntu-latest` (Template Harness and
+Gitleaks on `batch` off github.com); FIPS runs on the runner Preflight
+selects; Publish CI images runs on the self-hosted `release` runner. Off
+github.com the jobs keep the forge's labels (`bigdisk`, `ci-gate`).
+`make lint-gates` runs `testdata/runner-select-tests.py`, which runs
+Preflight's selection step from `ci.yml` against a stub Actions API: forks, a
+deleted fork, the balance between the pools and each lookup failure, and the
+two-way overflow.
 
 **PR wall time.** Measured on 2026-12-13 from the public Actions API: the
 `ci.yml` runs with event `pull_request`, first attempts that finished green,
@@ -656,20 +675,23 @@ already on `main`; the workflow needed no further change for it. Running the
 OP-TEE job on a pull request adds work only to a pull request that changes an
 OP-TEE path.
 
-A draft pull request (a `WIP:` title) runs no CI: Preflight holds the run
-(verdict `held`, with a hold reason that starts `draft`) and every job but CI
-Gate skips. Under a required merge queue (repository variable
+A draft pull request runs no CI: Preflight holds the run (verdict `held`,
+with a hold reason that starts `draft`) and every job but CI Gate skips.
+Preflight also holds a pull request that conflicts with its base, one whose
+head has changes requested by a listed reviewer, and one labelled
+`needs-owner`; `automerge.yml` restarts the run when the label comes off. Under a required merge queue (repository variable
 `CI_MERGE_QUEUE` `true`) CI Gate skips too: a draft cannot enter the queue,
 and the queue's `merge_group` run, which is never held, is the gate that
 guards `main`. Without the merge queue CI Gate runs and fails on a held run,
 so no skipped gate reads as passed. Marking the PR ready starts a run of its
 own (`ready_for_review`).
 
-A newer run of a pull request cancels its older run. A push to `main` has a
-concurrency group of its own commit, `main-push-<sha>`, and other events on
-`main` use `main-<event>` (`main-workflow_dispatch`). `cancel-in-progress` is
+A newer run of a pull request cancels its older run. Every group name starts with
+the workflow name, `CI-`, and a pull request's group is `CI-<ref>`. A push to
+`main` has a concurrency group of its own commit, `CI-main-push-<sha>`, and
+other events on `main` use `CI-main-<event>` (`CI-main-workflow_dispatch`). `cancel-in-progress` is
 false on a push, on `merge_group` and on the schedule, so nothing on `main` is
-cancelled: every `main` commit finishes its run. A scheduled run's group is `schedule-<repository>`, so a repository has
+cancelled: every `main` commit finishes its run. A scheduled run's group is `CI-schedule-<repository>`, so a repository has
 one scheduled run at a time, and it never shares a group with a push or a
 dispatch.
 
