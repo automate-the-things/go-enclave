@@ -192,7 +192,7 @@ a TA without them, `Connect` and `Random` work but the first seal fails with a
 ## amd-sev-snp
 
 `github.com/jeremyhahn/go-enclave/backends/amdsev` is the backend for a
-process inside an AMD SEV-SNP guest ([design](amd-sev-snp.md)). Its handles
+process inside an AMD SEV-SNP guest ([design](architecture.md#amd-sev-snp)). Its handles
 are the root's locked-memory enclaves, drawn on the allocator you give it;
 what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
@@ -238,7 +238,7 @@ guest; evidence and the SNP derived key are go-xkms's.
 ## intel-tdx
 
 `github.com/jeremyhahn/go-enclave/backends/inteltdx` is the backend for a
-process inside an Intel TDX trust domain, a TD ([design](intel-tdx.md)). Its
+process inside an Intel TDX trust domain, a TD ([design](architecture.md#intel-tdx)). Its
 handles are the root's locked-memory enclaves, drawn on the allocator you give
 it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true. It is also an `enclave.Importer`. Construct it in `main` and
@@ -278,9 +278,7 @@ type and attributes and is not returned; evidence is go-xkms's.
 A program in a confidential VM that registers neither
 [amd-sev-snp](#amd-sev-snp) nor intel-tdx keeps its usual backend, and nothing
 claims confinement. Attestation and confidential-VM sealing are go-xkms's
-(its `confidential-vm-provider` feature);
-[confidential-vm.md](confidential-vm.md) is the superseded proposal and is
-not a backend.
+(its `confidential-vm-provider` feature).
 
 ## Troubleshooting
 

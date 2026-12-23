@@ -42,7 +42,11 @@ library that handles key material can share one implementation.
 - **arm-trustzone.** The `backends/armtrustzone` backend fills enclave handles
   with random bytes from an OP-TEE trusted application. Connected with
   `WithVaultGroup`, its `VaultBackend` is an `Importer`: `Import` stores
-  material in the vault trusted application's secure-world RAM.
+  material in the vault trusted application's secure-world RAM. The vault
+  path has run only against a fake TEE, because the pinned OP-TEE fixture
+  carries no vault trusted application. Conformance and benchmarks over vault
+  handles on a fixture that carries it, and figures from i.MX 95 hardware,
+  remain.
 - **Confiners.** The `backends/amdsev` and `backends/inteltdx` backends
   (`New`) claim `Confiner` for a process inside an AMD SEV-SNP guest or an
   Intel TDX trust domain, and refuse with a typed error elsewhere.
@@ -63,8 +67,17 @@ go get github.com/jeremyhahn/go-enclave
 ```
 
 Requires Go 1.27.5 or later. The root module depends only on
-`golang.org/x/sys`. The hardware backends and providers are separate modules with their own
-dependencies, so the root module never pulls them in:
+`golang.org/x/sys`. Four backend modules live under `backends/`. Each is its
+own Go module that requires a released root module, so the root module never
+pulls one in:
+
+| Module | What it is |
+|---|---|
+| [`backends/amdsev`](backends/amdsev) | The backend for a process inside an AMD SEV-SNP guest; it claims `Confiner` |
+| [`backends/inteltdx`](backends/inteltdx) | The backend for a process inside an Intel TDX trust domain; it claims `Confiner` |
+| [`backends/tpm`](backends/tpm) | The TPM 2.0 `KeyProtector` provider for a `Sealer` |
+| [`backends/armtrustzone`](backends/armtrustzone) | The OP-TEE backend on Arm TrustZone, with its vault and `KeyProtector` |
+
 
 ```sh
 go get github.com/jeremyhahn/go-enclave/backends/tpm           # adds github.com/google/go-tpm
@@ -176,8 +189,12 @@ needs Linux with the TEE subsystem (`/dev/tee0`).
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every feature, each with
-`user.md`, `architecture.md`, `engineering.md` and `api.md`. Breaking changes
+The [documentation index](docs/README.md) lists every feature, and the
+[specification](docs/SPEC.md) gives each feature's status. Each feature folder
+under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
+`api.md`; `docs/backends/` and `docs/sealing/` hold design pages beside them.
+[`docs/reference/`](docs/reference/README.md) holds the text of each standard
+the code implements, and `docs/plans/` the plans for planned work. Breaking changes
 between releases are in [Upgrading](docs/README.md#upgrading). The API
 reference is on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
 

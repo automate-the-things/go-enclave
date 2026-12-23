@@ -44,7 +44,7 @@ kept or returned.
 The backend is not an `enclave.Prober`: `Detect` never selects it, and
 `main` registers it. Attestation and key protection are not in this module.
 
-The design is [docs/backends/intel-tdx.md](../../docs/backends/intel-tdx.md);
+The design is [docs/backends/architecture.md](../../docs/backends/architecture.md#intel-tdx);
 the TDREPORT layout is pinned in
 [docs/reference](../../docs/reference/README.md#intel-tdx-module).
 
