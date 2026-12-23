@@ -5,18 +5,79 @@
 
 ## Prerequisites
 
-- Go 1.27.5 or later; `go get github.com/jeremyhahn/go-enclave`.
-- A locked-memory allowance. Every enclave locks at least one page (4 KiB on
-  most hosts). Check it with `ulimit -l`; raise it with `LimitMEMLOCK=` in a
-  systemd unit, `--ulimit memlock=<soft>:<hard>` for a container, or
-  `CAP_IPC_LOCK` on Linux.
+- Go 1.27.5 or later.
+- The module, added to your own module with `go get`. Every current release
+  is an alpha; `v0.13.6-alpha` is the newest at the time of writing:
+  `go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha`.
+- A locked-memory allowance. `ulimit -l` prints it in KiB, or `unlimited`.
+  One enclave needs at least one page (4 KiB, so 4, on most hosts); a sealer
+  needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
+  `--ulimit memlock=<soft>:<hard>` for a container, or `CAP_IPC_LOCK` on
+  Linux.
 - On AIX, Solaris and illumos `mlock` needs privilege; an unprivileged process
   cannot create enclaves there.
 
-## Bring existing material in
+## First run
+
+Start from an empty directory:
+
+```sh
+mkdir hello-memory && cd hello-memory
+go mod init example.com/hello-memory
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
+```
+
+Save this as `main.go`:
 
 ```go
-e, err := enclave.NewMemory(keyPEM) // keyPEM is wiped, on every path
+package main
+
+import (
+	"fmt"
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	material := []byte("correct horse battery staple")
+	e, err := enclave.NewMemory(material) // material is wiped
+	if err != nil {
+		return err
+	}
+	defer e.Destroy()
+
+	fmt.Println("caller's slice wiped:", material[0] == 0)
+	return e.WithBytes(func(b []byte) error {
+		fmt.Println("borrowed length:", len(b)) // never keep b past the callback
+		return nil
+	})
+}
+```
+
+Run it with `go run .`. It prints:
+
+```text
+caller's slice wiped: true
+borrowed length: 28
+```
+
+The feature's own tests, and how to run them from a clone, are in
+[engineering.md](engineering.md#test-strategy).
+
+## Bring existing material in
+
+The samples below are fragments of a function that returns an `error`.
+
+```go
+// keyPEM and certPEM are your own PEM-encoded key and certificate.
+e, err := enclave.NewMemory(keyPEM) // keyPEM is wiped, on every path but a refusal of a read-only slice
 if err != nil {
 	return err
 }
