@@ -1,6 +1,6 @@
 # Backends — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -68,6 +68,30 @@ backend that cannot import, and backendtest's exact backend capabilities are
 the value that imports and claims `import` too; its handles report the
 `*Backend` as their maker, and `enclave.As(b, &vb)` on that `*Backend`
 returns the `*VaultBackend`.
+
+`backends/armtrustzone` also exports `Name`, `Backend.Vault`, `Backend.As`,
+`Backend.Rank`, `Backend.Probe`, `Backend.Close` and the `KeyProtector` type
+with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
+`OriginComms`, `OriginTEE` and `OriginTrustedApp` name the layer in the
+`Origin` field of an error. Its other errors are `ErrUnsupportedPlatform`
+(`*PlatformError`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`
+(`*DeviceError`), `ErrSessionRefused` (`*SessionError`), `ErrCommandFailed`
+(`*CommandError`), `ErrInterfaceUnsupported` (`*InterfaceError`),
+`ErrRandomSize` (`*SizeError`), `ErrShortRandom` (`*ShortRandomError`),
+`ErrInvalidUUID` (`*UUIDError`) and `ErrBackendClosed`.
+
+The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
+`New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
+`ErrSNPGuestUnavailable` (`*GuestError`), `ErrWrongProvider`
+(`*ProviderError`), `ErrReportRefused` (`*ReportError`) and `ErrDebugPolicy`
+(`*PolicyError`). Its contract is in [amd-sev-snp.md](amd-sev-snp.md).
+
+The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
+`New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
+`ErrTDXGuestUnavailable` (`*GuestError`) and `ErrDebugTD`
+(`*AttributesError`). A `*ReportTypeError` is the cause of a `*GuestError`
+when the report is not a TDX report. Its contract is in
+[intel-tdx.md](intel-tdx.md).
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error
