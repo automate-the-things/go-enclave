@@ -26,6 +26,18 @@ carries, and the sentinel `ErrSweepInProgress`. `*SweepError` matches
 ([memory-enclave](../memory-enclave/api.md#errors)) and unwraps to each failed
 backend's error. Contracts: [engineering.md](engineering.md#exported-surface).
 
+```go
+type SweepError struct {
+	Corrupt, Unwiped int
+	Backends         []BackendSweepFailure
+}
+
+type BackendSweepFailure struct {
+	Backend string
+	Err     error
+}
+```
+
 ## Versioning
 
 Pre-1.0: see [Upgrading](../README.md#upgrading) for every breaking change to
