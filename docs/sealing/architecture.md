@@ -47,8 +47,9 @@ The provider seam is **two interfaces**, `KeyProtector` and `RootUnsealer`,
 injected through typed options (`WithKeyProtector`, `WithRootUnsealer`) that
 also select the mode, so a provider that cannot serve a mode does not compile.
 A `KeyProtector` may also implement `HealthReporter`, found by type assertion,
-to report whether a sweep took its in-process key material. go-enclave ships
-one provider, `SoftwareProvider`, which implements all three.
+to report whether a sweep took its in-process key material. The root package
+ships one provider, `SoftwareProvider`, which implements all three; the TPM and
+TrustZone providers are nested modules.
 
 ### What each mode buys against a live-memory reader
 
@@ -154,7 +155,7 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   enclave that is destroyed once the import returns, so plaintext still never
   lands on the heap.
 
-A provider over a device is designed below: the [TPM provider](#tpm-provider),
+A provider over a device is described below: the [TPM provider](#tpm-provider),
 which ships in a nested module of its own, and the
 [secure-element provider](#secure-element-provider-outline), planned for
 go-xkms.
@@ -310,7 +311,7 @@ TPM keeps no object after the flush.
 - **An active bus interposer is not covered.** An attacker who can rewrite TPM
   responses can hand the provider a parent public key of its own and read the
   salt. Binding the session to an endorsement-key-certified key would close
-  that, at the cost of an EK certificate chain; this design does not.
+  that, at the cost of an EK certificate chain; the provider does not.
 - **A cleared TPM.** `TPM2_Clear`, or anything else that changes the owner
   seed, changes the parent; every blob sealed before it then fails `TPM2_Load`
   with `TPM_RC_INTEGRITY` and reports `ErrSealedAuthentication`. The provider
@@ -408,7 +409,7 @@ flowchart LR
 | A mutex for first-time initialization | A mutex wait cannot be abandoned when a caller's context ends. The init slot is a channel selected against `ctx.Done()`. |
 | Holding `Sealer.mu` across `UnsealRoot` | A stalled provider stalled every `Seal`, `Open` and `Openable` on that sealer, with no way to give up. |
 | `cipher.NewGCM` with caller-supplied nonces (and with it `GOEXPERIMENT=boringcrypto`) | FIPS 140-only mode refuses GCM with arbitrary IVs. `NewGCMWithRandomNonce` removes caller-managed nonces; random 96-bit nonces can still collide, so collision risk is bounded by per-key usage limits: at most 2^31 DEK wraps per KEK generation before rotation (`kekMessageLimit`, [hierarchy.go](../../hierarchy.go); `WithKEKRotationLimit` can only lower it), at most 2^31 KEK generations per sealer wrapping key (`maxKEKGenerations`; past it a seal fails with `ErrSealerExhausted`) — a key each sealer derives from the provider's root with HKDF (SHA-256 by default, SHA-384 or SHA-512 by `WithKEKDerivation`) under its own random salt, so sealers sharing a root, or restarts unsealing the same one, never share it — and 2^31 `Protect` calls per `SoftwareProvider` Protect key, itself HKDF-SHA256 of the root under its own info so it is never the root `UnsealRoot` exports (`softwareProtectLimit`, [provider_software.go](../../provider_software.go)), half of crypto/cipher's documented 2^32 bound. boringcrypto builds therefore cannot seal; Go's native FIPS 140-3 module is the supported route. |
-| XSalsa20-Poly1305 / ChaCha20-Poly1305 (no key schedule) | Not FIPS-approved. |
+| XSalsa20-Poly1305 / ChaCha20-Poly1305 (no key schedule) | Not FIPS-approved. ChaCha20-Poly1305 is a reserved identifier this build refuses ([sealing parameters](engineering.md#sealing-parameters)). |
 | A hand-written AES whose schedule lives in locked memory | Unvalidated, unreviewed cryptography; a worse class of defect than the bounded heap exposure it removes. |
 | Shipping a `crypto.Decrypter` + signer composition | A generic adapter cannot know a device's guarantees. Each device gets its own provider, in its own module under `backends/` or outside go-enclave, held to the conformance suite. Confidentiality-only providers (bare RSA-OAEP) do not satisfy the seam. |
 | Unmarshalling foreign sealed bytes | Would make an internal, process-scoped format accidentally permanent. There is no constructor that accepts sealed bytes. |
@@ -438,7 +439,7 @@ module) and the TrustZone host side
 ([`backends/armtrustzone`](../../backends/armtrustzone), whose other half is
 the OP-TEE trusted application). The TPM and TrustZone providers are nested
 modules, so the root package gains no dependency from them; their removal to
-go-xkms is planned (the keyprotector-providers row). go-enclave ships no
+go-xkms is planned. go-enclave ships no
 secure-element provider: one is outlined for go-xkms
 ([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
