@@ -3,10 +3,10 @@
 // go.mod gains no dependency. Do NOT add a replace or a go.work.
 module github.com/jeremyhahn/go-enclave/backends/tpm
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/google/go-tpm v0.9.8
 	github.com/jeremyhahn/go-enclave v0.13.0-alpha
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )

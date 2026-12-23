@@ -57,7 +57,7 @@ library that handles key material can share one implementation.
 go get github.com/jeremyhahn/go-enclave
 ```
 
-Requires Go 1.27.4 or later. The root module depends only on
+Requires Go 1.27.5 or later. The root module depends only on
 `golang.org/x/sys`. The hardware providers are separate modules with their own
 dependencies, so the root module never pulls them in:
 

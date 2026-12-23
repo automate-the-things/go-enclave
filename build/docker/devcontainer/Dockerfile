@@ -28,7 +28,7 @@
 #
 # WHAT IS IN BASE, AND WHY NOTHING ELSE IS
 #
-#   * The Go toolchain the module declares (go.mod: `go 1.27.4`), from the
+#   * The Go toolchain the module declares (go.mod: `go 1.27.5`), from the
 #     official image PINNED BY DIGEST. The digest is the multi-arch index, so
 #     amd64 and arm64 runners resolve the same release; a tag alone is an
 #     unpinned toolchain (devops §9a: how the Go 1.27.0/swiss breakage entered
@@ -102,7 +102,7 @@
 # the toolchain's content tag (scripts/devcontainer.sh inputs); build/ci/buildgates
 # fails when the two disagree.
 
-ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 # The module proxy is the BuildKit secret `goproxy` (docker build --secret
 # id=goproxy,env=GO_BUILD_PROXY), never a build argument: Docker records a

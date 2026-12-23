@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -45,19 +45,69 @@ make release-alpha|release-candidate|release VERSION=…
                            gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips
                            integration  needs verify and gate: make ci-integration
                            consumer     needs verify: make consumer-check
+                           publish      needs all four: gh release create (pre-release for alpha, beta, rc)
+CI green on a push to main
+  └─ release-on-push.yml: next PATCH -alpha tag on the pushed commit, created through the API
+       └─ gh workflow run release.yml --ref <tag>: the same jobs as above
 make release-tag-modules VERSION=…
   └─ release.yml on each backends/<module>/v* tag (root jobs skip: verify runs on v* tags only)
        module-consumer  make consumer-check MODULE=backends/<module> TAG=v…
 ```
 
-The four jobs are `verify`, `gate`, `integration` and `consumer`. `consumer`
-needs only `verify`, so it runs beside `gate`; `integration` waits for both
-`verify` and `gate`.
+The four gate jobs are `verify`, `gate`, `integration` and `consumer`.
+`consumer` needs only `verify`, so it runs beside `gate`; `integration` waits
+for both `verify` and `gate`. `publish` needs all four.
 
 Every job after `verify` checks out the commit Verify resolved, never the moving
-tag. Nothing is published by the workflow: the pushed tag is what a Go
-consumer resolves, and a GitHub release, when one is wanted, is made by hand
-once the run is green. A red run says the tag must not be announced.
+tag. The tag is what a Go consumer resolves; once the four gate jobs pass,
+`publish` creates the GitHub release for it with `gh release create --verify-tag`,
+as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
+the commits since the previous `v*` tag (`git log`). go-enclave is a library and
+builds no binary or image, so the release has no assets. A release that already
+exists is left as it is, so a re-run publishes nothing twice. A red run
+publishes nothing and says the tag must not be announced.
+
+### Publish on push
+
+Every push to `main` whose `CI` run is green is published as an `-alpha`
+pre-release, with no hand step. `release-on-push.yml` runs on `workflow_run` of
+`CI` (completed, branch `main`) and goes on only when the run's conclusion is
+`success` and its event is `push`. It checks out the run's `head_sha` with full
+history, then:
+
+1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
+2. If the commit's `VERSION` names a release with no tag yet, it stops: the
+   release pull request has merged and `make release-tag` is still due.
+3. Otherwise it takes the highest `v*` tag
+   (`git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname`), drops
+   any pre-release suffix, adds one to PATCH and appends `-alpha`:
+   `v0.13.0-alpha` and `v0.13.0` both give `v0.13.1-alpha`. A publish on push
+   is never lower than the last tag and never leaves alpha (no `-rc.N`, no
+   plain `vX.Y.Z`). Go module versions carry no `+metadata`, so no
+   build-metadata form is used.
+4. It creates that tag on `head_sha` through the API. A tag that already exists
+   fails the run; it is never moved.
+5. A tag written with the workflow token starts no workflow, so it dispatches
+   `release.yml` on the tag (`gh workflow run release.yml --ref <tag>`).
+
+Only the root module's `v*` tags are read and written; the backend modules'
+`backends/<module>/v*` tags are still cut by `make release-tag-modules`. The
+workflow has one concurrency group, `release-on-push`, never cancelled, so two
+pushes are tagged one after the other and never take the same version.
+
+On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
+`VERSION` names gets the full `make release-verify`; any other must be
+`vX.Y.Z-alpha` on a commit on `main`, since a publish-on-push tag leaves
+`VERSION` and `CHANGELOG.md` at the last cut release. The precedence check
+runs on both. A dispatch on a ref that is no tag runs no job.
+
+Hand releases work as before. A release tag pushed by `make release-tag`
+starts `release.yml` itself and is published by its `publish` job; when its
+commit's `CI` run completes, step 1 or 2 stops `release-on-push.yml`, so the
+commit gets no second tag. The next green push after it is tagged from the hand
+tag: `v0.14.0-alpha` is followed by `v0.14.1-alpha`. A publish-on-push tag does
+not move `dev`'s release lock; `release-tag.sh` still orders a hand release
+against every `v*` tag, these included.
 
 ### Release order: the release lock
 
@@ -137,7 +187,9 @@ pull request whose `CI Gate` check passed, and nobody pushes `main` directly:
 Each of the three preparing targets accepts only its own kind and refuses the
 other two; all three run `scripts/release.sh`. `make release-tag` runs
 `scripts/release-tag.sh`. An `-alpha` or `-rc.N` tag is published as a
-pre-release.
+pre-release by `release.yml`'s `publish` job. Between hand releases, every green
+push to `main` is published as the next PATCH `-alpha`
+([publish on push](#publish-on-push)).
 
 | Variable | Meaning |
 |---|---|
@@ -359,7 +411,8 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
-| `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner` and `check-ci-python-suites`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
 ### Aggregates
@@ -377,6 +430,44 @@ other `check-` targets run shell or python suites and do not depend on it.
 The `-runtimesecret` variants build with `GOEXPERIMENT=runtimesecret`
 ([key-schedule erasure](sealing/engineering.md#key-schedule-heap-exposure)).
 Which integration test covers which feature: [COVERAGE.md](../test/integration/COVERAGE.md).
+
+### SBOM and licences
+
+`make sbom` writes one CycloneDX 1.6 JSON SBOM per Go module into
+`dist/sbom/`, which git ignores: `root.cdx.json` for the root, and
+`backends-amdsev.cdx.json`, `backends-armtrustzone.cdx.json`,
+`backends-inteltdx.cdx.json`, `backends-tpm.cdx.json` and
+`build-ci-buildgates.cdx.json` for the others (`scripts/sbom.sh`). The
+generator is `cyclonedx-gomod`, pinned by `CYCLONEDX_GOMOD_VERSION` in
+`scripts/tool-pins.sh` and resolved by `scripts/tool.sh` like the other
+pinned tools, so the toolchain image carries it. It runs as
+`cyclonedx-gomod mod -licenses -assert-licenses -json -test -type library
+-output-version 1.6` in each module: every module the module needs, its
+tests included, with the licence `licensecheck` detects in the module's
+files, and test-only modules marked with component scope `optional`. It
+reads the module cache, so it runs offline wherever the cache holds every
+module's dependencies, as the toolchain image's does. The format is the
+copied [CycloneDX 1.6 schema](reference/README.md#cyclonedx).
+
+`make licence-check` runs `make sbom`, then checks every component's licence
+in those SBOMs against [licence-allowlist](licence-allowlist), whose header
+gives its format: `licence <SPDX id>` lines (MIT, BSD-2-Clause, BSD-3-Clause,
+Apache-2.0, ISC, MPL-2.0) and `exception` lines, each naming one module,
+its licence, its scope, where it is linked and why, for a dependency outside
+them. A dependency is build/test only when `build/ci/buildgates` requires it
+or when its SBOM scope is `optional`; every other dependency ships, and a
+`build-test` exception does not cover it. A module with no detected licence
+is recorded as `NOASSERTION`, which needs an exception. Each SBOM must be
+exactly one CycloneDX 1.6 JSON document, so an empty file fails. A licence
+recorded as SPDX identifiers (`license.id`) passes when all are allowed, and
+one recorded as an SPDX `expression` when its OR or AND of identifiers is; a
+free-form licence name (`license.name`) is never read as an expression and
+always needs an exception. Exceptions need the owner's approval, and both
+CODEOWNERS files make the owner a reviewer of every change to the allowlist.
+The check names each
+dependency, version, licence and scope it refuses, and fails after listing
+them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
+request, in the toolchain image and offline.
 
 ### Fuzzing
 
@@ -469,7 +560,12 @@ things: it selects the full tier, and it turns off the docs-only and Lint
 Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
 request runs the Integration job only when a changed file matches
 `INTEGRATION_PATTERN`; here the pattern is `.`, which every path matches. Label
-a PR `ci:full` when it changes the API or fixes the integration suite. The label takes effect on
+a PR `ci:full` when it changes the API or fixes the integration suite. One
+full-tier job also runs on a pull request without the label: the OP-TEE job
+runs whenever the Preflight `optee` path scope (`scripts/optee-selected.sh`)
+is true, so a change to an OP-TEE path is tested on the fixture before the
+merge queue; a pull request that changes no OP-TEE path skips it, and CI Gate
+accepts that skip. The label takes effect on
 the PR's next push or update-branch, because a label change starts no run
 (`pull_request` lists only `opened`, `synchronize`, `reopened` and
 `ready_for_review`). A manual
@@ -521,6 +617,21 @@ runner. Off github.com the jobs keep the forge's labels (`bigdisk`,
 runs Preflight's selection step from `ci.yml` against a stub Actions API:
 forks, a deleted fork, the balance between the pools and each lookup
 failure, and the two-way overflow.
+
+**PR wall time.** Measured on 2026-12-13 from the public Actions API: the
+`ci.yml` runs with event `pull_request`, first attempts that finished green,
+timed from the run's `created_at` to its `updated_at`. The 20 such runs from
+2026-12-09 05:11Z to 23:23Z had a median wall time of 29.8 minutes, most of it
+spent queued for a hosted runner. The last 20, from 2026-12-11 01:18Z to
+2026-12-12 20:45Z, had a median of 11.7 minutes, under half. The job-level
+view of the same runs (each job's queued and running time from its
+`started_at`, `created_at` and `completed_at`) gives a median of 10.6 minutes
+from run start to the last job's end, with the longest queued job at 2.2
+minutes and the longest job at 6.8 minutes: the critical path is now the work,
+not the queue. The gap closed through the job scoping and runner placement
+already on `main`; the workflow needed no further change for it. Running the
+OP-TEE job on a pull request adds work only to a pull request that changes an
+OP-TEE path.
 
 A draft pull request (a `WIP:` title) runs no CI: Preflight holds the run
 (verdict `held`, with a hold reason that starts `draft`) and every job but CI
@@ -582,7 +693,8 @@ pull request, and a run the schedule guard refused.
 | `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that carries `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
-| `release.yml` | a `v*` tag; a `backends/*/v*` tag | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
+| `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
+| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push, then `release.yml` on it |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
@@ -617,6 +729,9 @@ request and deletes its head, so each batch cuts `row/551-maintenance` again
 from the fetched `main`, commits, opens one pull request and merges it. Two
 maintenance pull requests are never open together.
 
+Dependabot's `dependabot/...` branches are the bot's proposals, never a merge
+source ([Dependabot](#dependabot)).
+
 A feature row still edits a `go.mod` or a workflow where its own row text
 requires it. That is the feature's branch, not a dependency or CI branch.
 
@@ -630,12 +745,56 @@ security bump goes before anything else, alone.
 | Go modules | `make deps-check` in the six modules (the root, `build/ci/buildgates`, `backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`); `make govulncheck` and `make govulncheck-runtimesecret`; the open issue of `scans.yml` | Raises a module behind its latest release with `go get <module>@<version>` and `go mod tidy` in that module. A backend's `require` of the root moves only to a released root tag. Never a backward pin: a hold carries `// held: <reason>` and needs the owner's word |
 | Tool pins and the Go image | Each pin in `scripts/tool-pins.sh` against its upstream latest; `GO_IMAGE` in `build/docker/devcontainer/Dockerfile` against the latest Go patch release | Moves a pin's version and all of its hashes together; moves `GO_IMAGE` together with the `go` line of every `go.mod` |
 | Template versions | The first line of each workflow under `.github/workflows/` against the handbook template's current version | One commit per template version, with this repository's `CUSTOMIZE` lines applied again; `ciTemplateHeader`, `ciHistoryLine` and the carried `testdata/*-tests.py` suites change with it |
-| Dependabot | Open alerts and bot pull requests | Pending: its procedure is not settled yet |
+| Dependabot | Open Dependabot alerts and open bot pull requests | Makes each bump again on `row/551-maintenance` as this project's own signed commit, as a batch of the kind it is, and closes the bot's pull request unmerged ([Dependabot](#dependabot)) |
 
 A changelog fragment goes with a batch only where callers can see the change
 (a raised minimum Go version, a root dependency change, a security bump), by
 the [fragment rules](../CONTRIBUTING.md#changelog-fragments). A CI or docs
 batch gets none.
+
+### Dependabot
+
+`.github/dependabot.yml` asks for weekly version updates in two ecosystems,
+one group each, so a week opens at most one pull request per kind:
+
+- `gomod` over the six modules (`/`, `backends/amdsev`,
+  `backends/armtrustzone`, `backends/inteltdx`, `backends/tpm`,
+  `build/ci/buildgates`). It ignores `github.com/jeremyhahn/go-enclave`: a
+  backend's `require` of the root moves only through
+  `scripts/release-bump-modules.sh`, to a released root tag. The buildgates
+  test `TestDependabotCoversEveryModule` fails when the list and the tracked
+  `go.mod` files differ.
+- `github-actions` at `/`, for the workflows' action pins.
+
+No other ecosystem is configured. The file sets no `target-branch`: security
+updates ignore it, the standing branch does not exist between batches, and CI
+runs only on pull requests into `main`.
+
+Both entries set the labels `dependencies` and `needs-owner` (a `labels` list
+replaces the bot's defaults, so `dependencies` is written out). The review
+workflow approves a dependency update without a review and arms it to
+auto-merge; `needs-owner` is the hold it honors: the gate fails every pass
+while a pull request carries it, and the arm step leaves it unarmed. A bot
+pull request therefore cannot merge itself. A rebase by the bot keeps the
+label, and nobody takes it off: the bot's pull request is closed unmerged.
+The `buildgates` test `TestDependabotHoldsEveryProposal` fails when an entry
+leaves the label out. No reviewers or assignees are set.
+
+A bot pull request is never merged. The maintenance pass reads the open
+Dependabot alerts and the open bot pull requests, and for each bump it takes:
+
+1. Makes the bump again on `row/551-maintenance` as this project's own signed
+   commit (`go get` and `go mod tidy` in the module, or the action pin moved
+   with its comment), under the batch rules above: one kind per batch, a
+   security bump first and alone, and the [checks](#checks-per-batch) for its
+   kind. The bot's commit is not cherry-picked.
+2. Once the maintenance pull request is open, closes the bot's pull request
+   unmerged with a comment that links it, and deletes the bot's branch. A
+   `dependabot/...` branch is therefore never a merge source.
+
+A version the project does not take is a hold: `// held: <reason>` and the
+owner's word, by the Go modules rule above. The bot's pull request for it is
+closed the same way, pointing at the hold.
 
 ### Checks per batch
 

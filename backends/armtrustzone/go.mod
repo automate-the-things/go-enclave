@@ -3,9 +3,9 @@
 // interface-only. Do NOT add a replace or a go.work.
 module github.com/jeremyhahn/go-enclave/backends/armtrustzone
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/jeremyhahn/go-enclave v0.13.0-alpha
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )

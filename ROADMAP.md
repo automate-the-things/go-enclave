@@ -1,6 +1,6 @@
 # go-enclave roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-10
+> **Status: REFERENCE** · Last verified: 2026-12-22
 > Changes are proposed by docs-only PR. Agrees with [docs/SPEC.md](docs/SPEC.md), which lists every feature named below.
 
 ## Mission
@@ -47,6 +47,7 @@ None.
 ## Later
 
 - **enclave-aead-parameters** — the sealing AEAD and KEK derivation recorded in every sealed blob — [docs/sealing/aead-parameters.md](docs/sealing/aead-parameters.md) — open
+- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
 
 ## Future
 
@@ -55,7 +56,7 @@ None.
 
 ## Dependencies
 
-- Up: the root module requires only `golang.org/x/sys` v0.50.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.12.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
+- Up: the root module requires only `golang.org/x/sys` v0.51.0; `backends/tpm` adds `github.com/google/go-tpm` v0.9.8; the four nested modules (`backends/tpm`, `backends/armtrustzone`, `backends/amdsev`, `backends/inteltdx`) require the root at v0.12.0-alpha — memory-enclave, keyprotector-providers, arm-trustzone.
 - Down: every layer above, from go-quicraft up, consumes the enclave interface and re-exports it through its own SDK — enclave-interface, sealing.
 - go-xkms: its `EnclaveBackend` keeps key material in `Sealed` envelopes; keys, key operations (TPM, PKCS#11, secure elements, cloud KMS) and attestation live in go-xkms, which takes over the hardware providers go-enclave is to remove — keyprotector-providers.
 - trusted-firmware: supplies the OP-TEE trusted application the TrustZone backend binds to, pinned at v0.4.2-alpha in `scripts/tool-pins.sh`; its vault trusted application holds the secure-world memory — arm-trustzone.

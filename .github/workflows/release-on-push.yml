@@ -1,0 +1,98 @@
+# Publish on push: every push to main whose CI run is green gets the next
+# PATCH -alpha tag of the root module, and the tag's Release run publishes it.
+#
+#   - `on: workflow_run` of the CI workflow, completed, on main. A
+#     workflow_run workflow always runs from the default branch, so a pull
+#     request cannot change it. It proceeds only for a green push run.
+#   - It checks out that run's head_sha with full history. A commit a v* tag
+#     already names is not tagged again (a hand release tagged it first).
+#     A commit whose VERSION names a release not yet tagged is left alone:
+#     the release is cut and its hand tag (make release-tag) is still due.
+#   - Otherwise the next version is the highest v* tag
+#     (versionsort.suffix=-, so v1.2.0-alpha sorts below v1.2.0) with any
+#     pre-release suffix dropped, PATCH plus one and `-alpha` appended:
+#     v0.13.0-alpha and v0.13.0 both give v0.13.1-alpha. Go module versions
+#     carry no +metadata, so no build-metadata form is used. Only the root
+#     module's v* tags are read and written; backends/<m>/v* tags are not.
+#   - The tag is created through the API on head_sha. A tag that already
+#     exists makes the create fail; it is never moved.
+#   - A tag written with the workflow token starts no workflow, so the job
+#     dispatches release.yml on the tag: Verify, Gate, Integration and
+#     Consumer run as for a pushed tag, and its Publish job creates the
+#     GitHub pre-release.
+#   - One concurrency group, never cancelled, so two pushes are tagged one
+#     after the other and never take the same version.
+#
+# The workflow_run payload is read through env: only; no ${{ }} reaches a
+# shell line. GitHub only (Gitea has no workflow_run).
+name: Release on push
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-on-push
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the green push with the next -alpha
+    if: >-
+      github.server_url == 'https://github.com'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write     # dispatch release.yml on the new tag
+      contents: write    # create the tag
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0              # every tag and main's history
+          persist-credentials: false  # the tag is written through the API
+
+      - name: Tag head_sha and dispatch the release
+        run: |
+          set -euo pipefail
+          die() { echo "::error::$*" >&2; exit 1; }
+          [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ ]] || die "the workflow_run head '$HEAD_SHA' is not a commit sha"
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || die "the checkout is not $HEAD_SHA"
+          git merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main || die "$HEAD_SHA is not on main"
+
+          named=$(git tag --points-at "$HEAD_SHA" --list 'v*')
+          if [ -n "$named" ]; then
+            echo "$HEAD_SHA is already tagged (${named//$'\n'/ }); nothing to publish."
+            exit 0
+          fi
+
+          version=$(git show "$HEAD_SHA:VERSION")
+          if ! git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then
+            echo "::notice::VERSION on $HEAD_SHA reads $version, which has no tag yet: a release is cut and its tag is still due, so this push is not tagged."
+            exit 0
+          fi
+
+          top=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | sed -n 1p)
+          num='(0|[1-9][0-9]*)'
+          [[ $top =~ ^v$num\.$num\.$num(-[0-9A-Za-z.-]+)?$ ]] || die "the highest v* tag '$top' is not vX.Y.Z[-pre]"
+          core=${top#v}
+          core=${core%%-*}
+          IFS=. read -r major minor patch <<< "$core"
+          next="v$major.$minor.$((patch + 1))-alpha"
+          ! git rev-parse --quiet --verify "refs/tags/$next" >/dev/null || die "tag $next already exists; refusing to move it"
+
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$next" -f sha="$HEAD_SHA" >/dev/null ||
+            die "could not create tag $next on $HEAD_SHA (it may exist already; it is never moved)"
+          echo "Tagged $next on $HEAD_SHA (after $top)."
+          gh workflow run release.yml --ref "$next" || die "tag $next is pushed but release.yml was not dispatched; run: gh workflow run release.yml --ref $next"
+          echo "Dispatched release.yml on $next."

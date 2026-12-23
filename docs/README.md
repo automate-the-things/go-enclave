@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -119,8 +119,10 @@ application) is planned.
 
 #### Go version
 
-**Build with Go 1.27.4 or later.** The `go` line of `go.mod` is `1.27.4`
-(was `1.27.3`), for GO-2026-6859 in the go1.27.3 standard library, and
+**Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
+(was `1.27.3`), for GO-2026-6859 in the go1.27.3 standard library and
+CVE-2026-97044, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and
+CVE-2026-97053 in the go1.27.4 standard library, and
 [README.md](../README.md#install) states the same minimum. The nested backend modules below carry the same
 line.
 
@@ -146,7 +148,7 @@ order: no process can hand its envelopes to another, whatever the release.
 Four backends ship as nested modules of this repository, each with its own
 `go.mod`. The root module requires none of them, so a caller that wants one
 requires it by its own module path; each requires the root at `v0.12.0-alpha`
-or later and Go 1.27.4.
+or later and Go 1.27.5.
 
 | Module | What it gives | Docs |
 |---|---|---|

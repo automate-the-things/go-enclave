@@ -68,9 +68,9 @@ $(call raw_bind,TOOLS_DIR)
 #   bin=$(call tool,trivy,TRIVY) && "$$bin" ...
 export GO := $(GOCMD)
 export TRIVY_VERSION
-export TRIVY_SHA256_LINUX_AMD64 TRIVY_SHA256_LINUX_ARM64 TRIVY_BIN_SHA256_LINUX_AMD64 TRIVY_BIN_SHA256_LINUX_ARM64
+export TRIVY_BIN_SHA256_LINUX_AMD64 TRIVY_BIN_SHA256_LINUX_ARM64
 export SHELLCHECK_SHA256_LINUX_AMD64 SHELLCHECK_SHA256_LINUX_ARM64 SHELLCHECK_BIN_SHA256_LINUX_AMD64 SHELLCHECK_BIN_SHA256_LINUX_ARM64
-export XTOOLS_VERSION XNET_VERSION
+export XTOOLS_VERSION XNET_VERSION XCRYPTO_VERSION XTEXT_VERSION
 tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 
 # gosec flags live only here; CI runs `make gosec`. golangci-lint runs gosec
@@ -743,7 +743,7 @@ changelog-check:
 # API and a local module proxy, since most run for real only on a tag push.
 .PHONY: check-scripts
 check-scripts: vet-buildgates
-	@$(call gates,-run '^TestScripts')
+	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && export CYCLONEDX_GOMOD="$$bin" && $(call gates,-run '^TestScripts')
 
 ## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at the daemon's NCPU
 # A stub docker on PATH; no daemon, no network.
@@ -827,13 +827,32 @@ check-ci-python-suites:
 	@python3 -I -B testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5190-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5200-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5206-tests.py .github/workflows/code-review.yml
 
-## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites (CI's lint-gates job)
+# SBOM AND LICENCES: one CycloneDX JSON SBOM per Go module, written by the
+# pinned cyclonedx-gomod from the module cache (offline once the cache holds
+# every module's dependencies, as the toolchain image's does). The
+# build/ci/buildgates module and test-only dependencies are build/test scope;
+# every other dependency ships.
+SBOM_DIR := dist/sbom
+SBOM_MODULES := . $(BACKEND_MODULES) build/ci/buildgates
+
+## sbom: one CycloneDX 1.6 JSON SBOM per Go module (root, backends/*, build/ci/buildgates) into dist/sbom/ (scripts/sbom.sh)
+.PHONY: sbom
+sbom:
+	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && CYCLONEDX_GOMOD="$$bin" sh scripts/sbom.sh $(SBOM_DIR) $(SBOM_MODULES)
+
+## licence-check: every dependency's licence, as the SBOMs record it, is on docs/licence-allowlist for its scope (scripts/licence-check.sh)
+.PHONY: licence-check
+licence-check: sbom
+	@sh scripts/licence-check.sh docs/licence-allowlist shipped=$(SBOM_DIR)/root.cdx.json $(foreach m,$(BACKEND_MODULES),shipped=$(SBOM_DIR)/$(subst /,-,$(m)).cdx.json) build-test=$(SBOM_DIR)/build-ci-buildgates.cdx.json
+
+## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
 # does not list it. tidy-check, lint-runtimesecret and lint-integration stay
 # in the image job.
 .PHONY: lint-gates
-lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites
+lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites licence-check
 	@echo "lint-gates completed successfully"
 
 ## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)

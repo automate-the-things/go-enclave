@@ -1,6 +1,6 @@
 # Reference standards
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Standards first: where a standard exists, go-enclave implements it as written
@@ -15,7 +15,8 @@ TEE header carries Linaro's BSD-2-Clause notice, the SEV guest header its
 GPL-2.0-only WITH Linux-syscall-note identifier, and the TDX guest header its
 GPL-2.0 WITH Linux-syscall-note identifier, and the Intel TDX module excerpt
 Intel's MIT notice; each keeps its notice. Semantic Versioning is
-redistributed under CC BY 3.0. Two
+redistributed under CC BY 3.0, and the CycloneDX schemas under Apache-2.0, whose text
+([LICENSE-Apache-2.0.txt](LICENSE-Apache-2.0.txt)) goes with them. Two
 standards are pinned without a copy: one because its licence forbids one
 ([AMD SEV-SNP](#amd-sev-snp)), the other because its publisher releases it
 only to a registered reader under a licence agreement
@@ -42,6 +43,23 @@ only to a registered reader under a licence agreement
 | [TCG_TPM2_r1p59_Part3_Commands_pub.pdf](TCG_TPM2_r1p59_Part3_Commands_pub.pdf) | Trusted Platform Module Library, Part 3: Commands | Family 2.0, Level 00, Revision 01.59, November 2019; sha256 `d2e5e7187574d383b00ff966c33b30a96e3f5165cbfae20a4d094e5794f3b9bb` | `tpm`: `TPM2_Create` in `create` and `TPM2_Unseal` in `unseal` ([unseal.go](../../backends/tpm/unseal.go)), marshaled by the provider; `TPM2_CreatePrimary`, `TPM2_StartAuthSession`, `TPM2_Load`, `TPM2_FlushContext` in `createPrimary`, `startSession`, `load`, `flush` ([protector.go](../../backends/tpm/protector.go)); `TPM2_GetCapability` with `TPM_CAP_HANDLES`, following `moreData`, in `listType`, called by `handles` to list the transient objects and loaded sessions for handle recovery ([recover.go](../../backends/tpm/recover.go)) |
 | [TCG_EK_Credential_Profile_for_TPM_Family_2_0_Level_0_Version_2_7_Pub.pdf](TCG_EK_Credential_Profile_for_TPM_Family_2_0_Level_0_Version_2_7_Pub.pdf) | TCG EK Credential Profile for TPM Family 2.0; Level 0 | Version 2.7, March 16, 2026 (see [TCG TPM 2.0](#tcg-tpm-20)); sha256 `b021106be50d5f391064ef702ca5f98249b614a90f2672931f45b79b2f441c2f` | `tpm`: the parent's template in `parentTemplate` and `storageTemplate` ([blob.go](../../backends/tpm/blob.go)), §5.3.4 Template L-2: ECC NIST P256 (Storage), except that `userWithAuth` and `noDA` are set, `adminWithPolicy` is clear, `authPolicy` is empty and `unique.x` is set from the label ([hardware-providers.md](../sealing/hardware-providers.md#parent)) |
 | [semver-2.0.0.md](semver-2.0.0.md) | Semantic Versioning 2.0.0 | 2.0.0, file `semver.md` at tag `v2.0.0` of <https://github.com/semver/semver>; sha256 `d2b702f9e767ef75a4e0665675903a454000884b6d2171f97c1c380fef5e708a` | The version of every public surface ([public-surface-stability](../public-surface-stability/api.md#versions)): the root module's tags and each backend module's path-prefixed tags; `VERSION_RE` ([lib.sh](../../scripts/lib.sh)) and the release scripts that cut them; the exported-API diff that classes a change as compatible or incompatible (`build/ci/buildgates/public_surface_apidiff_test.go`) |
+| [bom-1.6.schema.json](bom-1.6.schema.json) | CycloneDX Bill of Materials Standard, JSON format (ECMA-424, 1st edition) | CycloneDX 1.6, file `schema/bom-1.6.schema.json` at tag `1.6` (commit `55343ba19dee1785acf1ce9191540d5fd7b590db`) of <https://github.com/CycloneDX/specification>; sha256 `3e92dddbc30cf7f6a02b80f0942b1a4cfd4fb1c26f1dfc4310afa9d613cafb93` (see [CycloneDX](#cyclonedx)) | The SBOMs `make sbom` writes, one per Go module, by the pinned `cyclonedx-gomod` with `-output-version 1.6` ([sbom.sh](../../scripts/sbom.sh)); `make licence-check` reads each component's `name`, `version`, `scope` and `licenses` ([licence-check.sh](../../scripts/licence-check.sh)) |
+| [spdx.schema.json](spdx.schema.json) | CycloneDX SPDX licence ID enumeration, referenced by the BOM schema's `license.id` | CycloneDX 1.6, file `schema/spdx.schema.json` at the same tag; sha256 `baa9d3bd1ed57b6751b0887edead6b5063ff53ff7429cf85d476c6c94af0166e` | The identifiers [licence-allowlist](../licence-allowlist) names and [licence-check.sh](../../scripts/licence-check.sh) matches |
+| [jsf-0.82.schema.json](jsf-0.82.schema.json) | JSON Signature Format (JSF), referenced by the BOM schema's `signature` | JSF 0.82, file `schema/jsf-0.82.schema.json` at the same tag; sha256 `8bae002c25e723db7ee1f26afde680ae1a2b1a8f6b4b4b0fd65dc3becb090aae` | Copied so the BOM schema's references resolve; the SBOMs are not signed yet |
+
+## CycloneDX
+
+`make sbom` writes CycloneDX 1.6 JSON, the version ECMA-424 1st edition
+standardises, and the version `cyclonedx-gomod` emits by default; the script
+names it with `-output-version 1.6`, so a generator upgrade cannot move it
+silently. The copies are the JSON schema of that version, the normative form
+of its JSON format, and the two schemas it references, unaltered from the
+CycloneDX specification repository at tag `1.6`. They are licensed under the
+Apache License 2.0, the licence of that repository, which permits the copies.
+Section 4(a) of that licence asks that a copy of it go with them:
+[LICENSE-Apache-2.0.txt](LICENSE-Apache-2.0.txt) is the licence text,
+unaltered from <https://www.apache.org/licenses/LICENSE-2.0.txt> (sha256
+`cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`).
 
 ## Semantic Versioning
 
