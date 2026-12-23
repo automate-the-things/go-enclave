@@ -4,6 +4,11 @@
 #
 # No target-branch is set: security updates ignore it, the standing branch
 # does not exist between batches, and CI runs only on pull requests into main.
+#
+# Every entry labels its pull requests needs-owner. The review workflow
+# approves and arms a dependency update without a review; needs-owner is the
+# hold it honours, so a bot pull request cannot merge itself. A labels list
+# replaces the bot's default labels, so dependencies is written out too.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -16,6 +21,9 @@ updates:
       - /build/ci/buildgates
     schedule:
       interval: weekly
+    labels:
+      - dependencies
+      - needs-owner
     # A backend's require of the root moves only through
     # scripts/release-bump-modules.sh, to a released root tag.
     ignore:
@@ -28,6 +36,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    labels:
+      - dependencies
+      - needs-owner
     groups:
       github-actions:
         patterns:
