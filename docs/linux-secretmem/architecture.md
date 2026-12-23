@@ -151,8 +151,8 @@ A `secretmem_linux.go` backend in the root package with a
 [platform contract](../memory-enclave/engineering.md#platform-contract)
 requires. It is software on a stock kernel, needs nothing but
 `golang.org/x/sys`, and shares the memory enclave's mapping, canary, wipe and
-ledger code, which is unexported. The boundary "no hardware code in this
-module" ([SPEC](../SPEC.md#boundaries)) does not reach it. Out of tree, it would
+ledger code, which is unexported. The boundary "device code that needs more
+lives in a nested module" ([SPEC](../SPEC.md#boundaries)) does not reach it. Out of tree, it would
 have to re-implement the mapping layer from exported API only, or the root
 package would have to export it.
 

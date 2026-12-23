@@ -700,7 +700,7 @@ handle (`WithVaultGroup`, `Vault`, `VaultBackend.Import`, `Sweep`, `Close`)
 build to the interface trusted-firmware publishes at `v0.5.2-alpha` in
 `tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), as written. It has
 run only against the fake TEE, where `backendtest` passes over vault handles.
-Two things remain, both planned ([SPEC](../SPEC.md#features)):
+Two things remain, both planned:
 
 - **A fixture image that carries the vault TA.** The pinned fixture's
   trusted-firmware release, `v0.4.2-alpha`, has no vault TA, so conformance

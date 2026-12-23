@@ -443,8 +443,8 @@ go-xkms is planned. go-enclave ships no
 secure-element provider: one is outlined for go-xkms
 ([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
-`NewSealer(WithRootUnsealer(p))`, or `SetSealer`; the
-[keyprotector-providers](../SPEC.md#features) row lists them.
+`NewSealer(WithRootUnsealer(p))`, or `SetSealer`; hardware key-protector
+providers are not part of go-enclave ([scope](../SPEC.md#scope)).
 
 Sealing is built on go-enclave's
 [locked memory](../memory-enclave/architecture.md#component-boundaries), so a

@@ -321,8 +321,8 @@ make consumer-check TAG=vX.Y.Z-alpha
 
 The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
 `make release-alpha`. The first public release was `v0.13.0-alpha`. There is no release candidate, no staging week, no
-`-rc.N` and no plain `vX.Y.Z` for it
-([SPEC release criteria](../SPEC.md#release-criteria)).
+`-rc.N` and no plain `vX.Y.Z` for it. The
+[SPEC release criteria](../SPEC.md#release-criteria) say when a release is cut.
 
 - The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
   the tag. `make check-releasability` scans them like any tracked file, and
