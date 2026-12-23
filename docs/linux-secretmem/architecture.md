@@ -181,10 +181,12 @@ order.
 `Probe(ctx)` checks `ctx`, then calls `memfd_secret(O_CLOEXEC)`, `ftruncate`
 to one page, `mmap` it `MAP_SHARED`, closes the fd, touches the page under
 `debug.SetPanicOnFault`, and unmaps it, leaving nothing behind. It runs only
-from `Detect`. Any refusal returns `*MemfdSecretError` naming the failed call
-and its errno, so the `ProbeResult` says why the memory enclave was kept
-(`ENOSYS`: disabled or too old; `EPERM`: filtered; `EAGAIN`, `ENOMEM`: no
-memory or no lock headroom). It costs one locked page and one split of the
+from `Detect`. A refused system call returns `*MemfdSecretError` naming the
+call and its errno, and a fault on the first touch returns one whose `Cause`
+is the recovered fault and names neither, so the `ProbeResult` says why the
+memory enclave was kept (`ENOSYS`: disabled or too old; `EPERM`: filtered;
+`EAGAIN`, `ENOMEM`: no memory or no lock headroom). An ended context returns
+`ctx.Err()`. It costs one locked page and one split of the
 direct map once per `Detect`. A syscall-only probe was rejected: it passes a
 host whose `mmap` or first fault would fail, such as one at its
 `RLIMIT_MEMLOCK`. The probe cannot see whether the host hibernates; a

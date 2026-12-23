@@ -116,7 +116,7 @@ Control flows the other way for budgets. `SetLimit` reads the
 ceiling (opted-in allocators only), takes the allocator's retune mutex and
 adjusts `free` and `limit`; `ForceLimit` takes the retune mutex and adjusts them
 without a reading. `TransferTo` reads the destination's ceiling (when the
-destination opted in), takes both mutexes in id order and moves the bytes. Only the retune path reads `RLIMIT_MEMLOCK`; admission never does.
+destination opted in), takes both mutexes in id order and moves the bytes. Construction with `NewAllocatorWithinRLimit`, the lazy process default and the retune path read `RLIMIT_MEMLOCK`; admission never does.
 Contracts and error mapping: [engineering.md](engineering.md).
 
 ## Rejected alternatives

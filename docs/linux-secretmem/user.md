@@ -30,7 +30,7 @@ Elsewhere the backend still builds: `NewSecretMemory` returns
 
 ```sh
 go mod init example.com/app
-go get github.com/jeremyhahn/go-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
 The backend is part of the root module. It needs Go 1.27.5 or later.
@@ -147,8 +147,9 @@ h, err := sealed.OpenIn(ctx, backend)
 `OpenIn` decrypts straight into a new handle's secretmem pages, admitted
 against the backend's `Allocator` before anything is decrypted. The plaintext
 never passes through a locked-memory scratch enclave or the heap, and
-`Import` is not called. A refused `memfd_secret` is an `ErrOpenFailed`
-carrying the `*enclave.MemfdSecretError`, a spent budget is a `*BudgetError`,
+`Import` is not called. A refused `memfd_secret` or a spent budget is an
+`ErrOpenFailed` carrying the `*enclave.MemfdSecretError` or the
+`*enclave.BudgetError`,
 and the sealed value stays intact; nothing falls back to locked memory.
 
 ## Troubleshooting

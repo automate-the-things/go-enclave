@@ -9,7 +9,7 @@ The seam's signatures say what a backend's methods take and return. They do
 not say that a destroyed handle answers `ErrEnclaveDestroyed` on every
 error-returning method, that `Destroy` waits out a borrow, that a claimed
 capability is the method set and nothing else, that an `Importer` wipes the
-source on every path, or that an `Attester` binds its nonce rather than
+source on every path except the refusal of a read-only one, or that an `Attester` binds its nonce rather than
 returning evidence that merely differs between calls. Hardware backends are
 written in other modules, so the check has to ship to them, as
 [provider conformance](../provider-conformance/architecture.md) does for

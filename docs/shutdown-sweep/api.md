@@ -22,7 +22,8 @@ Schemas and error mapping: [engineering.md](engineering.md#error-semantics).
 
 `SweepError` (returned as `*SweepError`), the `BackendSweepFailure` records it
 carries, and the sentinel `ErrSweepInProgress`. `*SweepError` matches
-`ErrEnclaveCorrupted` and `ErrReleasedWithoutWipe`
+`ErrEnclaveCorrupted` when `Corrupt` is above zero and `ErrReleasedWithoutWipe`
+when `Unwiped` is
 ([memory-enclave](../memory-enclave/api.md#errors)) and unwraps to each failed
 backend's error. Contracts: [engineering.md](engineering.md#exported-surface).
 

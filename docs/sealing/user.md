@@ -330,8 +330,8 @@ destroyed it (return `ErrSealerWiped`). `Health` must not block. To write a
 provider, see [provider-conformance](../provider-conformance/user.md).
 
 The TPM provider is its own module (`go get
-github.com/jeremyhahn/go-enclave/backends/tpm`), Linux only. It seals each key
-under a parent derived from the owner hierarchy and keeps nothing in the TPM;
+github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha`), Linux only. It seals each key
+under a parent derived from the owner hierarchy and keeps nothing in the TPM.
 Blobs are not bound to PCR values, so a firmware or kernel update does not
 affect them; clearing the TPM does, and every earlier blob then fails to open
 with `ErrSealedAuthentication`. A key is 1 to 128 bytes; `Protect` refuses any other

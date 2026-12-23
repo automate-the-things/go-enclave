@@ -22,7 +22,7 @@ selects them; select them by name with `enclave.Lookup`. Go 1.27.5 or later.
 
 ```sh
 go mod init example.com/app
-go get github.com/jeremyhahn/go-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
 ## Detect the backend at startup

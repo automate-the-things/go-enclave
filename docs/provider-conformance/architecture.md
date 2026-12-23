@@ -127,7 +127,7 @@ HSM and KMS providers written elsewhere run it the same way
 ## Trust boundaries
 
 A passing run is evidence about the properties the suite **could measure on
-that host**, nothing more. What it could not measure goes to `Config.Logf`.
+that host**, nothing more. What it could not measure is a `*NotMeasuredError`, or, where the `Config` gave a reason to skip it, a note on `Config.Logf`.
 
 ## Scope fence
 

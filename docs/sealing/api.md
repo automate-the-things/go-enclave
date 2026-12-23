@@ -86,7 +86,8 @@ origin and handling of each: [engineering.md](engineering.md#error-semantics).
 The same paths also return errors defined by other features, documented where
 they belong, with their meaning on a sealing path in
 [engineering.md](engineering.md#error-semantics): `ErrEmptyEnclave`,
-`ErrEnclaveDestroyed`, `ErrLockedMemoryUnavailable`, `ErrBudgetExhausted`, `ErrInvalidBackend`, `ErrCleanupFailed`
+`ErrEnclaveDestroyed`, `ErrLockedMemoryUnavailable`, `ErrBudgetExhausted`, `ErrInvalidBackend`,
+`ErrNilAllocator` (`OpenIn` given a typed-nil allocator), `ErrCleanupFailed`
 (`*CleanupError`), `*CapabilityError`, `ErrInvalidSize` (`SoftwareProvider.UnsealRoot`
 given a destination that is not 32 bytes) and `ErrInvalidImport` (a backend's
 `Import` broke its contract; returned as is) (the [feature index](../README.md)

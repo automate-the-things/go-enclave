@@ -22,7 +22,7 @@ its module and the hardware. Go 1.27.5 or later.
 
 ```sh
 go mod init example.com/app
-go get github.com/jeremyhahn/go-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
 The root module holds locked memory and linux-secretmem. Each hardware backend
@@ -166,7 +166,7 @@ and the trusted application whose interface engineering describes
 ([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
 `Connect` returns `*armtrustzone.PlatformError`. Its handles are byte-access memory
 enclaves filled from the TEE's random number generator. Install it with
-`go get github.com/jeremyhahn/go-enclave/backends/armtrustzone`.
+`go get github.com/jeremyhahn/go-enclave/backends/armtrustzone@v0.13.0-alpha`.
 
 
 ```go
@@ -277,7 +277,7 @@ reports true and which it holds with `CapabilityConfine` beside
 `CapabilityImport`. `New` returns `enclave.ErrAllocatorNotConstructed` for a
 nil allocator. It registers under `amdsev.Name`, `"sev-snp"`, which is
 also the `Backend` field of the `*enclave.CapabilityError` its `Import` returns.
-Install it with `go get github.com/jeremyhahn/go-enclave/backends/amdsev`.
+Install it with `go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha`.
 Construct it in `main` and register it:
 
 ```go
@@ -324,7 +324,7 @@ it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true. It is also an `enclave.Importer`. Construct it in `main` and
 register it; it registers under `inteltdx.Name`, `"tdx"`, which is also the
 `Backend` field of the `*enclave.CapabilityError` its `Import` returns. Install
-it with `go get github.com/jeremyhahn/go-enclave/backends/inteltdx`:
+it with `go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha`:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)

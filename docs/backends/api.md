@@ -38,8 +38,8 @@ Schemas and error mapping: [engineering.md](engineering.md#error-semantics).
 ## Exported symbols
 
 Interfaces: `Handle`, `Backend`, `ByteAccess`, `Freezer`, `Deriver`, `AEAD`,
-`Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`,
-`ImportSpec`, `ImportOption`, `Purpose` (`PurposeMaterial`,
+`Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`
+(fields `Format`, `Data`), `ImportSpec`, `ImportOption`, `Purpose` (`PurposeMaterial`,
 `PurposeWrappingKey`, `PurposeDataKey`), `Algorithm` (`AlgorithmAES256GCM`),
 `Capability` (`CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`,
 `CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`,
@@ -60,9 +60,10 @@ the vault session with `GROUP` login on a dedicated group; `Backend.Sweep`;
 `VaultBackend`, which embeds `*Backend` and adds `Import`, returned by
 `Backend.Vault()` (`ErrVaultGroupUnset` without a vault group) and by
 `Connector.Connect` when a vault session opened; and the errors `ErrVaultGroupUnset`,
-`ErrVaultGroupRefused` (`*VaultGroupError`), `ErrVaultFull`
-(`*VaultFullError`), `ErrVaultItemSize` (`*VaultItemSizeError`) and
-`ErrVaultItemUnknown` (`*VaultItemUnknownError`). The vault boundary is the
+`ErrVaultGroupRefused` (`*VaultGroupError`: `GID`, `Group`, `Member`,
+`Primary`, `Err`), `ErrVaultFull` (`*VaultFullError`), `ErrVaultItemSize`
+(`*VaultItemSizeError`: `N`) and `ErrVaultItemUnknown`
+(`*VaultItemUnknownError`: `Command`, `Origin`). The vault boundary is the
 service account: every process in the group can list and fetch its items
 ([engineering.md](engineering.md#arm-trustzone)). The backend's design is in
 [architecture.md](architecture.md#arm-trustzone).
@@ -79,11 +80,13 @@ returns the `*VaultBackend`.
 with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
 `OriginComms`, `OriginTEE` and `OriginTrustedApp` name the layer in the
 `Origin` field of an error. Its other errors are `ErrUnsupportedPlatform`
-(`*PlatformError`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`
-(`*DeviceError`), `ErrSessionRefused` (`*SessionError`), `ErrCommandFailed`
-(`*CommandError`), `ErrInterfaceUnsupported` (`*InterfaceError`),
-`ErrRandomSize` (`*SizeError`), `ErrShortRandom` (`*ShortRandomError`),
-`ErrInvalidUUID` (`*UUIDError`) and `ErrBackendClosed`.
+(`*PlatformError`: `GOOS`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`
+(`*DeviceError`: `Endpoint`, `Op`, `Cause`), `ErrSessionRefused`
+(`*SessionError`: `Code`, `Origin`), `ErrCommandFailed` (`*CommandError`:
+`Command`, `Code`, `Origin`), `ErrInterfaceUnsupported` (`*InterfaceError`:
+`Version`, `Flags`), `ErrRandomSize` (`*SizeError`: `N`), `ErrShortRandom`
+(`*ShortRandomError`: `Want`, `Got`), `ErrInvalidUUID` (`*UUIDError`: `Text`)
+and `ErrBackendClosed`.
 
 The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors

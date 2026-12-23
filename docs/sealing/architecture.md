@@ -193,8 +193,9 @@ serves `ModePerOperation` only; it is not a `RootUnsealer`.
 
 ### TPM device
 
-The provider opens `/dev/tpmrm0`, the kernel's TPM resource manager, once,
-when it is made, and releases it in `Close`. The resource manager gives the
+The provider opens `/dev/tpmrm0`, the kernel's TPM resource manager, when it
+is made, opens it again after an exchange that failed or that a context end
+interrupted, and releases it in `Close`. The resource manager gives the
 provider its own transient handle space and flushes whatever the provider left
 loaded when the file closes. Another device path such as `/dev/tpm0`, or a
 simulator's command socket, is accepted on Linux; there nothing flushes a

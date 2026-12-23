@@ -19,7 +19,7 @@ and runs in your own test binary ([architecture](architecture.md)).
 ## Install
 
 ```sh
-go get github.com/jeremyhahn/go-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
 `backendtest` is a package of the root module. It needs Go 1.27.5 or later.
@@ -143,7 +143,8 @@ func TestRefusesWithoutHardware(t *testing.T) {
 
 A nil `New` or `Step` is `ErrInvalidConfig`. Otherwise the result is nil or a
 `*FindingsError` whose `*PropertyError`s name the broken property
-(`PropertyRefusalNew` … `PropertyRefusalBudget`); an installed budget that
+(`PropertyRefusalNew` … `PropertyRefusalBudget`); a context that ends first is
+`ErrAborted`; and an installed budget that
 cannot be read is `ErrBudgetNotMeasured`, never a pass. The checks are in
 [engineering.md](engineering.md#what-checkrefusal-checks).
 

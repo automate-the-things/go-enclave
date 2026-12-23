@@ -30,7 +30,8 @@ scope; no pagination.
 
 `Allocator` (an interface: an `Importer` with the budget methods; the
 implementation is internal, and `SetAllocator` and `TransferTo` accept only an
-`Allocator` this package built), `LockedMemoryLimit` and `LimitSource`; their
+`Allocator` this package built), `LockedMemoryLimit` (fields `Bytes`,
+`Bounded`, `Source`) and `LimitSource`; their
 contracts are in [engineering.md](engineering.md#exported-surface).
 
 ### `LimitSource` values
@@ -53,7 +54,8 @@ Per-platform discovery: [engineering.md](engineering.md#platform-contract-for-di
 Sentinels: `ErrBudgetExhausted`, `ErrInvalidBudget`, `ErrBudgetInUse`,
 `ErrInvalidTransfer`, `ErrNilAllocator`, `ErrAllocatorNotConstructed`,
 `ErrAllocatorInstalled`, `ErrBudgetExceedsRLimit`, `ErrLimitDiscoveryFailed`.
-Types: `*BudgetError`, `*BudgetInUseError`, `*RLimitError`,
+Types: `*BudgetError` (`Requested`, `InUse`, `Limit`), `*BudgetInUseError`
+(`Requested`, `InUse`, `Limit`), `*RLimitError` (`Requested`, `Limit`),
 `*LimitDiscoveryError`. Match with `errors.Is` / `errors.As`; when each is
 returned and what its fields hold: [engineering.md](engineering.md#error-semantics).
 `ErrLockedMemoryUnavailable` also reaches this feature (admitted, then refused by

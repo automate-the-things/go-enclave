@@ -31,7 +31,7 @@ The suite holds a backend to the contract in
 
 | Field | Contract |
 |---|---|
-| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; called at most once per check. A nil backend, typed nil included, is a finding. |
+| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it once, or once for each `HandleCase` it covers, so it must tolerate repeated calls. A nil backend, typed nil included, is a finding. |
 | `BackendCapabilities []enclave.Capability` | Exactly what the backend itself claims: `CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityAttest`, `CapabilityProbe`. |
 | `Handles []HandleCase` | Required, at least one. |
 | `SkipResidueSweep string` | If set, the reason the residue sweep may not run; the result is a note on `Logf` instead of a `*NotMeasuredError`. |
