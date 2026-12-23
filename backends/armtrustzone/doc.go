@@ -46,5 +46,5 @@
 // [ErrVaultItemUnknown]. [Backend.Sweep] never waits; [Backend.Close] waits
 // out a read in flight and wipes the live items.
 //
-// The design is docs/backends/arm-trustzone-design.md.
+// The design is docs/backends/architecture.md, section arm-trustzone.
 package armtrustzone

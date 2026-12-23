@@ -109,9 +109,9 @@ Unit tests live beside their source.
   root, agrees with it.
 - Each feature has a folder `docs/<feature>/` with `user.md`,
   `architecture.md`, `engineering.md` and `api.md`.
-- `docs/backends/` also holds the arm-trustzone design and the backend
-  proposals. The TPM provider design is in `docs/sealing/architecture.md` and
-  `docs/sealing/engineering.md`.
+- `docs/backends/architecture.md` holds the arm-trustzone design, and
+  `docs/backends/` also holds the backend proposals. The TPM provider design is
+  in `docs/sealing/architecture.md` and `docs/sealing/engineering.md`.
 - `docs/build-and-release/engineering.md` covers the gates, CI and releases.
 - Pages carry a status banner (NORMATIVE or REFERENCE) and a
   `Last verified:` date. Where a page and the code disagree, the code is
