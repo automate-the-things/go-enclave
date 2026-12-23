@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -269,11 +269,14 @@ checks, what it returns and how its own tests run are in
 ## arm-trustzone
 
 The nested module `backends/armtrustzone` requires the released root
-(`v0.12.0-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
+(`v0.13.0-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
 root module never requires it
 ([design](arm-trustzone-design.md#a-nested-module)). The other nested backend
 modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
-the same released root the same way.
+the same released root the same way. The `amdsev` and `inteltdx` contracts,
+their identifiers and their errors are in [amd-sev-snp.md](amd-sev-snp.md) and
+[intel-tdx.md](intel-tdx.md); the `tpm` provider's are in
+[hardware-providers.md](../sealing/hardware-providers.md).
 
 | Identifier | Contract |
 |---|---|
@@ -285,7 +288,7 @@ the same released root the same way.
 | `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
 | `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns; `Destroy` WIPEs (0x4). |
 | `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
-| `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call returns `ErrBackendClosed`. |
+| `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call that reaches the TA, `Import` and a second `Close` return `ErrBackendClosed`, and `Sweep` returns `0, nil`. |
 | `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |
 | `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([design](arm-trustzone-design.md#keyprotector)). |
 | `OriginAPI` … `OriginTrustedApp` | The GP return origins a `SessionError` or `CommandError` reports. |
@@ -312,14 +315,14 @@ UUID's byte order is [RFC 9562](../reference/rfc9562.txt).
 | `*VaultFullError{Origin}` | `ErrVaultFull`: STORE answered `TEE_ERROR_OUT_OF_MEMORY`. |
 | `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item outside 1 to 4096 bytes, refused before the TA is called. |
 | `*VaultItemUnknownError{Command; Origin}` | `ErrVaultItemUnknown`: FETCH or WIPE answered `TEE_ERROR_ITEM_NOT_FOUND`. `Destroy` treats it as destroyed. |
+| `*UUIDError{Text}` | `ErrInvalidUUID` |
+| `ErrBackendClosed` | Itself. |
 
 The vault boundary is the service account: under `GROUP` login every
 process in the vault group can list and fetch the group's items. Binding
 items to one executable waits on the Linux TEE core accepting the
 application logins, which it refuses today with `EINVAL`
 ([trust boundary](arm-trustzone-design.md#trust-boundary)).
-| `*UUIDError{Text}` | `ErrInvalidUUID` |
-| `ErrBackendClosed` | Itself. |
 
 Unit tests cover the struct layouts, offsets and ioctl numbers against
 `tee.h`, the `TEEC_UUID` byte order, the chunk plan, the `n < 1` refusal,
@@ -340,7 +343,7 @@ the target. Their body is `bench_test.go`, and `TestBenchHarness_Fake` runs
 it once against the fake in the untagged build, as a check of the harness,
 not a measurement. Fixture figures are not hardware figures
 ([design](arm-trustzone-design.md#benchmark)). `make lint-go`, `tidy-check`, `govulncheck`,
-`test-backends` and `cross-build` run in the module (`BACKEND_MODULES`);
+`test-backend-modules` and `cross-build` run in the module (`BACKEND_MODULES`);
 `make coverage` runs its tests but does not measure its coverage.
 
 ## Observability
