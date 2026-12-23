@@ -63,7 +63,7 @@ implemented.
 
 | Page | What it covers |
 |---|---|
-| [build and release](build-and-release.md) | How a change is built and gated, and how a signed release is cut, verified and published |
+| [build and release](build-and-release/engineering.md) | How a change is built and gated, and how a signed release is cut, verified and published |
 | [integration coverage](../test/integration/COVERAGE.md) | Which integration test covers which feature |
 | [reference](reference/README.md) | The standards the code implements, copied and indexed by implementing symbol |
 
