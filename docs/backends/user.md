@@ -91,9 +91,9 @@ Run the conformance suite from your backend's tests:
 
 `github.com/jeremyhahn/go-enclave/backends/armtrustzone` reaches OP-TEE on
 Arm through the Linux TEE driver (`/dev/tee0`), in pure Go
-([design](arm-trustzone-design.md)). It needs Linux, an OP-TEE kernel driver
-and the trusted application whose interface the design describes
-([The TA interface](arm-trustzone-design.md#the-ta-interface)); elsewhere
+([design](architecture.md#arm-trustzone)). It needs Linux, an OP-TEE kernel driver
+and the trusted application whose interface engineering describes
+([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
 `Connect` returns `*armtrustzone.PlatformError`. Its handles are byte-access memory
 enclaves filled from the TEE's random number generator:
 
@@ -161,7 +161,10 @@ The vault's boundary is the service account: every process in the group can
 list and fetch the group's items. Binding items to one executable waits on
 the Linux TEE core, which refuses the application logins today.
 `enclave.WipeAll` does not reach vault items; `Sweep` (which never waits) or
-`Close` wipes them.
+`Close` wipes them. The vault TA ships from trusted-firmware `v0.5.2-alpha`;
+the test fixture is pinned to `v0.4.2-alpha`, which has no vault TA, so the
+vault path has run only against the fake TEE
+([vault storage](architecture.md#arm-trustzone-vault-storage)).
 
 ### Seal keys with the TA
 

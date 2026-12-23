@@ -60,7 +60,8 @@ the vault session with `GROUP` login on a dedicated group; `Backend.Sweep`;
 (`*VaultFullError`), `ErrVaultItemSize` (`*VaultItemSizeError`) and
 `ErrVaultItemUnknown` (`*VaultItemUnknownError`). The vault boundary is the
 service account: every process in the group can list and fetch its items
-([engineering.md](engineering.md#arm-trustzone)).
+([engineering.md](engineering.md#arm-trustzone)). The backend's design is in
+[architecture.md](architecture.md#arm-trustzone).
 
 `*Backend` has no `Import` method, so `b.(enclave.Importer)` is false on a
 backend that cannot import, and backendtest's exact backend capabilities are
