@@ -1,6 +1,6 @@
 # Sealing — AEAD and KEK derivation parameters (row enclave-aead-parameters)
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Scope
@@ -21,13 +21,19 @@ The sealing AEAD and the KEK derivation are recorded identifiers in each sealed 
 - **Identifiers** ([engineering.md](engineering.md#sealing-parameters)):
   `SealingAEAD` 1 = AES-256-GCM, 2 = ChaCha20-Poly1305; `KEKDerivation`
   0 = none (`ModePerOperation`), 1 = HKDF-SHA-256, 2 = HKDF-SHA-384,
-  3 = HKDF-SHA-512. Every other value is outside the allowed set.
+  3 = HKDF-SHA-512. Every other value is outside the allowed set. The
+  exported constants are `AEADAES256GCM`, `AEADChaCha20Poly1305`,
+  `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`
+  and `KEKDerivationHKDFSHA512`.
 - **Choice.** `WithAEAD` and `WithKEKDerivation`, defaults AES-256-GCM and
   HKDF-SHA-256. The KEK derivation is the HKDF hash of a `ModeRootKey`
-  sealer's wrapping key.
-- **Headerless envelopes** (versions 0 and 2) open with AES-256-GCM and
-  HKDF-SHA-256, exactly as before; that is this row's acceptance.
-- **Reporting.** `Sealed.Parameters()` names the AEAD and KEK derivation
+  sealer's wrapping key. `WithKEKDerivation` on a `ModePerOperation` sealer,
+  which derives no KEK, is refused with `ErrInvalidSealerOption`.
+- **Headerless envelopes** (versions 0 and 2) open with AES-256-GCM and,
+  under `ModeRootKey`, HKDF-SHA-256 (no KEK derivation under
+  `ModePerOperation`), exactly as before; that is this row's acceptance.
+- **Reporting.** `Sealed.Parameters()` returns a `SealingParameters`
+  (fields `AEAD` and `KEKDerivation`) naming the AEAD and KEK derivation
   that open the value.
 - **Refusals.** Outside the allowed set: `ErrUnsupportedAlgorithm`. An
   allowed algorithm this build does not provide: `ErrAlgorithmUnavailable`.

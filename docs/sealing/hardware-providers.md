@@ -1,6 +1,6 @@
 # Hardware KeyProtector providers — design
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. The TPM provider ships in [`backends/tpm`](../../backends/tpm): the code is canonical for it, and this document is fixed to match. The secure-element provider is not shipped; it will implement the outline below once its open questions are answered.
 > The design of the TPM and secure-element providers behind the [`KeyProtector` seam](engineering.md#provider-contract). The TPM provider is shipped; the secure-element provider is an outline with its open questions.
 
@@ -11,7 +11,9 @@ ships three providers behind it: memory (`SoftwareProvider`), TrustZone
 (`Backend.KeyProtector` in `backends/armtrustzone`, the OP-TEE TA's SEAL 0x3
 and UNSEAL 0x4) and TPM (`backends/tpm`). A secure-element provider belongs
 to go-xkms ([outline](#secure-element-provider-outline)). A TPM or secure element enters go-enclave only as a
-`KeyProtector` provider. go-enclave
+`KeyProtector` provider. The TPM and TrustZone providers are planned for
+removal from go-enclave, and their callers move to go-xkms
+([removal](../SPEC.md#key-operation-api-removal)); until then they ship. go-enclave
 protects key material at rest; it does not sign, decrypt or perform other key
 operations with a device, which belong to a crypto library above it.
 
@@ -252,7 +254,11 @@ except where the table names a parameter.
 | any command | every other response code | the provider's own error |
 
 The provider's own errors wrap the go-tpm error, so a caller can still read
-the response code. `TPM2_Clear`, or anything else that changes the owner
+the response code. A failed command is a `*CommandError` matching
+`ErrCommandFailed`; a transport failure is a `*DeviceError` matching
+`ErrDeviceUnavailable`. A key `Protect` cannot seal is a `*KeySizeError`
+matching `ErrKeySize`, and `Open` on another system is a `*PlatformError`
+matching `ErrUnsupportedPlatform`. `TPM2_Clear`, or anything else that changes the owner
 seed, changes the parent; every blob sealed before it then fails `TPM2_Load`
 with `TPM_RC_INTEGRITY` and reports `ErrSealedAuthentication`. The provider
 cannot tell a cleared TPM from a forged blob.
@@ -473,7 +479,7 @@ it.
 
 1. **Owner hierarchy authorization: resolved.** The provider takes no
    owner-auth option: it authorizes `TPM2_CreatePrimary` under the owner
-   hierarchy with an empty password (`backends/tpm/protector.go:536`), as
+   hierarchy with an empty password (`backends/tpm/protector.go:543`), as
    Linux distributions ship the hierarchy. A TPM whose owner auth is set
    refuses the command with `TPM_RC_BAD_AUTH`, which the provider returns as
    its own error (`ErrCommandFailed`), so no credential enters its
@@ -485,8 +491,8 @@ it.
    EK certificate chain; it is not in this design.
 3. **The parent's lifetime: resolved.** The parent is created per call:
    `Protect` and `Unprotect` each create it in `parentAndSession`
-   (`backends/tpm/protector.go:381`) and flush it with the call's other
-   handles in `cleanup` (`backends/tpm/protector.go:408`) before the call
+   (`backends/tpm/protector.go:387`) and flush it with the call's other
+   handles in `cleanup` (`backends/tpm/protector.go:414`) before the call
    returns. The provider keeps no parent loaded between calls, so a
    resource-manager restart or a context swap cannot leave it a stale handle;
    the cost is one `TPM2_CreatePrimary` per call.
