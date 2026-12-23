@@ -1,6 +1,6 @@
 # Public surface stability — engineering
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported-API diff
@@ -17,17 +17,20 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
    `golang.org/x/exp/apidiff`.
 3. A package removed from the module is incompatible; a package added is
    compatible. Each change is logged as compatible or incompatible.
-4. With `SURFACE_FREEZE` unset, the gate passes whatever it found. With
-   `SURFACE_FREEZE=1`, an incompatible change, or releases it could not
+4. With `SURFACE_FREEZE` unset or `0`, the gate passes whatever it found.
+   With `SURFACE_FREEZE=1`, an incompatible change, or releases it could not
    list, fetch or load, fails it. Any other value of `SURFACE_FREEZE` fails
-   it.
+   it. A working tree it cannot load fails it in both states.
 
 `TestPublicSurfaceAPIDiff_Classify` drives the same code on two throwaway
 modules in both states: a compatible change passes in both, an incompatible
 change reports when unset and fails when set, and a module with no release
 is skipped with its reason. `TestPublicSurfaceAPIDiff_Unreachable` shows
 that a release which cannot be listed, fetched or loaded is reported when
-unset and fails when set.
+unset and fails when set. `TestPublicSurfaceAPIDiff_FreezeSetting` checks
+that only empty, `0` and `1` are accepted, and
+`TestPublicSurfaceAPIDiff_ModuleDirs` that a working tree with no module
+fails and that the module list holds the root and the backend modules.
 
 The gate needs the module proxy, or a module cache that already holds the
 previous releases. The `golang.org/x/exp` and `golang.org/x/tools`
@@ -72,8 +75,8 @@ selects the root release it requires. `MODULE` must be one of
 The release workflow (`.github/workflows/release.yml`) runs it on every
 release tag, and its failure fails that release:
 
-- A root tag `vX.Y.Z` runs Verify, Gate, Integration and Consumer; job
-  `consumer` runs `make consumer-check` with `TAG` set to the tag Verify
+- A root tag `vX.Y.Z` runs Verify, Gate, Integration and Consumer, then
+  Publish once all four pass; job `consumer` runs `make consumer-check` with `TAG` set to the tag Verify
   resolved.
 - A backend module tag `backends/<m>/vX.Y.Z`, pushed by
   `make release-tag-modules`, runs job `module-consumer` alone. It refuses a
