@@ -149,7 +149,7 @@ Never set any of them to silence a failure you have not explained.
 | … refuse a context that has already ended | The provider ignores `ctx`, or reports cancellation as `ErrSealedAuthentication`. |
 | no copy of the key is findable … after Unprotect returns | A decrypted transient was not wiped (or is retained). |
 | UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), or a partial write. |
-| Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call that never returns. |
+| Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call with an ended context that never returns. Any other call that never returns hangs the run until `go test -timeout`. |
 | `ErrNotMeasured` — forged-blob check not run | `PublicKey` is set without `Forge`. Set `Forge`, or `SkipForgery` with the reason. |
 | `ErrNotMeasured` — residue sweep not run | Not Linux, `RLIMIT_MEMLOCK` too low for two locked pages, `/proc/self/mem` unreadable, a blind sweep (with the key deliberately resident in a second locked mapping, it found no match outside the needle's own mapping), or a sweep that failed after its control succeeded. Fix the host, or set `SkipResidueSweep` with the reason. |
 

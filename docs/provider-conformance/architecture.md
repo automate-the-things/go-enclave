@@ -102,7 +102,7 @@ runs.
 | Require that a provider never materializes plaintext | Unsatisfiable: every real backend's decrypt returns a fresh slice (TPM2 `RSADecrypt`, PKCS#11 wrappers, HTTP response bodies from KMS APIs). The requirement is to **wipe** that transient, which the sweep measures. |
 | Residue sweep as the primary instrument | A sweep that keeps its scan buffer replants its needle; and a residue claim is unfalsifiable for bytes that transit a stack local (a stack growth strands pre-wipe bytes on the freed old stack). It corroborates; the spy decides. |
 | A residue sweep for `RootUnsealer` | A root unsealer legitimately retains the root — that is its job (`SoftwareProvider` keeps it in a locked enclave). It would fail every conforming implementation. |
-| Trust `Config.Modes` as a description | An unclaimed mode the type happens to satisfy (a placeholder `UnsealRoot` returning a constant) would be accepted by `NewSealer` and seal everything under a fake root. The suite requires unclaimed modes to be refused. |
+| Trust `Config.Modes` as a description | An unclaimed mode the type happens to satisfy (a placeholder `UnsealRoot` returning a constant) would be accepted by `NewSealer` and seal everything under a fake root. The suite requires that the type not implement an unclaimed mode's interface. |
 | Require cross-instance blob refusal | A device-backed provider hands every instance the same device key; a blob from another instance *is* its own. |
 | A boolean "skip residue sweep" | A reason string is required and echoed to `Logf`, so a green run records what it did not measure. |
 | Report a provider call aborted by the run's context as a provider failure | It proves only that the run stopped waiting. Reported as `ErrAborted` instead. |
@@ -116,7 +116,7 @@ runs.
 |---|---|
 | `Config`, `TestProvider`, the checks | [providertest/providertest.go](../../providertest/providertest.go) |
 | `ErrInvalidConfig`/`ConfigError`, `ErrAborted`/`AbortedError`, `ErrNotMeasured`/`NotMeasuredError`, `PropertyError`, `FindingsError` | [providertest/errors.go](../../providertest/errors.go) |
-| Residue sweep | [providertest/residue.go](../../providertest/residue.go); the `/proc/self/mem` scan it shares with the root package's tests is [internal/memscan](../../internal/memscan/memscan_linux.go) |
+| Residue sweep | [providertest/residue.go](../../providertest/residue.go); the `/proc/self/mem` scan it shares with `backendtest` and the root package's tests is [internal/memscan](../../internal/memscan/memscan_linux.go) |
 
 The provider under test is the author's; the suite runs in the author's
 repository and test binary. go-enclave's own TPM and TrustZone providers

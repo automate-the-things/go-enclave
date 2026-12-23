@@ -75,8 +75,8 @@ heuristic in places, so a pass is weaker than the contract:
   writable mapping (private or shared, file-backed or `/dev/zero`), and memfd,
   `/dev/shm`, SysV and unlinked (`(deleted)`) mappings whatever their
   permissions. It skips unreadable mappings and read-only views of files still
-  on disk (program text and rodata), and never reads `[vvar]` or `[vsyscall]`
-  (`kernelMapping`). An `EIO` on a page marked as a guard region is stepped
+  on disk (program text and rodata), and never reads `[vvar]`,
+  `[vvar_vclock]` or `[vsyscall]` (`kernelMapping`). An `EIO` on a page marked as a guard region is stepped
   over (`skipGuard`). Any other read error ends the whole sweep with an
   `*UnreadableMappingError`
   ([internal/memscan](../../internal/memscan/memscan_linux.go)); the sweep is
@@ -141,8 +141,10 @@ own goroutine once the provider returns, never under a running provider.
 2. **Never a false finding from the run's own context.** A failure recorded
    after `ctx` ended is dropped (the run reports aborted instead).
 3. **Calls with an ended context run on their own goroutine**, so a provider
-   that never returns cannot hold a run whose `ctx` is bounded. With an
-   unbounded `ctx` such a provider hangs the run; `go test -timeout` reports it.
+   that never returns from one of them cannot hold a run whose `ctx` is
+   bounded; with an unbounded `ctx` it hangs the run. Every other call runs
+   inline: a provider that ignores its context and never returns from one hangs
+   the run whatever `ctx` is. `go test -timeout` reports both.
 4. **No vacuous assertion.** Each spy check proves its setup first; the residue
    sweep proves it can see the needle before it reports a negative, and
    otherwise returns `ErrNotMeasured`.
@@ -150,6 +152,10 @@ own goroutine once the provider returns, never under a running provider.
    no locked memory, blind control) returns `ErrNotMeasured`, never `nil`,
    unless `Config.SkipResidueSweep` records why that is accepted; so does a
    `PublicKey` provider without `Forge`, unless `Config.SkipForgery` does.
+6. **A provider panic is not a finding.** The suite recovers no panic, so one in
+   a provider call ends the test process. A caller can recover it only when the
+   call ran on the caller's goroutine, not in the concurrency or ended-context
+   goroutines.
 
 ## Error semantics
 
@@ -159,7 +165,7 @@ own goroutine once the provider returns, never under a running provider.
 | matches `ErrInvalidConfig` | `New` nil, `Modes` empty or invalid, `PublicKey` or `Forge` without `ModePerOperation` | Fix the test harness. |
 | matches `ErrAborted` | Run incomplete | Re-run with a longer deadline; inspect any `*PropertyError` among the findings. |
 | matches `ErrNotMeasured` | A property could not be measured | Run on Linux with locked memory, or set `SkipResidueSweep` with the reason it is acceptable; for a `PublicKey` provider set `Forge`, or `SkipForgery` with the reason; inspect any `*PropertyError` among the findings. |
-| `*PropertyError`s in the `*FindingsError` | Provider violates the seam | Fix the provider. |
+| `*PropertyError`s in the `*FindingsError` | Provider violates the seam. The `RootUnsealer` checks also report a locked destination they could not allocate this way ("allocating locked destinations for the root", or "a locked destination"): raise `RLIMIT_MEMLOCK` to room for four locked pages beyond what the provider holds before blaming the provider. | Fix the provider. |
 
 Every sentinel and error type is declared in
 [errors.go](../../providertest/errors.go). `AbortedError` matches its sentinel
@@ -185,7 +191,7 @@ before any provider runs, that each `KeyProtector` and `RootUnsealer` fault,
 a forged blob, an `Unprotect` that changes or spends the blob, and a missing
 provider or seam is reported, that an ended run
 context aborts the run without also reporting the unmeasured sweep, and that
-short locked memory is reported as not measured.
+locked memory too short for the residue sweep is reported as not measured.
 
 ## Observability
 
