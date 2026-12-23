@@ -113,6 +113,9 @@ On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
 `VERSION` and `CHANGELOG.md` at the last cut release. The precedence check
 runs on both. A dispatch on a ref that is no tag runs no job.
 
+The tag run has no TPM swtpm or OP-TEE job; `ci.yml` runs those before the
+merge.
+
 Hand releases work as before. A release tag pushed by `make release-tag`
 starts `release.yml` itself and is published by its `publish` job; when its
 commit's `CI` run completes, step 1 or 2 stops `release-on-push.yml`, so the
@@ -515,6 +518,14 @@ the package, the target and the failing input under that package's
 (no target, or none the selectors match) fails, and a bad variable is refused
 before go runs. No CI job runs it. `make check-fuzz-runner`, in `lint-gates`,
 drives the runner on a stub `go`.
+
+## Test strategy
+
+The tests for the scripts and workflows are in `build/ci/buildgates`, which
+`make lint-gates` runs. Many read the real workflow or script, and many of
+those have a `_RefusesWhatItMustRefuse` test on planted bad input. The release
+scripts are tested on throwaway repositories, with a fake forge where they call
+one. Real publishing happens only in a release run.
 
 ## CI
 

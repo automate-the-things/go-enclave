@@ -91,7 +91,7 @@ runs the `module-consumer` step against a stand-in `make`: it must pass
 `MODULE` and `TAG` from the tag, fail when the check fails, and refuse a
 malformed tag before running `make`. The check has no unfrozen mode.
 
-## Testing the frozen state
+## Test strategy
 
 ```sh
 SURFACE_FREEZE=1 make lint-gates
