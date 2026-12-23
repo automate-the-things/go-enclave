@@ -13,7 +13,7 @@ transport itself, behind the `KeyProtector`/`RootUnsealer` interfaces.
 | Capability | Embedded Go call | REST / gRPC / QUIC / MCP / Unix socket |
 |---|---|---|
 | Seal under the process sealer | `enclave.NewSealed(ctx, data)`, or from an enclave `enclave.NewSealedFrom(ctx, src)` | N/A |
-| Configure a sealer | `enclave.NewSealer(enclave.WithKeyProtector(kp))` or `enclave.NewSealer(enclave.WithRootUnsealer(ru), enclave.WithKEKRotationLimit(n))`; `enclave.WithBackend(b)` for where its keys live, `enclave.WithRequireKeyScheduleErasure()` for strict mode, `enclave.WithAEAD(a)` and `enclave.WithKEKDerivation(d)` for the [sealing parameters](aead-parameters.md) | N/A |
+| Configure a sealer | `enclave.NewSealer(enclave.WithKeyProtector(kp))` or `enclave.NewSealer(enclave.WithRootUnsealer(ru), enclave.WithKEKRotationLimit(n))`; `enclave.WithBackend(b)` for where its keys live, `enclave.WithRequireKeyScheduleErasure()` for strict mode, `enclave.WithAEAD(a)` and `enclave.WithKEKDerivation(d)` for the [sealing parameters](engineering.md#sealing-parameters) | N/A |
 | Read what opens a value | `Sealed.Parameters()` (a `SealingParameters`: the AEAD and the KEK derivation) | N/A |
 | Install the process sealer | `enclave.SetSealer(s)` | N/A |
 | Seal under an explicit sealer | `Sealer.Seal(ctx, data)`, `Sealer.SealFrom(ctx, src)`, each returning the `Sealed` interface | N/A |
