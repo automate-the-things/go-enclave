@@ -115,7 +115,8 @@ secretmem `ProbeResult.Err` says why, and the handle comes from
 `Import` do.
 
 `Import` needs a purpose. Without `enclave.WithPurpose(enclave.PurposeMaterial)`
-it returns `enclave.ErrInvalidImport`, and it still wipes `material`.
+it returns `enclave.ErrInvalidImport`, and it still wipes `material` (unless
+`material` is read-only, below).
 
 ## Use its handles
 
@@ -126,7 +127,10 @@ releases it. `WipeAll` sweeps it. `handle.Backend().Name()` is
 makes one with `Import`, or with `Allocator.New` when `Detect` returned
 locked memory.
 
-`Import` and `Allocator.New` wipe `material` on every return path. A refused
+`Import` and `Allocator.New` wipe `material` on every return path but one: a
+source this process cannot write, such as a frozen enclave's view inside its
+`WithBytes`, is refused with `enclave.ErrSourceReadOnly` and left as it was.
+A refused
 `memfd_secret`, `ftruncate`, `mmap` or first touch is a
 `*enclave.MemfdSecretError`; a refusal in the steps the backend shares with
 locked memory (guard pages, `madvise`, freeze) matches
