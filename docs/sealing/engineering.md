@@ -136,7 +136,7 @@ hold. The AEAD authenticates the rest.
   when `WithKEKDerivation` names it: see [Sealing parameters](#sealing-parameters)), with a salt of
   `wrappingSaltBytes` = 32 random bytes drawn once per sealer, info
   `wrappingKeyInfo` = `"go-enclave v1 ModeRootKey KEK-wrapping key"`, and
-  output length 32 (`hierarchy.go` `deriveWrappingKey`). The salt stays in the
+  output length 32 (`hierarchy.go` `deriveWrappingKeyWith`). The salt stays in the
   sealer's memory and is written into no blob.
 - **KEK:** `kekBytes` = 32 random bytes per generation, wrapped under the
   wrapping key as a blob of kind `blobKindKEK`; generations count from 1
@@ -313,7 +313,8 @@ This section is normative. The design is
    is constructing a new `Sealer` (and re-sealing from source).
 6. **Wrapping key and KEK rotation.** The sealer never encrypts under the
    provider's root: inside the unseal's own borrow it replaces the root with
-   a wrapping key derived from it, HKDF-SHA256 under a 256-bit salt drawn for
+   a wrapping key derived from it, HKDF (SHA-256 by default, or the hash
+   `WithKEKDerivation` names) under a 256-bit salt drawn for
    this sealer alone. Sealers sharing a provider — or one sealer per boot of
    a hardware root that unseals the same key every time — therefore never
    share a wrapping key, and the per-sealer bound below bounds a real key.
