@@ -2648,7 +2648,7 @@ jobs:
                       [ ! -f go.work ] || sed -nE 's#^[[:space:]]*(use[[:space:]]+)?\./([^[:space:])]+)[[:space:]]*$#\2#p' go.work; } | sed 's#/$##')
             all=false comps=, go=false
             # m <regex> <path>: 0 match, 1 no match, 2 a regex grep refuses.
-            m() { local rc=0; printf '%s\n' "$2" | grep -qE -- "$1" || rc=$?; return "$rc"; }
+            m() { local rc=0; grep -qE -- "$1" <<<"$2" || rc=$?; return "$rc"; }  # CUSTOMIZE: differs from the template for shellcheck v0.12.0 (SC2337)
             while IFS= read -r f; do
               [ -n "$f" ] || continue
               rc=0; m "$ALWAYS_ALL" "$f" || rc=$?
