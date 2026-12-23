@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -9,13 +9,13 @@
 |---|---|
 | `NewAllocator(maxBytes int64) (Allocator, error)` | Budget in locked bytes. Never checks a ceiling, on any path. `Allocator` is an interface whose implementation is internal; a failure returns a nil interface. |
 | `NewAllocatorWithinRLimit(maxBytes int64) (Allocator, error)` | As `NewAllocator`, but refuses a budget above a **bounded** ceiling, and keeps that check for life on every raise. |
-| `Allocator.New(data []byte) (ByteAccess, error)` | Admitted `NewMemory`; wipes `data` on every path, including refusal. |
+| `Allocator.New(data []byte) (ByteAccess, error)` | Admitted `NewMemory`; wipes `data` on every path, including refusal, except a read-only `data` (`ErrSourceReadOnly`), which is left as it was. |
 | `Allocator.NewSized(n int) (ByteAccess, error)` | Admitted `NewMemorySized`; the enclave is also a `Freezer`. |
 | `Allocator.SetLimit(newLimit int64) error` | Raise, or lower without going below reservations. All-or-nothing. |
 | `Allocator.ForceLimit(newLimit int64) (int64, error)` | Accepts any non-negative budget; returns the over-subscription in bytes. |
 | `Allocator.TransferTo(dst Allocator, n int64) error` | Moves `n` bytes of headroom to `dst` in one operation. A `dst` this package did not build: `ErrAllocatorNotConstructed`. |
 | `Allocator.InUse() int64` / `Limit() int64` / `Available() int64` | Observability snapshots; never an admission gate. `Available` clamps at 0. |
-| `Allocator.Name() string` / `Import(ctx, material, opts...) (Handle, error)` | The locked-memory `Backend` (name `"locked-memory"`) and `Importer`: `Import` is an admitted `New` under the [backends](../backends/engineering.md) contract. An `Allocator` is never registered; a memory enclave's `Backend()` returns the one that admitted it. |
+| `Allocator.Name() string` / `Rank() int` / `Probe(ctx) error` / `Import(ctx, material, opts...) (Handle, error)` | The locked-memory `Backend` (name `"locked-memory"`) and `Importer`: `Import` is an admitted `New` under the [backends](../backends/engineering.md) contract. An `Allocator` is never registered; a memory enclave's `Backend()` returns the one that admitted it. |
 | `SetAllocator(a Allocator) error` | Installs the process allocator. One-shot. Binary only. Nil: `ErrNilAllocator`; an `Allocator` this package did not build: `ErrAllocatorNotConstructed`. |
 | `ProcessAllocator() (Allocator, error)` | Returns the installed allocator, lazily installing the default. Libraries call this. |
 | `InstalledAllocator() (Allocator, bool)` | Reports the installed process allocator: `(nil, false)` when none is installed. It never installs the default and never discovers the ceiling, so a later `SetAllocator` still succeeds. |
@@ -114,6 +114,7 @@
 | `ErrNilAllocator` | `SetAllocator(nil)` (a nil `Backend` given to `OpenIn` is `ErrInvalidBackend`) | Yes — never falls back to unbudgeted. |
 | `ErrAllocatorNotConstructed` | `SetAllocator` or `TransferTo` given an `Allocator` this package did not build | Yes — it has no budget to admit against. |
 | `ErrAllocatorInstalled` | Second `SetAllocator`, or `SetAllocator` after a `ProcessAllocator` call that installed the lazy default (a discovery failure installs nothing) | Yes |
+| `ErrSourceReadOnly` | `New` or `Import` given material this process cannot write, such as a frozen enclave's view | Yes — nothing admitted; the material is left as it was. |
 | `ErrLockedMemoryUnavailable` | Admitted, but the kernel refused | Reservation refunded unless locked pages were left behind (invariant 4). |
 
 All of these are declared in [errors.go](../../errors.go). `BudgetError` and
