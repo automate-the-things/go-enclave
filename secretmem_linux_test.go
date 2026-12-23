@@ -89,6 +89,42 @@ func newSecretMemoryForTest(t *testing.T, budget int64) (*secretMemory, Allocato
 	return b.(*secretMemory), a
 }
 
+// TestLinuxSecretmem_ImportRefusesAReadOnlySource passes Import the read-only
+// view a frozen enclave lends inside WithBytes: it must refuse it with
+// ErrSourceReadOnly, return no handle and leave the view as it was, not fault
+// on the wipe.
+func TestLinuxSecretmem_ImportRefusesAReadOnlySource(t *testing.T) {
+	b, _ := newSecretMemoryForTest(t, LockedSize(64))
+	want := []byte("0123456789abcdef0123456789abcdef")
+	src, err := NewMemory(bytes.Clone(want))
+	if err != nil {
+		t.Fatalf("NewMemory: %v", err)
+	}
+	defer func() { _ = src.Destroy() }()
+	var got error
+	var h Handle
+	if err := src.WithBytes(func(view []byte) error {
+		got = callWithoutFault(t, func() error {
+			var err error
+			h, err = b.Import(t.Context(), view)
+			return err
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes: %v", err)
+	}
+	if h != nil {
+		_ = h.Destroy()
+		t.Error("Import over a frozen view returned a handle, want nil")
+	}
+	if !errors.Is(got, ErrSourceReadOnly) {
+		t.Errorf("Import over a frozen view = %v, want ErrSourceReadOnly", got)
+	}
+	if eq, err := src.EqualTo(want); err != nil || !eq {
+		t.Errorf("source after the refusal: EqualTo = (%v, %v), want its bytes unchanged", eq, err)
+	}
+}
+
 // assertMemfdSecretRefusal checks err is the backend's typed refusal naming
 // call and carrying errno, and not locked memory's error.
 func assertMemfdSecretRefusal(t *testing.T, err error, call string, errno syscall.Errno) {
