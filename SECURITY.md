@@ -142,3 +142,6 @@ What each type protects against, and what it does not:
 - [docs/backend-conformance/architecture.md](docs/backend-conformance/architecture.md#trust-boundaries): what a passing backend conformance run proves.
 - [docs/sealing/architecture.md](docs/sealing/architecture.md#tpm-threat-model): the TPM provider's threat model.
 - [docs/backends/architecture.md](docs/backends/architecture.md#arm-trustzone): the arm-trustzone backend's design.
+- [docs/linux-secretmem/architecture.md](docs/linux-secretmem/architecture.md#trust-boundaries): what `memfd_secret` memory adds, and does not.
+- [docs/backends/architecture.md](docs/backends/architecture.md#trust-boundaries): what the backend seam trusts a registered or injected backend with.
+- [docs/backend-detection/architecture.md](docs/backend-detection/architecture.md#trust-boundaries): what `Detect` trusts a backend's rank and probe for.
