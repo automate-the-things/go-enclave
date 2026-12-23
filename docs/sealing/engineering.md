@@ -174,7 +174,7 @@ every other provider. Contract v1 fixes only the envelope and the
 SoftwareProvider blob. A provider such as the OP-TEE TA implements
 SEAL/UNSEAL (0x3/0x4) against this section; go-enclave's side is the
 arm-trustzone backend's `KeyProtector`
-([design](../backends/arm-trustzone-design.md#keyprotector)). The pinned
+([KeyProtector](../backends/engineering.md#the-arm-trustzone-keyprotector)). The pinned
 OP-TEE trusted application does not implement SEAL yet
 ([backend conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness)).
 

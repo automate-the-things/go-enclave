@@ -183,7 +183,7 @@ in [api.md](api.md#tpm-provider-backendstpm).
 
 The provider lives in its own Go module, `backends/tpm` (module path
 `github.com/jeremyhahn/go-enclave/backends/tpm`), as
-[`backends/armtrustzone`](../backends/arm-trustzone-design.md) does, so the
+[`backends/armtrustzone`](../backends/architecture.md#arm-trustzone) does, so the
 root module gains no dependency. It depends on the `tpm2` package of
 `github.com/google/go-tpm`. It is a `KeyProtector` and a `HealthReporter`, and
 serves `ModePerOperation` only; it is not a `RootUnsealer`.

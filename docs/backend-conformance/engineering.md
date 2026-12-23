@@ -302,7 +302,7 @@ config is refused.
 `TestBackendConformance_OnOPTEE` and `TestKeyProtectorConformance_OnOPTEE` in
 `backends/armtrustzone/conformance_optee_test.go`, against the backend on
 OP-TEE. The backend and its design are in
-[arm-trustzone-design.md](../backends/arm-trustzone-design.md). The tests are
+[backends/architecture.md](../backends/architecture.md#arm-trustzone). The tests are
 built only with the `optee` tag, so no other run compiles them,
 `make integration-test-backend-conformance` included. The target compiles
 `backends/armtrustzone` with `go test -c -tags=optee` as a static linux/arm64
@@ -367,7 +367,7 @@ binary.
   and any other value fails. The target's default, empty, makes
   `scripts/optee-fixture.sh` pass `absent:<TRUSTED_FIRMWARE_TAG>`; `required`
   turns the skip into a failure. The decision table is in
-  [SEAL on the pinned TA](../backends/arm-trustzone-design.md#seal-on-the-pinned-ta).
+  [SEAL on the pinned TA](../backends/engineering.md#seal-on-the-pinned-ta).
 - **Fails, never skips.** An empty `GO_ENCLAVE_OPTEE_ENDPOINT` is a
   `*backendtest.EndpointError` (`ErrNoEndpoint`). A failed registration or
   lookup, or a backend without `Connect`, fails the test. A skipped run would

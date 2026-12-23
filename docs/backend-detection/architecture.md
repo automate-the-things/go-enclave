@@ -128,7 +128,7 @@ as the backend wrote them, and the backend name in a `ProbeError` is quoted.
   [linux-secretmem](../linux-secretmem/architecture.md) (rank 1), which `main`
   registers itself. Of the backend modules, the arm-trustzone module's
   connected `*Backend` is a `Prober` of rank 2
-  ([design](../backends/arm-trustzone-design.md)). The `amdsev` and
+  ([design](../backends/architecture.md#arm-trustzone)). The `amdsev` and
   `inteltdx` backends are not Probers, so `Detect` never selects them. With
   no hardware backend registered, detection
   selects linux-secretmem if `main` registered it and the host allows
