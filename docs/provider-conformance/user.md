@@ -36,7 +36,7 @@ go get github.com/jeremyhahn/go-enclave
 ## Run the suite
 
 ```go
-package tpmprovider_test
+package tpmprovider
 
 import (
 	"testing"

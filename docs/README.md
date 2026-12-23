@@ -82,7 +82,11 @@ their changes are on `main` only.
   backend modules carry the same line.
 - `NewMemory`, `Allocator.New` and `Allocator.Import` return
   `ErrSourceReadOnly` for a read-only source, such as a read-only mapping,
-  and leave the source unwiped. Pass a writable copy.
+  and leave the source unwiped; so does linux-secretmem's `Import` from
+  `v0.13.14-alpha`. Pass a writable copy.
+- The backend modules on `main` require the root at `v0.13.14-alpha`, and
+  their `Import` refuses a read-only source with `ErrSourceReadOnly` and
+  leaves it as it was.
 - `WithBytes(nil)` on a destroyed enclave returns `ErrEnclaveDestroyed`, was
   `ErrNilFunc`. Match the error with `errors.Is`.
 - **Nothing to change** for the envelope: every new seal writes envelope

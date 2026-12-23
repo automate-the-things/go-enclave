@@ -21,6 +21,7 @@ selects them; select them by name with `enclave.Lookup`. Go 1.27.5 or later.
 ## Install
 
 ```sh
+go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave
 ```
 

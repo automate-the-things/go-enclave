@@ -239,7 +239,8 @@ purpose fixes the contract of the handle `Import` returns:
 - **Refusals.** A backend that cannot hold a purpose and algorithm refuses
   with `*CapabilityError{Capability: CapabilityImport}`, and material whose
   length the algorithm does not take is `ErrInvalidImport`, both before any
-  device work. `material` is wiped on every path.
+  device work. `material` is wiped on every path except the refusal of a
+  read-only source (`ErrSourceReadOnly`), which is left as it was.
 - **Persistence.** Every import is transient: it lives until `Destroy` or the
   backend's `Sweep`, and is never persisted on the device. Persistent
   provisioning is a module's own API.

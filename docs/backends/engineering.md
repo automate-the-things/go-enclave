@@ -149,7 +149,7 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 | `AEAD` | Handle capability: `NonceSize`, `Overhead`, and `Seal`/`Open` with `cipher.AEAD`'s arguments returning `([]byte, error)`: `ErrEnclaveDestroyed`, `ErrInvalidNonce`, `ErrAEADAuthentication` or the backend's own typed error, never a panic. |
 | `Attester` | Handle or backend capability: `Attest(ctx, nonce)`, nonce 1 to 64 bytes, never truncated. |
 | `Evidence{Format string; Data []byte}` | What `Attest` returned; this package never parses it. |
-| `Importer` | Backend capability: `Import(ctx, material, opts...)` wipes `material` on every path; the handle follows the contract of the purpose `opts` name. |
+| `Importer` | Backend capability: `Import(ctx, material, opts...)` wipes `material` on every path except the refusal of a read-only source (`ErrSourceReadOnly`); the handle follows the contract of the purpose `opts` name. |
 | `Purpose`, `PurposeMaterial`, `PurposeWrappingKey`, `PurposeDataKey` | What imported material is for; each fixes the handle's contract ([architecture](architecture.md#importing-with-a-purpose)). |
 | `Algorithm`, `AlgorithmAES256GCM` | The algorithm an imported key is for; follows the name rule. |
 | `ImportSpec{Purpose; Algorithm}`, `ImportOption`, `WithPurpose`, `WithAlgorithm` | An import's resolved options; every import is transient. |

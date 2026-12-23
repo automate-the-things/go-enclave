@@ -21,6 +21,7 @@ its module and the hardware. Go 1.27.5 or later.
 ## Install
 
 ```sh
+go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave
 ```
 
@@ -164,7 +165,9 @@ Arm through the Linux TEE driver (`/dev/tee0`), in pure Go
 and the trusted application whose interface engineering describes
 ([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
 `Connect` returns `*armtrustzone.PlatformError`. Its handles are byte-access memory
-enclaves filled from the TEE's random number generator:
+enclaves filled from the TEE's random number generator. Install it with
+`go get github.com/jeremyhahn/go-enclave/backends/armtrustzone`.
+
 
 ```go
 b, err := armtrustzone.Connect("/dev/tee0") // opens a session, probes the TA
@@ -190,6 +193,9 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 
 ### Keep items in the vault
 
+The vault is on `main` and not yet in a released module: `v0.13.0-alpha` has no
+`WithVaultGroup`, and its `Connect` takes the device path alone.
+
 With a vault group, `Import` stores material in the vault trusted
 application's secure-world RAM, and each read copies it into a locked buffer
 for the callback only. Create a dedicated group whose only member is the
@@ -205,7 +211,7 @@ vb, err := b.Vault() // the *VaultBackend, which imports
 if err != nil {
 	return err
 }
-h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped
+h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) // key is wiped; a read-only one is refused (enclave.ErrSourceReadOnly)
 ```
 
 `Connector{Options: []armtrustzone.Option{armtrustzone.WithVaultGroup(gid)}}`

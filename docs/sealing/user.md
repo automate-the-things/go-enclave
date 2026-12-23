@@ -282,6 +282,8 @@ go get github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha
 ```
 
 ```go
+package main
+
 import (
 	"log"
 

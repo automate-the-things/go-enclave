@@ -29,6 +29,7 @@ Elsewhere the backend still builds: `NewSecretMemory` returns
 ## Install
 
 ```sh
+go mod init example.com/app
 go get github.com/jeremyhahn/go-enclave
 ```
 

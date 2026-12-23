@@ -66,7 +66,7 @@ library that handles key material can share one implementation.
 
 ## Install
 
-Every release so far is an alpha: there is no plain `vX.Y.Z` tag yet, so name
+No release is final yet: there is no plain `vX.Y.Z` tag, so name
 the version. In a new module:
 
 ```sh
@@ -262,7 +262,7 @@ needs Linux with the TEE subsystem (`/dev/tee0`).
 The [documentation index](docs/README.md) lists every feature, and the
 [specification](docs/SPEC.md) gives each feature's status. Each feature folder
 under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
-`api.md`; `docs/backends/` and `docs/sealing/` hold design pages beside them.
+`api.md`.
 [`docs/reference/`](docs/reference/README.md) holds the text of each standard
 the code implements, and `docs/plans/` the plans for planned work. Breaking changes
 between releases are in [Upgrading](docs/README.md#upgrading). The API
