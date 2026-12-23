@@ -43,17 +43,17 @@ Every exported symbol of the feature. The contract of each is in
 | `ModeRootKey` | `Mode` constant | The zero value: unseal a root once, run an in-memory KEK hierarchy. Selected by `WithRootUnsealer`, and by no provider option. |
 | `ModePerOperation` | `Mode` constant | Protect and unprotect each value's DEK through the provider on every seal and open. Selected by `WithKeyProtector`. |
 | `SealerOption` | `func(*sealerConfig)` type | An option of `NewSealer`. A nil option is `ErrInvalidSealerOption`. |
-| `Sealer` | interface | Seals values and opens them. Returned by `NewSealer`; the implementation is internal, and `SetSealer` refuses any other with `ErrSealerNotConstructed`. |
+| `Sealer` | interface | Seals values. A value is opened by its own `Sealed.Open` or `OpenIn`. Returned by `NewSealer`; the implementation is internal, and `SetSealer` refuses any other with `ErrSealerNotConstructed`. |
 | `Sealed` | interface | An envelope of ciphertext on the heap, returned by `NewSealed`, `NewSealedFrom`, `Seal` and `SealFrom`; the implementation is internal. Under `%v`, `%s` and `%#v` it prints a redacted form, `Sealed(sealed)` or `Sealed(destroyed)`, never the ciphertext. |
 | `NewSealer`, `WithKeyProtector`, `WithRootUnsealer`, `WithKEKRotationLimit`, `WithBackend`, `WithRequireKeyScheduleErasure`, `WithAEAD`, `WithKEKDerivation` | functions | Construction and options. |
 | `SealingAEAD` | `uint8` type | The AEAD that seals a value under its data key, recorded in the envelope header. `String()` names it (`AES-256-GCM`, `ChaCha20-Poly1305`, else `SealingAEAD(n)`). |
 | `AEADAES256GCM`, `AEADChaCha20Poly1305` | `SealingAEAD` constants | Identifiers 1 and 2. AES-256-GCM is the default; ChaCha20-Poly1305 is refused with `ErrAlgorithmUnavailable` in this build. |
 | `KEKDerivation` | `uint8` type | How a `ModeRootKey` sealer derives its KEK-wrapping key, recorded in the envelope header. `String()` names it (`none`, `HKDF-SHA-256`, `HKDF-SHA-384`, `HKDF-SHA-512`, else `KEKDerivation(n)`). |
-| `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`, `KEKDerivationHKDFSHA512` | `KEKDerivation` constants | Identifiers 0 to 3. None is what a `ModePerOperation` sealer records; HKDF-SHA-256 is the `ModeRootKey` default. |
+| `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`, `KEKDerivationHKDFSHA512` | `KEKDerivation` constants | Identifiers 0 to 3. None is what a `ModePerOperation` sealer records, a value to read: `WithKEKDerivation(KEKDerivationNone)` is refused with `ErrUnsupportedAlgorithm`. HKDF-SHA-256 is the `ModeRootKey` default. |
 | `SealingParameters` | struct | `AEAD` and `KEKDerivation`, as `Sealed.Parameters` reports them. |
 | `SetSealer`, `NewSealed`, `NewSealedFrom` | functions | The process sealer: install it, seal under it. |
 | `KeyScheduleErasure` | function | Whether this build erases AES key schedules. |
-| `KeyProtector`, `RootUnsealer`, `HealthReporter`, `RootKeyBytes` | interfaces, constant | The provider seam. |
+| `KeyProtector`, `RootUnsealer`, `HealthReporter`, `RootKeyBytes` | interfaces, constant | The provider seam. `RootKeyBytes` is 32, the size of the root key a `RootUnsealer` returns. |
 | `SoftwareProvider`, `NewSoftwareProvider` | interface, function | The shipped provider: `KeyProtector`, `RootUnsealer` and `HealthReporter` plus `Destroy`. `NewSoftwareProvider` returns the interface; the implementation is internal. |
 
 ### Methods
@@ -84,7 +84,9 @@ The same paths also return errors defined by other features, documented where
 they belong, with their meaning on a sealing path in
 [engineering.md](engineering.md#error-semantics): `ErrEmptyEnclave`,
 `ErrEnclaveDestroyed`, `ErrLockedMemoryUnavailable`, `ErrBudgetExhausted`, `ErrInvalidBackend`, `ErrCleanupFailed`
-(`*CleanupError`) and `*CapabilityError` (the [feature index](../README.md)
+(`*CleanupError`), `*CapabilityError`, `ErrInvalidSize` (`SoftwareProvider.UnsealRoot`
+given a destination that is not 32 bytes) and `ErrInvalidImport` (a backend's
+`Import` broke its contract; returned as is) (the [feature index](../README.md)
 lists those features).
 
 ## TPM provider (`backends/tpm`)
