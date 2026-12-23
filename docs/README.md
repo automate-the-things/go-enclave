@@ -94,7 +94,12 @@ The pre-release tags after `v0.13.0-alpha` already carry these changes.
 
 ### v0.13.0-alpha (from v0.12)
 
-**Nothing to change for Go callers.** No exported name or signature changes.
+No exported name or signature changes. One sealing behavior changes for Go
+callers: `Sealer.SealFrom` and `NewSealedFrom` refuse, with `ErrEmptyEnclave`,
+a source whose `WithBytes` lends an empty view or never calls its function.
+Before, they returned a `Sealed` that could not be opened. A caller that seals
+from such a source handles the error; any other caller has nothing to change.
+
 Two conformance behaviors change, and a provider or backend author should
 re-run its suite:
 
