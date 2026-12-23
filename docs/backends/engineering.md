@@ -276,7 +276,7 @@ modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
 the same released root the same way. The `amdsev` and `inteltdx` contracts,
 their identifiers and their errors are in [amd-sev-snp.md](amd-sev-snp.md) and
 [intel-tdx.md](intel-tdx.md); the `tpm` provider's are in
-[hardware-providers.md](../sealing/hardware-providers.md).
+[the sealing engineering contract](../sealing/engineering.md#tpm-provider-backendstpm).
 
 | Identifier | Contract |
 |---|---|

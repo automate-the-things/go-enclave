@@ -87,6 +87,29 @@ they belong, with their meaning on a sealing path in
 (`*CleanupError`) and `*CapabilityError` (the [feature index](../README.md)
 lists those features).
 
+## TPM provider (`backends/tpm`)
+
+Package `tpm`, module `github.com/jeremyhahn/go-enclave/backends/tpm`
+([pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/tpm)),
+its own module. Design: [architecture.md](architecture.md#tpm-provider);
+mechanism and error mapping:
+[engineering.md](engineering.md#tpm-provider-backendstpm).
+
+| Symbol | Kind | Notes |
+|---|---|---|
+| `Open(path string, opts ...Option) (*KeyProtector, error)` | function | Opens the TPM at `path`, `DefaultPath` when it is empty; on Linux also `unix:<path>` or `tcp:<host:port>`. |
+| `DefaultPath` | constant | `/dev/tpmrm0`, the kernel's TPM resource manager. |
+| `Option`, `WithRetry(attempts int, backoff time.Duration)` | type, function | An option of `Open`; `WithRetry` sets the attempts (at least 1) and the first back-off for `TPM_RC_RETRY`, `TPM_RC_YIELDED` and `TPM_RC_TESTING`. |
+| `KeyProtector` | struct | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`. Methods `Protect`, `Unprotect`, `Health` and `Close`; safe for concurrent use. |
+
+Sentinels: `ErrClosed`, `ErrCommandFailed`, `ErrDeviceUnavailable`,
+`ErrKeySize`, `ErrLockedMemory`, `ErrUnsupportedPlatform`. Types:
+`*CommandError` (`Command`, `Err`; matches `ErrCommandFailed`),
+`*DeviceError` (`Path`, `Op`, `Err`; matches `ErrDeviceUnavailable`),
+`*KeySizeError` (`Len`; matches `ErrKeySize`) and `*PlatformError` (`GOOS`;
+matches `ErrUnsupportedPlatform`). A blob the provider did not make matches
+`enclave.ErrSealedAuthentication`.
+
 ## Versioning
 
 Pre-1.0: see [Upgrading](../README.md#upgrading) for every breaking change to
