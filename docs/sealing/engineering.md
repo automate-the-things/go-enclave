@@ -220,8 +220,10 @@ envelope](#sealed-envelope) and changes nothing else in contract v1.
 
 ## Sealing parameters
 
-This section is normative. The design is
-[aead-parameters.md](aead-parameters.md).
+This section is normative. The sealing AEAD and the KEK derivation are
+recorded identifiers in the header of every
+[version 3 envelope](#envelope-version), so a sealed value names what opens
+it. Contract v1 gains no byte.
 
 | Identifier | AEAD (`SealingAEAD`) | KEK derivation (`KEKDerivation`) |
 | --- | --- | --- |
@@ -245,9 +247,14 @@ This section is normative. The design is
   `deriveWrappingKeyWith`). HKDF-SHA-256 gives the same key as before.
 - **ChaCha20-Poly1305** is in the allowed set outside FIPS 140 mode, but the
   root module depends only on `golang.org/x/sys` and the standard library
-  exports no ChaCha20-Poly1305, so this build does not provide it. Sealing
-  and opening refuse it with `ErrAlgorithmUnavailable` before any key is
-  touched.
+  exports no ChaCha20-Poly1305, so this build does not provide it. Where an
+  implementation would come from is not decided; until it is, the identifier
+  is reserved, and sealing and opening refuse it with
+  `ErrAlgorithmUnavailable` before any key is touched. Under FIPS 140 mode it
+  stays refused once it is provided, since it is not an approved algorithm.
+  The row's acceptance for ChaCha20-Poly1305 with HKDF-SHA-384 waits on it;
+  AES-256-GCM with each HKDF hash opens after a rebuilt sealer
+  (`aead_parameters_test.go`).
 - **Opening** (`sealer.go` `opensWith`) reads the header before the
   destination is allocated or any key is touched: an identifier outside the
   allowed set is `ErrUnsupportedAlgorithm`, an unavailable AEAD
