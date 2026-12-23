@@ -156,7 +156,7 @@ later tag on a descendant commit is not in that state: when rc.1 and then
 rc.2 are pushed in order and rc.2 lands before rc.1's run reaches Verify,
 rc.1 still passes, and so does a rerun of it. A tag below a tag on an
 ancestor of its commit fails Verify, and every other job needs Verify.
-The published commit is then checked with
+The maintainer then checks the published commit by hand with
 `make release-tree-check TAG=… REF=<published ref>`: its tree must be the tag's.
 
 ## Cutting a release
@@ -263,8 +263,8 @@ to pass `release-check-tag.sh`, which refuses:
   candidate of the same version shipped the entry, also counts. A
   prerelease matches its own version only.
 
-`release-tag.sh` runs `release-check-tag.sh` again before it tags. It commits and signs on a new branch `release/<version>`, pushes that
-branch and nothing else (never `main`, never a tag), returns the checkout to
+`release-tag.sh` runs `release-check-tag.sh` again before it tags. `release.sh`
+commits and signs on a new branch `release/<version>`, pushes that branch and nothing else (never `main`, never a tag), returns the checkout to
 `main`, and prints the branch to open the pull request from. Repeating a step
 leaves the same bytes.
 
@@ -546,12 +546,15 @@ stage starts from the base stage, not the toolchain image, so it never builds
 the toolchain. On
 github.com every job first pulls the toolchain image that `toolchain-image.yml`
 published for its content hash, and builds only when the registry lacks it.
-Only the TPM job and the template harness install anything on the runner: both
-install Go with `setup-go`, and the TPM job installs `swtpm` and `swtpm-tools`.
+The TPM job, the template harness and the Gitleaks job install tools on the
+runner: the first two install Go with `setup-go`, the TPM job installs `swtpm`
+and `swtpm-tools`, and the Gitleaks job downloads its pinned, checksummed
+`gitleaks`.
 `scripts/in-toolchain-image.sh`
 copies the checkout into a toolchain container, because a bind mount would
-resolve on the daemon's host. The image, Lint Gates, FIPS, integration and
-soak jobs run `scripts/reap-stale-ci-stacks.sh` first, which removes what a
+resolve on the daemon's host. The image, Integration image, Cross-build,
+Unit tests [runtimesecret], Coverage, Lint Gates, FIPS, integration and soak
+jobs run `scripts/reap-stale-ci-stacks.sh` before they build or test, which removes what a
 dead runner left behind. Those jobs and the Lint job mask the forge
 credentials before any other step. No step prints an env file or the job environment. The stages
 keep the Go build, golangci-lint and module caches in named volumes on the
@@ -563,8 +566,8 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Job | Tier | Runs |
 |---|---|---|
 | Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` on any ref but `main` and `ci/deps-bump`, and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
-| Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`). A failed step does not stop the later ones. No security scan runs here: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run nightly on `main` in `scans.yml`, which `nightly.yml` calls |
-| Devcontainer image | PR | One job on the runner Preflight selects. It builds the images (`make docker-build`) and runs `make build` in the toolchain image. The job skips on a docs-only pull request |
+| Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`); the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py`). A failed step does not stop the later ones. The only security scan here is `govulncheck`, on a pull request that changes a `go.mod` or `go.sum`; the other scans and the full `govulncheck` run nightly: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run on `main` in `scans.yml`, which `nightly.yml` calls |
+| Devcontainer image | PR | One job on the runner Preflight selects. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and runs `make build` in it. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
 | Unit tests [runtimesecret] | PR | `make test-runtimesecret` in the toolchain image, built alone, in parallel with the image job. It skips on a docs-only pull request |
 | Coverage | PR | The test stage as a matrix of shards, one runner each, `fail-fast` off so every shard reports: `make coverage-enclave`, `make coverage-providertest`, `make coverage-backendtest`, `make coverage-memscan` and `make test-backend-modules`, each in the toolchain image with `make test`'s flags, each `coverage-<pkg>` holding its package to `COVERAGE_THRESHOLD`. `make coverage` is unchanged for local use. It skips on a docs-only pull request |
@@ -575,7 +578,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Integration | full | `make ci-integration` on the runner Preflight selects: the user-namespace, default and FIPS strict suites, on one scanned integration image |
 | Soak | nightly | `make ci-integration` looped on the runner Preflight selects for 30 minutes, each iteration its own compose project |
 | TPM swtpm Conformance | full | `make integration-test-tpm` on the runner host, with `swtpm` from the runner's package manager and Go from `setup-go`. On a pull request it runs only when a file under `backends/tpm/`, `scripts/swtpm-fixture.sh` or `ci.yml` changed |
-| OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. It runs only when an OP-TEE path changed |
+| OP-TEE | full | `make integration-test-arm-trustzone` in the OP-TEE fixture image pinned by digest in `scripts/tool-pins.sh`; it fails when the pin is empty. On a pull request or a push it runs only when an OP-TEE path changed; a merge-queue, scheduled or dispatched run always runs it |
 | Publish CI images | push to `main` | Off github.com only (a self-hosted forge's runners): publishes the toolchain image to the CI image registry (`CI_IMAGE_NAMESPACE`) when the registry lacks its hash. It skips on github.com |
 | Toolchain image [build once, hand to the jobs] | PR | On github.com, when the registry lacks the toolchain image and the image jobs run hosted, builds it once and hands it to the later jobs by artifact. CI Gate passes its skip |
 | Integration image [build once, hand to the jobs] | PR | Builds the integration image once on the runner Preflight selects, wherever the image job or Integration runs. On a hosted runner it hands the build to Integration and Soak; on a self-hosted one they build from their host's cache |
@@ -598,9 +601,12 @@ PR tier only, unless the pull request carries the `ci:full` label. A
 refuses it). The full-tier jobs repeat `CI_FULL_TIER`'s condition in their
 `if:`, because a job-level `if:` cannot read the workflow's `env`. The
 **nightly tier** runs on the schedule (weekly, Wednesday 04:00 UTC) and on
-`workflow_dispatch` on `main`. On a pull request the `ci:full` label does two
-things: it selects the full tier, and it turns off the docs-only and Lint
-Gates path scopes, so every job runs whatever files changed. A `ci:full` pull
+`workflow_dispatch` on `main` or `ci/deps-bump`. On a pull request the
+`ci:full` label does two things: it selects the full tier, and it turns off
+the docs-only and Lint Gates path scopes, so every job runs whatever files
+changed. This holds when the repository variable `CI_MERGE_QUEUE` is not
+`true`. Under the merge queue the path scopes still apply, because the queue's
+run builds every job. A `ci:full` pull
 request runs the Integration job only when a changed file matches
 `INTEGRATION_PATTERN`: a non-markdown file under `test/integration/`,
 `test/internal/`, `internal/`, `backendtest/`, `providertest/` or
@@ -619,11 +625,12 @@ the PR's next push or update-branch, because a label change starts no run
 refuses the run, no job that checks out the branch starts and CI Gate fails.
 A pull request without `ci:full` whose every changed file is markdown or
 under `docs/` (a docs-only pull request) runs the Lint job and the Lint
-Gates job; the Devcontainer image, Cross-build, Unit
+Gates job; the Devcontainer image, Integration image, Cross-build, Unit
 tests [runtimesecret], Coverage and Template Harness jobs skip, and CI Gate
-accepts that skip. A tree that already has a green full-tier run skips the
-jobs that would run on the self-hosted pool, and CI Gate passes on that
-proof; a proof that cannot be read runs the full tier.
+accepts that skip. A push to `main` whose commit already has a successful
+merge-queue run with a green CI Gate and Integration skips every later test
+job, and CI Gate passes on that proof. A proof that cannot be read runs the
+full tier.
 
 **Runners.** Preflight picks the runner of every later job. On github.com the
 repository variable `CI_RUNNER_POOL` decides, and a repository administrator
@@ -698,17 +705,19 @@ A newer run of a pull request cancels its older run. Every group name starts wit
 the workflow name, `CI-`, and a pull request's group is `CI-<ref>`. A push to
 `main` has a concurrency group of its own commit, `CI-main-push-<sha>`, and
 other events on `main` use `CI-main-<event>` (`CI-main-workflow_dispatch`). `cancel-in-progress` is
-false on a push, on `merge_group` and on the schedule, so nothing on `main` is
-cancelled: every `main` commit finishes its run. A scheduled run's group is `CI-schedule-<repository>`, so a repository has
+false on a push, on `merge_group` and on the schedule, so no push, merge-queue
+or scheduled run is cancelled: every `main` commit finishes its push run. A
+newer dispatch on `main` cancels an older one. A scheduled run's group is `CI-schedule-<repository>`, so a repository has
 one scheduled run at a time, and it never shares a group with a push or a
 dispatch.
 
 `make coverage` is the test stage: the race suite across the CPU matrix, failing
 when any package is below `COVERAGE_THRESHOLD` (90); CI runs it as the
 Coverage job's shards. `make security` (`lint-go`, then `ci-security`'s scans and trivy) runs
-in `scans.yml`, not in `ci.yml`. Nothing is uploaded to code scanning. The workflow passes
-the make variables `GO_BUILD_PROXY`, `IT_IMAGE`, `IT_PROJECT` and
-`GO_BUILD_TAGS`, and writes no module credential file. `IT_IMAGE` is
+in `scans.yml`, not in `ci.yml`. `ci.yml` and `scans.yml` upload nothing to
+code scanning; `codeql.yml` and the Trivy job in `nightly.yml` do. The workflow
+passes the make variables `GO_BUILD_PROXY`, `IT_IMAGE`, `IT_PROJECT`,
+`GO_BUILD_TAGS`, `COVERAGE_THRESHOLD`, `GO_LINT_PKGS` and `GO_TEST_PKGS`, and writes no module credential file. `IT_IMAGE` is
 `make -s it-image`, `go-enclave-ci-it:<hash>`: a hash of the build context
 (the commit's tree, the checkout's diff and every untracked file `.gitignore`
 does not exclude). Every job of one commit names the same image and builds it
@@ -729,15 +738,16 @@ because no package is gated by a tag; the Makefile refuses any other value.
 
 The **CI Gate** is the one required check. It runs on Preflight's `runner`
 (`ci-gate` off github.com) with no checkout and no action: one shell step calls an inline
-`check <job> <result> <pr|code|scoped|full|nightly>` once for each job it
-needs. A skipped job passes only for the reason its class names: a `full` job
+`check <job> <result> <pr|code|scoped|full|nightly|diff|once>` once for each
+job it needs. A skipped job passes only for the reason its class names: a `full` job
 when the full tier is not selected; the `nightly` job (Soak) off the schedule
-and dispatch; the `code` jobs (Devcontainer image, Cross-build, Unit tests
-[runtimesecret], every Coverage shard, Template Harness) on a docs-only pull
-request;
-the `scoped` job (Lint Gates) when no changed file matches
-`LINT_GATES_PATTERN`. A skipped `pr` job (Lint and Architecture Gates among
-them) fails the gate, as does any other skip, failure or cancellation, a draft
+and dispatch; the `code` jobs (Devcontainer image, Integration image, Cross-build, Unit
+tests [runtimesecret], every Coverage shard, Template Harness) on a docs-only
+pull request; the `scoped` job (Lint Gates) when no changed file matches
+`LINT_GATES_PATTERN`; the `diff` job (Gitleaks) off `pull_request` and
+`merge_group`; the `once` job (Toolchain image) when the registry holds the
+image or the jobs build it on their own hosts. A skipped `pr` job (Preflight
+and Lint) fails the gate, as does any other skip, failure or cancellation, a draft
 pull request, and a run the schedule guard refused.
 
 | Workflow | Trigger | Runs |

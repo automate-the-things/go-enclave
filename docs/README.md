@@ -199,7 +199,8 @@ dependencies are still `golang.org/x/sys` alone.
 
 **Nothing to change.** The tag is on the v0.11.0-alpha release commit, so
 the root module's code is that of v0.11.0-alpha. The nested `arm-trustzone`
-and `tpm` modules, which ship after it, require the root at this tag.
+and `tpm` modules in the v0.12.0-alpha tree require the root at this tag;
+their first tags require `v0.13.0-alpha`.
 
 ### v0.11.0-alpha (from v0.10)
 
@@ -241,25 +242,27 @@ are no deprecated aliases; rename with a search and replace.
 #### Constructors return interfaces
 
 Every constructor hands out an interface, never a pointer to a concrete type.
-`Sealed`, `Allocator` and `SoftwareProvider` keep their names but are now
-interfaces; their implementations are internal.
+`Allocator` and `SoftwareProvider` keep their names, and `SealedEnclave`
+becomes `Sealed`; all three are now interfaces, and their implementations are
+internal.
 
 | Function (v0.9 name) | v0.8 returned | v0.9 returns |
 |---|---|---|
 | `NewMemory`, `NewMemoryCopy`, `NewMemorySized` | `*MemoryEnclave` | `ByteAccess` |
-| `NewSealed`, `NewSealedFrom`, `Sealer.Seal`, `Sealer.SealFrom` | `*Sealed` | `Sealed` |
+| `NewSealed`, `Sealer.Seal` | `*SealedEnclave` | `Sealed` |
+| `NewSealedFrom`, `Sealer.SealFrom` | none: new in v0.9 | `Sealed` |
 | `Sealed.Open` | `*MemoryEnclave` | `ByteAccess` |
 | `NewAllocator`, `NewAllocatorWithinRLimit`, `ProcessAllocator` | `*Allocator` | `Allocator` |
 | `Allocator.New`, `Allocator.NewSized` | `*MemoryEnclave` | `ByteAccess` |
 | `NewSoftwareProvider` | `*SoftwareProvider` | `SoftwareProvider` |
 
 `SetAllocator` and `Allocator.TransferTo` take an `Allocator`. Replace
-`*enclave.Sealed`, `*enclave.Allocator` and `*enclave.SoftwareProvider` in
-declarations with the interface name, and `*enclave.MemoryEnclave` with
-`enclave.ByteAccess`. A failed call returns a nil interface, so `x == nil`
+`*enclave.SealedEnclave` with `enclave.Sealed`, `*enclave.Allocator` and
+`*enclave.SoftwareProvider` with the interface name, and
+`*enclave.MemoryEnclave` with `enclave.ByteAccess`. A failed call returns a nil interface, so `x == nil`
 checks are unchanged.
 
-- **`enclave.Memory` is gone.** The type behind a memory enclave is internal;
+- **`enclave.MemoryEnclave` is gone.** The type behind a memory enclave is internal;
   hold the `ByteAccess` its constructors, `Sealed.Open` and `Allocator.New`
   return, and use `As` for `Freeze`, below. A nil or zero enclave can no
   longer be declared.
