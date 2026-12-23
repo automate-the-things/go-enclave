@@ -773,7 +773,7 @@ runs only on pull requests into `main`.
 Both entries set the labels `dependencies` and `needs-owner` (a `labels` list
 replaces the bot's defaults, so `dependencies` is written out). The review
 workflow approves a dependency update without a review and arms it to
-auto-merge; `needs-owner` is the hold it honours: the gate fails every pass
+auto-merge; `needs-owner` is the hold it honors: the gate fails every pass
 while a pull request carries it, and the arm step leaves it unarmed. A bot
 pull request therefore cannot merge itself. A rebase by the bot keeps the
 label, and nobody takes it off: the bot's pull request is closed unmerged.

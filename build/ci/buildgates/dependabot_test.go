@@ -109,7 +109,7 @@ func TestDependabotCoversEveryModule(t *testing.T) {
 // TestDependabotHoldsEveryProposal fails unless every update entry of
 // .github/dependabot.yml, of any ecosystem, labels its pull requests
 // needs-owner. The review workflow approves and arms a dependency update
-// without a review; needs-owner is the hold it honours, so a bot proposal
+// without a review; needs-owner is the hold it honors, so a bot proposal
 // cannot merge itself before the maintenance pass closes it.
 func TestDependabotHoldsEveryProposal(t *testing.T) {
 	for i, u := range dependabotUpdates(t, repoRoot(t)) {

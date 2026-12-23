@@ -7,7 +7,7 @@
 #
 # Every entry labels its pull requests needs-owner. The review workflow
 # approves and arms a dependency update without a review; needs-owner is the
-# hold it honours, so a bot pull request cannot merge itself. A labels list
+# hold it honors, so a bot pull request cannot merge itself. A labels list
 # replaces the bot's default labels, so dependencies is written out too.
 version: 2
 updates:
