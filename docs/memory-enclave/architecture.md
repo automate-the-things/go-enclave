@@ -189,8 +189,9 @@ flowchart TD
    makes the data region read-only for good.
 5. **Out.** `Destroy` takes the write lock and runs the
    [release sequence](#release-sequence): wipe, canary and guard check, `munlock`,
-   `munmap`, then the ledger and any `Allocator` reservation are settled. Nothing
-   else returns the pages to the kernel.
+   `munmap`, then the ledger and any `Allocator` reservation are settled. `Destroy` and
+   the shutdown sweep, which runs the same release sequence, are the only ways
+   the pages return to the kernel.
 
 ## Trust boundaries
 
