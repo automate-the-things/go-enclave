@@ -92,7 +92,7 @@ The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
 `ErrTDXGuestUnavailable` (`*GuestError`) and `ErrDebugTD`
 (`*AttributesError`). A `*ReportTypeError` is the cause of a `*GuestError`
 when the report is not a TDX report. Its contract is in
-[intel-tdx.md](intel-tdx.md).
+[engineering.md](engineering.md#intel-tdx).
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error

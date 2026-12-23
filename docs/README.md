@@ -34,7 +34,7 @@ compile and their test binaries link, and no test runs on them
 | linux-secretmem | [user](linux-secretmem/user.md) · [api](linux-secretmem/api.md) · [architecture](linux-secretmem/architecture.md) · [engineering](linux-secretmem/engineering.md) | `NewSecretMemory`: a Linux-only backend of rank 1 on `memfd_secret(2)` memory, out of the kernel direct map; what it adds over the memory enclave, kernel requirements, its probe and failure modes. Also covers open-in-secretmem |
 | arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`, and its `KeyProtector` (to move to go-xkms). `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so those bytes stay readable by the normal-world process and kernel. Connected with `WithVaultGroup`, its `VaultBackend` is an `Importer` whose `Import` stores material in the vault trusted application's secure-world RAM |
 | confiner-sev-snp | [design](backends/architecture.md#amd-sev-snp) | In progress: the nested module `backends/amdsev`, a backend claiming `Confiner` for a process inside an AMD SEV-SNP guest, with the root's locked-memory enclaves as its handles; how it detects SNP from userspace, its error contract and its hardware test plan |
-| confiner-tdx | [design](backends/intel-tdx.md) | In progress: the nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
+| confiner-tdx | [design](backends/architecture.md#intel-tdx) | In progress: the nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
 
 ### Nested modules
 
@@ -45,7 +45,7 @@ Each is its own Go module and requires the root module, never the reverse.
 | `github.com/jeremyhahn/go-enclave/backends/tpm` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/tpm), [hardware providers](sealing/hardware-providers.md#tpm-provider) |
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/armtrustzone), [arm-trustzone design](backends/arm-trustzone-design.md) |
 | `github.com/jeremyhahn/go-enclave/backends/amdsev` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/amdsev), [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
-| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/intel-tdx.md) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/architecture.md#intel-tdx) |
 
 ### Withdrawn proposals
 
@@ -155,7 +155,7 @@ or later and Go 1.27.5.
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | the `arm-trustzone` backend over OP-TEE (`Connect`, `Connector`), and a TrustZone `KeyProtector` from `(*Backend).KeyProtector()` | [backends](backends/user.md#arm-trustzone) |
 | `github.com/jeremyhahn/go-enclave/backends/tpm` | a TPM 2.0 `enclave.KeyProtector` for Linux, `tpm.Open("")` on `/dev/tpmrm0` | [install a hardware provider](sealing/user.md#install-a-hardware-provider) |
 | `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
-| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/intel-tdx.md) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/architecture.md#intel-tdx) |
 
 A caller that uses none of them has nothing to change: the root module's
 dependencies are still `golang.org/x/sys` alone.

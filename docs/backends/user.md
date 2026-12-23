@@ -238,7 +238,7 @@ guest; evidence and the SNP derived key are go-xkms's.
 ## intel-tdx
 
 `github.com/jeremyhahn/go-enclave/backends/inteltdx` is the backend for a
-process inside an Intel TDX trust domain, a TD ([design](intel-tdx.md)). Its
+process inside an Intel TDX trust domain, a TD ([design](architecture.md#intel-tdx)). Its
 handles are the root's locked-memory enclaves, drawn on the allocator you give
 it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true. It is also an `enclave.Importer`. Construct it in `main` and
