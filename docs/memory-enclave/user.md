@@ -10,8 +10,8 @@
   is an alpha; `v0.13.6-alpha` is the newest at the time of writing:
   `go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha`.
 - A locked-memory allowance. `ulimit -l` prints it in KiB, or `unlimited`.
-  One enclave needs at least one page (4 KiB, so 4, on most hosts); a sealer
-  needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
+  One enclave needs at least one page (4 KiB on most hosts, so at least
+  `4`); a sealer needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
   `--ulimit memlock=<soft>:<hard>` for a container, or `CAP_IPC_LOCK` on
   Linux.
 - On AIX, Solaris and illumos `mlock` needs privilege; an unprivileged process
