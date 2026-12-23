@@ -333,8 +333,8 @@ name it, so `git verify-tag` and `make release-verify` refuse it.
 
 The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
 `make release-alpha`. The first public release was `v0.13.0-alpha`. There is no release candidate, no staging week, no
-`-rc.N` and no plain `vX.Y.Z` for it
-([SPEC release criteria](../SPEC.md#release-criteria)).
+`-rc.N` and no plain `vX.Y.Z` for it. The
+[SPEC release criteria](../SPEC.md#release-criteria) say when a release is cut.
 
 - The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
   the tag. `make check-releasability` scans them like any tracked file, and
@@ -522,8 +522,11 @@ drives the runner on a stub `go`.
 the repository departs from the template, the line carries a `CUSTOMIZE`
 comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
-parallel with the image job, and coverage split into shards; the job timeouts; the weekly schedule; `actions/checkout` at a newer release than the
-template pins (an action is never moved to an older release);
+parallel with the image job, and coverage split into shards; the job timeouts; the weekly schedule; `actions/checkout` at v7,
+`actions/setup-go` at a newer v7 commit, `actions/upload-artifact` at v7.0.2
+and `actions/download-artifact` at v8.0.2 (the template pins checkout v6.1.0,
+an older setup-go v7 commit, upload-artifact v6.0.0 and download-artifact
+v7.0.0, and an action is never moved to an older release);
 image builds that take no module credential; and `TEMPLATE_HARNESS_TEST`
 set to `none`, so the Template Harness job runs no wrapper (below).
 
