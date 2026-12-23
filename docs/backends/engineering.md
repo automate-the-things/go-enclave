@@ -224,7 +224,7 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 | `*BackendExistsError` | `Register` | `ErrBackendExists`; `Name` is the taken name. |
 | `ErrInvalidBackend` | `Register`, `NewSealer` with `WithBackend`, and `OpenIn` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
 | `*CapabilityError` | `NewSealer` with `WithBackend`, `OpenIn` and `SealFrom`: operations that need a capability | `ErrCapabilityUnsupported`; `Backend` and `Capability` name what was missing. |
-| `ErrInvalidImport` | `NewImportSpec`, and every `Importer.Import`, `NewSealer` with `WithBackend` and `OpenIn` that passes its refusal on | Itself: the options or the material's length for the algorithm were refused. |
+| `ErrInvalidImport` | `NewImportSpec` and `Importer.Import`; `OpenIn` returns an importer's as it is | Itself: the options, or the material's length for the algorithm, were refused. |
 | `*CleanupError` | A sealer operation, `OpenIn` included, after a handle it no longer needed refused its `Destroy`, or a cleanup failed beside another failure | `ErrCleanupFailed`; `Failure` and `Causes` as the table above says. |
 
 Texts are the sentinel's, then the detail with every name quoted
