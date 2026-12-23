@@ -168,7 +168,7 @@ var changesRuns = []changesRun{
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "true", "false"}, ""},
 	{"no changed file matches the lint-gates pattern", "pull_request", []string{"enclave.go", "backends/memory/memory.go"}, false, false,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "false", "false"}, ""},
-	{"every changed file is docs or markdown", "pull_request", []string{"README.md", "docs/build-and-release.md"}, false, false,
+	{"every changed file is docs or markdown", "pull_request", []string{"README.md", "docs/build-and-release/engineering.md"}, false, false,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"true", "false", "false"}, ""},
 	{"one changed file is neither docs nor markdown", "pull_request", []string{"README.md", "enclave.go"}, false, false,
 		changesDocsPattern, changesLintPattern, changesTPMPattern, [3]string{"false", "false", "false"}, ""},

@@ -120,5 +120,7 @@ under concurrent calls, without panicking
 `Detect`'s results are the record of the choice: log each `ProbeResult` with
 the selected `Backend().Name()` at startup, next to `BackendNames()` and
 `HardenProcess`'s report. Each passed-over backend carries its reason in
-`Err`, and the selection is the one with no error and the highest rank. Every
+`Err`, and the selection is the one with no error and the highest rank
+above 0. A tie goes to locked memory, then to the name first in byte order;
+when no usable backend ranks above 0, the selection is locked memory. Every
 handle's `Backend().Name()` then says where its material is held.

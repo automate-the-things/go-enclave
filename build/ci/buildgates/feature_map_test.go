@@ -243,6 +243,9 @@ var docsNonFeatureDirs = map[string]string{
 	"reference": "standards text",
 	// Row plans, docs/plans/<issue>.md, which land before a row's lane starts.
 	"plans": "row plans",
+	// The build, CI and release page, docs/build-and-release/engineering.md: the
+	// gates and release tooling, which no source file of the root module maps to.
+	"build-and-release": "build and release",
 }
 
 // docsFeatureDirs is the set of directories under <root>/docs that must each be
@@ -264,15 +267,19 @@ func docsFeatureDirs(t *testing.T, root string) map[string]bool {
 
 func TestFeatureMap_DocsDirectoriesThatAreNotFeatures(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"docs/README.md":          "index\n",
-		"docs/alpha/user.md":      "a\n",
-		"docs/reference/rfc.txt":  "standard\n",
-		"docs/plans/1.md":         "plan\n",
-		"docs/plans/deep/note.md": "plan\n",
+		"docs/README.md":                        "index\n",
+		"docs/alpha/user.md":                    "a\n",
+		"docs/reference/rfc.txt":                "standard\n",
+		"docs/plans/1.md":                       "plan\n",
+		"docs/plans/deep/note.md":               "plan\n",
+		"docs/build-and-release/engineering.md": "gates\n",
+		// Not exempt: a directory with no line in the map must still count.
+		"docs/build-and-release-notes/user.md": "b\n",
+		"docs/beta/user.md":                    "b\n",
 	})
 	got := docsFeatureDirs(t, root)
-	if len(got) != 1 || !got["alpha"] {
-		t.Errorf("docsFeatureDirs = %v, want only alpha: docs/reference/ and docs/plans/ hold no feature", got)
+	if len(got) != 3 || !got["alpha"] || !got["beta"] || !got["build-and-release-notes"] {
+		t.Errorf("docsFeatureDirs = %v, want alpha, beta and build-and-release-notes: only docs/reference/, docs/plans/ and docs/build-and-release/ hold no feature", got)
 	}
 }
 

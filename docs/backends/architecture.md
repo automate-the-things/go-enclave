@@ -162,7 +162,7 @@ Four backends ship beside the locked-memory default:
   (`NewSecretMemory`, in this module) is locked memory in `memfd_secret(2)`
   pages. It provides what the locked-memory column does, except that its
   `Prober` ranks 1 and probes for `memfd_secret`.
-- The [arm-trustzone backend](arm-trustzone-design.md) (the nested module
+- The [arm-trustzone backend](#arm-trustzone) (the nested module
   `backends/armtrustzone`) reaches a trusted application in OP-TEE. Its
   `Prober` ranks 2. Its handles are `ByteAccess` memory enclaves filled with
   random bytes from the secure world by its native `Random`. Its `*Backend`
@@ -207,8 +207,10 @@ outside this module, which never parses evidence. `Attester` does not embed
 
 A type assertion answers "does it have it" with `ok`. An operation of this
 package that needs a capability (sealing from a handle, opening into a
-backend) returns `&CapabilityError{Backend: h.Backend().Name(), Capability: …}`
-before touching anything, matching `ErrCapabilityUnsupported`. It never
+backend) returns `&CapabilityError{Backend: h.Backend().Name(), Capability: …}`,
+matching `ErrCapabilityUnsupported`. A capability of the backend or of the
+source handle is refused before anything is touched; a capability of the
+handle `Import` returns is refused once that handle exists, as below. It never
 substitutes another backend: a sealed value opened into a secure element that
 cannot import fails; it does not quietly open into locked memory.
 
@@ -524,8 +526,9 @@ flowchart TD
   SC -->|"Importer.Import inside a borrow,<br/>wipes the scratch"| BH["Handle of b"]
 ```
 
-A missing capability on any step is a `*CapabilityError` before anything is
-touched.
+A missing capability of `b` is a `*CapabilityError` before anything is
+decrypted. A handle from `Import` without `ByteAccess` is destroyed, and the
+open returns a `*CapabilityError` naming `CapabilityBytes`.
 
 **Shutdown.** `WipeAll` sweeps locked memory, then calls each registered
 non-default `Sweeper` outside the registry lock and folds their failures into
@@ -548,6 +551,306 @@ sequenceDiagram
   end
   W-->>P: total held, *SweepError if anything failed
 ```
+
+## arm-trustzone
+
+The backend that reaches OP-TEE through this seam, the nested module
+[`backends/armtrustzone`](../../backends/armtrustzone), whose code is
+canonical. Its API is in [user](user.md#arm-trustzone) and
+[engineering](engineering.md#arm-trustzone); its integration harness is
+[backend-conformance](../backend-conformance/engineering.md#the-arm-trustzone-harness).
+
+### The secure world
+
+The locked-memory and secretmem backends keep material in the memory of the
+process that uses it. On Arm, TrustZone splits the processor into a normal
+world, which runs Linux and the program, and a secure world, which runs a
+Trusted Execution Environment (TEE) such as OP-TEE. Code and keys in the
+secure world are out of reach of the normal-world kernel and of every process.
+
+The backend connects go-enclave to two Trusted Applications (TAs) in OP-TEE,
+both built by trusted-firmware outside this repository. It provides three
+things:
+
+- **Random bytes from the secure world.** `Random(ctx, n)` fills a memory
+  enclave handle with bytes the TA's random number generator produced.
+- **Key sealing in the secure world.** `KeyProtector()` returns an
+  `enclave.KeyProtector` whose sealing key lives in the TA, so a sealer's
+  data-encryption keys are wrapped by a key the normal world never holds.
+- **Material held in the secure world.** With `WithVaultGroup(gid)`, the
+  `*VaultBackend`'s `Import` stores material in the RAM of trusted-firmware's
+  vault TA ([vault storage](#arm-trustzone-vault-storage)).
+
+Neither of the first two keeps the caller's bytes in the secure world. A
+handle from `Random` is normal-world memory from `enclave.NewMemorySized`,
+readable by the normal-world process and kernel like any memory enclave. The
+`KeyProtector` is to move to go-xkms
+([removal](../SPEC.md#key-operation-api-removal)).
+
+### arm-trustzone shape
+
+| Piece | What it is |
+|---|---|
+| `Connect(endpoint, opts...) (*Backend, error)` | Opens the TEE device, checks it is a GlobalPlatform TEE, opens a session with the TA by UUID and checks its interface with GET_INFO. With `WithVaultGroup`, it also opens the vault session. |
+| `WithVaultGroup(gid) Option` | The gid of the dedicated group the vault session logs in with. Without it no vault session opens. |
+| `*Backend` | An `enclave.Backend`, `enclave.Prober` and `enclave.Sweeper` named `arm-trustzone`, rank 2. Its native API is `Random`, `KeyProtector`, `Vault`, `Sweep` and `Close`. |
+| `*VaultBackend` | The `*Backend` with its vault session open, from `Backend.Vault`, `Connector.Connect` or `enclave.As`. It adds `Import`, so it is an `enclave.Importer`. |
+| `Connector` | A value to register by name before connecting. Its `Options` are passed to `Connect`. Its `Connect` returns the `*VaultBackend` when the vault session is open and the `*Backend` otherwise, as an `enclave.Backend`. It is no `Prober`. |
+| handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. |
+| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. |
+| `*KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`, over the TA's SEAL and UNSEAL commands. |
+
+The backend implements `Prober`, so [`Detect`](../backend-detection/architecture.md)
+can select it. Rank 2 places it above secretmem (1) and locked memory (0):
+its random bytes come from the secure world, beyond the reach of this
+process's memory. `*Backend` is a `Sweeper`, but not an `Importer`,
+`Attester` or `Confiner`, so `OpenIn` and `WithBackend` refuse it with a
+`*CapabilityError` ([a missing capability](#a-missing-capability)).
+The `*VaultBackend` is an `Importer`.
+
+### arm-trustzone data flow
+
+1. `Connect(endpoint)` opens the device (`/dev/tee0`), checks
+   `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session
+   with the TA by its UUID, and runs GET_INFO. A missing device, a missing TA,
+   a refused session or another interface version is a typed error, and
+   everything opened so far is closed.
+2. `Probe(ctx)` runs GET_INFO again. `Detect` calls it.
+3. `Random(ctx, n)` refuses `n < 1` before the TA is called, allocates a
+   memory enclave of `n` bytes and fills it through GET_RANDOM in chunks of
+   at most 4096 bytes. On any failure, a cancelled `ctx` included, the
+   enclave is destroyed and no handle is returned.
+4. Calls to the TA are serialized on the session. A caller waiting for the
+   session leaves with its context's error as soon as the context ends. A
+   cancelled `ctx` during a call issues `TEE_IOC_CANCEL`.
+5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
+   `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
+   unless the group's only member, by member list and by primary gid, is the
+   effective uid's account; a missing group or an unreadable database is a
+   refusal too. It then opens a second session, on the vault TA's UUID with
+   `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
+   the option no vault session opens, `*Backend` implements no `Import`
+   and `Backend.Vault` returns `ErrVaultGroupUnset`; with it,
+   `Backend.Vault` and `Connector.Connect` return the `*VaultBackend` that
+   imports.
+6. `Import(ctx, material, opts...)` checks the options, the context and the
+   length before any call, STOREs the item and wipes `material` on every
+   return. Each `WithBytes` FETCHes the item into a locked buffer that is
+   destroyed when the callback returns; `Destroy` WIPEs it. A full store is
+   `ErrVaultFull`, a size outside 1 to 4096 bytes `ErrVaultItemSize` and an
+   item the vault does not hold `ErrVaultItemUnknown`.
+7. `Sweep(ctx)` releases every live handle, vault items and `Random`
+   handles, and never waits: a handle a call in flight holds, or an item
+   whose wipe finds the vault session busy, counts as held.
+8. `Close` wipes the live vault items, waiting out a read in flight on each
+   and waiting for the vault session within the wipe bound, ends the
+   sessions and closes the device. It waits out a call in flight and is
+   idempotent; later calls return `ErrBackendClosed`.
+
+### arm-trustzone trust boundary
+
+The bytes cross a buffer shared between the secure world and the normal
+world: the `MEMREF` parameter. Whatever the TA holds in the secure world
+before it writes that buffer is the TA's to wipe. On the go-enclave side:
+
+- **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM` and
+  accepts the handle's own locked, guarded pages through
+  `TEE_IOC_SHM_REGISTER`, the TA writes into them. There is no copy, and
+  the handle's own zeroization on `Destroy` wipes the bytes. Each buffer whose
+  address is passed to the driver is pinned (`runtime.Pinner`) until the
+  driver releases it.
+- **Driver shared memory.** Otherwise, when the driver does not claim the
+  capability or refuses to register the pages (secretmem pages, for one,
+  cannot be pinned), the backend allocates driver shared memory
+  (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
+  zeroes the shared buffer after each copy and before `munmap`, on every path,
+  an error or a cancelled `ctx` included.
+
+`Random` keeps nothing in the secure world. The bytes leave it as soon as
+they are produced, and the handle in the normal world is their only holder.
+
+**The vault boundary is the service account.** The vault TA keys its items
+to the client identity the Linux TEE core computes for the session, and the
+vault session logs in with `GROUP` on a dedicated group whose only member is
+the service account of the process that holds the backend. Every process in
+that group, which is every process of that service account, can list and
+fetch the group's items: the vault does not tell one process from another
+inside the account. The connect-time group check keeps any other account
+out of the group; it does not keep another process of the same account out.
+It reads the local files `/etc/group` and `/etc/passwd` only: a member that
+an NSS source such as LDAP or sssd adds is not seen, so the vault group and
+the service account belong in the local files.
+Application-bound login (`APPLICATION` and its variants), which binds the
+items to one executable, is the intended end state once the Linux TEE core
+computes a client identity for it; today the core refuses those logins with
+`EINVAL`.
+
+A blob the `KeyProtector` seals opens only on the device and TA that sealed
+it. The `KeyProtector` meets the
+[provider contract](../sealing/engineering.md#provider-contract); how it does
+is in [engineering](engineering.md#the-arm-trustzone-keyprotector).
+
+### arm-trustzone vault storage
+
+Material held in secure-world RAM by trusted-firmware's vault TA, reached
+over OP-TEE, is on main: the client's vault commands and the backend's vault
+handle (`WithVaultGroup`, `Vault`, `VaultBackend.Import`, `Sweep`, `Close`)
+build to the interface trusted-firmware publishes at `v0.5.2-alpha` in
+`tfw_vault_ta.h` ([copy](../reference/tfw_vault_ta.h)), as written. It has
+run only against the fake TEE, where `backendtest` passes over vault handles.
+Two things remain, both planned ([SPEC](../SPEC.md#features)):
+
+- **A fixture image that carries the vault TA.** The pinned fixture's
+  trusted-firmware release, `v0.4.2-alpha`, has no vault TA, so conformance
+  and benchmarks over vault handles on OP-TEE wait on the `v0.5.2-alpha`
+  fixture image ([decision 5](#arm-trustzone-decisions)).
+- **The i.MX 95 figures.** The benchmark has run only on the fake TEE and the
+  emulated fixture; no figure from an i.MX 95 is recorded
+  ([benchmark](engineering.md#arm-trustzone-benchmark)).
+
+The published interface settles:
+
+| Item | Published value |
+|---|---|
+| UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA that serves `Random` and SEAL |
+| Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. Which logins the driver accepts, and how it fills the identity OP-TEE reports, is driver code no copied text shows. So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
+| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
+| Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
+| Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |
+| Version and flags | `GET_INFO` answers interface version 1 and flags 0, the same pair as the other TA: the UUID, not the pair, tells the two apart |
+| Error codes | `TEE_ERROR_ITEM_NOT_FOUND` for a handle never handed out, wiped or another client's; `TEE_ERROR_OUT_OF_MEMORY` for a full store; `TEE_ERROR_SHORT_BUFFER`; `TEE_ERROR_BAD_PARAMETERS`; `TEE_ERROR_ACCESS_DENIED`; `TEE_ERROR_GENERIC` when the TA's random source fails |
+| Binding | An item is bound to the login and UUID of the client that stored it; `FETCH`, `WIPE` and `LIST` act on the caller's own items only |
+| Lifetime | An item lives until `WIPE`, `MAINT_WIPE_ALL`, a reboot or the end of the TA instance. The TA is one instance kept alive across sessions, so an item outlives the session that stored it and a client crash; any session of the same client identity may use its handle |
+
+### arm-trustzone decisions
+
+1. **The interface comes from trusted-firmware.** trusted-firmware publishes
+   the vault TA interface at `v0.5.2-alpha`. Every part of the vault in
+   go-enclave (the client commands, the backend handle, conformance and
+   benchmarks) builds to that header as written.
+2. **RAM only.** Items are held in secure-world RAM and never in flash: no
+   RPMB and no REE file system. An item does not outlive the secure world
+   that holds it.
+3. **Use is a read.** Using an item reads it out: `ByteAccess.WithBytes`
+   copies the item into a locked normal-world buffer for the callback, and
+   wipes the buffer when the callback returns. No operation on the item runs
+   in the secure world on the caller's behalf.
+4. **The vault is its own TA, and its session logs in with `GROUP` on a
+   dedicated group.** The vault answers on its own UUID and announces the
+   same GET_INFO pair as the other TA, so only the UUID tells the two apart.
+   The vault has no random command: `Random` stays on the other TA, and its
+   bytes are held in locked normal-world pages. The backend holds two
+   sessions: one on the other TA, for `Random` and the `KeyProtector`, which
+   keeps `PUBLIC` login, and one on the vault, for items. Neither needs a
+   trusted-firmware change.
+   The vault session opens with `GROUP` login on a dedicated group whose
+   only member is the service account of the process that holds the
+   backend. The reason: the vault refuses `PUBLIC` and `USER` with
+   `TEE_ERROR_ACCESS_DENIED`, and the Linux TEE core computes a client
+   identity only for `PUBLIC`, `USER` and `GROUP`, refusing the three
+   application logins with `EINVAL` before the driver opens a session.
+   `GROUP` is the one login both accept, and a group with one member keeps
+   every other account out of the items. The gid is configuration the
+   caller passes (`WithVaultGroup`), never the effective gid by default, so
+   no process reaches a vault by accident of its group: without it no vault
+   session opens and every vault operation returns `ErrVaultGroupUnset`.
+   At start the backend refuses, fail closed, with `*VaultGroupError`
+   (`ErrVaultGroupRefused`) naming the group and the extra member, when any
+   account other than the effective uid's is in the group by the member list
+   or by primary gid; a missing group or an unreadable database is a refusal
+   too ([trust boundary](#arm-trustzone-trust-boundary)). `APPLICATION`
+   logins are the intended end state.
+5. **The fixture image is built from the trusted-firmware release.**
+   trusted-firmware publishes no prebuilt image at `v0.5.2-alpha`: this
+   repository's `ghcr-optee-fixture` workflow, dispatched by hand, publishes
+   an image of the release's stack from a `docker save` archive, checked
+   against its `CONFIG_DIGEST`, and go-enclave pins it by digest
+   ([the fixture image](#the-fixture-runs-in-its-own-image)). The fixture
+   stays on `v0.4.2-alpha` until that image exists: `TRUSTED_FIRMWARE_TAG`,
+   `TRUSTED_FIRMWARE_COMMIT` and `OPTEE_FIXTURE_IMAGE` in
+   [`scripts/tool-pins.sh`](../../scripts/tool-pins.sh) then move to
+   `v0.5.2-alpha` together, in the commit that carries the new image's
+   digest, and the workflow's `TAG` and `CONFIG_DIGEST` move with them.
+6. **The i.MX 95 hardware is an FRDM-IMX95 development board.** The hardware
+   figures are measured on it, with the vault TA and OP-TEE that
+   trusted-firmware builds for the i.MX 95. Nothing permanent is written to
+   the board: no fuse, SRK hash, AHAB closure or enclave lifecycle change,
+   so the board stays a development board any later build can use.
+
+### A nested module
+
+The backend is the nested module `backends/armtrustzone`, with its own
+`go.mod`, released under prefixed tags (`backends/armtrustzone/vX.Y.Z`). It
+requires the root module, never the reverse, with no `replace` or `go.work`.
+
+- **Why not the root module.** The root module holds no hardware-specific
+  code and keeps `golang.org/x/sys` as its only dependency.
+- **Why not a separate repository.** The backend, the seam it implements and
+  the `backendtest` harness change together in one pull request and one CI
+  run. A separate repository would need a second CI and a cross-repository
+  version bump for every seam change.
+- **Cost.** A release that changes the backend cuts a second, prefixed tag. A
+  root API change must be tagged before the nested module can require it. The
+  build gates cover each module listed in `BACKEND_MODULES`.
+
+### Pure Go over the TEE ioctls
+
+The client speaks the Linux TEE subsystem's ioctl interface
+(`include/uapi/linux/tee.h`) through `golang.org/x/sys/unix`, with the
+GlobalPlatform TEE Client API's semantics (`TEEC_InitializeContext`,
+`TEEC_OpenSession`, `TEEC_InvokeCommand`, the `TEEC_Operation` parameter
+types, `TEEC_UUID`). It does not use cgo over OP-TEE's `libteec`.
+
+- **Why.** The test binary stays static and runs in the guest as built. The
+  build needs no cross C toolchain or arm64 sysroot. The module adds no
+  dependency beyond `golang.org/x/sys`. Registered shared memory (the
+  [trust boundary](#arm-trustzone-trust-boundary)) is reachable directly.
+- **Cost.** The module carries its own client of the ioctl ABI. Its struct
+  layouts and ioctl numbers are checked against the pinned kernel header, and
+  a kernel bump re-checks them. `libteec`'s behavior (session login, parameter
+  encoding, the RFC 9562 byte order of `TEEC_UUID`) is reimplemented rather
+  than inherited.
+
+### The fixture runs in its own image
+
+The `optee` CI job runs in a prebuilt OP-TEE QEMU fixture image, not in
+go-enclave's toolchain image. The `ghcr-optee-fixture` workflow publishes that
+image, built from the trusted-firmware release, and go-enclave pins it by
+digest. The fixture's host packages belong to the fixture; copying them into
+the toolchain image would grow every other job's image and drift from the
+pin. A local run without `OPTEE_FIXTURE_IMAGE` builds the stack on the host
+instead, which fetches and builds several GB on its first run.
+
+### What arm-trustzone does not do
+
+- A `RootUnsealer`: the `KeyProtector` serves `ModePerOperation` only, and no
+  key is kept in the secure world for go-enclave beyond the TA's sealing key.
+- `Attester` or `Confiner`.
+- Run on any platform but Linux: elsewhere `Connect` returns a
+  `*PlatformError` before any I/O.
+- Run conformance on a hardware board in CI. CI runs OP-TEE on QEMU `virt`.
+- Hold `Random`'s bytes in the secure world: the vault has no random
+  command, so they stay in locked normal-world pages.
+- Bind vault items to one executable or one process: under `GROUP` login
+  every process of the service account reaches them, until the Linux TEE
+  core accepts the application logins ([trust boundary](#arm-trustzone-trust-boundary)).
+- Reach vault items from `enclave.WipeAll` through a registered `Connector`,
+  which is no `Sweeper`: `WipeAll` sweeps a registered `*Backend` or
+  `*VaultBackend`, and otherwise `Sweep` or `Close` wipes them.
+
+### arm-trustzone references
+
+- GlobalPlatform, *TEE Client API Specification* v1.0 (GPD_SPE_007):
+  <https://globalplatform.org/specs-library/tee-client-api-specification/>.
+  Its licence forbids a copy; it is referenced by title and URL only.
+- RFC 9562, *Universally Unique IDentifiers (UUIDs)*: the TA's UUID (version
+  4) and its byte layout in `TEEC_UUID`
+  ([copy](../reference/rfc9562.txt)).
+- Linux, `include/uapi/linux/tee.h`: the TEE subsystem's ioctl interface, at
+  the kernel the fixture pins ([copy](../reference/linux-uapi-tee.h)).
+- trusted-firmware, `tfw_ta.h` and `tfw_vault_ta.h`: the two TAs' interfaces
+  ([copy](../reference/tfw_ta.h), [copy](../reference/tfw_vault_ta.h)); their
+  values are in [engineering](engineering.md#the-arm-trustzone-ta-interfaces).
 
 ## Confidential-VM guest backends
 
@@ -597,7 +900,8 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   at import, and nothing is registered: `main` calls `enclave.Register` with
   the value `New` returned.
 - **The name `sev-snp`** (`amdsev.Name`): the name the backend registers
-  under and the `Backend` field of its errors.
+  under and the `Backend` field of the `*enclave.CapabilityError` its `Import`
+  returns. Its `*GuestError` has no `Backend` field.
 - **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
   `ConfinesProcess()` returns true: `New` succeeded only inside an SNP guest
   the host cannot debug, whose private memory holds the whole process. The
@@ -608,7 +912,7 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
-  `enclave.As[enclave.Confiner]`.
+  a type assertion to `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no SNP guest interface exists, and `New` refuses as it
@@ -689,7 +993,8 @@ waits for a host with Intel TDX, and until then the unit tests run.
   import, and nothing is registered: `main` calls `enclave.Register` with the
   value `New` returned.
 - **The name `tdx`** (`inteltdx.Name`): the name the backend registers under
-  and the `Backend` field of its errors.
+  and the `Backend` field of the `*enclave.CapabilityError` its `Import`
+  returns. Its `*GuestError` has no `Backend` field.
 - **Capabilities, exactly:** `CapabilityConfine` and `CapabilityImport`.
   `ConfinesProcess()` returns true: `New` succeeded only inside a TD the host
   cannot debug, whose private memory holds the whole process. The answer is
@@ -699,7 +1004,7 @@ waits for a host with Intel TDX, and until then the unit tests run.
   `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
-  `enclave.As[enclave.Confiner]`.
+  a type assertion to `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no TDX guest device exists, and `New` refuses as it does
@@ -846,11 +1151,18 @@ func (b *Backend) ConfinesProcess() bool { return true }
 
 // Import satisfies enclave.Importer: the material goes into locked memory
 // inside the TD. A locked-memory handle has ByteAccess, which meets every
-// purpose's contract, so any valid spec is accepted.
+// purpose's contract, so any valid spec is accepted; an AES-256-GCM key
+// that is not 32 bytes is refused, as every Importer refuses a length the
+// algorithm does not take.
 func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
-	if _, err := enclave.NewImportSpec(opts...); err != nil {
+	spec, err := enclave.NewImportSpec(opts...)
+	if err != nil {
 		enclave.Wipe(material)
 		return nil, err
+	}
+	if spec.Algorithm == enclave.AlgorithmAES256GCM && len(material) != 32 {
+		enclave.Wipe(material)
+		return nil, enclave.ErrInvalidImport
 	}
 	if err := ctx.Err(); err != nil {
 		enclave.Wipe(material)
@@ -891,6 +1203,12 @@ func (h *Handle) Freeze() error                         { return h.f.Freeze() }
 
 // As exposes the wrapped enclave, so enclave.As reaches its capabilities.
 func (h *Handle) As(target any) bool { return enclave.As(h.m, target) }
+
+// noCopy makes go vet's copylocks check report a copied Handle.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
 
 var (
 	_ enclave.Importer   = (*Backend)(nil)

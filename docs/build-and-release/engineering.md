@@ -6,8 +6,8 @@
 How a change is built and gated, and how a signed release is cut, verified and
 published. This page is for maintainers. The everyday targets (test, coverage,
 lint, cross-build, the devcontainer) are in
-[CONTRIBUTING.md](../CONTRIBUTING.md#make-targets); this page does not repeat
-them. `make help` lists every target.
+[CONTRIBUTING.md](../../CONTRIBUTING.md#make-targets); this page does not repeat
+them. `make help` lists the documented targets and variables.
 
 The project is developed and published on GitHub, its only forge. The
 release tooling talks to GitHub through a git remote named `dev` and through
@@ -15,16 +15,20 @@ GitHub's REST API (`https://api.github.com`).
 
 ## Design
 
-- **The Makefile is the contract.** CI calls only `make` targets, and every
-  target's logic lives in `scripts/`; a workflow holds no build logic of its
-  own. What passes locally passes in CI.
-- **One toolchain.** Every build and test runs in the devcontainer's
+- **The Makefile is the contract.** The gates are `make` targets, and every
+  target's logic lives in `scripts/`. CI also calls helper scripts directly for
+  the image cache, package selection, disk and cleanup ([below](#ci)). What
+  passes locally passes in CI.
+- **One toolchain.** Most builds and tests run in the devcontainer's
   `toolchain` image (`make docker-run CMD='make test'`), which carries Go and
-  every tool pinned in `scripts/tool-pins.sh` and passes every gate offline.
+  every tool pinned in `scripts/tool-pins.sh`. The build, the unit tests, lint
+  and `make lint-gates` run in it offline; the vulnerability scans, trivy and
+  `make deps-check` need the network, so they do not run under `make
+  docker-run`.
 - **Linux runs the tests.** The BSDs and Windows are build-only: `make
   cross-build` compiles, vets and links the test binaries of every package for
   every `CROSS_TARGETS` entry, and nothing runs there
-  ([test status](memory-enclave/engineering.md#test-status)).
+  ([test status](../memory-enclave/engineering.md#test-status)).
 - **A release is a signed tag on `main`.** The version is explicit, never
   derived. The release commit reaches `main` through a pull request, like any
   other change, and the tag follows the merge. The tag hands off to `release.yml`, which gates the tagged commit
@@ -316,10 +320,9 @@ make consumer-check TAG=vX.Y.Z-alpha
 ### The first public release
 
 The first public release is an alpha, `vX.Y.Z-alpha`, cut from `main` with
-`make release-alpha`. The default number is `v0.13.0-alpha`; the maintainer
-confirms it at the cut. There is no release candidate, no staging week, no
+`make release-alpha`. The first public release was `v0.13.0-alpha`. There is no release candidate, no staging week, no
 `-rc.N` and no plain `vX.Y.Z` for it
-([SPEC release criteria](SPEC.md#release-criteria)).
+([SPEC release criteria](../SPEC.md#release-criteria)).
 
 - The agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`) ship in
   the tag. `make check-releasability` scans them like any tracked file, and
@@ -423,7 +426,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow; offline |
 | `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
-| `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
+| `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](../licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
 ### Aggregates
@@ -435,12 +438,12 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make ci-security` | `gosec gosec-runtimesecret govulncheck govulncheck-runtimesecret modverify` |
 | `make ci-test` | `coverage test-runtimesecret` |
 | `make ci-integration` | Builds the integration image unless the daemon holds it, scans it, and runs every integration suite on it (needs Docker) |
-| `make ci-fast` | `ci-lint ci-security trivy ci-test ci-build`: everything that needs no Docker |
+| `make ci-fast` | `ci-lint ci-security trivy ci-test ci-build`, without Docker. It leaves out `make test-fips` and the `make lint-gates` checks outside `ci-lint` (`check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites`, `licence-check`) |
 | `make ci` | `ci-fast ci-integration` |
 
 The `-runtimesecret` variants build with `GOEXPERIMENT=runtimesecret`
-([key-schedule erasure](sealing/engineering.md#key-schedule-heap-exposure)).
-Which integration test covers which feature: [COVERAGE.md](../test/integration/COVERAGE.md).
+([key-schedule erasure](../sealing/engineering.md#key-schedule-heap-exposure)).
+Which integration test covers which feature: [COVERAGE.md](../../test/integration/COVERAGE.md).
 
 ### SBOM and licences
 
@@ -458,10 +461,10 @@ tests included, with the licence `licensecheck` detects in the module's
 files, and test-only modules marked with component scope `optional`. It
 reads the module cache, so it runs offline wherever the cache holds every
 module's dependencies, as the toolchain image's does. The format is the
-copied [CycloneDX 1.6 schema](reference/README.md#cyclonedx).
+copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx).
 
 `make licence-check` runs `make sbom`, then checks every component's licence
-in those SBOMs against [licence-allowlist](licence-allowlist), whose header
+in those SBOMs against [licence-allowlist](../licence-allowlist), whose header
 gives its format: `licence <SPDX id>` lines (MIT, BSD-2-Clause, BSD-3-Clause,
 Apache-2.0, ISC, MPL-2.0) and `exception` lines, each naming one module,
 its licence, its scope, where it is linked and why, for a dependency outside
@@ -519,8 +522,8 @@ self-hosted `bigdisk` pool, as `CI_RUNNER_POOL` says (Runners, below); a pull
 request from a fork always runs hosted. Off github.com those jobs keep their forge labels (`bigdisk`,
 `ci-gate`).
 
-Every stage of `ci.yml` runs in the devcontainer's toolchain image, built from the commit under test: `make
-docker-build` builds it with the integration image, and the Lint, Lint Gates, Cross-build, Unit tests [runtimesecret] and
+Most stages of `ci.yml` run in the devcontainer's toolchain image, built from the commit under test. The TPM job and the template harness run on the runner, the integration suites in the integration image, and OP-TEE in its fixture image. `make
+docker-build` builds the toolchain image with the integration image, and the Lint, Lint Gates, Cross-build, Unit tests [runtimesecret] and
 Coverage jobs build it alone with `make docker-build-toolchain`. `make
 docker-build-it` builds the integration image alone, under `IT_IMAGE` or its
 content tag (`make -s it-image`) and skipped when the daemon holds that tag; its
@@ -528,7 +531,9 @@ stage starts from the base stage, not the toolchain image, so it never builds
 the toolchain. On
 github.com every job first pulls the toolchain image that `toolchain-image.yml`
 published for its content hash, and builds only when the registry lacks it.
-No job installs Go or a tool on the runner. `scripts/in-toolchain-image.sh`
+Only the TPM job and the template harness install anything on the runner: both
+install Go with `setup-go`, and the TPM job installs `swtpm` and `swtpm-tools`.
+`scripts/in-toolchain-image.sh`
 copies the checkout into a toolchain container, because a bind mount would
 resolve on the daemon's host. The image, Lint Gates, FIPS, integration and
 soak jobs run `scripts/reap-stale-ci-stacks.sh` first, which removes what a
@@ -549,7 +554,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Unit tests [runtimesecret] | PR | `make test-runtimesecret` in the toolchain image, built alone, in parallel with the image job. It skips on a docs-only pull request |
 | Coverage | PR | The test stage as a matrix of shards, one runner each, `fail-fast` off so every shard reports: `make coverage-enclave`, `make coverage-providertest`, `make coverage-backendtest`, `make coverage-memscan` and `make test-backend-modules`, each in the toolchain image with `make test`'s flags, each `coverage-<pkg>` holding its package to `COVERAGE_THRESHOLD`. `make coverage` is unchanged for local use. It skips on a docs-only pull request |
 | Lint Gates | PR | `make lint-gates` in the toolchain image on the runner Preflight selects, beside the Lint job, so lint's wall time is the longer of the two. No `-k`: the first failing gate ends the step. It builds the toolchain image alone, and only when the Makefile defines the target; the gates get no network. On a pull request off the full tier it runs only when a changed file matches `LINT_GATES_PATTERN`. Here the pattern is `.`, which every path matches, so it runs on every pull request. A pattern that cannot be searched skips nothing |
-| Template Harness [hosted, python3] | PR | The template's harness scripts (`testdata/*-tests.py`) through the repository's Go wrappers, on a hosted `ubuntu-latest` runner, which has python3 (the toolchain image has none, so the wrappers skip there). It installs Go from `go.mod` with `setup-go` and runs `go test -count=1 -v $TEMPLATE_HARNESS_TEST` with `CI_REQUIRE_PYTHON3=1`, under which a wrapper that finds no python3 fails instead of skipping; it also fails when python3 is missing, when a wrapper still reports a python3 skip, or when the pattern matches no test. An empty `TEMPLATE_HARNESS_TEST` fails the job; here it is `none`, so the job prints that and passes. `make lint-gates` runs the same scripts with python3 (`check-ci-python-suites`). It skips on a docs-only pull request |
+| Template Harness [hosted, python3] | PR | The template's harness scripts (`testdata/*-tests.py`) through the repository's Go wrappers, on a hosted `ubuntu-latest` runner. It installs Go from `go.mod` with `setup-go` and runs `go test -count=1 -v $TEMPLATE_HARNESS_TEST` with `CI_REQUIRE_PYTHON3=1`, under which a wrapper that finds no python3 fails instead of skipping; it also fails when python3 is missing, when a wrapper still reports a python3 skip, or when the pattern matches no test. An empty `TEMPLATE_HARNESS_TEST` fails the job; here it is `none`, so the job prints that and passes. `make lint-gates` runs the same scripts with python3 (`check-ci-python-suites`). It skips on a docs-only pull request |
 | Gitleaks [pull request diff] | diff | `gitleaks` at a pinned release, its SHA-256 checked, on a hosted `ubuntu-latest` runner (`batch` off github.com) with a read-only token. It scans only the commits the pull request adds, or on `merge_group` the queue's base to head, and fails on a finding. It runs on `pull_request` and `merge_group` only; CI Gate requires it there and accepts its skip on any other event |
 | FIPS | full | `make test-fips` in the toolchain image |
 | Integration | full | `make ci-integration` on the runner Preflight selects: the user-namespace, default and FIPS strict suites, on one scanned integration image |
@@ -660,20 +665,8 @@ Preflight's selection step from `ci.yml` against a stub Actions API: forks, a
 deleted fork, the balance between the pools and each lookup failure, and the
 two-way overflow.
 
-**PR wall time.** Measured on 2026-12-13 from the public Actions API: the
-`ci.yml` runs with event `pull_request`, first attempts that finished green,
-timed from the run's `created_at` to its `updated_at`. The 20 such runs from
-2026-12-09 05:11Z to 23:23Z had a median wall time of 29.8 minutes, most of it
-spent queued for a hosted runner. The last 20, from 2026-12-11 01:18Z to
-2026-12-12 20:45Z, had a median of 11.7 minutes, under half. The job-level
-view of the same runs (each job's queued and running time from its
-`started_at`, `created_at` and `completed_at`) gives a median of 10.6 minutes
-from run start to the last job's end, with the longest queued job at 2.2
-minutes and the longest job at 6.8 minutes: the critical path is now the work,
-not the queue. The gap closed through the job scoping and runner placement
-already on `main`; the workflow needed no further change for it. Running the
-OP-TEE job on a pull request adds work only to a pull request that changes an
-OP-TEE path.
+The OP-TEE job runs on a pull request only when it changes an OP-TEE path, so
+it adds no work to any other pull request.
 
 A draft pull request runs no CI: Preflight holds the run (verdict `held`,
 with a hold reason that starts `draft`) and every job but CI Gate skips.
@@ -761,10 +754,9 @@ because its stages run in the toolchain image, where the pinned tools are on
 ## Maintenance
 
 Dependency updates and CI configuration are one standing row of
-[SPEC.md](SPEC.md): the maintenance row. It never closes and gates no
+[SPEC.md](../SPEC.md): the maintenance row. It never closes and gates no
 release. Its acceptance is that no dependency or CI branch lives outside it;
-that is a property of the forge, checked on every coordination pass, and no
-test in the tree reads it.
+that is a property of the forge, and no test in the tree reads it.
 
 ### The standing branch
 
@@ -797,7 +789,7 @@ security bump goes before anything else, alone.
 
 A changelog fragment goes with a batch only where callers can see the change
 (a raised minimum Go version, a root dependency change, a security bump), by
-the [fragment rules](../CONTRIBUTING.md#changelog-fragments). A CI or docs
+the [fragment rules](../../CONTRIBUTING.md#changelog-fragments). A CI or docs
 batch gets none.
 
 ### Dependabot
@@ -951,11 +943,15 @@ rules.
 | `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
-| `release-verify.sh`, `consumer-check.sh` | The [post-tag targets](#post-tag-targets) |
 | `verify-pr.sh`, `go-pkgs.sh` | `make verify-pr`'s steps, in order, stopping at the first failure; the packages a `GO_TEST_PKGS` or `GO_LINT_PKGS` selection names, per module |
 | `sbom.sh`, `licence-check.sh` | `make sbom` and `make licence-check` ([above](#sbom-and-licences)) |
 | `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
 | `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`) |
+| `assert-build-tags.sh` | Fails when a `GO_BUILD_TAGS` tag changes no selected file |
+| `in-toolchain-image.sh` | Runs a command in the toolchain image against a copy of the checkout, within the job slot's CPU and memory bounds |
+| `project-scripts_test.sh` | `make check-project-scripts`: the tests of `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh`, `release-verify.sh` and `verify-pr.sh`, on stub tools |
+| `reap-stale-ci-stacks.sh` | CI only: removes this repository's stale CI stacks, containers and unleased images on the runner host |
+| `trim-ci-caches.sh` | CI only: removes the largest unused CI cache volume while the total exceeds the cap; never fails the job |
 | `spec-roadmap-check.py` | CI only: the Lint job's check that `docs/SPEC.md` and `ROADMAP.md` agree |
 | `ci-affected.py`, `ci-budget.py`, `ci-free-disk.sh`, `ci-image-history.sh`, `ci-mask-lan.sh`, `apk-mirror.sh` | CI only, from the CI template: the pull request package selection and its audit; the `ci-budget.yml` measure; free a hosted runner's disk when it is short; fail on an image whose history or config carries a private address; mask the runner's internal hosts; fetch Alpine packages through a package cache when the build has one |
 
@@ -972,6 +968,6 @@ rules.
 | `tag … already exists on dev` | Versions only move forward; pick the next one |
 | `curl`/`jq is required` | Install it; `make check-scripts` needs `jq` too |
 | `FORGE_* is unset` or refused | Set all three; the token and URL are checked for characters a token or URL does not carry |
-| The unit suite fails at startup | `RLIMIT_MEMLOCK` or `/proc` is missing ([unit-test prerequisites](../CONTRIBUTING.md#unit-test-prerequisites)) |
+| The unit suite fails at startup | The soft `RLIMIT_MEMLOCK` is below 2 MiB (or, with `CAP_IPC_LOCK`, the hard one) ([unit-test prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)) |
 | `devcontainer: docker is required` | The devcontainer and integration targets need Docker; `make ci-fast` does not |
 | CI Gate fails on a skipped job | A PR-tier job was skipped, or a full- or nightly-tier job in a run that selected its tier |

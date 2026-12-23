@@ -16,19 +16,86 @@ today. A sealer can keep its keys in a backend
 
 None for locked memory: it is always registered, under
 `enclave.LockedMemoryBackendName` (`"locked-memory"`). A hardware backend needs
-its module and the hardware.
+its module and the hardware. Go 1.27.5 or later.
+
+## Install
+
+```sh
+go get github.com/jeremyhahn/go-enclave
+```
+
+The root module holds locked memory and linux-secretmem. Each hardware backend
+is its own module, installed by its own `go get` line (see its section below).
+
+## Run it on any host
+
+This program lists the registered backends, lets `Detect` pick one, looks up
+locked memory by name, and opens and destroys one enclave. It needs no
+hardware:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	if err := run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context) error {
+	fmt.Println("registered:", enclave.BackendNames())
+
+	backend, results := enclave.Detect(ctx)
+	for _, r := range results {
+		fmt.Printf("probed %s: rank %d, err %v\n", r.Backend, r.Rank, r.Err)
+	}
+	fmt.Println("detected:", backend.Name())
+
+	named, err := enclave.Lookup(enclave.LockedMemoryBackendName)
+	if err != nil {
+		return err
+	}
+	fmt.Println("looked up:", named.Name())
+
+	h, err := enclave.NewMemory([]byte("example key material")) // wipes the slice
+	if err != nil {
+		return err
+	}
+	fmt.Printf("handle from %s, %d bytes\n", h.Backend().Name(), h.Size())
+	return h.Destroy()
+}
+```
+
+`go run .` prints:
+
+```text
+registered: [locked-memory]
+probed locked-memory: rank 0, err <nil>
+detected: locked-memory
+looked up: locked-memory
+handle from locked-memory, 20 bytes
+```
 
 ## Register a backend and select it by name
 
 Nothing registers itself. Construct the backend in `main` and register it, so
-configuration can name it:
+configuration can name it. With a hardware module, here
+[intel-tdx](#intel-tdx), which works only inside a TDX trust domain:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)
 if err != nil {
 	return err
 }
-b, err := inteltdx.New(a) // a hardware backend module, registered as "tdx"
+b, err := inteltdx.New(a) // registered as "tdx"; refuses outside a TD
 if err != nil {
 	return err
 }
@@ -47,7 +114,9 @@ if err != nil {
 To let go-enclave pick instead of configuration, call `enclave.Detect(ctx)`
 after registering: it selects the most secure registered backend this host
 can run, locked memory when no other can
-([backend detection](../backend-detection/user.md)).
+([backend detection](../backend-detection/user.md)). `Detect` considers only
+a backend that is a `Prober`. The amd-sev-snp and intel-tdx backends are not,
+so `Detect` never selects them: select them by name.
 
 ## Ask what a handle can do
 
@@ -91,9 +160,9 @@ Run the conformance suite from your backend's tests:
 
 `github.com/jeremyhahn/go-enclave/backends/armtrustzone` reaches OP-TEE on
 Arm through the Linux TEE driver (`/dev/tee0`), in pure Go
-([design](arm-trustzone-design.md)). It needs Linux, an OP-TEE kernel driver
-and the trusted application whose interface the design describes
-([The TA interface](arm-trustzone-design.md#the-ta-interface)); elsewhere
+([design](architecture.md#arm-trustzone)). It needs Linux, an OP-TEE kernel driver
+and the trusted application whose interface engineering describes
+([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
 `Connect` returns `*armtrustzone.PlatformError`. Its handles are byte-access memory
 enclaves filled from the TEE's random number generator:
 
@@ -161,7 +230,10 @@ The vault's boundary is the service account: every process in the group can
 list and fetch the group's items. Binding items to one executable waits on
 the Linux TEE core, which refuses the application logins today.
 `enclave.WipeAll` does not reach vault items; `Sweep` (which never waits) or
-`Close` wipes them.
+`Close` wipes them. The vault TA ships from trusted-firmware `v0.5.2-alpha`;
+the test fixture is pinned to `v0.4.2-alpha`, which has no vault TA, so the
+vault path has run only against the fake TEE
+([vault storage](architecture.md#arm-trustzone-vault-storage)).
 
 ### Seal keys with the TA
 
@@ -198,7 +270,9 @@ what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
 `CapabilityImport`. `New` returns `enclave.ErrAllocatorNotConstructed` for a
 nil allocator. It registers under `amdsev.Name`, `"sev-snp"`, which is
-also the `Backend` field of its errors. Construct it in `main` and register it:
+also the `Backend` field of the `*enclave.CapabilityError` its `Import` returns.
+Install it with `go get github.com/jeremyhahn/go-enclave/backends/amdsev`.
+Construct it in `main` and register it:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)
@@ -242,7 +316,9 @@ process inside an Intel TDX trust domain, a TD ([design](architecture.md#intel-t
 handles are the root's locked-memory enclaves, drawn on the allocator you give
 it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true. It is also an `enclave.Importer`. Construct it in `main` and
-register it; it registers under `inteltdx.Name`, `"tdx"`:
+register it; it registers under `inteltdx.Name`, `"tdx"`, which is also the
+`Backend` field of the `*enclave.CapabilityError` its `Import` returns. Install
+it with `go get github.com/jeremyhahn/go-enclave/backends/inteltdx`:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)
@@ -301,6 +377,13 @@ claims confinement. Attestation and confidential-VM sealing are go-xkms's
 | `*inteltdx.GuestError` `Op` `reporttype`, cause `*inteltdx.ReportTypeError` | The report's `REPORTTYPE.TYPE` is not `0x81`; `Type` carries the byte it has. The device answered for something other than a TD. |
 | `*inteltdx.GuestError` `Op` `attributes` (`inteltdx.ErrDebugTD`, `*inteltdx.AttributesError`) | The TD was launched with the `DEBUG` attribute, so the host's VMM can read its memory. `Attributes` carries the field; launch the TD with debugging off. |
 | `*inteltdx.GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux TD can run it. |
+
+## Test it
+
+Contributors run `make test-backends` and `make integration-test-backends`
+(Docker) for this feature, `make test-backend-modules` for the backend
+modules' unit tests, and `make integration-test-amd-sev`, as root on an AMD
+SEV host, for the `amdsev` hardware run.
 
 ## Upgrading
 
