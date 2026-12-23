@@ -94,6 +94,11 @@ check('[ "${GITHUB_REF:-}" = refs/heads/main ] || die' in g, "S7 publish refuses
 check(g.index("trivy image") < g.index("docker push") and g.index("ci-image-history.sh") < g.index("docker push"),
       "S8 the scan and the history check come before the push")
 
+# toolchain-image v2.1: no npm in the final stage unless a step runs it; a
+# scanner finding is fixed or the scan fails, never an ignore entry.
+check(WF.startswith("# toolchain-image: v2.1 ") and "carries no npm unless a\n# job step runs npm" in WF
+      and "fixed or the scan fails: never a .trivyignore entry" in WF, "N1 toolchain-image v2.1 states the npm rule")
+
 if failures:
     print(f"{len(failures)} FAILED")
     sys.exit(1)

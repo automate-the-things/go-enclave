@@ -93,9 +93,16 @@ def main():
           and re.search(r"\n  INTEGRATION_PATTERN: '[^'\n]+'\n", text) is not None,
           "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN is a non-empty pattern (CUSTOMIZE)")
     diff = pre and re.search(r"integration_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
+    # v1.84.0, v1.86.0: one more place sets it false, on a pull request under
+    # the queue whose diff is docs-only, misses CODE_PATTERN or holds only docs
+    # and CI_COMPONENTS files, and nothing else does. CUSTOMIZE: this
+    # repository's ci.yml states MERGE_QUEUE in the condition itself.
+    v184 = ('          if [ "$MERGE_QUEUE" = true ] && { [ "$docs_only" = true ] || [ "$code_paths" = false ]'
+            ' || [ "$go_paths" = false ]; }; then\n            integration_paths=false\n          fi\n')
     check(diff is not None and diff.group(1).lstrip().startswith('if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then')
-          and diff.group(1).count("integration_paths=false") == 1,
-          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern")
+          and diff.group(1).count("integration_paths=false") == 1
+          and pre.group(1).count(v184) == 1 and pre.group(1).count("integration_paths=false") == 2,
+          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern, or (v1.84.0) on a pull request diff that is docs-only, code-less or component-only")
     check('elif [ "$3" = full ] && [ "${PULL}" = true ] && [ "${INTEGRATION_SEL}" != true ]; then' in text,
           "M24b CI Gate passes a skipped full job only on a pull request without integration paths")
 
