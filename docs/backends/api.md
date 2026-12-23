@@ -24,6 +24,8 @@ a peer choose where the process keeps its keys.
 | Open sealed material into a backend | `Sealed.OpenIn(ctx, b) (Handle, error)`: see [sealing/api.md](../sealing/api.md) | N/A |
 | Test a handle for a capability | `ba, ok := h.(enclave.ByteAccess)` (likewise `Freezer`, `Deriver`, `AEAD`, `crypto.Signer`, `crypto.Decrypter`) | N/A |
 | Test a backend for a capability | `imp, ok := b.(enclave.Importer)` (likewise `Sweeper`, `Confiner`, `Prober`) | N/A |
+| Use a handle's capability | `d.Derive(ctx, info, n)` on a `Deriver`; `a.NonceSize()`, `a.Overhead()`, `a.Seal(...)`, `a.Open(...)` on an `AEAD`; `at.Attest(ctx, nonce)` on an `Attester`: see [engineering.md](engineering.md#interface-signatures) | N/A |
+| Ask whether a backend confines this process | `c.ConfinesProcess() bool` on a `Confiner` | N/A |
 | Rank a backend and probe the host for it | `p.Rank() int`, `p.Probe(ctx) error` on a `Prober`; `enclave.Detect` compares them: see [backend-detection/api.md](../backend-detection/api.md) | N/A |
 | Test for attestation, on either | `a, ok := h.(enclave.Attester)` (key evidence) or `a, ok := b.(enclave.Attester)` (platform evidence) | N/A |
 | Import with a purpose | `imp.Import(ctx, material, enclave.WithPurpose(p), enclave.WithAlgorithm(a))`; a backend resolves the set with `enclave.NewImportSpec(opts...)` | N/A |
@@ -39,14 +41,16 @@ Interfaces: `Handle`, `Backend`, `ByteAccess`, `Freezer`, `Deriver`, `AEAD`,
 `Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`,
 `ImportSpec`, `ImportOption`, `Purpose` (`PurposeMaterial`,
 `PurposeWrappingKey`, `PurposeDataKey`), `Algorithm` (`AlgorithmAES256GCM`),
-`Capability` (`CapabilityBytes` … `CapabilityConfine`, `CapabilityProbe`),
+`Capability` (`CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`,
+`CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`,
+`CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityProbe`),
 `LockedMemoryBackendName`. Functions: `WithPurpose`, `WithAlgorithm`,
 `NewImportSpec`, `DefaultBackend`, `Register`, `Lookup`, `BackendNames`, `As`.
 Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`),
 `ErrBackendExists` (`*BackendExistsError`), `ErrInvalidBackend`,
 `ErrCapabilityUnsupported` (`*CapabilityError`), `ErrInvalidImport`,
 `ErrInvalidNonce`, `ErrAEADAuthentication`, `ErrCleanupFailed`
-(`*CleanupError`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
+(`*CleanupError`, with the fields `Failure` and `Causes`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
 backend's handles ([memory-enclave](../memory-enclave/api.md#errors)).
 
 The nested module `backends/armtrustzone` adds, beside `Connect`,
@@ -83,15 +87,16 @@ with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
 
 The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
-`ErrSNPGuestUnavailable` (`*GuestError`), `ErrWrongProvider`
-(`*ProviderError`), `ErrReportRefused` (`*ReportError`) and `ErrDebugPolicy`
-(`*PolicyError`). Its contract is in
+`ErrSNPGuestUnavailable` (`*GuestError`: `Path`, `Op`, `Cause`, `Next`),
+`ErrWrongProvider` (`*ProviderError`: `Provider`), `ErrReportRefused`
+(`*ReportError`: `Status`, `Size`) and `ErrDebugPolicy` (`*PolicyError`:
+`Policy`). Its contract is in
 [engineering.md](engineering.md#amd-sev-snp).
 
 The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
 `New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
-`ErrTDXGuestUnavailable` (`*GuestError`) and `ErrDebugTD`
-(`*AttributesError`). A `*ReportTypeError` is the cause of a `*GuestError`
+`ErrTDXGuestUnavailable` (`*GuestError`: `Op`, `Path`, `Cause`) and
+`ErrDebugTD` (`*AttributesError`: `Attributes`). A `*ReportTypeError` (`Type`) is the cause of a `*GuestError`
 when the report is not a TDX report. Its contract is in
 [engineering.md](engineering.md#intel-tdx).
 
