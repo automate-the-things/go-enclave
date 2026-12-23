@@ -58,3 +58,26 @@ the freeze and after it.
 
 The [architecture](architecture.md) says how the freeze is switched on; the
 [engineering](engineering.md) page says how to run each guard.
+
+## Pin and check a release
+
+Pin a release by its tag:
+
+```sh
+go get github.com/jeremyhahn/go-enclave@<tag>                  # for example @v0.12.0-alpha
+go get github.com/jeremyhahn/go-enclave/backends/amdsev@<version>
+```
+
+A backend module's version is the part of its tag after the module path:
+`backends/tpm/v0.13.0-alpha` is `@v0.13.0-alpha`. Go 1.27.5 or later.
+
+Contributors run the guards by hand from a clone:
+
+| Command | Runs |
+|---|---|
+| `make lint-gates` | The exported-API diff, with the repository's other gates |
+| `make test-public-surface-stability` | This feature's unit tests |
+| `make consumer-check TAG=<tag>` | The consumer check of the root release `<tag>`; add `MODULE=backends/<m>` for a backend module |
+
+On a good release `make consumer-check` ends with
+`consumer-check: github.com/jeremyhahn/go-enclave@<tag> builds and runs in a fresh consumer`.

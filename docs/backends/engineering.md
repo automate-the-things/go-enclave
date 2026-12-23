@@ -210,8 +210,11 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
    it.
 7. **A missing capability is refused, not substituted.** An operation that
    needs a capability returns a `*CapabilityError` naming the backend and the
-   capability before it does anything else, and never falls back to another
-   backend.
+   capability, and never falls back to another backend. A capability of the
+   backend or of the source handle is refused before the operation does
+   anything else. A capability of the handle `Import` returns (`ByteAccess`
+   for `OpenIn`, `AEAD` for a sealer's keys) can only be checked after
+   `Import`: that handle is destroyed and the operation refused.
 
 ## Error semantics
 
@@ -219,8 +222,10 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 |---|---|---|
 | `*BackendNotRegisteredError` | `Lookup` | `ErrBackendNotRegistered`; `Name` is the name asked for. |
 | `*BackendExistsError` | `Register` | `ErrBackendExists`; `Name` is the taken name. |
-| `ErrInvalidBackend` | `Register` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
+| `ErrInvalidBackend` | `Register`, `NewSealer` with `WithBackend`, and `OpenIn` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
 | `*CapabilityError` | `NewSealer` with `WithBackend`, `OpenIn` and `SealFrom`: operations that need a capability | `ErrCapabilityUnsupported`; `Backend` and `Capability` name what was missing. |
+| `ErrInvalidImport` | `NewImportSpec` and `Importer.Import`; `OpenIn` returns an importer's as it is | Itself: the options, or the material's length for the algorithm, were refused. |
+| `*CleanupError` | A sealer operation, `OpenIn` included, after a handle it no longer needed refused its `Destroy`, or a cleanup failed beside another failure | `ErrCleanupFailed`; `Failure` and `Causes` as the table above says. |
 
 Texts are the sentinel's, then the detail with every name quoted
 (`strconv.Quote`), so a hostile name cannot forge a log line. Match with
@@ -271,7 +276,7 @@ checks, what it returns and how its own tests run are in
 The nested module `backends/armtrustzone` requires the released root
 (`v0.13.0-alpha`) and `golang.org/x/sys`, with no `replace` or `go.work`; the
 root module never requires it
-([design](arm-trustzone-design.md#a-nested-module)). The other nested backend
+([a nested module](architecture.md#a-nested-module)). The other nested backend
 modules, `backends/amdsev`, `backends/inteltdx` and `backends/tpm`, require
 the same released root the same way. The `amdsev` and `inteltdx` contracts,
 their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
@@ -282,7 +287,7 @@ their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
 |---|---|
 | `Name` | `"arm-trustzone"`, the `Backend` and `Connector` name. |
 | `Connect(endpoint string, opts ...Option) (*Backend, error)` | Opens the TEE device, checks `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session to TA `23751b49-3a76-4e49-b63c-e5853742fa1f` and probes it; closes everything on failure. With `WithVaultGroup`, also opens the vault session; without it, none. Off Linux, `*PlatformError` before any I/O. |
-| `WithVaultGroup(gid uint32) Option` | The dedicated vault group. Before any session opens, `Connect` reads `/etc/group` and `/etc/passwd` and refuses with `*VaultGroupError` unless the effective uid's account is the group's only member, by the member list of every group record with `gid` and by primary gid; a missing group or an unreadable database is a refusal. Only the local files are read, not NSS sources (LDAP, sssd). It then opens a `GROUP`-login session as `gid` to the vault TA `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` and accepts only GET_INFO version 1 with flags 0. Never the effective gid by default ([design](arm-trustzone-design.md#decisions), decision 4). |
+| `WithVaultGroup(gid uint32) Option` | The dedicated vault group. Before any session opens, `Connect` reads `/etc/group` and `/etc/passwd` and refuses with `*VaultGroupError` unless the effective uid's account is the group's only member, by the member list of every group record with `gid` and by primary gid; a missing group or an unreadable database is a refusal. Only the local files are read, not NSS sources (LDAP, sssd). It then opens a `GROUP`-login session as `gid` to the vault TA `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` and accepts only GET_INFO version 1 with flags 0. Never the effective gid by default ([decision 4](architecture.md#arm-trustzone-decisions)). |
 | `Backend.Rank()`, `Backend.Probe(ctx)` | `Prober`: rank 2, above secretmem; `Probe` invokes GET_INFO (0x1) and accepts only interface version 1 with flags 0. |
 | `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A cancelled `ctx` issues `TEE_IOC_CANCEL` and returns `ctx.Err()`; on any failure the handle is destroyed. `Close` leaves the handle usable by design: its bytes are in normal-world locked memory, not in the TA, so they outlive the sessions. Destroying Random handles in `Close`, or tracking them with weak references, was not done because it changes what callers see. Their locked pages stay until the caller's `Destroy`, a `Sweep`, or process exit. |
 | `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
@@ -290,10 +295,10 @@ their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
 | `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many a call in flight kept. Never waits, under any `ctx`; an item whose wipe finds the vault session busy counts as held. `enclave.WipeAll` does not reach vault items: call `Sweep` or `Close`. |
 | `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each and waiting for the vault session within the wipe bound, then closes the sessions and the device; idempotent; afterwards every call that reaches the TA, `Import` and a second `Close` return `ErrBackendClosed`, and `Sweep` returns `0, nil`. |
 | `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |
-| `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([design](arm-trustzone-design.md#keyprotector)). |
+| `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([the KeyProtector](#the-arm-trustzone-keyprotector)). |
 | `OriginAPI` … `OriginTrustedApp` | The GP return origins a `SessionError` or `CommandError` reports. |
 
-Shared memory follows the [trust boundary](arm-trustzone-design.md#trust-boundary):
+Shared memory follows the [trust boundary](architecture.md#arm-trustzone-trust-boundary):
 with the driver's `TEE_GEN_CAP_REG_MEM` the handle's own pages are
 registered (`TEE_IOC_SHM_REGISTER`) and the TA writes into them; otherwise
 driver memory (`TEE_IOC_SHM_ALLOC`, `mmap`) is copied from per chunk and
@@ -322,29 +327,204 @@ The vault boundary is the service account: under `GROUP` login every
 process in the vault group can list and fetch the group's items. Binding
 items to one executable waits on the Linux TEE core accepting the
 application logins, which it refuses today with `EINVAL`
-([trust boundary](arm-trustzone-design.md#trust-boundary)).
+([trust boundary](architecture.md#arm-trustzone-trust-boundary)).
 
-Unit tests cover the struct layouts, offsets and ioctl numbers against
-`tee.h`, the `TEEC_UUID` byte order, the chunk plan, the `n < 1` refusal,
-GET_INFO's acceptance, and `Connect` on a missing device and off Linux. The
-`KeyProtector`'s transport runs against a fake TEE driver
-(`faketee_linux_test.go`) that replaces the client's driver calls in an
-ordinary `go test`
-([design](arm-trustzone-design.md#testing-without-the-fixture)). The fake
-proves the client's handling of the driver ABI. It does not stand in for the
-TEE in conformance: `conformance_optee_test.go` (tag `optee`) registers the
-backend and runs `backendtest.TestBackend` with the probe and an `rng` handle
-case, and `providertest.TestProvider` against the `KeyProtector`, on OP-TEE
-at `GO_ENCLAVE_OPTEE_ENDPOINT`. `make integration-test-arm-trustzone` runs it
-in the fixture's guest, then `BenchmarkOpenUseClose` and `BenchmarkAccess`
-(same file and tag), which report `ops/s` and `ns/access` for open/use/close
-cycles and for one GET_RANDOM on an open session; a benchmark failure fails
-the target. Their body is `bench_test.go`, and `TestBenchHarness_Fake` runs
-it once against the fake in the untagged build, as a check of the harness,
-not a measurement. Fixture figures are not hardware figures
-([design](arm-trustzone-design.md#benchmark)). `make lint-go`, `tidy-check`, `govulncheck`,
-`test-backend-modules` and `cross-build` run in the module (`BACKEND_MODULES`);
-`make coverage` runs its tests but does not measure its coverage.
+### The arm-trustzone TA interfaces
+
+Both TAs are built outside this repository. The TA that serves `Random` and
+the `KeyProtector` is fixed by its header `tfw_ta.h`
+([copy at v0.5.2-alpha](../reference/tfw_ta.h)) at the release the fixture
+pins (`TRUSTED_FIRMWARE_TAG` in
+[`scripts/tool-pins.sh`](../../scripts/tool-pins.sh)):
+
+| Item | Value | Parameters |
+|---|---|---|
+| UUID | `23751b49-3a76-4e49-b63c-e5853742fa1f` (RFC 9562, version 4) | – |
+| `GET_INFO` | `0x00000001` | param 0 `VALUE_OUTPUT`: `a` the interface version, `b` the flags |
+| `GET_RANDOM` | `0x00000002` | param 0 `MEMREF_OUTPUT`: 1 to 4096 bytes |
+| `SEAL` | `0x00000003` | param 0 `MEMREF_INPUT`: plaintext; param 1 `MEMREF_INPUT`: associated data, may be empty; param 2 `MEMREF_OUTPUT`: the sealed blob |
+| `UNSEAL` | `0x00000004` | param 0 `MEMREF_INPUT`: the sealed blob; param 1 `MEMREF_INPUT`: associated data; param 2 `MEMREF_OUTPUT`: the plaintext |
+| Interface version | `1` | – |
+| Info flags | `0` | – |
+| Random size | `1` to `4096` | – |
+
+SEAL and UNSEAL return `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the size
+they needed in param 2's size; UNSEAL returns `TEE_ERROR_MAC_INVALID`
+(`0xFFFF3071`) for a tampered blob. A TA release without SEAL answers it as
+it answers any command it does not define.
+
+The client accepts only interface version 1 with flags 0, at `Connect` and in
+`Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
+by an older client.
+
+The vault TA, added at trusted-firmware `v0.5.2-alpha`, has its own header
+`tfw_vault_ta.h` ([copy at v0.5.2-alpha](../reference/tfw_vault_ta.h)). The
+client drives its `GET_INFO`, `STORE`, `FETCH` and `WIPE`, and sends no
+`LIST`, `MAINT_STATS` or `MAINT_WIPE_ALL`. What the published interface
+settles is in [vault storage](architecture.md#arm-trustzone-vault-storage).
+
+| Item | Value | Parameters |
+|---|---|---|
+| UUID | `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` (RFC 9562, version 4) | – |
+| Logins | `GROUP`, `APPLICATION`, `USER_APPLICATION`, `GROUP_APPLICATION`; any other answers `TEE_ERROR_ACCESS_DENIED` | open session takes no parameter |
+| `GET_INFO` | `0x00000001` | param 0 `VALUE_OUTPUT`: `a` the interface version, `b` the flags |
+| `STORE` | `0x00000002` | param 0 `MEMREF_INPUT`: the bytes; param 1 `MEMREF_OUTPUT`: the handle |
+| `FETCH` | `0x00000003` | param 0 `MEMREF_INPUT`: the handle; param 1 `MEMREF_OUTPUT`: the bytes |
+| `WIPE` | `0x00000004` | param 0 `MEMREF_INPUT`: the handle |
+| `LIST` | `0x00000005` | param 0 `MEMREF_OUTPUT`: the caller's handles |
+| `MAINT_STATS` | `0x00000101` | param 0 `VALUE_OUTPUT`: `a` items, `b` bytes, all clients; maintenance identity only |
+| `MAINT_WIPE_ALL` | `0x00000102` | param 0 `VALUE_OUTPUT`: `a` items wiped; maintenance identity only |
+| Interface version | `1` | – |
+| Info flags | `0` | – |
+| Item size | `1` to `4096` | – |
+| Handle | 16 random bytes | – |
+
+### The arm-trustzone KeyProtector
+
+`(*Backend).KeyProtector()` returns an `enclave.KeyProtector` and
+`enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL on the
+key and `Unprotect` runs UNSEAL on the blob. The key the blob is sealed under
+lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
+
+- **Associated data.** Both commands carry the fixed ASCII label
+  `go-enclave v1 TrustZone KeyProtector`, so a blob the TA sealed for another
+  client never opens as a go-enclave key.
+- **SEAL's output.** The output buffer starts at `len(key) + 64` bytes. On
+  `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
+  and refused above 4096 bytes. Any other failure, or a reported size of zero
+  or above the buffer, is a `*CommandError` (`ErrCommandFailed`).
+- **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
+  registers `key`'s pages, the TA writes into the caller's `key` directly.
+  Otherwise, a registration the driver refuses included, the plaintext lands
+  in driver shared memory, is copied into `key` when its size is `len(key)`,
+  and the shared memory is wiped.
+- **Error mapping.** On UNSEAL, `TEE_ERROR_MAC_INVALID`,
+  `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`), `TEE_ERROR_SHORT_BUFFER` and a
+  plaintext of a length other than `len(key)` all match
+  `enclave.ErrSealedAuthentication`. So do an empty blob, a blob above 4096
+  bytes and an empty `key`, which are refused before the TA is called. Any
+  other result, `TEE_ERROR_BAD_PARAMETERS` among them, is a `*CommandError`.
+  Driver failures are a `*DeviceError`, and a closed backend is
+  `ErrBackendClosed`. `key` is zeroed on every failure.
+
+It meets the [provider contract](../sealing/engineering.md#provider-contract):
+
+- UNSEAL authenticates every blob.
+- `Unprotect` writes exactly `len(key)` bytes into the caller's `key`.
+- `Protect` keeps no key, and its copy in driver shared memory is wiped.
+- The blob is copied, never kept or changed.
+- An ended context is refused before the TA is called, and one ending during
+  the call cancels it.
+- Infrastructure failures are the backend's own typed errors.
+- Concurrent calls are serialized by the session lock.
+- `Health` returns nil without blocking: a failure to reach the TA is
+  reported by the call that needs it.
+
+A blob opens only on the device and TA that sealed it.
+
+### Testing arm-trustzone without the fixture
+
+The client reaches the kernel through a small driver seam: open, ioctl,
+shared-memory register, mmap, munmap and close. An ordinary `go test`
+replaces it with a fake TEE driver (`faketee_linux_test.go`) whose TA seals
+with AES-GCM and whose vault keeps items. The fake runs the provider suite,
+the parameter wiring of SEAL and UNSEAL, the short-buffer retry, tampered
+blobs, cancellation, and `backendtest` over vault handles. It runs each with
+registered memory and with driver shared memory, and fails if any shared
+memory or session outlives the call. The fake proves the client's handling
+of the driver ABI; it does not stand in for the TEE in conformance.
+
+Other unit tests check the ioctl struct layouts, offsets and numbers against
+the pinned [`tee.h`](../reference/linux-uapi-tee.h), the `TEEC_UUID` byte
+order of [RFC 9562](../reference/rfc9562.txt), the chunk plan, the `n < 1`
+refusal, GET_INFO's acceptance, and `Connect` on a missing device and off
+Linux.
+
+### arm-trustzone conformance on OP-TEE
+
+Conformance runs against a real OP-TEE secure world.
+`conformance_optee_test.go` (build tag `optee`) connects to
+`GO_ENCLAVE_OPTEE_ENDPOINT` and runs:
+
+- `TestBackendConformance_OnOPTEE`: `backendtest.TestBackend` with the probe
+  and a random-filled handle case;
+- `TestKeyProtectorConformance_OnOPTEE`: `providertest.TestProvider` against
+  the `KeyProtector`.
+
+`make integration-test-arm-trustzone` builds the test as a static
+`linux/arm64` binary with `CGO_ENABLED=0`, shares it with the guest of the
+pinned OP-TEE fixture (TF-A, OP-TEE OS and Linux on QEMU `virt`), and runs it
+there. The fixture image is pinned by digest (`OPTEE_FIXTURE_IMAGE` in
+[`scripts/tool-pins.sh`](../../scripts/tool-pins.sh)), so CI uses its prebuilt
+stack and never builds it. A missing endpoint fails the run; it never skips.
+The pinned fixture carries no vault TA, so conformance over vault handles on
+OP-TEE waits on the fixture image that does
+([vault storage](architecture.md#arm-trustzone-vault-storage)).
+
+### SEAL on the pinned TA
+
+GET_INFO cannot tell whether a TA has SEAL: a TA reports interface version 1
+and flags 0 with SEAL and without it, and no error code proves SEAL absent,
+since a TA with SEAL can answer `TEE_ERROR_BAD_PARAMETERS` to a malformed SEAL
+call and to an unknown command alike. The fixture therefore declares it in
+`GO_ENCLAVE_OPTEE_SEAL`:
+
+| Value the test sees | Behavior of `TestKeyProtectorConformance_OnOPTEE` on a SEAL error |
+|---|---|
+| empty or `required` | Fails. |
+| `absent:<release>` | Skips on `TEE_ERROR_BAD_PARAMETERS` or `TEE_ERROR_NOT_SUPPORTED` from SEAL, only when `<release>` is `v0.4.2-alpha` (`opteeSealAbsentRelease`), the pinned release, which does not have SEAL and UNSEAL. Fails otherwise. `v0.5.2-alpha`'s [`tfw_ta.h`](../reference/tfw_ta.h) defines `TFW_TA_CMD_SEAL` (`0x3`, line 29) and `TFW_TA_CMD_UNSEAL` (`0x4`, line 31); a fixture run at `v0.5.2-alpha`, once its image exists, is the evidence that its TA answers them. Once the pins move to it its declaration `absent:v0.5.2-alpha` never skips and a missing SEAL fails the run. A pin without SEAL must raise both. |
+| anything else | Fails. |
+
+`make integration-test-arm-trustzone` with `GO_ENCLAVE_OPTEE_SEAL` empty, the
+default, makes the fixture pass `absent:<TRUSTED_FIRMWARE_TAG>`; set it to
+`required` to turn the skip into a failure. A SEAL that works runs the suite
+under every value. `TestSealDecision` runs this decision against the fake
+TEE.
+
+### arm-trustzone benchmark
+
+The backend is for short-lived open/use/close of material, not hot bulk
+buffers, so the benchmark measures that pattern. The bodies are in
+`bench_test.go`; each reports operations per second (`ops/s`) and time per
+operation (`ns/access`):
+
+| Benchmark | One iteration |
+|---|---|
+| `BenchmarkOpenUseClose` | `Connect` (open session on the pinned TA, then `GET_INFO`), one `Random` of 32 bytes into locked memory, `Destroy` of the handle, `Close` (close session, close the device) |
+| `BenchmarkAccess` | One `GET_RANDOM` of 32 bytes into a locked buffer, on one session opened before the loop |
+
+The session calls are those of the GlobalPlatform TEE Client API as the
+client drives them (open session, invoke, close), over the TEE subsystem's
+ioctls ([copy](../reference/linux-uapi-tee.h)), with the TA named by its
+`TEEC_UUID` ([RFC 9562](../reference/rfc9562.txt)). The benchmarks drive
+only commands the pinned TA has; benchmarks over vault handles join the same
+harness once the fixture carries the vault TA.
+
+Where it runs:
+
+- `TestBenchHarness_Fake` (`bench_linux_test.go`, the untagged unit build)
+  runs both bodies once through `testing.Benchmark` against the fake TEE,
+  with and without registered memory. It checks the harness (iterations
+  run, both metrics reported, no device fd, session or shared-memory object
+  left); its timings are not results.
+- `BenchmarkOpenUseClose` and `BenchmarkAccess` in `conformance_optee_test.go`
+  (build tag `optee`) run on `GO_ENCLAVE_OPTEE_ENDPOINT`; a missing endpoint
+  fails them. `make integration-test-arm-trustzone` runs them in the guest
+  after the conformance tests, with `-test.benchtime=2s`, and a benchmark
+  failure fails the target. The output records the figures.
+
+The fixture is OP-TEE on QEMU `virt`, emulated: its figures are fixture
+figures and say nothing about any hardware. The SPEC's targets (thousands of
+open/use/close operations per second, microseconds per access) are for an
+i.MX 95, and no figure from one is recorded: the harness has run only on
+the fake TEE and the fixture. The i.MX 95 figures are planned, measured on an
+FRDM-IMX95 development board ([decision 6](architecture.md#arm-trustzone-decisions)).
+
+### arm-trustzone module gates
+
+`make lint-go`, `tidy-check`, `govulncheck`, `test-backend-modules` and
+`cross-build` run in the module (`BACKEND_MODULES`); `make coverage` runs its
+tests but does not measure its coverage.
 
 ## amd-sev-snp
 
@@ -390,7 +570,7 @@ the root uses ([errors.go](../../errors.go)):
 | `/dev/sev-guest` cannot be opened: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP (`ENOENT`), or a process the device refuses (`EACCES`) | `*GuestError{Path: "/dev/sev-guest", Op: "open", Cause}` matching `ErrSNPGuestUnavailable`; `Cause` the `*os.PathError` |
 | `SNP_GET_REPORT` fails, or the firmware answers with a non-zero status or a report of the wrong size | `*GuestError{Op: "report", Cause}`; `Cause` the `*os.SyscallError`, or a `*ReportError` matching `ErrReportRefused` |
 | The report's `POLICY` has `DEBUG` set, from either interface | `*GuestError{Op: "policy", Cause}`; `Cause` a `*PolicyError` matching `ErrDebugPolicy`, carrying the policy |
-| configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, an unreadable or short `outblob` (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
+| configfs-tsm missing or refused (`mkdir`), its `provider` unreadable or not `sev_guest` (`provider`, `Cause` a `*ProviderError` matching `ErrWrongProvider`), a refused `privlevel` or `inblob` write, a failed `outblob` read (`outblob`, `Cause` the read's own error) or a report there that is not 1184 bytes (`outblob`, a `*ReportError`), or an entry it cannot remove (`rmdir`) | `*GuestError` with that `Op` and the configfs path; it is the device step's `Next` |
 | Not Linux | `*GuestError{Op: "platform", Cause: errors.ErrUnsupported}` matching `ErrSNPGuestUnavailable` |
 | A nil allocator | `enclave.ErrAllocatorNotConstructed` |
 | The allocator's `Import` fails (budget, `mlock`, invalid spec) | the root's typed error, unchanged |

@@ -40,7 +40,8 @@ library that handles key material can share one implementation.
   `memfd_secret(2)` memory: locked, out of core dumps, removed from the
   kernel's direct map, and refused to `ptrace` and `/proc/<pid>/mem`.
 - **arm-trustzone.** The `backends/armtrustzone` backend fills enclave handles
-  with random bytes from an OP-TEE trusted application. Connected with
+  with random bytes from an OP-TEE trusted application. The vault is on `main`
+  and not yet in a released `backends/armtrustzone`: connected with
   `WithVaultGroup`, its `VaultBackend` is an `Importer`: `Import` stores
   material in the vault trusted application's secure-world RAM. The vault
   path has run only against a fake TEE, because the pinned OP-TEE fixture
@@ -62,8 +63,13 @@ library that handles key material can share one implementation.
 
 ## Install
 
+Every release so far is an alpha: there is no plain `vX.Y.Z` tag yet, so name
+the version. In a new module:
+
 ```sh
-go get github.com/jeremyhahn/go-enclave
+mkdir hello-enclave && cd hello-enclave
+go mod init example.com/hello-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.6-alpha
 ```
 
 Requires Go 1.27.5 or later. The root module depends only on
@@ -76,17 +82,76 @@ pulls one in:
 | [`backends/amdsev`](backends/amdsev) | The backend for a process inside an AMD SEV-SNP guest; it claims `Confiner` |
 | [`backends/inteltdx`](backends/inteltdx) | The backend for a process inside an Intel TDX trust domain; it claims `Confiner` |
 | [`backends/tpm`](backends/tpm) | The TPM 2.0 `KeyProtector` provider for a `Sealer` |
-| [`backends/armtrustzone`](backends/armtrustzone) | The OP-TEE backend on Arm TrustZone, with its vault and `KeyProtector` |
+| [`backends/armtrustzone`](backends/armtrustzone) | The OP-TEE backend on Arm TrustZone and its `KeyProtector`; the vault is on `main`, not yet released |
 
+Each backend module has one release so far, `v0.13.0-alpha`:
 
 ```sh
-go get github.com/jeremyhahn/go-enclave/backends/tpm           # adds github.com/google/go-tpm
-go get github.com/jeremyhahn/go-enclave/backends/armtrustzone  # pure Go, no cgo
-go get github.com/jeremyhahn/go-enclave/backends/amdsev        # pure Go, no cgo
-go get github.com/jeremyhahn/go-enclave/backends/inteltdx      # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha           # adds github.com/google/go-tpm
+go get github.com/jeremyhahn/go-enclave/backends/armtrustzone@v0.13.0-alpha  # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha        # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha      # pure Go, no cgo
 ```
 
+## Check the locked-memory limit
+
+Every enclave is locked memory, counted against the process's
+`RLIMIT_MEMLOCK`. Check the soft limit in the shell that runs the program:
+
+```sh
+ulimit -l
+```
+
+It prints KiB, or `unlimited`. Raise it with `ulimit -l 2048`, up to the hard
+limit (`ulimit -Hl`); in a systemd unit set `LimitMEMLOCK=`, and for a
+container pass `--ulimit memlock=`. The
+[prerequisites](docs/memory-enclave/user.md#prerequisites) say how much an
+enclave needs.
+
 ## Quick start
+
+Save this as `main.go` in the module made above:
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	secret := []byte("correct horse battery staple")
+	e, err := enclave.NewMemory(secret) // secret is wiped, on every path
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer e.Destroy()
+
+	fmt.Println("caller's slice wiped:", secret[0] == 0)
+	if err := e.WithBytes(func(b []byte) error {
+		fmt.Println("borrowed length:", len(b)) // never keep b past the callback
+		return nil
+	}); err != nil {
+		log.Print(err)
+	}
+}
+```
+
+Run it:
+
+```sh
+go run .
+```
+
+```
+caller's slice wiped: true
+borrowed length: 28
+```
+
+The fragments below show the rest of the API.
 
 ```go
 import "github.com/jeremyhahn/go-enclave"
@@ -143,7 +208,8 @@ if err != nil {
 defer p.Destroy() // open late, destroy early
 ```
 
-Seal under a TPM instead of a software key:
+Seal under a TPM instead of a software key. The process needs read and write
+access to the TPM resource manager; check it with `ls -l /dev/tpmrm0`:
 
 ```go
 tp, err := tpm.Open("") // /dev/tpmrm0
