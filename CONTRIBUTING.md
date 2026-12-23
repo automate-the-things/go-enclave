@@ -97,7 +97,7 @@ make test
 | Target | What it does |
 |---|---|
 | `make test` | Unit tests with `-race` across `-cpu=1,2,8`, then the backend modules' unit tests |
-| `make coverage` | The same run with coverage. Fails when any package, or the total, is below 90% |
+| `make coverage` | The same run with coverage. Fails when any root-module package is below 90%; the backend modules' tests run with no floor |
 | `make coverage-report` | An HTML report at `coverage/coverage.html`, with no threshold |
 | `make test-fips` | Build and test the root module under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
