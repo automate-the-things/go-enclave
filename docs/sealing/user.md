@@ -86,6 +86,10 @@ The feature's own tests, and how to run them from a clone, are in
 | In continuous use (a session key on every packet; a buffer an API keeps) | A memory enclave (`NewMemory`) | It would always be open; sealing buys nothing. Costs at least one locked page for its life. |
 | Used intermittently (a credential per request; a root key a few times an hour) | `Sealed` | Plaintext exists only in the enclave an `Open` returns, until you destroy it. At rest it is heap ciphertext; each `Open` takes a fresh locked page. |
 
+A `Sealed` lives only in the process that made it. It has no saved form, and a
+restart loses it. Keep the original secret in your own store and seal it again
+at each start.
+
 Know what sealing does not do. This package never writes recovered plaintext
 to the heap, but it does write keys there: every seal and open leaves AES key
 schedules in heap memory that is not wiped — the value's DEK in every mode,
@@ -93,7 +97,7 @@ and in `ModeRootKey` also the KEK that opens every value of its generation —
 so a reader of this process's memory (live, or via swap or a core dump) can
 recover recently used values in any mode, and in `ModeRootKey` whole KEK
 generations. (Built
-with `GOEXPERIMENT=runtimesecret` on linux/amd64 or linux/arm64 (not Android), those
+with `GOEXPERIMENT=runtimesecret go build ./...` on linux/amd64 or linux/arm64 (not Android), those
 schedules are erased at the next garbage collection instead;
 `enclave.KeyScheduleErasure()` reports which build you have. See
 [engineering.md](engineering.md#erasure-under-runtimesecret).) With the
@@ -260,6 +264,9 @@ with `WithKeyProtector`; a `ModePerOperation` value reports
 `KEKDerivationNone`. A sealer opens only values recorded with its own KEK
 derivation.
 
+In `ModeRootKey` a KEK is replaced after 2^31 seals; `WithKEKRotationLimit(n)`
+lowers that limit to `n` seals.
+
 ChaCha20-Poly1305 has an identifier but is not in this build:
 `WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
 `ErrAlgorithmUnavailable`. An identifier outside the allowed set fails with
@@ -324,7 +331,15 @@ provider, see [provider-conformance](../provider-conformance/user.md).
 The TPM provider is its own module (`go get
 github.com/jeremyhahn/go-enclave/backends/tpm`), Linux only. It seals each key
 under a parent derived from the owner hierarchy and keeps nothing in the TPM;
-clearing the TPM makes every earlier blob fail with `ErrSealedAuthentication`.
+Blobs are not bound to PCR values, so a firmware or kernel update does not
+affect them; clearing the TPM does, and every earlier blob then fails to open
+with `ErrSealedAuthentication`. A key is 1 to 128 bytes; `Protect` refuses any other
+length with a `*tpm.KeySizeError` matching `tpm.ErrKeySize`. A busy TPM (`TPM_RC_RETRY`,
+`TPM_RC_YIELDED`, `TPM_RC_TESTING`) is retried: by default 5 attempts, the
+first back-off 20 ms, doubling after each; pass
+`tpm.WithRetry(attempts, backoff)` to `tpm.Open` to change them. The module's
+locked buffers count against `RLIMIT_MEMLOCK` but sit outside any `Allocator`
+budget.
 The TPM and TrustZone providers are planned to move to go-xkms
 ([SPEC](../SPEC.md#features), keyprotector-providers).
 
