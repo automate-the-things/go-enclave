@@ -12,6 +12,12 @@ The design is [arm-trustzone](../../docs/backends/architecture.md#arm-trustzone)
 its interfaces and tests are in
 [engineering](../../docs/backends/engineering.md#arm-trustzone).
 
+The module also ships a sealing provider, `(*Backend).KeyProtector`.
+**Planned for removal:** that provider is to be removed from go-enclave, and
+its callers move to go-xkms
+([removal](../../docs/SPEC.md#key-operation-api-removal)). The backend itself
+stays.
+
 ## Install
 
 The module has one release so far, `v0.13.0-alpha`:
