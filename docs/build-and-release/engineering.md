@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-24
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -861,7 +861,11 @@ while a pull request carries it, and the arm step leaves it unarmed. A bot
 pull request therefore cannot merge itself. A rebase by the bot keeps the
 label, and nobody takes it off: the bot's pull request is closed unmerged.
 The `buildgates` test `TestDependabotHoldsEveryProposal` fails when an entry
-leaves the label out. No reviewers or assignees are set.
+leaves the label out. Both labels must exist in the repository under exactly
+these names: Dependabot ignores a configured label the repository does not
+have, and its pull request then carries no hold. The test reads only the file,
+so check the repository's label list by hand before renaming or deleting one.
+No reviewers or assignees are set.
 
 A bot pull request is never merged. The maintenance pass reads the open
 Dependabot alerts and the open bot pull requests, and for each bump it takes:
