@@ -18,6 +18,8 @@ library that handles key material can share one implementation.
 
 ## Features
 
+The [specification](docs/SPEC.md#features) lists every feature and its status.
+
 - **Memory enclaves.** Each enclave is `mlock`ed, fenced by inaccessible guard
   pages, checked by a random canary, kept out of core dumps where the kernel
   allows it, and wiped on `Destroy`. `Freeze` makes an enclave read-only.
@@ -31,6 +33,8 @@ library that handles key material can share one implementation.
   `ModeRootKey` or `ModePerOperation`. Providers ship for software
   (`NewSoftwareProvider`), TPM 2.0 ([`backends/tpm`](backends/tpm)) and
   OP-TEE on Arm TrustZone ([`backends/armtrustzone`](backends/armtrustzone)).
+  The TPM and OP-TEE providers are to be removed, and their callers move to
+  go-xkms ([planned](docs/SPEC.md#key-operation-api-removal)).
 - **Backends.** A small `Backend` and `Handle` core with optional
   capabilities, found with `As`. Backends are registered by name with
   `Register`; importing the package registers nothing. `Detect` probes the
@@ -272,8 +276,9 @@ needs Linux with the TEE subsystem (`/dev/tee0`).
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every feature, and the
-[specification](docs/SPEC.md) gives each feature's status. Each feature folder
+The [documentation index](docs/README.md) lists every feature, the
+[specification](docs/SPEC.md) gives each feature's status, and the
+[roadmap](ROADMAP.md) says what is done and what comes next. Each feature folder
 under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
 `api.md`.
 [`docs/reference/`](docs/reference/README.md) holds the text of each standard
@@ -283,7 +288,15 @@ reference is on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave
 
 ## Development
 
-Build targets, test prerequisites, changelog fragments and naming rules are in
+```sh
+make build                       # compile every package
+make test                        # unit tests with the race detector
+make docker-run CMD='make test'  # the same tests in the pinned toolchain image (needs Docker)
+```
+
+`make test` needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB; see
+[unit-test prerequisites](CONTRIBUTING.md#unit-test-prerequisites). The other
+build targets, changelog fragments and naming rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
