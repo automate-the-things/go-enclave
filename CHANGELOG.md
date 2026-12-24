@@ -11,6 +11,12 @@ migration steps in [Upgrading](docs/README.md#upgrading). Changes waiting for
 the next release are in `changelog.d/<feature>.md`, one file per feature, and
 the release folds them in here.
 
+Only a release cut by hand has a section here. Between two of those, a push to
+`main` that passes CI is tagged as the next alpha, such as v0.13.1-alpha
+([publish on push](docs/build-and-release/engineering.md#publish-on-push)).
+Such a tag has no section: its changes stay in `changelog.d/` until the next
+release cut by hand.
+
 Releases v0.1.0-alpha through v0.11.1-alpha predate the public release. Their
 notes are in the git tags and the
 [GitHub release notes](https://github.com/jeremyhahn/go-enclave/releases).
