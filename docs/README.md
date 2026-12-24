@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-24
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -12,9 +12,8 @@ Most features have one folder with four pages: `user.md` (task-oriented usage),
 alternatives) and `engineering.md` (exported surface, invariants, errors,
 tests). `keyprotector-providers`, `arm-trustzone`, `confiner-sev-snp` and
 `confiner-tdx` have no folder of their own: the `sealing` and `backends`
-folders describe them. A folder may also hold a design or a proposal beside
-them. There is
-no CLI: this is a library ([interfaces](SPEC.md#interfaces)).
+folders describe them. There is no CLI: this is a library
+([interfaces](SPEC.md#interfaces)).
 
 Platforms: tests run on Linux only. The BSDs and Windows are build-only: they
 compile and their test binaries link, and no test runs on them
