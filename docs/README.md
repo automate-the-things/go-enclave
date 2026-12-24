@@ -57,6 +57,33 @@ Each is its own Go module and requires the root module, never the reverse.
 | [integration coverage](../test/integration/COVERAGE.md) | Which integration test covers which feature |
 | [reference](reference/README.md) | The standards the code implements, copied and indexed by implementing symbol |
 
+## Where go-enclave sits
+
+go-enclave imports no other project of this stack. It is a library only: it
+has no binary, no daemon and no network interface, so it always runs inside
+its consumer's process, and its protection covers that process only.
+
+An arrow means "imports":
+
+```mermaid
+flowchart TB
+    tp["go-trusted-platform"] --> qb["go-quicbaas"]
+    tp --> luks["go-luks2"]
+    qb --> xk["go-xkms"]
+    qb --> qr["go-qrdb"]
+    xk --> qr
+    xk --> luks
+    qr --> raft["go-quicraft"]
+    qb --> enc["go-enclave"]
+    xk --> enc
+    qr --> enc
+    raft --> enc
+    luks --> enc
+    be["backends/: tpm, armtrustzone, amdsev, inteltdx<br/>(separate modules)"] --> enc
+```
+
+go-trusted-platform uses go-enclave only through the projects it imports.
+
 ## Upgrading
 
 This is the only place migration guidance is written; each feature's `user.md`
