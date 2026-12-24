@@ -10,6 +10,12 @@ object under a transient ECC P-256 storage primary. The provider serves
 `enclave.ModePerOperation` only. The design is the
 [TPM provider](../../docs/sealing/architecture.md#tpm-provider).
 
+**Planned for removal.** This provider is to be removed from go-enclave, and
+its callers move to go-xkms
+([removal](../../docs/SPEC.md#key-operation-api-removal)). Nothing has changed
+yet; the release that removes it adds its steps to
+[Upgrading](../../docs/README.md#upgrading).
+
 ## Install
 
 The module has one release so far, `v0.13.0-alpha`:
