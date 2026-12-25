@@ -109,7 +109,7 @@ Every enclave is locked memory, counted against the process's
 ulimit -l
 ```
 
-It prints KiB, or `unlimited`. Raise it with `ulimit -l 2048`, up to the hard
+It prints KiB, or `unlimited`. Raise it with `ulimit -S -l 2048`, up to the hard
 limit (`ulimit -Hl`); in a systemd unit set `LimitMEMLOCK=`, and for a
 container pass `--ulimit memlock=`. The
 [prerequisites](docs/memory-enclave/user.md#prerequisites) say how much an
