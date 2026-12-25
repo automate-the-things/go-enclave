@@ -1,6 +1,6 @@
 # Backend detection — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.Detect` picks the most secure [backend](../backends/user.md) this
@@ -100,13 +100,26 @@ may wait on a device. With only locked memory registered, `Detect` returns
 ## Require a hardware backend
 
 `Detect` never fails: locked memory is a valid result. If a deployment must
-not run without hardware, check the selection and stop:
+not run without hardware, compare the selection with the name of the one
+hardware backend it requires, and stop on anything else. For the arm-trustzone
+module:
 
 ```go
-if backend.Name() == enclave.LockedMemoryBackendName {
+if backend.Name() != armtrustzone.Name { // "arm-trustzone"
 	return errNoHardwareEnclave // your own typed error
 }
 ```
+
+Refusing only locked memory is not enough: linux-secretmem is software
+protection, and `Detect` selects it on a host that has no hardware backend.
+
+Before `Detect`, register the `*armtrustzone.Backend` that
+`armtrustzone.Connect` returns. A registered `armtrustzone.Connector` is not a
+Prober, so `Detect` never selects it.
+
+The `amdsev` and `inteltdx` backends are not Probers either, so this check can
+never pass for them. A deployment that needs one checks the error of its `New`
+(`amdsev.New` or `inteltdx.New`) and stops when it is not nil.
 
 ## Make a backend you wrote detectable
 
