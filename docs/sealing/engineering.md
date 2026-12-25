@@ -622,7 +622,13 @@ Three different claims, and this package makes only the first two:
    v1.26.0 snapshot and `latest`, and no other; this library ships no FIPS
    build of its own. A consumer whose build and operation are those above, with
    `GOFIPS140=v1.26.0`, can say: "Built on the Go Cryptographic Module v1.26.0,
-   NIST certificate 5581, run in its approved mode."
+   NIST certificate 5581, run in its approved mode." The sources are the
+   [NIST record of certificate 5581](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581)
+   and Go's [FIPS 140-3 page](https://go.dev/doc/security/fips140), which names
+   that certificate for v1.26.0. The certificate covers the module, not this
+   library or the consumer's product: before using the sentence, the consumer
+   checks the record's current status and caveat and follows the module's
+   security policy.
 
 `GOEXPERIMENT=boringcrypto` builds fail every seal with `ErrSealFailed`
 wrapping `cipher: NewGCMWithRandomNonce requires aes.Block` — deliberately;
