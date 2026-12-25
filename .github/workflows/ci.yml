@@ -7114,8 +7114,9 @@ jobs:
   # judges it. Its `Signatures / Signatures` check is required by the ruleset
   # beside CI Gate. v1.35 and v1.35.1 ran it here as `signatures`.
 
-  # CUSTOMIZE (FIPS 140-3 strict): build and unit tests under GOFIPS140=latest
-  # with GODEBUG=fips140=only (security-review.md §6), in the toolchain image,
+  # CUSTOMIZE (FIPS 140-3 strict): build and unit tests under GOFIPS140=v1.26.0
+  # and again under GOFIPS140=latest (the Makefile's FIPS_MODULES), both with
+  # GODEBUG=fips140=only (security-review.md §6), in the toolchain image,
   # on the full tier (CI_FULL_TIER's expression). Strict mode, never `on`,
   # which still permits non-approved algorithms: a failure here is the finding.
   # `make docker-build` builds the content-addressed integration image too, so

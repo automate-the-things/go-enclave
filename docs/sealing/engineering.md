@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -598,12 +598,15 @@ Three different claims, and this package makes only the first two:
    opening in every build ([Sealing parameters](#sealing-parameters)). There is no
    `NewGCM` fallback.
 2. **Strict-mode compatibility, tested.** `make test-fips` (run in CI's full tier and on
-   release) builds and runs the tests under
-   `GOFIPS140=latest GODEBUG=fips140=only`. That is compatibility EVIDENCE,
+   release) builds and runs the tests under `GODEBUG=fips140=only` twice: with
+   `GOFIPS140=v1.26.0`, the pinned Go Cryptographic Module, and with
+   `GOFIPS140=latest`. That is compatibility EVIDENCE,
    not proof: Go documents `fips140=only` as a best-effort check that can miss
    a non-approved use (false negatives) and as unsuitable for production, and
-   it only sees the paths the tests execute. `latest` also builds the module
-   from the toolchain's current source rather than a certified snapshot. A
+   it only sees the paths the tests execute. The v1.26.0 run
+   builds on the module's frozen snapshot, which the toolchain ships;
+   the `latest` run builds on the toolchain's current source, and shows a
+   change in the coming module before it is pinned. A
    green run says the tested paths raised no strict-mode error; it does not
    prove that no path uses a non-approved algorithm, and it is not
    validation. `make test-fips` covers the root module only: no gate runs a
@@ -615,8 +618,17 @@ Three different claims, and this package makes only the first two:
    `GOFIPS140` set to a specific module snapshot version whose CMVP certificate
    status you have checked, and operate it as that module's security policy
    requires — normally `GODEBUG=fips140=on`. `fips140=only` is a testing aid,
-   not a production setting. No gate in this repository builds against a
-   pinned snapshot.
+   not a production setting. The gates build and test against the
+   v1.26.0 snapshot and `latest`, and no other; this library ships no FIPS
+   build of its own. A consumer whose build and operation are those above, with
+   `GOFIPS140=v1.26.0`, can say: "Built on the Go Cryptographic Module v1.26.0,
+   NIST certificate 5581, run in its approved mode." The sources are the
+   [NIST record of certificate 5581](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581)
+   and Go's [FIPS 140-3 page](https://go.dev/doc/security/fips140), which names
+   that certificate for v1.26.0. The certificate covers the module, not this
+   library or the consumer's product: before using the sentence, the consumer
+   checks the record's current status and caveat and follows the module's
+   security policy.
 
 `GOEXPERIMENT=boringcrypto` builds fail every seal with `ErrSealFailed`
 wrapping `cipher: NewGCMWithRandomNonce requires aes.Block` — deliberately;
@@ -702,7 +714,7 @@ Each command runs from a clone of the repository.
   `SWTPM_CTRL_PORT`, default 2322), runs the module's swtpm-tagged tests under
   `-race` against it, and stops it on exit. Without `swtpm` on `PATH` the
   target fails; it does not skip. CI runs it on the full tier.
-- `make test-fips` runs the suite in FIPS strict mode (`GOFIPS140=latest`; see [FIPS 140-3](#fips-140-3)).
+- `make test-fips` runs the suite in FIPS strict mode, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest` (see [FIPS 140-3](#fips-140-3)).
 
 ## TPM provider (`backends/tpm`)
 

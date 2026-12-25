@@ -122,9 +122,11 @@ func isComposeCall(l, sub string) bool {
 // v1.25): `make -s it-image`, which ci.yml passes as IT_IMAGE.
 var itImageTag = regexp.MustCompile(`^go-enclave-ci-it:[0-9a-f]{12}$`)
 
-// integrationSuites runs the userns, default and FIPS suites.
+// integrationSuites runs the userns and default suites, and the FIPS suite on
+// each module.
 const integrationSuites = `sh scripts/userns-test.sh &&
 sh scripts/integration-test.sh enclave github.com/jeremyhahn/go-enclave &&
+sh scripts/integration-test.sh enclave github.com/jeremyhahn/go-enclave -e GOFIPS140=v1.26.0 &&
 sh scripts/integration-test.sh enclave github.com/jeremyhahn/go-enclave -e GOFIPS140=latest`
 
 // TestIntegrationImage_BuildsOnceScansThatImageAndRunsEverySuiteOnIt pins the
@@ -155,14 +157,14 @@ func TestIntegrationImage_BuildsOnceScansThatImageAndRunsEverySuiteOnIt(t *testi
 		}
 	}
 	dump := strings.Join(lines, "\n")
-	if len(builds) != 1 || len(scans) != 1 || len(runs) != 3 || len(removes) != 0 {
-		t.Fatalf("builds=%d scans=%d runs=%d removals=%d, want 1, 1, 3, 0:\n%s", len(builds), len(scans), len(runs), len(removes), dump)
+	if len(builds) != 1 || len(scans) != 1 || len(runs) != 4 || len(removes) != 0 {
+		t.Fatalf("builds=%d scans=%d runs=%d removals=%d, want 1, 1, 4, 0:\n%s", len(builds), len(scans), len(runs), len(removes), dump)
 	}
 	if !itImageTag.MatchString(image) {
 		t.Fatalf("the image is tagged %q, want go-enclave-ci-it:<12 hex>", image)
 	}
 	if !(builds[0] < scans[0] && scans[0] < runs[0]) {
-		t.Fatalf("want build, scan, then the three suites:\n%s", dump)
+		t.Fatalf("want build, scan, then the four suite runs:\n%s", dump)
 	}
 	if !strings.HasSuffix(lines[scans[0]], " "+image) {
 		t.Errorf("trivy scanned %q, not the image the suites run on (%s)", lines[scans[0]], image)
@@ -177,7 +179,7 @@ func TestIntegrationImage_BuildsOnceScansThatImageAndRunsEverySuiteOnIt(t *testi
 // TestIntegrationImage_ScanOffBuildsAndRunsWithoutTrivy: ci-template v1.42
 // (owner ruling 742 (1)). CI's integration and soak jobs set IT_SCAN=0, so the
 // gate never fails on an advisory database that changed with no change to
-// the tree: the image is built once and the three suites run on it, its ID
+// the tree: the image is built once and every suite runs on it, its ID
 // still pinned, with no trivy call at all; scans.yml scans it on main.
 func TestIntegrationImage_ScanOffBuildsAndRunsWithoutTrivy(t *testing.T) {
 	env, log, _ := fakeImageWorld(t)
@@ -197,8 +199,8 @@ func TestIntegrationImage_ScanOffBuildsAndRunsWithoutTrivy(t *testing.T) {
 			runs++
 		}
 	}
-	if builds != 1 || scans != 0 || runs != 3 {
-		t.Fatalf("IT_SCAN=0: builds=%d trivy calls=%d runs=%d, want 1, 0, 3", builds, scans, runs)
+	if builds != 1 || scans != 0 || runs != 4 {
+		t.Fatalf("IT_SCAN=0: builds=%d trivy calls=%d runs=%d, want 1, 0, 4", builds, scans, runs)
 	}
 	for _, v := range []string{"1", "", "yes"} {
 		env, log, _ := fakeImageWorld(t)
@@ -246,8 +248,8 @@ func TestIntegrationImage_AHeldImageIsNotRebuilt(t *testing.T) {
 			}
 		}
 	}
-	if scans != 1 || runs != 3 {
-		t.Fatalf("scans=%d runs=%d, want 1, 3", scans, runs)
+	if scans != 1 || runs != 4 {
+		t.Fatalf("scans=%d runs=%d, want 1, 4", scans, runs)
 	}
 
 	env["IT_IMAGE"] = "go-enclave-it:latest"

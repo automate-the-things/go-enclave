@@ -49,6 +49,7 @@ const (
 	EnvMemlockBytes = "GO_ENCLAVE_IT_MEMLOCK_BYTES"
 	EnvCoreBytes    = "GO_ENCLAVE_IT_CORE_BYTES"
 	EnvFIPSMode     = "GO_ENCLAVE_IT_FIPS_MODE"
+	EnvFIPSModule   = "GO_ENCLAVE_IT_FIPS_MODULE"
 )
 
 // capIPCLock is CAP_IPC_LOCK's bit number (linux/capability.h).
@@ -63,6 +64,7 @@ func Problems() []string {
 		euid:         os.Geteuid(),
 		fipsEnabled:  fips140.Enabled(),
 		fipsEnforced: fips140.Enforced(),
+		fipsVersion:  fips140.Version(),
 	}
 	if in.getenv(envDevcontainer) == "1" {
 		status, err := os.ReadFile("/proc/self/status")
@@ -83,6 +85,7 @@ type inputs struct {
 	memlockErr   error       // getrlimit(RLIMIT_MEMLOCK) failed
 	fipsEnabled  bool        // fips140.Enabled()
 	fipsEnforced bool        // fips140.Enforced()
+	fipsVersion  string      // fips140.Version()
 }
 
 // problemsFrom is Problems over the given inputs.
@@ -135,23 +138,32 @@ func problemsFrom(in inputs) []string {
 		problems = append(problems, err.Error())
 	}
 
-	if p := checkFIPSMode(in.getenv(EnvFIPSMode), in.fipsEnabled, in.fipsEnforced); p != "" {
+	if p := checkFIPS(in); p != "" {
 		problems = append(problems, p)
 	}
 	return problems
 }
 
-// checkFIPSMode checks the runtime's FIPS 140-3 state in both directions.
-func checkFIPSMode(mode string, enabled, enforced bool) string {
+// checkFIPS checks the runtime's FIPS 140-3 state in both directions, and that
+// the Go Cryptographic Module linked in is the one the run promised.
+func checkFIPS(in inputs) string {
+	mode, module := in.getenv(EnvFIPSMode), in.getenv(EnvFIPSModule)
 	switch mode {
 	case "only":
-		if !enabled || !enforced {
-			return fmt.Sprintf("%s=only but fips140.Enabled()=%t Enforced()=%t: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary",
-				EnvFIPSMode, enabled, enforced)
+		if !in.fipsEnabled || !in.fipsEnforced {
+			return fmt.Sprintf("%s=only but fips140.Enabled()=%t Enforced()=%t: GOFIPS140=%s and GODEBUG=fips140=only did not reach the test binary",
+				EnvFIPSMode, in.fipsEnabled, in.fipsEnforced, module)
+		}
+		if in.fipsVersion != module {
+			return fmt.Sprintf("%s=%q but fips140.Version()=%q: the test binary is not built on the promised module",
+				EnvFIPSModule, module, in.fipsVersion)
 		}
 	case "off":
-		if enabled {
+		if in.fipsEnabled {
 			return EnvFIPSMode + "=off but FIPS 140-3 mode is enabled: the default run must use Go's defaults"
+		}
+		if module != "off" {
+			return fmt.Sprintf("%s=off but %s=%q: want \"off\" (set by compose.yaml)", EnvFIPSMode, EnvFIPSModule, module)
 		}
 	default:
 		return fmt.Sprintf("%s=%q: want \"off\" or \"only\" (set by compose.yaml and the Makefile)", EnvFIPSMode, mode)

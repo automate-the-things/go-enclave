@@ -1,6 +1,6 @@
 # Locked-memory enclaves — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -336,7 +336,8 @@ None. Enclaves live and die with the process.
   linux files; iOS, which builds through the darwin files, is not in it);
   only Linux executes tests.
 - **FIPS strict-mode compatibility** (`make test-fips`): the package builds and
-  passes under `GOFIPS140=latest GODEBUG=fips140=only`. That is not a
+  passes under `GODEBUG=fips140=only`, with `GOFIPS140=v1.26.0` and with
+  `GOFIPS140=latest`. That is not a
   validation claim; see [sealing](../sealing/engineering.md#fips-140-3).
 - **Integration**: `make integration-test-enclave` runs `test/integration/enclave`
   in the project devcontainer's `integration` stage and fails, rather than

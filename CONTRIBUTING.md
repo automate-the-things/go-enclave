@@ -99,7 +99,7 @@ make test
 | `make test` | Unit tests with `-race` across `-cpu=1,2,8`, then the backend modules' unit tests |
 | `make coverage` | The same run with coverage. Fails when any root-module package is below 90%; the backend modules' tests run with no floor |
 | `make coverage-report` | An HTML report at `coverage/coverage.html`, with no threshold |
-| `make test-fips` | Build and test the root module under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
+| `make test-fips` | Build and test the root module under `GODEBUG=fips140=only`, with `GOFIPS140=v1.26.0` and again with `GOFIPS140=latest` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
 | `make bench` | Benchmarks with allocation counts |
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
@@ -137,7 +137,7 @@ fixture image, and the amd-sev target on an AMD SEV host.
 | Target | What it runs |
 |---|---|
 | `make integration-test` | The whole suite |
-| `make integration-test-fips` | The whole suite under FIPS 140-3 strict mode |
+| `make integration-test-fips` | The whole suite under FIPS 140-3 strict mode, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest` |
 | `make integration-test-<feature>` | The tests of one feature only |
 | `make integration-test-userns` | The user-namespace test, under a seccomp profile that permits `CLONE_NEWUSER` |
 | `make integration-test-tpm` | `providertest` against the TPM provider on a throwaway `swtpm`, on the host |

@@ -456,14 +456,20 @@ coverage-report: coverage-profile
 	@"$$GOCMD" tool cover -func="$$COVERAGE_PROFILE" | tail -n 1
 	@echo "Wrote $$COVERAGE_HTML"
 
-## test-fips: build + unit tests under Go native FIPS 140-3 strict mode
-# Runs once, without -race or the CPU matrix: it hunts non-approved crypto.
+# v1.26.0 is the pinned Go Cryptographic Module; latest, the toolchain's current source, shows a change in the coming one.
+FIPS_MODULES := v1.26.0 latest
+
+## test-fips: build + unit tests under Go native FIPS 140-3 strict mode, once per module in FIPS_MODULES
+# Runs once per module, without -race or the CPU matrix: it hunts non-approved crypto.
 # STRICT mode (fips140=only), never `on`, which still permits non-approved
 # algorithms. A failure here is the finding: fix the call site.
 .PHONY: test-fips
 test-fips:
-	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" build $(PKG)
-	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG)
+	@set -e; for module in $(FIPS_MODULES); do \
+		echo "test-fips: GOFIPS140=$$module GODEBUG=fips140=only"; \
+		GOFIPS140=$$module GODEBUG=fips140=only "$$GOCMD" build $(PKG); \
+		GOFIPS140=$$module GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG); \
+	done
 
 ## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure)
 # See scripts/test-runtimesecret.sh.
@@ -506,9 +512,11 @@ $(call raw_bind,GO_ENCLAVE_IT_PROFILE_OUT)
 # own: the enclave suite drives it in the devcontainer, so that suite is gated on
 # it too (comma-separated import paths, as run-integration-tests.sh takes them).
 INTEGRATION_COVERPKG_enclave := github.com/jeremyhahn/go-enclave,github.com/jeremyhahn/go-enclave/providertest
-# FIPS strict run: same suite with GOFIPS140=latest and fips140=only. The suite
-# fails unless the runtime reports the promised GO_ENCLAVE_IT_FIPS_MODE.
-INTEGRATION_FIPS_ENV  := -e GOFIPS140=latest -e GODEBUG=fips140=only -e GO_ENCLAVE_IT_FIPS_MODE=only
+# FIPS strict run of one module, the shell's $module: same suite with fips140=only.
+# The suite fails unless the runtime reports the promised GO_ENCLAVE_IT_FIPS_MODE
+# and the binary links the promised GO_ENCLAVE_IT_FIPS_MODULE.
+# Valid only inside a loop over FIPS_MODULES, which sets $module.
+INTEGRATION_FIPS_ENV  := -e GOFIPS140=$$module -e GODEBUG=fips140=only -e GO_ENCLAVE_IT_FIPS_MODE=only -e GO_ENCLAVE_IT_FIPS_MODULE=$$module
 $(call raw_bind,DEVCONTAINER_COMPOSE DEVCONTAINER_SERVICE)
 
 IT_TARGETS      := $(addprefix integration-test-,$(INTEGRATION_PACKAGES))
@@ -626,14 +634,17 @@ $(call raw_bind,SWTPM_PORT SWTPM_CTRL_PORT)
 integration-test-tpm:
 	@sh scripts/swtpm-fixture.sh
 
-## integration-test-fips: every integration suite under FIPS 140-3 strict mode, in the devcontainer
+## integration-test-fips: every integration suite under FIPS 140-3 strict mode, once per module in FIPS_MODULES, in the devcontainer
 .PHONY: integration-test-fips
 integration-test-fips: $(IT_FIPS_TARGETS)
 
 ## integration-test-fips-<pkg>: one package's integration suite under FIPS 140-3 strict mode (enclave)
 .PHONY: $(IT_FIPS_TARGETS)
 $(IT_FIPS_TARGETS): integration-test-fips-%:
-	@sh scripts/integration-test.sh $* "$(INTEGRATION_COVERPKG_$*)" $(INTEGRATION_FIPS_ENV)
+	@set -e; for module in $(FIPS_MODULES); do \
+		echo "$@: GOFIPS140=$$module GODEBUG=fips140=only"; \
+		sh scripts/integration-test.sh $* "$(INTEGRATION_COVERPKG_$*)" $(INTEGRATION_FIPS_ENV); \
+	done
 
 ## lint-integration: golangci-lint over the integration suite, WITH its build tag
 # `make lint` runs without the integration tag and never sees the suite. This

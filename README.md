@@ -62,7 +62,8 @@ The [specification](docs/SPEC.md#features) lists every feature and its status.
   the package relies on.
 - **FIPS 140-3 mode.** Sealing uses only approved algorithms (AES-256-GCM, and
   HKDF with SHA-256, SHA-384 or SHA-512 as `WithKEKDerivation` selects) and runs under Go's native FIPS 140-3 module in strict mode
-  (`GOFIPS140=latest GODEBUG=fips140=only`). This is tested compatibility, not
+  (`GODEBUG=fips140=only`, tested with `GOFIPS140=v1.26.0` and with
+  `GOFIPS140=latest`). This is tested compatibility, not
   a validation ([details](docs/sealing/engineering.md#fips-140-3)).
   `fips140=only` is a testing aid: a deployment builds with `GOFIPS140` set
   to a module version whose certificate it has checked and runs with
