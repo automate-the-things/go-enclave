@@ -515,6 +515,7 @@ INTEGRATION_COVERPKG_enclave := github.com/jeremyhahn/go-enclave,github.com/jere
 # FIPS strict run of one module, the shell's $module: same suite with fips140=only.
 # The suite fails unless the runtime reports the promised GO_ENCLAVE_IT_FIPS_MODE
 # and the binary links the promised GO_ENCLAVE_IT_FIPS_MODULE.
+# Valid only inside a loop over FIPS_MODULES, which sets $module.
 INTEGRATION_FIPS_ENV  := -e GOFIPS140=$$module -e GODEBUG=fips140=only -e GO_ENCLAVE_IT_FIPS_MODE=only -e GO_ENCLAVE_IT_FIPS_MODULE=$$module
 $(call raw_bind,DEVCONTAINER_COMPOSE DEVCONTAINER_SERVICE)
 
