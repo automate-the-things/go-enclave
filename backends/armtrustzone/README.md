@@ -37,18 +37,61 @@ ls -l /dev/tee0
 
 ## First run
 
-```go
-b, err := armtrustzone.Connect("/dev/tee0")
-if err != nil {
-	return err
-}
-defer b.Close()
+The program needs `/dev/tee0`, permission to open it, the trusted application
+installed in OP-TEE, and one page of locked memory within the soft
+`RLIMIT_MEMLOCK` (`ulimit -S -l`). It prints the length of the random bytes,
+never the bytes.
 
-h, err := b.Random(ctx, 32) // a memory enclave handle filled by the trusted application
-if err != nil {
-	return err
+Save this as `main.go` in the module where you ran the install step (start one
+with `go mod init example.com/app` before it):
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/jeremyhahn/go-enclave/backends/armtrustzone"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
-defer h.Destroy()
+
+func run() error {
+	b, err := armtrustzone.Connect("/dev/tee0")
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h, err := b.Random(ctx, 32) // a memory enclave handle filled by the trusted application
+	if err != nil {
+		return err
+	}
+	defer h.Destroy()
+	fmt.Println("random bytes held:", h.Size())
+	return nil
+}
+```
+
+```sh
+go run .
+```
+
+Without the device it exits 1 with an error matching
+`armtrustzone.ErrDeviceUnavailable`:
+
+```text
+armtrustzone: the TEE device is unavailable: "/dev/tee0": open: open: no such file or directory
 ```
 
 `Random` allocates normal-world pages and fills them from the trusted

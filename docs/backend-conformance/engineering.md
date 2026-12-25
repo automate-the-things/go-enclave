@@ -1,6 +1,6 @@
 # Backend conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 The suite holds a backend to the contract in
@@ -363,7 +363,7 @@ binary.
 - **What it asks of the backend.** The registered backend has
   `Connect(endpoint string) (enclave.Backend, error)`, and `Config.New` calls it
   for a fresh backend per check. The connected backend claims
-  `CapabilityProbe`, behind the TA's version command (0x1), and
+  `CapabilityProbe`, behind the TA's GET_INFO command (0x1), and
   `CapabilitySweep`. Its one handle case,
   `rng`, is `Random(ctx, 32)`: a `CapabilityBytes` handle filled by the TA's
   rng command (0x2). `TestKeyProtectorConformance_OnOPTEE` runs the provider

@@ -53,7 +53,7 @@ tests that need it; none skips. It needs:
 - a soft `RLIMIT_MEMLOCK` of at least 2 MiB, or unlimited. With
   `CAP_IPC_LOCK`, the hard limit must also be at least 2 MiB, because the
   fault-injection tests drop the capability and then raise the soft limit to
-  the hard one. Raise it with `ulimit -l 2048`, or `--ulimit memlock=…` for a
+  the hard one. Raise it with `ulimit -S -l 2048`, or `--ulimit memlock=…` for a
   container;
 - a readable `/proc`;
 - permission to lower its own resource limits, and a hard `RLIMIT_CORE` above

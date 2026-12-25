@@ -1,6 +1,6 @@
 # Backends — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > The backend seam. The declarations in [backend.go](../../backend.go) and [errors.go](../../errors.go) are canonical; exact signatures are in [engineering.md](engineering.md#interface-signatures) and the conformance suite is [backend-conformance](../backend-conformance/architecture.md). Conflicts with this document are defects.
 
 ## Problem
@@ -140,7 +140,7 @@ its `ByteAccess`.
 
 ### What each backend class provides
 
-| Capability | On | Locked memory | TEE memory (SGX) | Secure element, TPM[^tpm] |
+| Capability | On | Locked memory | TEE memory (SGX)[^sgx] | Secure element, TPM[^tpm] |
 |---|---|---|---|---|
 | `ByteAccess` | handle | yes | yes | no: material never leaves the device |
 | `Freezer` | handle | yes | where the platform can protect pages | no: read-only by nature |
@@ -151,6 +151,10 @@ its `ByteAccess`.
 | `Sweeper` | backend | no: `WipeAll`'s first phase sweeps every locked-memory enclave, an `Allocator`'s included | yes | releases sessions and transient objects |
 | `Confiner` | backend | no | yes, when this process runs inside the TEE | no: the process is outside the device |
 | `Prober` | backend | yes: rank 0, always usable | yes: ranks itself, probes for the TEE | yes: ranks itself, probes for the device |
+
+[^sgx]: no SGX backend ships. The column says what one would provide. The
+    shipped backends that implement `Confiner` are `backends/amdsev` and
+    `backends/inteltdx`.
 
 [^tpm]: no TPM backend ships. The column says what one would provide. The
     TPM support in this repository is a `KeyProtector` provider, the nested
@@ -1170,7 +1174,8 @@ backend is the nested module `backends/inteltdx` ([design](#intel-tdx)):
 (`TDX_CMD_GET_REPORT0`, a TDX report type and the `DEBUG` attribute clear) and
 returns an `Importer` that claims `Confiner`, named `"tdx"` and no
 `Prober`. Unlike the sketch, it does not attest, because attestation is
-go-xkms's. Its handles
+go-xkms's. The sketch's `New()` takes no argument, while the shipped
+`inteltdx.New` takes the `enclave.Allocator` its handles come from. Its handles
 are the root's locked-memory enclaves, which inside a trust domain are
 ordinary guest memory ([handles add nothing inside the guest](#handles-add-nothing-inside-the-guest)).
 
