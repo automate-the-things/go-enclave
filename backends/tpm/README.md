@@ -35,17 +35,78 @@ ls -l /dev/tpmrm0
 
 ## First run
 
+The program needs `/dev/tpmrm0`, read and write access to it, and a few pages
+of locked memory within the soft `RLIMIT_MEMLOCK` (`ulimit -S -l`). It seals 32
+random bytes, opens them again and prints their length.
+
+Save this as `main.go` in the module where you ran the install step (start one
+with `go mod init example.com/app` before it):
+
 ```go
-tp, err := tpm.Open("") // /dev/tpmrm0
-if err != nil {
-	return err
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backends/tpm"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
-defer tp.Close()
-sealer, err := enclave.NewSealer(enclave.WithKeyProtector(tp))
-if err != nil {
-	return err
+
+func run() error {
+	tp, err := tpm.Open("") // /dev/tpmrm0
+	if err != nil {
+		return err
+	}
+	defer tp.Close()
+	sealer, err := enclave.NewSealer(enclave.WithKeyProtector(tp))
+	if err != nil {
+		return err
+	}
+	defer sealer.Destroy()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	material := make([]byte, 32)
+	if _, err := rand.Read(material); err != nil {
+		return err
+	}
+	sealed, err := sealer.Seal(ctx, material) // wipes material
+	if err != nil {
+		return err
+	}
+	defer sealed.Destroy()
+
+	opened, err := sealed.Open(ctx)
+	if err != nil {
+		return err
+	}
+	defer opened.Destroy()
+	fmt.Println("opened bytes:", opened.Size())
+	return nil
 }
-defer sealer.Destroy()
+```
+
+```sh
+go run .
+```
+
+Without the device it exits 1 with an error matching
+`tpm.ErrDeviceUnavailable`:
+
+```text
+tpm: the TPM device is unavailable: open "/dev/tpmrm0": open /dev/tpmrm0: no such file or directory
 ```
 
 The TPM keeps no object and no persistent handle: every call derives the

@@ -27,17 +27,64 @@ ls -l /dev/tdx_guest
 
 ## First run
 
+The program needs a TD and permission to open `/dev/tdx_guest` read-write, so
+run it as root unless you changed the device's mode. It registers the backend
+and prints its name.
+
+The program itself locks no memory. Handles made through the backend do: they
+count against the allocator's budget, 1 MiB here, and against the soft
+`RLIMIT_MEMLOCK` (`ulimit -S -l`).
+
+Save this as `main.go` in the module where you ran the install step (start one
+with `go mod init example.com/app` before it):
+
 ```go
-a, err := enclave.NewAllocator(1 << 20)
-// ...
-if err := enclave.SetAllocator(a); err != nil { // one budget for the process
-	// ...
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backends/inteltdx"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
-b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
-// ...
-if err := enclave.Register(b); err != nil {
-	// ...
+
+func run() error {
+	a, err := enclave.NewAllocator(1 << 20)
+	if err != nil {
+		return err
+	}
+	if err := enclave.SetAllocator(a); err != nil { // one budget for the process
+		return err
+	}
+	b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
+	if err != nil {
+		return err
+	}
+	if err := enclave.Register(b); err != nil {
+		return err
+	}
+	fmt.Println("registered:", b.Name())
+	return nil
 }
+```
+
+```sh
+go run .
+```
+
+Anywhere else it exits 1 with an error matching
+`inteltdx.ErrTDXGuestUnavailable`. Where the device does not exist:
+
+```text
+inteltdx: not an Intel TDX trust domain: open: open /dev/tdx_guest: no such file or directory
 ```
 
 ## Detection
