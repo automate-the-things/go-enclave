@@ -49,8 +49,10 @@
 #     at build time into /gomodcache, so a run needs no network (GOPROXY=off).
 #     A mounted GOMODCACHE replaces it whole.
 #   * A build cache at /gocache pre-warmed with the race-instrumented standard
-#     library, plain and FIPS 140-3 (GOFIPS140=latest), so a cold run compiles
-#     only this module. Writable by every uid: the toolchain's user is
+#     library in three configurations: plain, and FIPS 140-3 with the pinned
+#     module (GOFIPS140=v1.26.0) and with GOFIPS140=latest. A cold run compiles
+#     only this module. The pinned module is unpacked into /gomodcache by the
+#     same step: only root can write there at run time. Writable by every uid: the toolchain's user is
 #     whoever runs it (`docker run --user <host uid>`). compose mounts a volume
 #     over it; Docker seeds an empty named volume from the image, so a run
 #     starts warm.
@@ -176,13 +178,18 @@ RUN --mount=type=secret,id=goproxy set -eux; \
     chmod -R a+rX /gomodcache; \
     find /gomodcache/cache -type d -exec chmod a+w {} +
 
-# Pre-warm the build cache: the race-instrumented standard library, in both
-# FIPS configurations the suites run under. GOFIPS140 selects a different
-# Go Cryptographic Module build, which is a different cache key. Then open it
-# to every uid (see above).
+# Pre-warm the build cache: the race-instrumented standard library, in the
+# three configurations the suites run under: plain and the Makefile's
+# FIPS_MODULES. GOFIPS140 selects a different Go Cryptographic Module build,
+# which is a different cache key; a pinned one is also unpacked from GOROOT
+# into /gomodcache, which only root can do. Then open both to every uid, the
+# module cache for reading only (see above).
 RUN set -eux; \
     go build -race std; \
+    GOFIPS140=v1.26.0 go build -race std; \
     GOFIPS140=latest go build -race std; \
+    chmod -R a+rX /gomodcache; \
+    find /gomodcache/cache -type d -exec chmod a+w {} +; \
     chmod -R a+rwX /gocache
 
 WORKDIR /src

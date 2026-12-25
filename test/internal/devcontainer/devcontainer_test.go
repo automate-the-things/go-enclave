@@ -71,31 +71,49 @@ func TestEnvInt64(t *testing.T) {
 	}
 }
 
-func TestCheckFIPSMode(t *testing.T) {
+func TestCheckFIPS(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
-		mode              string
+		mode, module      string
 		enabled, enforced bool
+		version           string
 		want              string
 	}{
-		{name: "off clean", mode: "off"},
-		{name: "only clean", mode: "only", enabled: true, enforced: true},
-		{name: "off but enabled", mode: "off", enabled: true,
+		{name: "off clean", mode: "off", module: "off", version: "latest"},
+		{name: "only clean, pinned", mode: "only", module: "v1.26.0", enabled: true, enforced: true, version: "v1.26.0"},
+		{name: "only clean, latest", mode: "only", module: "latest", enabled: true, enforced: true, version: "latest"},
+		{name: "off but enabled", mode: "off", module: "off", enabled: true, version: "latest",
 			want: "GO_ENCLAVE_IT_FIPS_MODE=off but FIPS 140-3 mode is enabled: the default run must use Go's defaults"},
-		{name: "only but disabled", mode: "only",
-			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=false Enforced()=false: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary"},
-		{name: "only but not enforced", mode: "only", enabled: true,
+		{name: "off but a module", mode: "off", module: "v1.26.0", version: "latest",
+			want: `GO_ENCLAVE_IT_FIPS_MODE=off but GO_ENCLAVE_IT_FIPS_MODULE="v1.26.0": want "off" (set by compose.yaml)`},
+		{name: "off, module unset", mode: "off", version: "latest",
+			want: `GO_ENCLAVE_IT_FIPS_MODE=off but GO_ENCLAVE_IT_FIPS_MODULE="": want "off" (set by compose.yaml)`},
+		{name: "only but disabled", mode: "only", module: "v1.26.0", version: "v1.26.0",
+			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=false Enforced()=false: GOFIPS140=v1.26.0 and GODEBUG=fips140=only did not reach the test binary"},
+		{name: "only but not enforced", mode: "only", module: "latest", enabled: true, version: "latest",
 			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=true Enforced()=false: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary"},
+		{name: "pinned promised, latest linked", mode: "only", module: "v1.26.0", enabled: true, enforced: true, version: "latest",
+			want: `GO_ENCLAVE_IT_FIPS_MODULE="v1.26.0" but fips140.Version()="latest": the test binary is not built on the promised module`},
+		{name: "latest promised, pinned linked", mode: "only", module: "latest", enabled: true, enforced: true, version: "v1.26.0",
+			want: `GO_ENCLAVE_IT_FIPS_MODULE="latest" but fips140.Version()="v1.26.0": the test binary is not built on the promised module`},
+		{name: "only, module unset", mode: "only", enabled: true, enforced: true, version: "latest",
+			want: `GO_ENCLAVE_IT_FIPS_MODULE="" but fips140.Version()="latest": the test binary is not built on the promised module`},
 		{name: "empty", mode: "",
 			want: `GO_ENCLAVE_IT_FIPS_MODE="": want "off" or "only" (set by compose.yaml and the Makefile)`},
 		{name: "on", mode: "on",
 			want: `GO_ENCLAVE_IT_FIPS_MODE="on": want "off" or "only" (set by compose.yaml and the Makefile)`},
-		{name: "upper case", mode: "ONLY", enabled: true, enforced: true,
+		{name: "upper case", mode: "ONLY", module: "latest", enabled: true, enforced: true, version: "latest",
 			want: `GO_ENCLAVE_IT_FIPS_MODE="ONLY": want "off" or "only" (set by compose.yaml and the Makefile)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := checkFIPSMode(tc.mode, tc.enabled, tc.enforced); got != tc.want {
-				t.Errorf("checkFIPSMode() = %q, want %q", got, tc.want)
+			got := checkFIPS(inputs{
+				getenv:       lookup(map[string]string{EnvFIPSMode: tc.mode, EnvFIPSModule: tc.module}),
+				fipsEnabled:  tc.enabled,
+				fipsEnforced: tc.enforced,
+				fipsVersion:  tc.version,
+			})
+			if got != tc.want {
+				t.Errorf("checkFIPS() = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -112,11 +130,13 @@ func clean() (map[string]string, inputs) {
 		EnvMemlockBytes: "67108864",
 		EnvCoreBytes:    "1048576",
 		EnvFIPSMode:     "off",
+		EnvFIPSModule:   "off",
 	}
 	return env, inputs{
-		status:  cleanStatus,
-		euid:    1000,
-		memlock: unix.Rlimit{Cur: 67108864, Max: 67108864},
+		status:      cleanStatus,
+		euid:        1000,
+		memlock:     unix.Rlimit{Cur: 67108864, Max: 67108864},
+		fipsVersion: "latest",
 	}
 }
 
@@ -152,9 +172,13 @@ func TestProblemsFrom(t *testing.T) {
 	}{
 		{name: "clean", change: func(map[string]string, *inputs) {}},
 		{name: "fips only clean", change: func(env map[string]string, in *inputs) {
-			env[EnvFIPSMode] = "only"
-			in.fipsEnabled, in.fipsEnforced = true, true
+			env[EnvFIPSMode], env[EnvFIPSModule] = "only", "v1.26.0"
+			in.fipsEnabled, in.fipsEnforced, in.fipsVersion = true, true, "v1.26.0"
 		}},
+		{name: "fips module differs", change: func(env map[string]string, in *inputs) {
+			env[EnvFIPSMode], env[EnvFIPSModule] = "only", "v1.26.0"
+			in.fipsEnabled, in.fipsEnforced = true, true
+		}, want: []string{`GO_ENCLAVE_IT_FIPS_MODULE="v1.26.0" but fips140.Version()="latest": the test binary is not built on the promised module`}},
 		{name: "not the devcontainer", change: func(env map[string]string, in *inputs) {
 			env[envDevcontainer] = "0"
 			in.euid = 0 // nothing else is checked
@@ -222,7 +246,9 @@ func TestProblemsFrom(t *testing.T) {
 			want: []string{`GO_ENCLAVE_IT_CORE_BYTES="1g": want a positive integer (set by compose.yaml)`}},
 		{name: "fips mode unset", change: func(env map[string]string, _ *inputs) { delete(env, EnvFIPSMode) },
 			want: []string{`GO_ENCLAVE_IT_FIPS_MODE="": want "off" or "only" (set by compose.yaml and the Makefile)`}},
-		{name: "fips only but disabled", change: func(env map[string]string, _ *inputs) { env[EnvFIPSMode] = "only" },
+		{name: "fips only but disabled", change: func(env map[string]string, _ *inputs) {
+			env[EnvFIPSMode], env[EnvFIPSModule] = "only", "latest"
+		},
 			want: []string{"GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=false Enforced()=false: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary"}},
 		{name: "fips off but enabled", change: func(_ map[string]string, in *inputs) { in.fipsEnabled = true },
 			want: []string{"GO_ENCLAVE_IT_FIPS_MODE=off but FIPS 140-3 mode is enabled: the default run must use Go's defaults"}},

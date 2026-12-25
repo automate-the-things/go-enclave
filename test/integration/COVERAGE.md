@@ -1,12 +1,13 @@
 # Integration coverage by feature
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-25
 > For shipped behavior the tests are canonical: fix this document to match them.
 
 Which integration tests exercise each feature in [docs/](../../docs/README.md).
 The root module has one integration suite, `test/integration/enclave/`. It runs
 only in the project devcontainer (`make integration-test-enclave`, and
-`make integration-test-fips-enclave` for FIPS 140-3 strict mode), and is gated
+`make integration-test-fips-enclave` for FIPS 140-3 strict mode, once with
+`GOFIPS140=v1.26.0` and once with `GOFIPS140=latest`), and each run is gated
 at `COVERAGE_THRESHOLD` on the root package and on `providertest`, each on its
 own. Each case needs what a unit test
 cannot have: the real kernel's `RLIMIT_MEMLOCK`, VmLck and VmFlags, a full
