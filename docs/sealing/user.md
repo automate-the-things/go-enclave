@@ -1,7 +1,82 @@
 # Sealing and the provider seam — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
+
+## Prerequisites
+
+- Go 1.27.5 or later.
+- A locked-memory allowance: every `Open` takes a locked page and a default
+  sealer holds several. See
+  [memory-enclave prerequisites](../memory-enclave/user.md#prerequisites) for
+  how to read and raise it.
+
+## First run
+
+Start from an empty directory:
+
+```sh
+mkdir hello-sealing && cd hello-sealing
+go mod init example.com/hello-sealing
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
+```
+
+Every current release is an alpha, so name the version. Save this as `main.go`:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx := context.Background()
+	credential := []byte("correct horse battery staple")
+
+	s, err := enclave.NewSealed(ctx, credential) // credential is wiped
+	if err != nil {
+		return err
+	}
+	defer s.Destroy()
+	fmt.Println("input wiped:", credential[0] == 0)
+
+	e, err := s.Open(ctx) // decrypted into locked pages
+	if err != nil {
+		return err
+	}
+	defer e.Destroy()
+	return e.WithBytes(func(b []byte) error {
+		fmt.Println("opened length:", len(b))
+		return nil
+	})
+}
+```
+
+Run it with `go run .`. It prints:
+
+```text
+input wiped: true
+opened length: 28
+```
+
+Runnable examples:
+[`NewSealed`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-NewSealed),
+[`NewSealedFrom`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-NewSealedFrom),
+[`Sealed.OpenIn`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-Sealed.OpenIn)
+and [`NewSealer`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-NewSealer).
+The feature's own tests, and how to run them from a clone, are in
+[engineering.md](engineering.md#test-strategy).
 
 ## Choose the type by access pattern
 
@@ -10,6 +85,10 @@
 | In continuous use (a session key on every packet; a buffer an API keeps) | A memory enclave (`NewMemory`) | It would always be open; sealing buys nothing. Costs at least one locked page for its life. |
 | Used intermittently (a credential per request; a root key a few times an hour) | `Sealed` | Plaintext exists only in the enclave an `Open` returns, until you destroy it. At rest it is heap ciphertext; each `Open` takes a fresh locked page. |
 
+A `Sealed` lives only in the process that made it. It has no saved form, and a
+restart loses it. Keep the original secret in your own store and seal it again
+at each start.
+
 Know what sealing does not do. This package never writes recovered plaintext
 to the heap, but it does write keys there: every seal and open leaves AES key
 schedules in heap memory that is not wiped — the value's DEK in every mode,
@@ -17,7 +96,7 @@ and in `ModeRootKey` also the KEK that opens every value of its generation —
 so a reader of this process's memory (live, or via swap or a core dump) can
 recover recently used values in any mode, and in `ModeRootKey` whole KEK
 generations. (Built
-with `GOEXPERIMENT=runtimesecret` on linux/amd64 or linux/arm64 (not Android), those
+with `GOEXPERIMENT=runtimesecret go build ./...` on linux/amd64 or linux/arm64 (not Android), those
 schedules are erased at the next garbage collection instead;
 `enclave.KeyScheduleErasure()` reports which build you have. See
 [engineering.md](engineering.md#erasure-under-runtimesecret).) With the
@@ -39,8 +118,11 @@ pass is in
 
 ## Seal and open
 
+The samples below are fragments of a function that returns an `error`.
+`credential` and `useCredential` are your own.
+
 ```go
-s, err := enclave.NewSealed(ctx, credential) // credential is wiped, on every path
+s, err := enclave.NewSealed(ctx, credential) // credential is wiped, on every path but a refusal of a read-only slice
 if err != nil {
 	return err
 }
@@ -65,6 +147,10 @@ if err != nil {
 	return err
 }
 e, err := s.OpenIn(ctx, a) // ErrBudgetExhausted when over budget; value intact
+if err != nil {
+	return err
+}
+defer e.Destroy() // gives the budget back
 ```
 
 `OpenIn` takes any `Backend` and returns a `Handle`. A backend that cannot
@@ -80,6 +166,10 @@ only borrowed and never wiped:
 
 ```go
 v, err := enclave.NewSealedFrom(ctx, e) // e stays open and intact; destroy it yourself
+if err != nil {
+	return err
+}
+defer v.Destroy()
 ```
 
 ## Bound every call with a context
@@ -168,45 +258,71 @@ s, err := enclave.NewSealer(
 if err != nil {
 	return err // *AlgorithmError, or ErrInvalidSealerOption
 }
+defer s.Destroy()
+
 v, err := s.Seal(ctx, key)
 if err != nil {
 	return err
 }
-p := v.Parameters() // {AEAD: AES-256-GCM, KEKDerivation: HKDF-SHA-384}
+defer v.Destroy()
+fmt.Printf("%+v\n", v.Parameters()) // {AEAD:AES-256-GCM KEKDerivation:HKDF-SHA-384}
 ```
 
 `WithKEKDerivation` chooses the hash of the HKDF that derives a `ModeRootKey`
 sealer's wrapping key, so it is refused with `ErrInvalidSealerOption` together
 with `WithKeyProtector`; a `ModePerOperation` value reports
 `KEKDerivationNone`. A sealer opens only values recorded with its own KEK
-derivation. Values sealed before the header existed open as before, and
-`Parameters` reports AES-256-GCM with HKDF-SHA-256 (or none in
-`ModePerOperation`) for them.
+derivation.
 
-ChaCha20-Poly1305 has an identifier but is not in this build:
-`WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
+In `ModeRootKey` a KEK is replaced after 2^31 seals; `WithKEKRotationLimit(n)`
+lowers that limit to `n` seals.
+
+AES-256-GCM is the only AEAD. The ChaCha20-Poly1305 identifier is reserved
+and refused: `WithAEAD(enclave.AEADChaCha20Poly1305)` fails with an error matching
 `ErrAlgorithmUnavailable`. An identifier outside the allowed set fails with
 `ErrUnsupportedAlgorithm`. Both are an `*AlgorithmError` naming the algorithm.
 
 ## Install a hardware provider
 
 Install once in `main`, before anything seals (the first `NewSealed` otherwise
-installs the software default and locks the configuration):
+installs the software default and locks the configuration). The TPM provider
+is its own module:
+
+```sh
+go get github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha
+```
 
 ```go
-import "github.com/jeremyhahn/go-enclave/backends/tpm"
+package main
 
-p, err := tpm.Open("") // /dev/tpmrm0; an enclave.KeyProtector
-if err != nil {
-	log.Fatal(err) // tpm.ErrDeviceUnavailable, tpm.ErrLockedMemory, tpm.ErrUnsupportedPlatform off Linux
+import (
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backends/tpm"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
 }
-defer p.Close() // after the last seal and open
-s, err := enclave.NewSealer(enclave.WithKeyProtector(p)) // ModePerOperation
-if err != nil {
-	log.Fatal(err) // ErrInvalidProvider: p is nil
-}
-if err := enclave.SetSealer(s); err != nil {
-	log.Fatal(err) // ErrSealerInstalled
+
+func run() error {
+	p, err := tpm.Open("") // /dev/tpmrm0; an enclave.KeyProtector
+	if err != nil {
+		return err // tpm.ErrDeviceUnavailable, tpm.ErrLockedMemory, tpm.ErrUnsupportedPlatform off Linux
+	}
+	defer p.Close() // after the last seal and open
+	s, err := enclave.NewSealer(enclave.WithKeyProtector(p)) // ModePerOperation
+	if err != nil {
+		return err // ErrInvalidProvider: p is nil
+	}
+	if err := enclave.SetSealer(s); err != nil {
+		return err // ErrSealerInstalled
+	}
+	// ... run the program ...
+	return nil
 }
 ```
 
@@ -225,9 +341,19 @@ destroyed it (return `ErrSealerWiped`). `Health` must not block. To write a
 provider, see [provider-conformance](../provider-conformance/user.md).
 
 The TPM provider is its own module (`go get
-github.com/jeremyhahn/go-enclave/backends/tpm`), Linux only. It seals each key
-under a parent derived from the owner hierarchy and keeps nothing in the TPM;
-clearing the TPM makes every earlier blob fail with `ErrSealedAuthentication`.
+github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha`), Linux only. It seals each key
+under a parent derived from the owner hierarchy and keeps nothing in the TPM.
+Blobs are not bound to PCR values, so a firmware or kernel update does not
+affect them; clearing the TPM does, and every earlier blob then fails to open
+with `ErrSealedAuthentication`. A key is 1 to 128 bytes; `Protect` refuses any other
+length with a `*tpm.KeySizeError` matching `tpm.ErrKeySize`. A busy TPM (`TPM_RC_RETRY`,
+`TPM_RC_YIELDED`, `TPM_RC_TESTING`) is retried: by default 5 attempts, the
+first back-off 20 ms, doubling after each; pass
+`tpm.WithRetry(attempts, backoff)` to `tpm.Open` to change them. The module's
+locked buffers count against `RLIMIT_MEMLOCK` but sit outside any `Allocator`
+budget.
+The TPM and TrustZone providers are planned to move to go-xkms
+([SPEC](../SPEC.md#features), keyprotector-providers).
 
 **Troubleshooting `/dev/tpmrm0`.** `tpm.Open` returning `ErrDeviceUnavailable`
 with "permission denied" means the process may not open the resource manager.
@@ -238,8 +364,9 @@ file" means the kernel has no TPM driver loaded or the machine has no TPM 2.0.
 An error matching `tpm.ErrLockedMemory` means `Open` could not map and lock its
 response buffer, typically because `RLIMIT_MEMLOCK` is too small: raise the
 service's locked-memory limit.
-A hardware TPM is a manual check; the `swtpm`-tagged test runs the provider
-against a software TPM named by `GO_ENCLAVE_SWTPM`.
+A hardware TPM is a manual check. The `swtpm`-tagged tests run the provider
+against a software TPM named by `GO_ENCLAVE_SWTPM`: from a clone, on the host,
+with `swtpm` and `swtpm-tools` installed, run `make integration-test-tpm`.
 
 ## After a shutdown sweep
 
@@ -252,9 +379,10 @@ value keeps reporting `IsAlive() == true` (its ciphertext is still there); ask
 |---|---|
 | `nil` | Nothing known prevents an open. |
 | `ErrSealerWiped` | A sweep destroyed in-process keys this sealer needs (in `ModeRootKey`, its root or current KEK), or the provider's `HealthReporter` reports it; the value can never be opened. |
-| `ErrSealerDestroyed` | `Sealer.Destroy` ran; the value can never be opened. |
+| `ErrSealerDestroyed` | `Sealer.Destroy` ran, or the `SoftwareProvider` of a `ModePerOperation` sealer was destroyed; the value can never be opened. |
 | `ErrEnclaveDestroyed` | The value itself was destroyed. |
 | `ErrOpenabilityUnknown` | A sweep ran and the provider does not implement `HealthReporter`; open it to find out. |
+| Any other error | The provider's own, from its `HealthReporter`. |
 
 A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 
@@ -263,7 +391,7 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every seal fails with `ErrSealFailed` wrapping `NewGCMWithRandomNonce requires aes.Block` | Built with `GOEXPERIMENT=boringcrypto` | Not supported; use Go's native FIPS 140-3 module (`GOFIPS140`; see [engineering.md](engineering.md#fips-140-3)). |
-| `ErrSealerInstalled` from `SetSealer` | Something sealed first | Install earlier in `main`. |
+| `ErrSealerInstalled` from `SetSealer` | Something sealed first, or an earlier `SetSealer` call succeeded: a sealer is installed once per process | Install once, early in `main`. |
 | `ErrInvalidProvider` from `NewSealer` | A provider option got nil or a typed nil, or both provider options were given | Check the provider variable is set; pass exactly one of `WithKeyProtector` or `WithRootUnsealer`. |
 | `ErrOpenFailed` intermittently | Deadline too short, or device/KMS unavailable | If the error matches none of `ErrSealedAuthentication`, `ErrSealerWiped` or `ErrEnclaveDestroyed`, the value is intact. Classify any provider cause first (`errors.As` on its types): never retry a permanent one, even if a cancellation is joined with it; retry a transient one; retry a bare cancellation with a live context. |
 | `ErrSealerWiped` | A shutdown `WipeAll` destroyed this sealer's own keys (its root or current KEK in `ModeRootKey`), or the provider returned it. A sweep that destroys only one call's working key gives `ErrEnclaveDestroyed` instead | Check `Openable()` on a value: `ErrSealerWiped` there means the sealer is dead (expected at exit; mid-run, something called `WipeAll` too early). |
@@ -271,7 +399,8 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 | `ErrSealerNotConstructed` from `SetSealer` | A `Sealer` not built by `NewSealer`, such as your own implementation of the interface | Construct it with `NewSealer`. |
 | `ErrSealerDestroyed` from `SetSealer` | The sealer was destroyed before it was installed | Install a live sealer. |
 | `ErrInvalidSealerOption` from `NewSealer` | A nil option, or `WithKEKDerivation` with `WithKeyProtector` | Pass only non-nil options; choose a KEK derivation only in `ModeRootKey`. |
-| `*AlgorithmError` from `NewSealer` | `WithAEAD` or `WithKEKDerivation` named an identifier outside the allowed set (`ErrUnsupportedAlgorithm`) or one this build does not provide, such as ChaCha20-Poly1305 (`ErrAlgorithmUnavailable`) | Choose from [the allowed set](#choose-and-read-the-sealing-parameters). |
+| `ErrInvalidRotationLimit` from `NewSealer` | `WithKEKRotationLimit` got 0 or more than 2^31, or was given to a `ModePerOperation` sealer | Pass a limit from 1 to 2^31, and only in `ModeRootKey`. |
+| `*AlgorithmError` from `NewSealer` | `WithAEAD` or `WithKEKDerivation` named an identifier outside the allowed set (`ErrUnsupportedAlgorithm`) or the reserved ChaCha20-Poly1305 identifier (`ErrAlgorithmUnavailable`) | Choose from [the allowed set](#choose-and-read-the-sealing-parameters). |
 | `ErrInvalidBackend` from `NewSealer` or `OpenIn` | A nil or typed-nil `Backend` | Pass a backend, or `DefaultBackend()`. |
 | `*KeyScheduleExposedError` from `NewSealer` | `WithRequireKeyScheduleErasure` and a key (`Name`: `wrapping-key` or `dek`) whose AES schedule would land on the heap | Use a `runtime/secret` build or a confining backend; see [Choose the type](#choose-the-type-by-access-pattern). |
 | `ErrSealSourceReadOnly` | `Seal` or `NewSealed` was given a read-only view, such as the slice an opened enclave lends | Use `SealFrom` or `NewSealedFrom` with the handle. |

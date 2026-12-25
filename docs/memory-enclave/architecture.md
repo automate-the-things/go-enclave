@@ -1,6 +1,6 @@
 # Locked-memory enclaves — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -102,7 +102,8 @@ first.
   neither step, returns `ErrProcessHardeningUnsupported` and an empty report.
 - **Status.** `CoreDumpsDisabled` returns what the last `HardenProcess` did to
   `RLIMIT_CORE`, kept in a mutex-guarded record, and
-  `ErrCoreDumpLimitNotApplied` before one has run. Constructors never consult it.
+  `ErrCoreDumpLimitNotApplied` before one has run (on Windows, always
+  `ErrCoreDumpLimitUnsupported`). Constructors never consult it.
 - **Scope.** It is specific to locked memory, not a backend capability: only
   that backend's protection is relative to the process, so dumps and same-uid
   readers are its threat. See [backends](../backends/architecture.md).
@@ -135,6 +136,8 @@ The per-process cost of each step, and what it does not bind, is in
 | Mapping layout, canary, release sequence, `LockedSize` | [mapping.go](../../mapping.go) |
 | `HardenProcess`, `CoreDumpsDisabled` | [harden.go](../../harden.go), [harden_linux.go](../../harden_linux.go), [harden_unsupported.go](../../harden_unsupported.go); the `RLIMIT_CORE` call in the `osmem` files |
 | `Wipe` and the constant-time copy and compare | [constanttime.go](../../constanttime.go) |
+| `KeyScheduleErasure` (in enclave.go) and the build switch behind it | [secret_erase.go](../../secret_erase.go), [secret_noerase.go](../../secret_noerase.go) |
+| `noCopy`, so `go vet` (copylocks) flags a copied `lockedRegion` | [nocopy.go](../../nocopy.go) |
 | OS primitives, one syscall each | [osmem.go](../../osmem.go), [osmem_unix.go](../../osmem_unix.go), [osmem_windows.go](../../osmem_windows.go), [osmem_unsupported.go](../../osmem_unsupported.go) |
 | Per-mapping core-dump and fork exclusion | [madvise_unix.go](../../madvise_unix.go), [madvise_linux.go](../../madvise_linux.go), [madvise_bsd.go](../../madvise_bsd.go), [madvise_openbsd.go](../../madvise_openbsd.go), [madvise_unsupported.go](../../madvise_unsupported.go) |
 | Shutdown ledger, the holder-counting locks the sweep waits on, and `settleRelease`, the one bookkeeping step after every release | [registry.go](../../registry.go) — see [shutdown-sweep](../shutdown-sweep/architecture.md) |
@@ -169,7 +172,8 @@ flowchart TD
 
 1. **In.** `NewMemory` and `NewMemoryCopy` map an enclave of the slice's length
    and load it frozen; `NewMemory` then wipes the caller's slice (it also wipes
-   it when it refuses), `NewMemoryCopy` leaves it. `NewMemorySized` maps a
+   it when it refuses, except a read-only slice, which it refuses first with
+   `ErrSourceReadOnly` and leaves as it was), `NewMemoryCopy` leaves it. `NewMemorySized` maps a
    writable enclave for the caller to fill in place, so the material is never on
    the heap. An empty slice is `ErrEmptyEnclave`; a size that cannot be mapped is
    `ErrInvalidSize`. A failure is a typed error ([engineering.md](engineering.md#error-semantics)).
@@ -178,15 +182,16 @@ flowchart TD
    ([shutdown-sweep](../shutdown-sweep/architecture.md)).
 3. **Borrowed.** `WithBytes` takes the enclave's read lock and passes the data
    region itself to the function, not a copy: the bytes are readable only inside
-   the call, and the lock holds `Destroy` off for its duration. A nil function is
-   `ErrNilFunc`, checked first, so on a destroyed enclave too; otherwise a
-   destroyed enclave is `ErrEnclaveDestroyed`.
+   the call, and the lock holds `Destroy` off for its duration. A destroyed
+   enclave is `ErrEnclaveDestroyed`, checked first; a nil function on a live
+   enclave is `ErrNilFunc`.
 4. **Frozen.** `Freeze` takes the write lock, so it cannot land mid-borrow, and
    makes the data region read-only for good.
 5. **Out.** `Destroy` takes the write lock and runs the
    [release sequence](#release-sequence): wipe, canary and guard check, `munlock`,
-   `munmap`, then the ledger and any `Allocator` reservation are settled. Nothing
-   else returns the pages to the kernel.
+   `munmap`, then the ledger and any `Allocator` reservation are settled. `Destroy` and
+   the shutdown sweep, which runs the same release sequence, are the only ways
+   the pages return to the kernel.
 
 ## Trust boundaries
 

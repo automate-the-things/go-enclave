@@ -18,6 +18,8 @@ library that handles key material can share one implementation.
 
 ## Features
 
+The [specification](docs/SPEC.md#features) lists every feature and its status.
+
 - **Memory enclaves.** Each enclave is `mlock`ed, fenced by inaccessible guard
   pages, checked by a random canary, kept out of core dumps where the kernel
   allows it, and wiped on `Destroy`. `Freeze` makes an enclave read-only.
@@ -31,6 +33,8 @@ library that handles key material can share one implementation.
   `ModeRootKey` or `ModePerOperation`. Providers ship for software
   (`NewSoftwareProvider`), TPM 2.0 ([`backends/tpm`](backends/tpm)) and
   OP-TEE on Arm TrustZone ([`backends/armtrustzone`](backends/armtrustzone)).
+  The TPM and OP-TEE providers are to be removed, and their callers move to
+  go-xkms ([planned](docs/SPEC.md#key-operation-api-removal)).
 - **Backends.** A small `Backend` and `Handle` core with optional
   capabilities, found with `As`. Backends are registered by name with
   `Register`; importing the package registers nothing. `Detect` probes the
@@ -40,49 +44,145 @@ library that handles key material can share one implementation.
   `memfd_secret(2)` memory: locked, out of core dumps, removed from the
   kernel's direct map, and refused to `ptrace` and `/proc/<pid>/mem`.
 - **arm-trustzone.** The `backends/armtrustzone` backend fills enclave handles
-  with random bytes from an OP-TEE trusted application.
+  with random bytes from an OP-TEE trusted application. The vault is on `main`
+  and not yet in a released `backends/armtrustzone`: connected with
+  `WithVaultGroup`, its `VaultBackend` is an `Importer`: `Import` stores
+  material in the vault trusted application's secure-world RAM. The vault
+  path has run only against a fake TEE, because the pinned OP-TEE fixture
+  carries no vault trusted application. Conformance and benchmarks over vault
+  handles on a fixture that carries it, and figures from i.MX 95 hardware,
+  remain.
+- **Confiners.** The `backends/amdsev` and `backends/inteltdx` backends
+  (`New`) claim `Confiner` for a process inside an AMD SEV-SNP guest or an
+  Intel TDX trust domain, and refuse with a typed error elsewhere.
 - **Shutdown sweep.** `WipeAll(ctx)` wipes every live enclave at exit, within
   the caller's deadline.
 - **Conformance suites.** `providertest.TestProvider` checks a key provider
   and `backendtest.TestBackend` checks a backend, each against the contract
   the package relies on.
-- **FIPS 140-3 mode.** Sealing uses only approved algorithms (AES-256-GCM and
-  HKDF-SHA256) and runs under Go's native FIPS 140-3 module in strict mode
+- **FIPS 140-3 mode.** Sealing uses only approved algorithms (AES-256-GCM, and
+  HKDF with SHA-256, SHA-384 or SHA-512 as `WithKEKDerivation` selects) and runs under Go's native FIPS 140-3 module in strict mode
   (`GOFIPS140=latest GODEBUG=fips140=only`). This is tested compatibility, not
   a validation ([details](docs/sealing/engineering.md#fips-140-3)).
+  `fips140=only` is a testing aid: a deployment builds with `GOFIPS140` set
+  to a module version whose certificate it has checked and runs with
+  `GODEBUG=fips140=on` ([a validated deployment](docs/sealing/engineering.md#fips-140-3)).
 
 ## Install
 
+No release is final yet: there is no plain `vX.Y.Z` tag, so name
+the version. In a new module:
+
 ```sh
-go get github.com/jeremyhahn/go-enclave
+mkdir hello-enclave && cd hello-enclave
+go mod init example.com/hello-enclave
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
 ```
 
 Requires Go 1.27.5 or later. The root module depends only on
-`golang.org/x/sys`. The hardware providers are separate modules with their own
-dependencies, so the root module never pulls them in:
+`golang.org/x/sys`. Four backend modules live under `backends/`. Each is its
+own Go module that requires a released root module, so the root module never
+pulls one in:
+
+| Module | What it is |
+|---|---|
+| [`backends/amdsev`](backends/amdsev) | The backend for a process inside an AMD SEV-SNP guest; it claims `Confiner` |
+| [`backends/inteltdx`](backends/inteltdx) | The backend for a process inside an Intel TDX trust domain; it claims `Confiner` |
+| [`backends/tpm`](backends/tpm) | The TPM 2.0 `KeyProtector` provider for a `Sealer` |
+| [`backends/armtrustzone`](backends/armtrustzone) | The OP-TEE backend on Arm TrustZone and its `KeyProtector`; the vault is on `main`, not yet released |
+
+Each backend module has one release so far, `v0.13.0-alpha`:
 
 ```sh
-go get github.com/jeremyhahn/go-enclave/backends/tpm           # adds github.com/google/go-tpm
-go get github.com/jeremyhahn/go-enclave/backends/armtrustzone  # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/tpm@v0.13.0-alpha           # adds github.com/google/go-tpm
+go get github.com/jeremyhahn/go-enclave/backends/armtrustzone@v0.13.0-alpha  # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha        # pure Go, no cgo
+go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha      # pure Go, no cgo
 ```
 
+## Check the locked-memory limit
+
+Every enclave is locked memory, counted against the process's
+`RLIMIT_MEMLOCK`. Check the soft limit in the shell that runs the program:
+
+```sh
+ulimit -l
+```
+
+It prints KiB, or `unlimited`. Raise it with `ulimit -l 2048`, up to the hard
+limit (`ulimit -Hl`); in a systemd unit set `LimitMEMLOCK=`, and for a
+container pass `--ulimit memlock=`. The
+[prerequisites](docs/memory-enclave/user.md#prerequisites) say how much an
+enclave needs.
+
 ## Quick start
+
+Save this as `main.go` in the module made above:
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	secret := []byte("correct horse battery staple")
+	e, err := enclave.NewMemory(secret) // secret is wiped on every path; a read-only one is refused
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer e.Destroy()
+
+	fmt.Println("caller's slice wiped:", secret[0] == 0)
+	if err := e.WithBytes(func(b []byte) error {
+		fmt.Println("borrowed length:", len(b)) // never keep b past the callback
+		return nil
+	}); err != nil {
+		log.Print(err)
+	}
+}
+```
+
+Run it:
+
+```sh
+go run .
+```
+
+```
+caller's slice wiped: true
+borrowed length: 28
+```
+
+The fragments below show the rest of the API. Each but the last, which goes in
+`main`, is part of a function that returns an `error`. `ctx`, `keyPEM`,
+`certPEM` and `credential` are your own, and most imports are left out.
 
 ```go
 import "github.com/jeremyhahn/go-enclave"
 
-// Bring existing material in. keyPEM is wiped on every path.
+// Bring existing material in. keyPEM is wiped on every path, except a
+// read-only source, which is refused (ErrSourceReadOnly).
 e, err := enclave.NewMemory(keyPEM)
 if err != nil {
 	return err
 }
 defer e.Destroy()
 
-err = e.WithBytes(func(key []byte) error {
+if err := e.WithBytes(func(key []byte) error {
 	cert, err := tls.X509KeyPair(certPEM, key)
+	if err != nil {
+		return err
+	}
 	_ = cert // use it here; the borrow ends with the callback
+	return nil
+}); err != nil {
 	return err
-})
+}
 ```
 
 Generate new material straight into locked memory, then make it read-only:
@@ -116,6 +216,8 @@ s, err := enclave.NewSealed(ctx, credential) // credential is wiped
 if err != nil {
 	return err
 }
+defer s.Destroy()
+
 p, err := s.Open(ctx) // plaintext decrypted into locked pages
 if err != nil {
 	return err
@@ -123,7 +225,8 @@ if err != nil {
 defer p.Destroy() // open late, destroy early
 ```
 
-Seal under a TPM instead of a software key:
+Seal under a TPM instead of a software key. The process needs read and write
+access to the TPM resource manager; check it with `ls -l /dev/tpmrm0`:
 
 ```go
 tp, err := tpm.Open("") // /dev/tpmrm0
@@ -138,7 +241,11 @@ if err != nil {
 }
 defer sealer.Destroy()
 
-s, err := sealer.Seal(ctx, credential)
+s, err := sealer.Seal(ctx, credential) // credential is wiped
+if err != nil {
+	return err
+}
+defer s.Destroy()
 ```
 
 Sweep at shutdown, in `main` and never in a library, with a deadline taken
@@ -169,14 +276,27 @@ needs Linux with the TEE subsystem (`/dev/tee0`).
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every feature, each with
-`user.md`, `architecture.md`, `engineering.md` and `api.md`. Breaking changes
+The [documentation index](docs/README.md) lists every feature, the
+[specification](docs/SPEC.md) gives each feature's status, and the
+[roadmap](ROADMAP.md) says what is done and what comes next. Each feature folder
+under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
+`api.md`.
+[`docs/reference/`](docs/reference/README.md) holds the text of each standard
+the code implements, and `docs/plans/` the plans for planned work. Breaking changes
 between releases are in [Upgrading](docs/README.md#upgrading). The API
 reference is on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
 
 ## Development
 
-Build targets, test prerequisites, changelog fragments and naming rules are in
+```sh
+make build                       # compile every package
+make test                        # unit tests with the race detector
+make docker-run CMD='make test'  # the same tests in the pinned toolchain image (needs Docker)
+```
+
+`make test` needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB; see
+[unit-test prerequisites](CONTRIBUTING.md#unit-test-prerequisites). The other
+build targets, changelog fragments and naming rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security

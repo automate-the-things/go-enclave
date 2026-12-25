@@ -1,6 +1,6 @@
 # Linux secretmem backend — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -127,19 +127,76 @@ holds.
 
 | Failure | Where | Error |
 |---|---|---|
-| `memfd_secret` unimplemented or disabled (`ENOSYS`), filtered (`EPERM`), out of descriptors (`EMFILE`, `ENFILE`) or memory (`ENOMEM`) | probe, construction | `*MemfdSecretError{Cause}` matching `ErrMemfdSecretUnavailable`; `Cause` is the `*os.SyscallError` |
-| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused, `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, construction | the same, `Cause` naming the call |
-| A page fault at first touch (`SIGBUS` caught as a panic) | probe, construction | the same, its `Cause` the recovered fault as an error |
+| `memfd_secret` unimplemented or disabled (`ENOSYS`), filtered (`EPERM`), out of descriptors (`EMFILE`, `ENFILE`) or memory (`ENOMEM`) | probe, `Import`, `OpenIn` | `*MemfdSecretError{Cause}` matching `ErrMemfdSecretUnavailable`; `Cause` is the `*os.SyscallError` |
+| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused, `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, `Import`, `OpenIn` | the same, `Cause` naming the call |
+| A page fault at first touch (`SIGBUS` caught as a panic) | probe, `Import`, `OpenIn` | the same, its `Cause` the recovered fault as an error |
 | Non-Linux build, or a Linux architecture without the syscall | `NewSecretMemory` | `ErrMemfdSecretUnavailable` with no cause |
-| Budget refused by an `Allocator` | construction | the existing `*BudgetError` |
+| Budget refused by an `Allocator` | `Import`, `OpenIn` | the existing `*BudgetError` |
 | Anonymous guard reservation refused; `MADV_DONTDUMP`, `MADV_DONTFORK`, the canary fill or a guard `mprotect` failed; the final freeze refused | `Import`, `OpenIn` | the memory enclave's existing `*LockedMemoryError`, matching `ErrLockedMemoryUnavailable` |
 | `mprotect`, `munmap` refused; canary mismatch | `Freeze`, `Destroy` | the memory enclave's existing `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrEnclaveCorrupted` |
 
 A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and the
-memory enclave stays selected. Construction never falls back to the memory
-enclave: a backend that probed usable and then fails returns its error
+memory enclave stays selected. `Import` and `OpenIn` never fall back to the
+memory enclave: a backend that probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
-and the budget it charged is refunded.
+and the budget it charged is refunded, unless a refused `munmap` leaves the
+pages held until `WipeAll` releases them.
+
+## Trust boundaries
+
+**Assets.** The material in a secretmem handle, the plaintext `OpenIn` writes
+there, the canary, and the process's lock budget.
+
+**Boundaries.**
+
+1. This process and the other processes on the host, those of the same user
+   and of root included.
+2. This process and the kernel. The kernel is trusted to enforce the mapping;
+   its general paths for reading memory are not trusted with the bytes.
+3. The caller's buffer and the handle. `Import` takes ownership of the source
+   and wipes it, except a read-only source, which it refuses.
+4. Sealed bytes and the handle. Sealed bytes are untrusted until they
+   authenticate.
+
+There is no boundary inside the process.
+
+| An attacker can try to | What the code does | Test |
+|---|---|---|
+| Read the pages through `/proc/<pid>/mem`, a ptrace peek, `process_vm_readv` or another kernel path that pins pages | The material is only in `memfd_secret` pages, which the kernel refuses to pin | `TestLinuxSecretmem_RealMemfdSecret` (`/proc/self/mem`) |
+| Read them through the kernel's direct map | The kernel removes the pages from it while they are mapped | None: a kernel property, not visible from user space |
+| Take the file descriptor and map the pages again | It is close-on-exec and closed right after the map, before any material is written; a failed close fails the call | `TestSecretmemDirect_MapSecretOverMemfd`, `TestSecretmemDirect_CloseSecretOnClosedFD`, `TestSecretmemDirect_SecretFileFtruncateClosesFD` |
+| Read them in a forked child | `MADV_DONTFORK`; a refusal fails the allocation | `TestExcludeFromFork_ReportsRefusal`, `TestNewMapping_EveryConstructionStepRollsBack` (a refusal fails the allocation) |
+| Read them in a core dump or in swap | `MADV_DONTDUMP`, whose refusal fails the allocation; the kernel keeps the pages out of swap | `TestExcludeFromCoreDump_ReportsRefusal`, `TestNewMapping_EveryConstructionStepRollsBack` (a refusal fails the allocation). Swap: none, a kernel property |
+| Make the host refuse `memfd_secret`, to get weaker memory | `Import` and `OpenIn` return a typed error and never fall back; `Detect` selects the memory enclave and reports why | `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded`, `TestLinuxSecretmem_OpenInRefusalIsTypedAndFallsBackToNothing`, `TestLinuxSecretmem_DetectKeepsLockedMemoryOnRefusal` |
+| Exhaust memory, so that the first touch faults | Every page is touched, with the fault recovered, before material is written | `TestLinuxSecretmem_TouchFaultIsTyped` (the recovered fault, not the order) |
+| Exhaust the lock limit | The budget is checked before anything is mapped; a refused allocation is refunded unless its pages are still held | `TestLinuxSecretmem_ImportBudgetRefusal`, `TestLinuxSecretmem_OpenInBudgetRefusal`, `TestLinuxSecretmem_HeldImportKeepsItsCharge` |
+| Find a copy in the caller's buffer | A read-only source is refused first and left as it was; every other source is wiped on every path | `TestLinuxSecretmem_ImportRefusesAReadOnlySource`, `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded` (wiped on refusal), `TestLinuxSecretmem_HandleLifecycle` (wiped on success) |
+| Find a copy of the plaintext made during `OpenIn` | It decrypts straight into the pages, with no scratch enclave or heap buffer; a result outside them is wiped and refused (`ErrPlaintextEscaped`) | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages`, `TestOpenInto_Guards` (`ErrPlaintextEscaped`) |
+| Alter the sealed bytes | They are authenticated; on failure the destination is wiped and destroyed | `TestLinuxSecretmem_OpenInRefusesTamperedAndForgedValues`, `TestOpenInto_Guards` (the wipe) |
+| Run past a neighbouring buffer into the material | Guard pages on both sides fault, and the pages are read-only once loaded. A write into the slack ahead of the data, where there is any, is detected by a random canary, but only at release | `TestMapping_GuardPagesFault`, `TestMapping_CanaryDetectsUnderflow`, `TestMemory_CopyConstructedPagesAreReadOnly` |
+| Read the bytes after release | They are wiped before the unmap. Pages that cannot be made writable are unmapped unwiped, the error says so (`ErrReleasedWithoutWipe`), and the kernel zeroes them when it frees them | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages`, `TestMapping_FrozenRegionIsStillWiped`, `TestFrozenReleaseUnmapsWhenMprotectIsDenied` |
+
+The `TestMapping_`, `TestNewMapping_`, `TestMemory_` and `TestFrozenRelease`
+tests run on ordinary locked memory. secretmem uses the same code.
+
+**Not covered.**
+
+- Code in the process, and any process allowed to attach to it with ptrace.
+  `HardenProcess` narrows who may attach.
+- A kernel exploit that walks the process's page tables.
+- Copies the program makes, and the AES key schedules on the heap
+  ([key-schedule exposure](../backends/architecture.md#key-schedule-exposure)).
+- The keys that seal and open. The data key is in ordinary locked memory during
+  `OpenIn`. With `ModeRootKey` the sealer's own keys are there for as long as it
+  lives, unless `WithBackend` puts them elsewhere, and the software provider
+  keeps its root in the process. A reader who reaches one of these keys and has
+  the sealed value can decrypt it
+  ([what each mode buys](../sealing/architecture.md#what-each-mode-buys-against-a-live-memory-reader)).
+- Hardware attacks on RAM, and side channels.
+- Availability: a mapping blocks hibernation and splits the direct map's huge
+  pages.
+- Hosts without `memfd_secret`: they have the memory enclave's protection and
+  nothing more.
 
 ## Decisions
 
@@ -150,8 +207,8 @@ A `secretmem_linux.go` backend in the root package with a
 [platform contract](../memory-enclave/engineering.md#platform-contract)
 requires. It is software on a stock kernel, needs nothing but
 `golang.org/x/sys`, and shares the memory enclave's mapping, canary, wipe and
-ledger code, which is unexported. The boundary "no hardware code in this
-module" ([SPEC](../SPEC.md#boundaries)) does not reach it. Out of tree, it would
+ledger code, which is unexported. The boundary "device code that needs more
+lives in a nested module" ([SPEC](../SPEC.md#boundaries)) does not reach it. Out of tree, it would
 have to re-implement the mapping layer from exported API only, or the root
 package would have to export it.
 
@@ -180,10 +237,12 @@ order.
 `Probe(ctx)` checks `ctx`, then calls `memfd_secret(O_CLOEXEC)`, `ftruncate`
 to one page, `mmap` it `MAP_SHARED`, closes the fd, touches the page under
 `debug.SetPanicOnFault`, and unmaps it, leaving nothing behind. It runs only
-from `Detect`. Any refusal returns `*MemfdSecretError` naming the failed call
-and its errno, so the `ProbeResult` says why the memory enclave was kept
-(`ENOSYS`: disabled or too old; `EPERM`: filtered; `EAGAIN`, `ENOMEM`: no
-memory or no lock headroom). It costs one locked page and one split of the
+from `Detect`. A refused system call returns `*MemfdSecretError` naming the
+call and its errno, and a fault on the first touch returns one whose `Cause`
+is the recovered fault and names neither, so the `ProbeResult` says why the
+memory enclave was kept (`ENOSYS`: disabled or too old; `EPERM`: filtered;
+`EAGAIN`, `ENOMEM`: no memory or no lock headroom). An ended context returns
+`ctx.Err()`. It costs one locked page and one split of the
 direct map once per `Detect`. A syscall-only probe was rejected: it passes a
 host whose `mmap` or first fault would fail, such as one at its
 `RLIMIT_MEMLOCK`. The probe cannot see whether the host hibernates; a
@@ -207,7 +266,9 @@ the exception: its handles are locked regions
 over its own pages, so `OpenIn` admits one against its budget and decrypts
 straight into it. No scratch enclave, import or heap buffer holds the
 plaintext, and a refused `memfd_secret` fails the open rather than falling
-back to the scratch path.
+back to the scratch path. The data key that decrypts it is not in secretmem.
+During the call it is in ordinary locked memory, as in every open, so anything
+that can read a memory enclave can read it. It is wiped when the call ends.
 
 ## Rejected alternatives
 

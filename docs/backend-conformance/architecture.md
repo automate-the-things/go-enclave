@@ -1,6 +1,6 @@
 # Backend conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > The conformance suite for the [backend seam](../backends/architecture.md). Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -9,7 +9,7 @@ The seam's signatures say what a backend's methods take and return. They do
 not say that a destroyed handle answers `ErrEnclaveDestroyed` on every
 error-returning method, that `Destroy` waits out a borrow, that a claimed
 capability is the method set and nothing else, that an `Importer` wipes the
-source on every path, or that an `Attester` binds its nonce rather than
+source on every path except the refusal of a read-only one, or that an `Attester` binds its nonce rather than
 returning evidence that merely differs between calls. Hardware backends are
 written in other modules, so the check has to ship to them, as
 [provider conformance](../provider-conformance/architecture.md) does for
@@ -21,7 +21,8 @@ A subpackage, `backendtest`, in the shape of `testing/fstest.TestFS` and of
 `providertest`: one call, `TestBackend(ctx, cfg)`. It does not import
 `testing`, adds no dependency, and nothing in go-enclave depends on it. It
 fails closed: a check that cannot run is a finding, not a pass, unless the
-config accepts that with a reason.
+config accepts that with a reason. The residue sweep of a handle without byte
+access is the exception: it is skipped without a finding or a note.
 
 ```mermaid
 flowchart TD
@@ -56,6 +57,9 @@ joins the findings.
   is set.
 - **Panics are findings.** A check that panics, including in a concurrent-use
   goroutine, is reported as **panic safety** instead of crashing the caller.
+  The held-borrow probe of the `Sweeper` check is the exception: its `WithBytes`
+  and `Sweep` calls run on goroutines that do not recover, so a panic there ends
+  the test process.
 
 ## Rejected alternatives
 
@@ -93,8 +97,8 @@ sequenceDiagram
 
 Everything happens in the author's process and test binary. Nothing is
 persisted or sent anywhere. The suite generates its own random material
-(imported material, nonces, derivation info) and wipes what it holds; the
-residue sweep reads this process's own mappings through `/proc/self/maps` and
+(imported material, nonces, derivation info) and does not wipe every copy
+it makes, so a case must hold no real key; the residue sweep reads this process's own mappings through `/proc/self/maps` and
 `/proc/self/mem`, and wipes its scan buffer so it cannot plant what it looks
 for.
 
@@ -102,8 +106,8 @@ for.
 
 | Concern | File |
 |---|---|
-| `Config`, `HandleCase`, `TestBackend`, the lifecycle, concurrency and config checks | [backendtest/backendtest.go](../../backendtest/backendtest.go) |
-| Per-capability checks, capability sets | [backendtest/capabilities.go](../../backendtest/capabilities.go) |
+| `Config`, `HandleCase`, `TestBackend`, the lifecycle, concurrency and config checks, capability sets | [backendtest/backendtest.go](../../backendtest/backendtest.go) |
+| Per-capability checks | [backendtest/capabilities.go](../../backendtest/capabilities.go) |
 | Residue sweep | [backendtest/residue.go](../../backendtest/residue.go); the `/proc/self/mem` scan it shares with the root package's tests is [internal/memscan](../../internal/memscan/memscan_linux.go) |
 | The refusal check a hardware module runs on a host without its hardware: `CheckRefusal`, `RefusalConfig` and the `PropertyRefusal*` constants | [backendtest/refusal.go](../../backendtest/refusal.go) |
 | `ErrInvalidConfig`/`ConfigError`, `ErrAborted`/`AbortedError`, `ErrNotMeasured`/`NotMeasuredError`, `ErrBudgetNotMeasured`/`BudgetNotMeasuredError`, `ErrNoEndpoint`/`EndpointError`, `ErrNoRegistration`/`RegistrationError`, `ErrUncheckedCapability`/`UncheckedCapabilityError`, `FindingsError`, `PropertyError` | [backendtest/errors.go](../../backendtest/errors.go) |
@@ -118,8 +122,9 @@ relying party.
 
 A passing run is evidence about the properties the suite **could measure on
 that host**, nothing more. What it could not measure is a
-`*NotMeasuredError`, a `*UncheckedCapabilityError`, or a note on `Logf`. A
-backend that holds keys in a device is certified only for the surface the seam
+`*NotMeasuredError`, a `*UncheckedCapabilityError`, or a note on `Logf`,
+except the residue of a handle without byte access, which is skipped silently.
+A backend that holds keys in a device is certified only for the surface the seam
 models; the device's own native interface is outside the suite.
 
 ## What it does not do

@@ -1,17 +1,19 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-24
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
 and what comes next: [ROADMAP](../ROADMAP.md). The generated API reference is
 on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave).
 
-Each feature has one folder with four pages: `user.md` (task-oriented usage),
+Most features have one folder with four pages: `user.md` (task-oriented usage),
 `api.md` (the Go API), `architecture.md` (design, boundaries, rejected
 alternatives) and `engineering.md` (exported surface, invariants, errors,
-tests). A folder may also hold a design or a proposal beside them. There is
-no CLI: this is a library ([interfaces](SPEC.md#interfaces)).
+tests). `keyprotector-providers`, `arm-trustzone`, `confiner-sev-snp` and
+`confiner-tdx` have no folder of their own: the `sealing` and `backends`
+folders describe them. There is no CLI: this is a library
+([interfaces](SPEC.md#interfaces)).
 
 Platforms: tests run on Linux only. The BSDs and Windows are build-only: they
 compile and their test binaries link, and no test runs on them
@@ -23,8 +25,8 @@ compile and their test binaries link, and no test runs on them
 |---|---|---|
 | memory-enclave | [user](memory-enclave/user.md) · [api](memory-enclave/api.md) · [architecture](memory-enclave/architecture.md) · [engineering](memory-enclave/engineering.md) | The memory enclave, held as a `ByteAccess`: constructors, borrowing, `Freeze` through `As`, `Destroy` and canary corruption, guard pages and canary, platform and core-dump matrix |
 | locked-memory-budget | [user](locked-memory-budget/user.md) · [api](locked-memory-budget/api.md) · [architecture](locked-memory-budget/architecture.md) · [engineering](locked-memory-budget/engineering.md) | `Allocator`, `RLIMIT_MEMLOCK` discovery, retuning, the process allocator, refunds for failed constructions |
-| sealing | [user](sealing/user.md) · [api](sealing/api.md) · [architecture](sealing/architecture.md) · [engineering](sealing/engineering.md) | `Sealed`, `Sealer` modes, the `KeyProtector`/`RootUnsealer` seam, contexts, `Openable`, FIPS, the key-schedule heap exposure and its erasure under `runtime/secret` |
-| keyprotector-providers | [hardware providers](sealing/hardware-providers.md) | The TPM 2.0 provider (`backends/tpm`) as shipped, now to move to go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)), and the earlier secure-element (PKCS#11) outline, out of scope. Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
+| sealing | [user](sealing/user.md) · [api](sealing/api.md) · [architecture](sealing/architecture.md) · [engineering](sealing/engineering.md) | `Sealed`, `Sealer` modes, the AEAD and KEK derivation (`WithAEAD`, `WithKEKDerivation`, `Sealed.Parameters`), the `KeyProtector`/`RootUnsealer` seam, contexts, `Openable`, FIPS, the key-schedule heap exposure and its erasure under `runtime/secret` |
+| keyprotector-providers | [TPM provider](sealing/architecture.md#tpm-provider) | The TPM 2.0 provider (`backends/tpm`) as shipped, now to move to go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)), and the earlier secure-element (PKCS#11) outline, out of scope. Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
 | shutdown-sweep | [user](shutdown-sweep/user.md) · [api](shutdown-sweep/api.md) · [architecture](shutdown-sweep/architecture.md) · [engineering](shutdown-sweep/engineering.md) | `WipeAll(ctx)`: admission, waiting for borrows, termination, the count and `SweepError` |
 | provider-conformance | [user](provider-conformance/user.md) · [api](provider-conformance/api.md) · [architecture](provider-conformance/architecture.md) · [engineering](provider-conformance/engineering.md) | `providertest.TestProvider(ctx, cfg)` for `KeyProtector` and `RootUnsealer` authors |
 | backends | [user](backends/user.md) · [api](backends/api.md) · [architecture](backends/architecture.md) · [engineering](backends/engineering.md) | The backend seam: `Handle`, `Backend`, capabilities, the named registry, `As`, the sealing wiring (`WithBackend`, `OpenIn`, `SealFrom`) |
@@ -32,9 +34,9 @@ compile and their test binaries link, and no test runs on them
 | public-surface-stability | [user](public-surface-stability/user.md) · [api](public-surface-stability/api.md) · [architecture](public-surface-stability/architecture.md) · [engineering](public-surface-stability/engineering.md) | Every public surface and its version, the rules before and from the version 1 freeze, and the three guards; `SURFACE_FREEZE` arms the exported-API diff |
 | backend-detection | [user](backend-detection/user.md) · [api](backend-detection/api.md) · [architecture](backend-detection/architecture.md) · [engineering](backend-detection/engineering.md) | `Detect(ctx)`: the `Prober` rank and probe, selecting the most secure usable registered backend with locked memory as the floor, and why each other was passed over |
 | linux-secretmem | [user](linux-secretmem/user.md) · [api](linux-secretmem/api.md) · [architecture](linux-secretmem/architecture.md) · [engineering](linux-secretmem/engineering.md) | `NewSecretMemory`: a Linux-only backend of rank 1 on `memfd_secret(2)` memory, out of the kernel direct map; what it adds over the memory enclave, kernel requirements, its probe and failure modes. Also covers open-in-secretmem |
-| arm-trustzone | [design](backends/arm-trustzone-design.md) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`, and its `KeyProtector` (to move to go-xkms). Secure-world memory storage is planned, not built: today `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so the bytes stay readable by the normal-world process and kernel |
-| confiner-sev-snp | [design](backends/amd-sev-snp.md) | In progress: the nested module `backends/amdsev`, a backend claiming `Confiner` for a process inside an AMD SEV-SNP guest, with the root's locked-memory enclaves as its handles; how it detects SNP from userspace, its error contract and its hardware test plan |
-| confiner-tdx | [design](backends/intel-tdx.md) | In progress: the nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
+| arm-trustzone | [design](backends/architecture.md#arm-trustzone) · [user](backends/user.md#arm-trustzone) · [engineering](backends/engineering.md#arm-trustzone) | The backend over OP-TEE in the nested module `backends/armtrustzone`, one of the hardware backends beside `backends/amdsev` and `backends/inteltdx`, and its `KeyProtector` (to move to go-xkms). `Random` allocates normal-world pages (`enclave.NewMemorySized`) and fills them from the trusted application, so those bytes stay readable by the normal-world process and kernel. Connected with `WithVaultGroup`, its `VaultBackend` is an `Importer` whose `Import` stores material in the vault trusted application's secure-world RAM. That path is on `main`, not in a released `backends/armtrustzone`, and has run only against a fake TEE |
+| confiner-sev-snp | [design](backends/architecture.md#amd-sev-snp) | In progress: the nested module `backends/amdsev`, a backend claiming `Confiner` for a process inside an AMD SEV-SNP guest, with the root's locked-memory enclaves as its handles; how it detects SNP from userspace, its error contract and its hardware test plan |
+| confiner-tdx | [design](backends/architecture.md#intel-tdx) | In progress: the nested module `backends/inteltdx`, a backend claiming `Confiner` for a process inside an Intel TDX trust domain with debugging off, with the root's locked-memory enclaves as its handles; how it detects a trust domain from userspace (`TDX_CMD_GET_REPORT0`, no quote), its error contract and its hardware test plan |
 
 ### Nested modules
 
@@ -42,30 +44,45 @@ Each is its own Go module and requires the root module, never the reverse.
 
 | Module | Docs |
 |---|---|
-| `github.com/jeremyhahn/go-enclave/backends/tpm` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/tpm), [hardware providers](sealing/hardware-providers.md#tpm-provider) |
-| `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/armtrustzone), [arm-trustzone design](backends/arm-trustzone-design.md) |
-| `github.com/jeremyhahn/go-enclave/backends/amdsev` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/amdsev), [AMD SEV-SNP design](backends/amd-sev-snp.md) |
-| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/intel-tdx.md) |
-
-### Withdrawn proposals
-
-Designs for features the [SPEC scope](SPEC.md#scope) has since removed: their
-platforms hold keys or attest, which belong to go-xkms, or run the process
-inside the protected environment, which the
-[confiner](../ROADMAP.md#future) row now covers. Kept for reference; none is
-implemented.
-
-| Proposal | What it covers |
-|---|---|
-| [confidential-vm](backends/confidential-vm.md) | Superseded proposal: attestation and, on SEV-SNP, a derived-key `KeyProtector` for a process in an AMD SEV-SNP or Intel TDX confidential VM. Both are go-xkms's (its `confidential-vm-provider` feature); nothing of it is implemented here. Not a backend |
+| `github.com/jeremyhahn/go-enclave/backends/tpm` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/tpm), [TPM provider](sealing/api.md#tpm-provider-backendstpm) |
+| `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/armtrustzone), [arm-trustzone design](backends/architecture.md#arm-trustzone) |
+| `github.com/jeremyhahn/go-enclave/backends/amdsev` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/amdsev), [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave/backends/inteltdx), [Intel TDX design](backends/architecture.md#intel-tdx) |
 
 ### Project
 
 | Page | What it covers |
 |---|---|
-| [build and release](build-and-release.md) | How a change is built and gated, and how a signed release is cut, verified and published |
+| [build and release](build-and-release/engineering.md) | How a change is built and gated, how a signed release is cut, verified and published, and when a green push to `main` is tagged and published as an `-alpha` pre-release |
 | [integration coverage](../test/integration/COVERAGE.md) | Which integration test covers which feature |
 | [reference](reference/README.md) | The standards the code implements, copied and indexed by implementing symbol |
+
+## Where go-enclave sits
+
+go-enclave imports no other project of this stack. It is a library only: it
+has no binary, no daemon and no network interface, so it always runs inside
+its consumer's process, and its protection covers that process only.
+
+An arrow means "imports":
+
+```mermaid
+flowchart TB
+    tp["go-trusted-platform"] --> qb["go-quicbaas"]
+    tp --> luks["go-luks2"]
+    qb --> xk["go-xkms"]
+    qb --> qr["go-qrdb"]
+    xk --> qr
+    xk --> luks
+    qr --> raft["go-quicraft"]
+    qb --> enc["go-enclave"]
+    xk --> enc
+    qr --> enc
+    raft --> enc
+    luks --> enc
+    be["backends/: tpm, armtrustzone, amdsev, inteltdx<br/>(separate modules)"] --> enc
+```
+
+go-trusted-platform uses go-enclave only through the projects it imports.
 
 ## Upgrading
 
@@ -78,9 +95,43 @@ not yet released go under `### Unreleased (from <previous version>)`; the
 release commit stamps that heading with the version it releases, and a release
 with a breaking change and no section of its own is refused.
 
+### Unreleased (from v0.13.0-alpha)
+
+The root module's changes below are in `v0.13.1-alpha` and every later
+pre-release tag. The backend modules have no tag after `v0.13.0-alpha`, so
+their changes are on `main` only.
+
+- **Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
+  (was `1.27.4`), for CVE-2026-97044, CVE-2026-97048, CVE-2026-97049,
+  CVE-2026-97050 and CVE-2026-97053 in the go1.27.4 standard library, and
+  [README.md](../README.md#install) states the same minimum. The nested
+  backend modules carry the same line.
+- `NewMemory`, `Allocator.New` and `Allocator.Import` return
+  `ErrSourceReadOnly` for a read-only source, such as a read-only mapping,
+  and leave the source unwiped; so does linux-secretmem's `Import` from
+  `v0.13.14-alpha`. Pass a writable copy.
+- The backend modules on `main` require the root at `v0.13.14-alpha`, and
+  their `Import` refuses a read-only source with `ErrSourceReadOnly` and
+  leaves it as it was.
+- `WithBytes(nil)` on a destroyed enclave returns `ErrEnclaveDestroyed`, was
+  `ErrNilFunc`. Match the error with `errors.Is`.
+- **Nothing to change** for the envelope: every new seal writes envelope
+  [version 3](sealing/engineering.md#envelope-version). No `Sealed` outlives
+  the process that sealed it, so no older release ever sees one.
+- `armtrustzone.Connect` takes options. A call compiles unchanged; a variable
+  or parameter of its old function type does not, so give it the new type or
+  wrap the call in a function literal.
+- `providertest.TestProvider` fails a provider whose `Unprotect` modifies the
+  protected blob it is given. Leave the caller's blob as it was passed.
+
 ### v0.13.0-alpha (from v0.12)
 
-**Nothing to change for Go callers.** No exported name or signature changes.
+No exported name or signature changes. One sealing behavior changes for Go
+callers: `Sealer.SealFrom` and `NewSealedFrom` refuse, with `ErrEmptyEnclave`,
+a source whose `WithBytes` lends an empty view or never calls its function.
+Before, they returned a `Sealed` that could not be opened. A caller that seals
+from such a source handles the error; any other caller has nothing to change.
+
 Two conformance behaviors change, and a provider or backend author should
 re-run its suite:
 
@@ -93,6 +144,21 @@ re-run its suite:
 - A `providertest.FindingsError` with no findings renders
   `providertest: no findings`, was an empty message. Match it with
   `errors.As`, not by its text.
+
+#### Backend modules
+
+This is the first tag of each backend module: `tpm` and `armtrustzone`, and
+the new `amdsev` and `inteltdx`. Each has its own `go.mod` and requires the
+root at `v0.13.0-alpha` or later and Go 1.27.4. The root module requires none
+of them, so a caller that wants one requires it by its own module path.
+
+| Module | What it gives | Docs |
+|---|---|---|
+| `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/architecture.md#amd-sev-snp) |
+| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/architecture.md#intel-tdx) |
+
+A caller that uses none of them has nothing to change: the root module's
+dependencies are still `golang.org/x/sys` alone.
 
 ### v0.12.0-alpha (from v0.11)
 
@@ -113,18 +179,18 @@ release that removes each API adds its migration steps here.
 repository: the i.MX 95 EdgeLock Enclave holds keys only, so it moved to
 [go-xkms](https://github.com/jeremyhahn/go-xkms) ([SPEC scope](SPEC.md#scope)).
 On the i.MX 95, go-enclave's backend is `backends/armtrustzone`
-(TrustZone/OP-TEE), but today it holds bytes in normal-world memory, readable
-by the process and kernel; secure-world storage (the vault trusted
-application) is planned.
+(TrustZone/OP-TEE). Its `Random` handles are normal-world memory, readable by
+the process and kernel. On `main`, a backend connected with `WithVaultGroup`
+can also [keep items in the vault](backends/user.md#keep-items-in-the-vault):
+`VaultBackend.Import` stores material in the secure-world RAM of
+trusted-firmware's vault trusted application, and each use reads it into a
+locked normal-world buffer that is destroyed afterwards. That path has run
+only against a fake TEE, and the module's `v0.13.0-alpha` tag does not have it.
 
 #### Go version
 
-**Build with Go 1.27.5 or later.** The `go` line of `go.mod` is `1.27.5`
-(was `1.27.3`), for GO-2026-6859 in the go1.27.3 standard library and
-CVE-2026-97044, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and
-CVE-2026-97053 in the go1.27.4 standard library, and
-[README.md](../README.md#install) states the same minimum. The nested backend modules below carry the same
-line.
+**Build with Go 1.27.4 or later** (was 1.27.3), for GO-2026-6859 in the
+go1.27.3 standard library: the `go` line of `go.mod` is `1.27.4`.
 
 #### Sealed envelope version 2
 
@@ -145,26 +211,26 @@ order: no process can hand its envelopes to another, whatever the release.
 
 #### Backend modules
 
-Four backends ship as nested modules of this repository, each with its own
-`go.mod`. The root module requires none of them, so a caller that wants one
-requires it by its own module path; each requires the root at `v0.12.0-alpha`
-or later and Go 1.27.5.
+Two backends ship as nested modules of this repository at this release, each
+with its own `go.mod`: `tpm` and `armtrustzone`. The root module requires
+neither, so a caller that wants one requires it by its own module path. The
+first tag of each backend module is `v0.13.0-alpha`
+([v0.13.0-alpha](#v0130-alpha-from-v012)).
 
 | Module | What it gives | Docs |
 |---|---|---|
 | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | the `arm-trustzone` backend over OP-TEE (`Connect`, `Connector`), and a TrustZone `KeyProtector` from `(*Backend).KeyProtector()` | [backends](backends/user.md#arm-trustzone) |
 | `github.com/jeremyhahn/go-enclave/backends/tpm` | a TPM 2.0 `enclave.KeyProtector` for Linux, `tpm.Open("")` on `/dev/tpmrm0` | [install a hardware provider](sealing/user.md#install-a-hardware-provider) |
-| `github.com/jeremyhahn/go-enclave/backends/amdsev` | a backend claiming `Confiner` inside an AMD SEV-SNP guest (`amdsev.New`), refusing with a typed error elsewhere | [AMD SEV-SNP design](backends/amd-sev-snp.md) |
-| `github.com/jeremyhahn/go-enclave/backends/inteltdx` | a backend claiming `Confiner` inside an Intel TDX trust domain with debugging off (`inteltdx.New`), refusing with a typed error elsewhere | [Intel TDX design](backends/intel-tdx.md) |
 
-A caller that uses none of them has nothing to change: the root module's
+A caller that uses neither has nothing to change: the root module's
 dependencies are still `golang.org/x/sys` alone.
 
 ### v0.11.1-alpha (from v0.11.0)
 
 **Nothing to change.** The tag is on the v0.11.0-alpha release commit, so
 the root module's code is that of v0.11.0-alpha. The nested `arm-trustzone`
-and `tpm` modules, which ship after it, require the root at this tag.
+and `tpm` modules in the v0.12.0-alpha tree require the root at this tag;
+their first tags require `v0.13.0-alpha`.
 
 ### v0.11.0-alpha (from v0.10)
 
@@ -206,25 +272,27 @@ are no deprecated aliases; rename with a search and replace.
 #### Constructors return interfaces
 
 Every constructor hands out an interface, never a pointer to a concrete type.
-`Sealed`, `Allocator` and `SoftwareProvider` keep their names but are now
-interfaces; their implementations are internal.
+`Allocator` and `SoftwareProvider` keep their names, and `SealedEnclave`
+becomes `Sealed`; all three are now interfaces, and their implementations are
+internal.
 
 | Function (v0.9 name) | v0.8 returned | v0.9 returns |
 |---|---|---|
 | `NewMemory`, `NewMemoryCopy`, `NewMemorySized` | `*MemoryEnclave` | `ByteAccess` |
-| `NewSealed`, `NewSealedFrom`, `Sealer.Seal`, `Sealer.SealFrom` | `*Sealed` | `Sealed` |
+| `NewSealed`, `Sealer.Seal` | `*SealedEnclave` | `Sealed` |
+| `NewSealedFrom`, `Sealer.SealFrom` | none: new in v0.9 | `Sealed` |
 | `Sealed.Open` | `*MemoryEnclave` | `ByteAccess` |
 | `NewAllocator`, `NewAllocatorWithinRLimit`, `ProcessAllocator` | `*Allocator` | `Allocator` |
 | `Allocator.New`, `Allocator.NewSized` | `*MemoryEnclave` | `ByteAccess` |
 | `NewSoftwareProvider` | `*SoftwareProvider` | `SoftwareProvider` |
 
 `SetAllocator` and `Allocator.TransferTo` take an `Allocator`. Replace
-`*enclave.Sealed`, `*enclave.Allocator` and `*enclave.SoftwareProvider` in
-declarations with the interface name, and `*enclave.MemoryEnclave` with
-`enclave.ByteAccess`. A failed call returns a nil interface, so `x == nil`
+`*enclave.SealedEnclave` with `enclave.Sealed`, `*enclave.Allocator` and
+`*enclave.SoftwareProvider` with the interface name, and
+`*enclave.MemoryEnclave` with `enclave.ByteAccess`. A failed call returns a nil interface, so `x == nil`
 checks are unchanged.
 
-- **`enclave.Memory` is gone.** The type behind a memory enclave is internal;
+- **`enclave.MemoryEnclave` is gone.** The type behind a memory enclave is internal;
   hold the `ByteAccess` its constructors, `Sealed.Open` and `Allocator.New`
   return, and use `As` for `Freeze`, below. A nil or zero enclave can no
   longer be declared.

@@ -13,9 +13,9 @@ rules.
 | Command | Use |
 |---|---|
 | `make test-<pkg>` | One package with `-race` across `-cpu=1,2,8`. `<pkg>` is `enclave` (the root), `providertest`, `backendtest` or `memscan` |
-| `make test-<feature>` | One feature's unit tests; features are the directories under `docs/` that `scripts/features.map` lists |
+| `make test-<feature>` | All unit tests of the package that holds the feature; features are the directories under `docs/` that `scripts/features.map` lists |
 | `make test` | Every package, then `make test-backend-modules` (the `backends/*` modules) |
-| `make coverage` / `make coverage-<pkg>` | Coverage; fails when any package or the total is below 90% |
+| `make coverage` / `make coverage-<pkg>` | Coverage; fails when any root-module package is below 90%; `make coverage` also runs the backend modules' tests, with no floor |
 | `make test-fips` | Build and test under `GOFIPS140=latest GODEBUG=fips140=only` |
 | `make test-runtimesecret` | Unit tests under `GOEXPERIMENT=runtimesecret` |
 | `make lint` | gofmt, golangci-lint, actionlint, shellcheck |
@@ -29,8 +29,9 @@ rules.
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
 
 Run the package or feature under change, not the whole suite. The unit suite
-needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB and a readable `/proc`, and
-fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
+needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB, and fails at startup without
+it, and a readable `/proc`, without which the tests that read it fail
+([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
 
 ## Rules
 
@@ -109,9 +110,10 @@ Unit tests live beside their source.
   root, agrees with it.
 - Each feature has a folder `docs/<feature>/` with `user.md`,
   `architecture.md`, `engineering.md` and `api.md`.
-- `docs/backends/` also holds the arm-trustzone design and the backend
-  proposals. `docs/sealing/hardware-providers.md` is the TPM provider design.
-- `docs/build-and-release.md` covers the gates, CI and releases.
+- `docs/backends/architecture.md` holds the arm-trustzone design. The TPM
+  provider design is in `docs/sealing/architecture.md` and
+  `docs/sealing/engineering.md`.
+- `docs/build-and-release/engineering.md` covers the gates, CI and releases.
 - Pages carry a status banner (NORMATIVE or REFERENCE) and a
   `Last verified:` date. Where a page and the code disagree, the code is
   right: fix the page and update the date.

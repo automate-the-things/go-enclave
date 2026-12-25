@@ -1,6 +1,6 @@
 # Backend detection — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -126,8 +126,11 @@ as the backend wrote them, and the backend name in a `ProbeError` is quoted.
 
 - The root module ships two backends: locked memory (rank 0) and
   [linux-secretmem](../linux-secretmem/architecture.md) (rank 1), which `main`
-  registers itself. The `backends/armtrustzone` module ships a hardware
-  backend that reports rank 2. With no hardware backend registered, detection
+  registers itself. Of the backend modules, the arm-trustzone module's
+  connected `*Backend` is a `Prober` of rank 2
+  ([design](../backends/architecture.md#arm-trustzone)). The `amdsev` and
+  `inteltdx` backends are not Probers, so `Detect` never selects them. With
+  no hardware backend registered, detection
   selects linux-secretmem if `main` registered it and the host allows
   `memfd_secret`, and locked memory otherwise.
 - Attestation is out of scope: `Detect` neither attests nor compares

@@ -1,6 +1,6 @@
 # Shutdown sweep — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-11
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -91,7 +91,8 @@
 The **count** is what is still held when the call returns, read from the
 ledgers under their lock: enclaves still borrowed when `ctx` ended, enclaves
 whose release the kernel refused, enclaves registered mid-sweep and not reached,
-and orphaned mappings still refused. `0` means both ledgers were empty at that
+and orphaned mappings still refused. An admitted sweep adds every held count a
+registered backend's `Sweep` returned. `0` means that sum was zero at that
 instant — not that this package holds no mapped pages: a constructor maps and
 locks its pages before it registers them (registration is its last step), so a
 construction in flight when the count is read is not in it. It is a snapshot,
@@ -105,7 +106,7 @@ The **error**:
 | Value | Meaning |
 |---|---|
 | `nil` | Admitted, and found nothing to report. A `ctx` ending during an admitted sweep is not an error. |
-| `ErrSweepInProgress` | Not admitted. The count is still current; the running sweep reports its own findings to its own caller. |
+| `ErrSweepInProgress` | Not admitted. The count is the locked-memory ledgers' now; it leaves out what registered backends hold; the running sweep reports its own findings to its own caller. |
 | `*SweepError` | Admitted, and found canary corruption (`Corrupt`, counted once per entry per sweep, including every enclave whose `Destroy` reported corruption since the previous admitted sweep) and/or releases that fell back to an unwiped unmap (`Unwiped`), and/or registered backends whose `Sweep` failed (`Backends`, in name order). `Error()` is one line per non-zero count, then one line per failed backend: `enclave: backend "<name>" failed its sweep: <err>`. Never a nil `*SweepError` behind a non-nil error. |
 
 Corruption is tallied by entry during the sweep, not read from the ledger: a
@@ -121,9 +122,9 @@ they are, no later sweep reports it.
 ## Cost
 
 Each acquisition of an enclave's lock adds two atomic adds on its `holders`
-counter and one load of a package-level flag that only a sweep writes — no lock,
-no allocation (`BenchmarkBorrow*`, `BenchmarkIsAliveParallel`). `registryMu`
-serializes construction and destruction process-wide for one map operation each;
+counter and, when the last holder leaves, one load of a package-level flag that
+only a sweep writes — no lock, no allocation (`BenchmarkBorrow*`,
+`BenchmarkIsAliveParallel`). `registryMu` serializes construction and destruction process-wide for one map operation each;
 it is never held together with an enclave lock or across a syscall, so it cannot
 deadlock against a borrow. Lock order: the sweep slot, then `registryMu`.
 An enclave whose release keeps failing stays on the ledger for the process
@@ -151,6 +152,14 @@ memory seams described in
 Phase two is driven by registered fake `Sweeper`s that record their call order
 and `ctx`, and one that calls `Register` from inside `Sweep`.
 Borrow-path cost is measured by the borrow benchmarks (`make bench`).
+
+Each command runs from a clone of the repository. `make test-shutdown-sweep`
+runs the unit tests: the whole root package with `-race` at `-cpu=1,2,8`, the
+same run as every other feature's unit target, not this feature's tests alone.
+It needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB
+([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+`make integration-test-shutdown-sweep` runs this feature's integration tests,
+selected by name, in the devcontainer; it needs Docker.
 
 ## Observability
 

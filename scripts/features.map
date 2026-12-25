@@ -18,7 +18,8 @@
 # build/ci/buildgates fails when a docs/<feature>/ directory has no line, when
 # a source file matches no glob or two features' globs, when a glob matches
 # nothing, and when an integration test does not carry a feature's prefix.
-# It exempts docs/reference/ and docs/plans/, which hold no feature.
+# It exempts docs/reference/, docs/plans/ and docs/build-and-release/, which
+# hold no feature.
 # It also fails when a line names a feature with no docs/<feature>/ directory.
 # It fails when no integration test carries a line's test prefix.
 # It fails when a line's suite is not a directory under test/integration/.

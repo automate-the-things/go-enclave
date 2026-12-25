@@ -1,6 +1,6 @@
 # Provider conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For authors of a `KeyProtector` and/or `RootUnsealer` — a TPM, HSM or cloud-KMS
@@ -25,10 +25,21 @@ provider — written in your own module.
 - Honor the context: refuse an already-ended one before device work, with an
   error matching `ctx.Err()`; write nothing and consume nothing on a refusal.
 
+## Install
+
+```sh
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
+```
+
+`providertest` is a package of the root module. It needs Go 1.27.5 or later.
+
 ## Run the suite
 
+`NewTPMProvider` and `testDevice` stand for your provider's constructor and
+its test device.
+
 ```go
-package tpmprovider_test
+package tpmprovider
 
 import (
 	"testing"
@@ -48,6 +59,18 @@ func TestConformance(t *testing.T) {
 	}
 }
 ```
+
+Run it with the race detector, verbose so the `Logf` notes show:
+
+```sh
+go test -race -v -run TestConformance ./...
+```
+
+A provider that conforms prints `--- PASS: TestConformance`, after the notes
+the suite logs, such as the residue sweep it ran. `ExampleTestProvider` in
+[`providertest/example_test.go`](../../providertest/example_test.go) is a
+complete run you can copy: it certifies `enclave.NewSoftwareProvider()` in
+both modes.
 
 Run it on Linux: that is the only platform where the residue sweep (the only
 check that can see a retained **copy**) runs. Elsewhere the run returns an
@@ -76,23 +99,33 @@ records why.
 
 ## Reading a failure
 
+Fail the test on every non-nil `err`, and print the whole `err`: a run can
+return several findings joined in one error, and the first `*PropertyError`
+is only one of them.
+
 ```go
 var pe *providertest.PropertyError
 switch {
+case err == nil:
 case errors.Is(err, providertest.ErrInvalidConfig):
 	// Your Config is wrong (New nil, Modes empty or invalid, or
 	// PublicKey or Forge set without ModePerOperation in Modes).
+	t.Fatal(err)
 case errors.Is(err, providertest.ErrAborted):
 	// The context ended first; the run is incomplete. Raise the deadline.
+	t.Fatal(err)
 case errors.Is(err, providertest.ErrNotMeasured):
 	// A property could not be measured (e.g. the residue sweep off Linux, or
 	// PublicKey without Forge). Measure it, or accept it via SkipResidueSweep
 	// or SkipForgery.
+	t.Fatal(err)
 case errors.As(err, &pe):
 	// At least one assertion failed; err is a *FindingsError holding one
 	// *PropertyError per failed assertion (several can share a Property).
-	// errors.As returns the first.
-	t.Fatalf("%s: %s", pe.Property, pe.Detail)
+	// Print all of err: errors.As finds only the first.
+	t.Fatal(err)
+default:
+	t.Fatal(err)
 }
 ```
 
@@ -119,9 +152,15 @@ Never set any of them to silence a failure you have not explained.
 | … refuse a context that has already ended | The provider ignores `ctx`, or reports cancellation as `ErrSealedAuthentication`. |
 | no copy of the key is findable … after Unprotect returns | A decrypted transient was not wiped (or is retained). |
 | UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), or a partial write. |
-| Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call that never returns. |
+| Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call with an ended context that never returns. Any other call that never returns hangs the run until `go test -timeout`. |
 | `ErrNotMeasured` — forged-blob check not run | `PublicKey` is set without `Forge`. Set `Forge`, or `SkipForgery` with the reason. |
 | `ErrNotMeasured` — residue sweep not run | Not Linux, `RLIMIT_MEMLOCK` too low for two locked pages, `/proc/self/mem` unreadable, a blind sweep (with the key deliberately resident in a second locked mapping, it found no match outside the needle's own mapping), or a sweep that failed after its control succeeded. Fix the host, or set `SkipResidueSweep` with the reason. |
+
+## Test the suite itself
+
+Contributors run `make test-provider-conformance` for the unit tests and
+`make integration-test-provider-conformance` for the integration suite, which
+needs Docker.
 
 ## Upgrading
 

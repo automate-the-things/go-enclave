@@ -1,8 +1,10 @@
 # Contributing to go-enclave
 
 Thank you for helping. This page covers building and testing a change,
-changelog fragments and the naming rule. Releases are cut by a maintainer, as
-[docs/build-and-release.md](docs/build-and-release.md) describes.
+changelog fragments and the naming rule. Releases are cut by a maintainer, and
+a green push to `main` is also published as an `-alpha` pre-release of the root
+module, as
+[docs/build-and-release/engineering.md](docs/build-and-release/engineering.md) describes.
 
 To report a security issue, do not open an issue or a pull request. Follow
 [SECURITY.md](SECURITY.md).
@@ -10,28 +12,43 @@ To report a security issue, do not open an issue or a pull request. Follow
 ## Requirements
 
 - Go 1.27.5 or later.
+- git, make, bash, curl and xz. `make` downloads pinned tools with curl.
+- A C compiler (gcc or clang): `-race` needs cgo.
+- python3, for `make lint-gates`.
 - Linux to run the tests. The BSDs and Windows are build-only
   ([test status](docs/memory-enclave/engineering.md#test-status)).
 - Docker, for the integration suite and the devcontainer targets.
-- `jq`, for `make check-scripts`.
+- `jq`, for `make check-scripts` and `make lint-gates`.
 - `swtpm` and `swtpm-tools`, only for `make integration-test-tpm`.
 
-The analysis tools (golangci-lint, gosec, govulncheck, trivy, shellcheck,
-actionlint) are pinned with SHA-256 checksums in `scripts/tool-pins.sh`. `make`
+The analysis tools (golangci-lint, gosec, govulncheck, actionlint,
+cyclonedx-gomod, trivy, shellcheck) are pinned by version in
+`scripts/tool-pins.sh`, trivy and shellcheck also by SHA-256. `make`
 uses a verified copy on `PATH`, or installs the pinned version into
 `bin/tools/`. The devcontainer's `toolchain` image carries Go and every pinned
-tool, and every gate passes in it offline:
+tool. The build, the unit tests, `make lint` and `make lint-gates` run in it
+offline. The vulnerability scans, trivy and `make deps-check` need the network,
+so they do not run under `make docker-run`:
 
 ```sh
-make docker-build
 make docker-run CMD='make test'
+```
+
+Run it from a clone ([below](#get-the-source)). It builds the images first.
+The container sets its own locked-memory limit, but it shares the host's
+kernel, which must meet the [prerequisites](#unit-test-prerequisites).
+
+## Get the source
+
+```sh
+git clone https://github.com/jeremyhahn/go-enclave && cd go-enclave
 ```
 
 ## Unit-test prerequisites
 
-The unit suite allocates real locked memory and has no skip guards. Where an
-environment falls short, it fails at startup with one message instead of
-skipping tests. It needs:
+The unit suite allocates real locked memory and has no skip guards. A short
+`RLIMIT_MEMLOCK` fails the suite at startup. Each other prerequisite fails the
+tests that need it; none skips. It needs:
 
 - a soft `RLIMIT_MEMLOCK` of at least 2 MiB, or unlimited. With
   `CAP_IPC_LOCK`, the hard limit must also be at least 2 MiB, because the
@@ -54,14 +71,35 @@ skipping tests. It needs:
   shares the host kernel, so `make docker-run` does not lift this requirement:
   the host must run such a kernel.
 
+Check them in the shell that runs the tests:
+
+```sh
+ulimit -Sl; ulimit -Hl        # KiB: 2048 or more each, or unlimited
+ulimit -Hc                    # not 0
+test -r /proc/self/status && echo proc ok
+uname -r                      # 6.15 or later
+cat /proc/cmdline             # no secretmem.enable=0
+```
+
+`ulimit -l` cannot raise the soft limit past the hard one without privilege.
+
+## First test run
+
+Run the root package first, then everything:
+
+```sh
+make test-enclave
+make test
+```
+
 ## Make targets
 
 | Target | What it does |
 |---|---|
 | `make test` | Unit tests with `-race` across `-cpu=1,2,8`, then the backend modules' unit tests |
-| `make coverage` | The same run with coverage. Fails when any package, or the total, is below 90% |
+| `make coverage` | The same run with coverage. Fails when any root-module package is below 90%; the backend modules' tests run with no floor |
 | `make coverage-report` | An HTML report at `coverage/coverage.html`, with no threshold |
-| `make test-fips` | Build and test under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
+| `make test-fips` | Build and test the root module under `GOFIPS140=latest GODEBUG=fips140=only` ([FIPS 140-3](docs/sealing/engineering.md#fips-140-3)) |
 | `make test-runtimesecret` | Unit tests built with `GOEXPERIMENT=runtimesecret`, which turns on key-schedule erasure |
 | `make bench` | Benchmarks with allocation counts |
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
@@ -69,11 +107,11 @@ skipping tests. It needs:
 | `make vuln` | govulncheck |
 | `make build` | Compile every package |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names the lab fleet or is agent-only), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner and the CI template's carried Python suites |
-| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, and `go test -race` on each touched package, all against `VERIFY_BASE` (default `main`) |
-| `make ci-fast` | Every gate that does not need Docker |
-| `make ci` | The full local gate. A pull request must pass it |
-| `make help` | Every target and variable |
+| `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names a private host, address or path, or is per-machine or tool state), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
+| `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, `go test -race` on each touched package, `make check-buildgates` and `make check-releasability`, and the test suite of each changed script, all against `VERIFY_BASE` (default `main`) |
+| `make ci-fast` | Lint, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` or all of `make lint-gates` |
+| `make ci` | `make ci-fast`, then the integration suites (Docker). A pull request must pass CI Gate; run `make verify-pr` before opening it |
+| `make help` | The documented targets and variables |
 
 Run the package or feature you are changing, not the whole suite:
 
@@ -81,16 +119,20 @@ Run the package or feature you are changing, not the whole suite:
 |---|---|
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
-| `make test-<feature>` | The unit tests of one feature, a directory under `docs/` such as `sealing` or `linux-secretmem` |
+| `make test-<feature>` | All unit tests of the package that holds the feature. A feature is a directory under `docs/`, such as `sealing` or `linux-secretmem` |
 | `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
-Pass extra test flags with `TESTFLAGS`, for example
-`make test-enclave TESTFLAGS=-run=TestSealer`. `-race` is kept.
+`TESTFLAGS` on the command line replaces the default test flags
+(`-count=1 -cpu=1,2,8 -timeout=900s`); `-race` is kept. Repeat the defaults
+you want:
+`make test-enclave TESTFLAGS='-count=1 -cpu=1,2,8 -timeout=900s -run=TestSealer'`.
 
 ## Integration tests
 
 The integration suite is `test/integration/enclave/`, behind the `integration`
-build tag. It never runs on the host: each target runs it in the devcontainer.
+build tag. Its targets run it in the devcontainer. The other targets below run
+elsewhere: the TPM target on the host, the arm-trustzone target in the OP-TEE
+fixture image, and the amd-sev target on an AMD SEV host.
 
 | Target | What it runs |
 |---|---|

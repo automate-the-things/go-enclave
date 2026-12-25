@@ -1,6 +1,6 @@
 # Public surface stability — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For callers who build on go-enclave, and for authors of out-of-tree providers
@@ -41,8 +41,8 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
 ## How the promise is checked
 
 Three guards check the promise. Only the exported-API diff waits for the
-freeze: before it, the diff reports what it finds and never fails the build;
-from it, the diff fails the build on an incompatible change. The golden
+freeze: before it, the diff reports an incompatible change and does not fail
+the build on it; from it, the diff fails the build on one. The golden
 sealed blobs and the consumer check fail whenever they find a break, before
 the freeze and after it.
 
@@ -58,3 +58,28 @@ the freeze and after it.
 
 The [architecture](architecture.md) says how the freeze is switched on; the
 [engineering](engineering.md) page says how to run each guard.
+
+## Pin and check a release
+
+Pin a release by its tag:
+
+```sh
+go get github.com/jeremyhahn/go-enclave@<tag>                  # for example @v0.12.0-alpha
+go get github.com/jeremyhahn/go-enclave/backends/amdsev@<version>
+```
+
+A backend module's version is the part of its tag after the module path:
+`backends/tpm/v0.13.0-alpha` is `@v0.13.0-alpha`. Go 1.27.5 or later.
+
+Contributors run the guards by hand from a clone:
+
+| Command | Runs |
+|---|---|
+| `make lint-gates` | The exported-API diff, with the repository's other gates |
+| `make test-public-surface-stability` | This feature's unit tests |
+| `make consumer-check TAG=<tag>` | The consumer check of the root release `<tag>`; add `MODULE=backends/<m>` for a backend module |
+
+On a good release `make consumer-check` ends with
+`consumer-check: github.com/jeremyhahn/go-enclave@<tag> builds and runs in a fresh consumer`.
+With `MODULE=backends/<m>` it ends with
+`consumer-check: github.com/jeremyhahn/go-enclave/backends/<m>@<version> builds every package against github.com/jeremyhahn/go-enclave@<root version> in a fresh consumer`.

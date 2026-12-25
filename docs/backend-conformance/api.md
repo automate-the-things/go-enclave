@@ -1,6 +1,6 @@
 # Backend conformance — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -27,10 +27,12 @@ the properties it reports, `PropertyRefusalNew`, `PropertyRefusalProbe`,
 `PropertyRefusalTyped`, `PropertyRefusalStep`, `PropertyRefusalRegistration`
 and `PropertyRefusalBudget`; sentinels `ErrInvalidConfig`, `ErrAborted`,
 `ErrNotMeasured`, `ErrUncheckedCapability`, `ErrNoEndpoint`,
-`ErrNoRegistration`, `ErrBudgetNotMeasured`; error types `ConfigError`,
-`AbortedError`, `NotMeasuredError`, `UncheckedCapabilityError`,
-`EndpointError`, `RegistrationError`, `BudgetNotMeasuredError`,
-`FindingsError` and `PropertyError`, which has no sentinel (match it with
+`ErrNoRegistration`, `ErrBudgetNotMeasured`; error types `ConfigError`
+(fields `Field`, `Reason`), `AbortedError` (`Cause`), `NotMeasuredError`
+(`Property`, `Reason`), `UncheckedCapabilityError` (`Case`, `Capability`,
+`Reason`), `EndpointError` (`Variable`), `RegistrationError` (`Backend`),
+`BudgetNotMeasuredError` (`When`), `FindingsError` (`Findings`) and
+`PropertyError` (`Property`, `Detail`), which has no sentinel (match it with
 `errors.As`). Contracts and error mapping:
 [engineering.md](engineering.md#exported-surface).
 

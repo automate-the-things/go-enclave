@@ -1,22 +1,89 @@
 # Locked-memory enclaves — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-22
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
 
-- Go 1.27.5 or later; `go get github.com/jeremyhahn/go-enclave`.
-- A locked-memory allowance. Every enclave locks at least one page (4 KiB on
-  most hosts). Check it with `ulimit -l`; raise it with `LimitMEMLOCK=` in a
-  systemd unit, `--ulimit memlock=<soft>:<hard>` for a container, or
-  `CAP_IPC_LOCK` on Linux.
+- Go 1.27.5 or later.
+- The module, added to your own module with `go get`. Every current release
+  is an alpha, so name the version:
+  `go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha`.
+- A locked-memory allowance. `ulimit -l` prints it in KiB, or `unlimited`.
+  One enclave needs at least one page (4 KiB on most hosts, so at least
+  `4`); a sealer needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
+  `--ulimit memlock=<soft>:<hard>` for a container, or `CAP_IPC_LOCK` on
+  Linux.
+- `CAP_IPC_LOCK` lifts the limit only in the initial user namespace. In a
+  rootless container, or where `/proc/self/uid_map` cannot be read, a finite
+  soft limit still binds: raise the limit itself.
+- `mlock` keeps pages out of swap, not out of a hibernation image or a VM
+  snapshot: disable hibernation and restrict snapshots on hosts that hold
+  keys.
 - On AIX, Solaris and illumos `mlock` needs privilege; an unprivileged process
   cannot create enclaves there.
 
-## Bring existing material in
+## First run
+
+Start from an empty directory:
+
+```sh
+mkdir hello-memory && cd hello-memory
+go mod init example.com/hello-memory
+go get github.com/jeremyhahn/go-enclave@v0.13.14-alpha
+```
+
+Save this as `main.go`:
 
 ```go
-e, err := enclave.NewMemory(keyPEM) // keyPEM is wiped, on every path
+package main
+
+import (
+	"fmt"
+	"log"
+
+	enclave "github.com/jeremyhahn/go-enclave"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	material := []byte("correct horse battery staple")
+	e, err := enclave.NewMemory(material) // material is wiped
+	if err != nil {
+		return err
+	}
+	defer e.Destroy()
+
+	fmt.Println("caller's slice wiped:", material[0] == 0)
+	return e.WithBytes(func(b []byte) error {
+		fmt.Println("borrowed length:", len(b)) // never keep b past the callback
+		return nil
+	})
+}
+```
+
+Run it with `go run .`. It prints:
+
+```text
+caller's slice wiped: true
+borrowed length: 28
+```
+
+The feature's own tests, and how to run them from a clone, are in
+[engineering.md](engineering.md#test-strategy).
+
+## Bring existing material in
+
+The samples below are fragments of a function that returns an `error`.
+
+```go
+// keyPEM and certPEM are your own PEM-encoded key and certificate.
+e, err := enclave.NewMemory(keyPEM) // keyPEM is wiped, on every path but a refusal of a read-only slice
 if err != nil {
 	return err
 }
@@ -105,13 +172,15 @@ if err := e.Destroy(); err != nil {
 }
 ```
 
-Runnable form: [`Handle` (Destroy)](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-Handle-destroy).
+Runnable form: `ExampleHandle_destroy` in [`example_test.go`](../../example_test.go).
 
 `Destroy` returns an error matching `ErrEnclaveCorrupted` if the guard canary
 was overwritten, after wiping the material and releasing the pages. Treat it as
 a security incident: something wrote into memory it did not own, and every
 other key in the process is in its reach. A `defer e.Destroy()` that discards
 the error does not lose it: the next `WipeAll` reports it in its `SweepError`.
+A size that is a whole number of pages leaves no room for a canary; an
+underflow there faults on the guard page instead.
 
 ## Fork children
 
@@ -168,6 +237,7 @@ always `ErrCoreDumpLimitUnsupported`.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `ErrLockedMemoryUnavailable` from a constructor | `RLIMIT_MEMLOCK` reached (or no privilege on AIX/Solaris/illumos), or a sandbox denies `mlock`/`madvise` | Raise the limit; destroy enclaves you no longer need; budget them ([locked-memory-budget](../locked-memory-budget/user.md)). |
+| `ErrSourceReadOnly` from `NewMemory` | `data` is memory the process cannot write, such as a frozen enclave's view inside `WithBytes`; it was left as it was | Use `NewMemoryCopy`. |
 | `ErrInvalidSize` | `NewMemorySized(n)` with `n <= 0` or absurdly large | Fix the size computation. |
 | `ErrEnclaveDestroyed` on an enclave you did not destroy | A shutdown `WipeAll` ran, or the constructor raced one | Stop workers before the shutdown sweep. |
 | `ErrReleasedWithoutWipe` from `Destroy` | `mprotect` denied by seccomp or a sandbox, on a frozen enclave | Allow `mprotect` on the process's own memory. The pages were released (never swapped; zeroed by the kernel before reuse), but the in-process wipe was skipped. It does not match `ErrLockedMemoryUnavailable`, which means the pages are still held. |

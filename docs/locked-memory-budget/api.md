@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -15,7 +15,7 @@ why a bottom-layer library has none).
 | Create a budget checked against `RLIMIT_MEMLOCK` | `enclave.NewAllocatorWithinRLimit(maxBytes) (Allocator, error)` | N/A |
 | Admitted allocation (move / generate) | `Allocator.New(data)`, `Allocator.NewSized(n)`, each returning a `ByteAccess` | N/A |
 | Admitted open of a sealed value | `Sealed.OpenIn(ctx, a)` ([sealing](../sealing/api.md)) | N/A |
-| Admitted import as the locked-memory backend | `Allocator.Name()`, `Allocator.Import(ctx, material, opts...)` ([backends](../backends/api.md)) | N/A |
+| Admitted import as the locked-memory backend | `Allocator.Name()`, `Allocator.Import(ctx, material, opts...)`; `Rank()` and `Probe(ctx)` through `a.(enclave.Prober)` ([backends](../backends/api.md)) | N/A |
 | Retune | `Allocator.SetLimit(n)`, `Allocator.ForceLimit(n)` | N/A |
 | Rebalance | `Allocator.TransferTo(dst, n)` | N/A |
 | Observe | `Allocator.InUse()`, `Limit()`, `Available()` | N/A |
@@ -30,7 +30,8 @@ scope; no pagination.
 
 `Allocator` (an interface: an `Importer` with the budget methods; the
 implementation is internal, and `SetAllocator` and `TransferTo` accept only an
-`Allocator` this package built), `LockedMemoryLimit` and `LimitSource`; their
+`Allocator` this package built), `LockedMemoryLimit` (fields `Bytes`,
+`Bounded`, `Source`) and `LimitSource`; their
 contracts are in [engineering.md](engineering.md#exported-surface).
 
 ### `LimitSource` values
@@ -43,6 +44,9 @@ contracts are in [engineering.md](engineering.md#exported-surface).
 | `LimitNotEnforced` | A finite limit was read, but the calling thread holds `CAP_IPC_LOCK` in the initial user namespace (Linux). | no |
 | `LimitUnsupported` | The platform has no per-process locked-memory limit (Windows, AIX, Solaris, illumos); nothing was read. | no |
 
+`LimitSource.String()` names the source for logs, such as `RLIMIT_MEMLOCK`
+for `LimitRLimit` and `unknown` for `LimitUnknown`.
+
 Per-platform discovery: [engineering.md](engineering.md#platform-contract-for-discovery).
 
 ## Errors
@@ -50,11 +54,17 @@ Per-platform discovery: [engineering.md](engineering.md#platform-contract-for-di
 Sentinels: `ErrBudgetExhausted`, `ErrInvalidBudget`, `ErrBudgetInUse`,
 `ErrInvalidTransfer`, `ErrNilAllocator`, `ErrAllocatorNotConstructed`,
 `ErrAllocatorInstalled`, `ErrBudgetExceedsRLimit`, `ErrLimitDiscoveryFailed`.
-Types: `*BudgetError`, `*BudgetInUseError`, `*RLimitError`,
-`*LimitDiscoveryError`. Match with `errors.Is` / `errors.As`; when each is
+Types: `*BudgetError` (`Requested`, `InUse`, `Limit`), `*BudgetInUseError`
+(`Requested`, `InUse`, `Limit`), `*RLimitError` (`Requested`, `Limit`),
+`*LimitDiscoveryError` (`Cause`). Match with `errors.Is` / `errors.As`; when each is
 returned and what its fields hold: [engineering.md](engineering.md#error-semantics).
 `ErrLockedMemoryUnavailable` also reaches this feature (admitted, then refused by
 the kernel); it belongs to [memory-enclave](../memory-enclave/api.md#errors).
+`Allocator.New` and `Import` also return `ErrSourceReadOnly` for material this
+process cannot write, leaving it as it was; `New` returns `ErrEmptyEnclave` and
+`NewSized` `ErrInvalidSize` as the unadmitted forms do (both
+[memory-enclave](../memory-enclave/api.md#errors)), and `Import` returns
+`ErrInvalidImport` ([backends](../backends/api.md#exported-symbols)).
 
 ## Versioning
 

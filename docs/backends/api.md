@@ -1,6 +1,6 @@
 # Backends — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -24,6 +24,8 @@ a peer choose where the process keeps its keys.
 | Open sealed material into a backend | `Sealed.OpenIn(ctx, b) (Handle, error)`: see [sealing/api.md](../sealing/api.md) | N/A |
 | Test a handle for a capability | `ba, ok := h.(enclave.ByteAccess)` (likewise `Freezer`, `Deriver`, `AEAD`, `crypto.Signer`, `crypto.Decrypter`) | N/A |
 | Test a backend for a capability | `imp, ok := b.(enclave.Importer)` (likewise `Sweeper`, `Confiner`, `Prober`) | N/A |
+| Use a handle's capability | `d.Derive(ctx, info, n)` on a `Deriver`; `a.NonceSize()`, `a.Overhead()`, `a.Seal(...)`, `a.Open(...)` on an `AEAD`; `at.Attest(ctx, nonce)` on an `Attester`: see [engineering.md](engineering.md#interface-signatures) | N/A |
+| Ask whether a backend confines this process | `c.ConfinesProcess() bool` on a `Confiner` | N/A |
 | Rank a backend and probe the host for it | `p.Rank() int`, `p.Probe(ctx) error` on a `Prober`; `enclave.Detect` compares them: see [backend-detection/api.md](../backend-detection/api.md) | N/A |
 | Test for attestation, on either | `a, ok := h.(enclave.Attester)` (key evidence) or `a, ok := b.(enclave.Attester)` (platform evidence) | N/A |
 | Import with a purpose | `imp.Import(ctx, material, enclave.WithPurpose(p), enclave.WithAlgorithm(a))`; a backend resolves the set with `enclave.NewImportSpec(opts...)` | N/A |
@@ -36,18 +38,27 @@ Schemas and error mapping: [engineering.md](engineering.md#error-semantics).
 ## Exported symbols
 
 Interfaces: `Handle`, `Backend`, `ByteAccess`, `Freezer`, `Deriver`, `AEAD`,
-`Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`,
-`ImportSpec`, `ImportOption`, `Purpose` (`PurposeMaterial`,
+`Attester`, `Importer`, `Sweeper`, `Confiner`, `Prober`. Types and constants: `Evidence`
+(fields `Format`, `Data`), `ImportSpec` (fields `Purpose`, `Algorithm`), `ImportOption`, `Purpose` (`PurposeMaterial`,
 `PurposeWrappingKey`, `PurposeDataKey`), `Algorithm` (`AlgorithmAES256GCM`),
-`Capability` (`CapabilityBytes` … `CapabilityConfine`, `CapabilityProbe`),
+`Capability` (`CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`,
+`CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`,
+`CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityProbe`),
 `LockedMemoryBackendName`. Functions: `WithPurpose`, `WithAlgorithm`,
 `NewImportSpec`, `DefaultBackend`, `Register`, `Lookup`, `BackendNames`, `As`.
-Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`),
-`ErrBackendExists` (`*BackendExistsError`), `ErrInvalidBackend`,
+Errors: `ErrBackendNotRegistered` (`*BackendNotRegisteredError`, field
+`Name`), `ErrBackendExists` (`*BackendExistsError`, field `Name`),
+`ErrInvalidBackend`,
 `ErrCapabilityUnsupported` (`*CapabilityError`), `ErrInvalidImport`,
 `ErrInvalidNonce`, `ErrAEADAuthentication`, `ErrCleanupFailed`
-(`*CleanupError`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
+(`*CleanupError`, with the fields `Failure` and `Causes`); `ErrEnclaveDestroyed` is the lifecycle sentinel for every
 backend's handles ([memory-enclave](../memory-enclave/api.md#errors)).
+
+The vault names of `backends/armtrustzone` are on `main` and not yet in a
+released module: `WithVaultGroup`, `Option`, `Connector.Options`,
+`Backend.Sweep`, `Backend.Vault`, `Backend.As`, `VaultBackend` and the
+`ErrVault…` errors with their types. In `v0.13.0-alpha`, `Connect` takes the
+device path alone.
 
 The nested module `backends/armtrustzone` adds, beside `Connect`,
 `Connector`, `Backend.Random` and `Backend.KeyProtector`: the option
@@ -56,11 +67,13 @@ the vault session with `GROUP` login on a dedicated group; `Backend.Sweep`;
 `VaultBackend`, which embeds `*Backend` and adds `Import`, returned by
 `Backend.Vault()` (`ErrVaultGroupUnset` without a vault group) and by
 `Connector.Connect` when a vault session opened; and the errors `ErrVaultGroupUnset`,
-`ErrVaultGroupRefused` (`*VaultGroupError`), `ErrVaultFull`
-(`*VaultFullError`), `ErrVaultItemSize` (`*VaultItemSizeError`) and
-`ErrVaultItemUnknown` (`*VaultItemUnknownError`). The vault boundary is the
+`ErrVaultGroupRefused` (`*VaultGroupError`: `GID`, `Group`, `Member`,
+`Primary`, `Err`), `ErrVaultFull` (`*VaultFullError`), `ErrVaultItemSize`
+(`*VaultItemSizeError`: `N`) and `ErrVaultItemUnknown`
+(`*VaultItemUnknownError`: `Command`, `Origin`). The vault boundary is the
 service account: every process in the group can list and fetch its items
-([engineering.md](engineering.md#arm-trustzone)).
+([engineering.md](engineering.md#arm-trustzone)). The backend's design is in
+[architecture.md](architecture.md#arm-trustzone).
 
 `*Backend` has no `Import` method, so `b.(enclave.Importer)` is false on a
 backend that cannot import, and backendtest's exact backend capabilities are
@@ -68,6 +81,34 @@ backend that cannot import, and backendtest's exact backend capabilities are
 the value that imports and claims `import` too; its handles report the
 `*Backend` as their maker, and `enclave.As(b, &vb)` on that `*Backend`
 returns the `*VaultBackend`.
+
+`backends/armtrustzone` also exports `Name`, `Backend.Vault`, `Backend.As`,
+`Backend.Rank`, `Backend.Probe`, `Backend.Close` and the `KeyProtector` type
+with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
+`OriginComms`, `OriginTEE` and `OriginTrustedApp` name the layer in the
+`Origin` field of an error. Its other errors are `ErrUnsupportedPlatform`
+(`*PlatformError`: `GOOS`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`
+(`*DeviceError`: `Endpoint`, `Op`, `Cause`), `ErrSessionRefused`
+(`*SessionError`: `Code`, `Origin`), `ErrCommandFailed` (`*CommandError`:
+`Command`, `Code`, `Origin`), `ErrInterfaceUnsupported` (`*InterfaceError`:
+`Version`, `Flags`), `ErrRandomSize` (`*SizeError`: `N`), `ErrShortRandom`
+(`*ShortRandomError`: `Want`, `Got`), `ErrInvalidUUID` (`*UUIDError`: `Text`)
+and `ErrBackendClosed`.
+
+The nested module `backends/amdsev` exports `Name` (`"sev-snp"`) and
+`New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
+`ErrSNPGuestUnavailable` (`*GuestError`: `Path`, `Op`, `Cause`, `Next`),
+`ErrWrongProvider` (`*ProviderError`: `Provider`), `ErrReportRefused`
+(`*ReportError`: `Status`, `Size`) and `ErrDebugPolicy` (`*PolicyError`:
+`Policy`). Its contract is in
+[engineering.md](engineering.md#amd-sev-snp).
+
+The nested module `backends/inteltdx` exports `Name` (`"tdx"`) and
+`New(a enclave.Allocator) (enclave.Backend, error)`, and the errors
+`ErrTDXGuestUnavailable` (`*GuestError`: `Op`, `Path`, `Cause`) and
+`ErrDebugTD` (`*AttributesError`: `Attributes`). A `*ReportTypeError` (`Type`) is the cause of a `*GuestError`
+when the report is not a TDX report. Its contract is in
+[engineering.md](engineering.md#intel-tdx).
 
 Exact signatures: [engineering.md](engineering.md#interface-signatures);
 contracts: [engineering.md](engineering.md#exported-surface); when each error
