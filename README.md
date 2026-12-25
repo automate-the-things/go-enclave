@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/jeremyhahn/go-enclave.svg)](https://pkg.go.dev/github.com/jeremyhahn/go-enclave)
 [![CI](https://github.com/jeremyhahn/go-enclave/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jeremyhahn/go-enclave/actions/workflows/ci.yml)
 [![Go version](https://img.shields.io/github/go-mod/go-version/jeremyhahn/go-enclave)](go.mod)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 Locked, guarded memory for key material in Go, with sealing at rest.
 
@@ -192,4 +192,13 @@ and the disclosure policy.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright 2026 Jeremy Hahn. Licensed under the Apache License, Version 2.0.
+See [LICENSE](LICENSE).
+
+Two sets of files keep their own licence: the copies of published standards
+and interface headers in [docs/reference/](docs/reference/README.md), each
+under the licence its publisher gave it, and
+`build/docker/devcontainer/seccomp-userns.json`, adapted from the default
+seccomp profile of the [Moby project](https://github.com/moby/moby) (Apache
+License, Version 2.0, copyright Docker, Inc. and the Moby contributors).
+Neither is part of a built package.

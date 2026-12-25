@@ -1,7 +1,7 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 
 //go:build linux && (386 || amd64 || arm64 || loong64 || riscv64 || s390x)
 
