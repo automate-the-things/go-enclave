@@ -52,18 +52,18 @@ func lifecycle() error {
 
 	e, err := enclave.NewMemory(material)
 	if err != nil {
-		return fmt.Errorf("NewMemory: %w", err)
+		return fmt.Errorf("consumer: NewMemory: %w", err)
 	}
 	defer func() { _ = e.Destroy() }() // second call after the explicit one: idempotent
 
 	if !bytes.Equal(material, make([]byte, len(marker))) {
-		return errors.New("NewMemory left the caller's buffer unwiped")
+		return errors.New("consumer: NewMemory left the caller's buffer unwiped")
 	}
 	if !e.IsAlive() {
-		return errors.New("a new enclave reports itself not alive")
+		return errors.New("consumer: a new enclave reports itself not alive")
 	}
 	if got := e.Size(); got != len(marker) {
-		return fmt.Errorf("Size() = %d, want %d", got, len(marker))
+		return fmt.Errorf("consumer: Size() = %d, want %d", got, len(marker))
 	}
 	if err := e.WithBytes(func(b []byte) error {
 		if !bytes.Equal(b, marker) {
@@ -71,23 +71,23 @@ func lifecycle() error {
 		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("WithBytes: %w", err)
+		return fmt.Errorf("consumer: WithBytes: %w", err)
 	}
 	if ok, err := e.EqualTo(marker); !ok || err != nil {
-		return fmt.Errorf("EqualTo(marker) = (%t, %v), want (true, nil)", ok, err)
+		return fmt.Errorf("consumer: EqualTo(marker) = (%t, %v), want (true, nil)", ok, err)
 	}
 
 	if err := e.Destroy(); err != nil {
-		return fmt.Errorf("Destroy: %w", err)
+		return fmt.Errorf("consumer: Destroy: %w", err)
 	}
 	if e.IsAlive() {
-		return errors.New("a destroyed enclave reports itself alive")
+		return errors.New("consumer: a destroyed enclave reports itself alive")
 	}
 	if err := e.WithBytes(func([]byte) error { return nil }); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
-		return fmt.Errorf("WithBytes after Destroy returned %v, want ErrEnclaveDestroyed", err)
+		return fmt.Errorf("consumer: WithBytes after Destroy returned %v, want ErrEnclaveDestroyed", err)
 	}
 	if ok, err := e.EqualTo(marker); ok || !errors.Is(err, enclave.ErrEnclaveDestroyed) {
-		return fmt.Errorf("EqualTo after Destroy = (%t, %v), want (false, ErrEnclaveDestroyed)", ok, err)
+		return fmt.Errorf("consumer: EqualTo after Destroy = (%t, %v), want (false, ErrEnclaveDestroyed)", ok, err)
 	}
 	return nil
 }
@@ -102,27 +102,27 @@ func sealing() error {
 
 	s, err := enclave.NewSealer(enclave.WithKeyProtector(p))
 	if err != nil {
-		return fmt.Errorf("NewSealer: %w", err)
+		return fmt.Errorf("consumer: NewSealer: %w", err)
 	}
 	defer func() { _ = s.Destroy() }()
 	if s.Mode() != enclave.ModePerOperation {
-		return fmt.Errorf("Mode() = %v, want ModePerOperation", s.Mode())
+		return fmt.Errorf("consumer: Mode() = %v, want ModePerOperation", s.Mode())
 	}
 
 	v, err := s.Seal(ctx, bytes.Clone(marker))
 	if err != nil {
-		return fmt.Errorf("Seal: %w", err)
+		return fmt.Errorf("consumer: Seal: %w", err)
 	}
 	o, err := v.Open(ctx)
 	if err != nil {
-		return fmt.Errorf("Open: %w", err)
+		return fmt.Errorf("consumer: Open: %w", err)
 	}
 	defer func() { _ = o.Destroy() }()
 	if ok, err := o.EqualTo(marker); !ok || err != nil {
-		return fmt.Errorf("opened EqualTo(marker) = (%t, %v), want (true, nil)", ok, err)
+		return fmt.Errorf("consumer: opened EqualTo(marker) = (%t, %v), want (true, nil)", ok, err)
 	}
 	if err := v.Destroy(); err != nil {
-		return fmt.Errorf("Sealed.Destroy: %w", err)
+		return fmt.Errorf("consumer: Sealed.Destroy: %w", err)
 	}
 	return nil
 }
@@ -142,7 +142,7 @@ func conformance() error {
 		SkipResidueSweep: "measured by providertest's own tests; this check covers the published SDK surface",
 	})
 	if err != nil {
-		return fmt.Errorf("providertest.TestProvider(software provider): %w", err)
+		return fmt.Errorf("consumer: providertest.TestProvider(software provider): %w", err)
 	}
 	return nil
 }
