@@ -1,3 +1,11 @@
+// Copyright (c) 2025 Jeremy Hahn
+// Copyright (c) 2025 Automate The Things, LLC
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of go-enclave. Use of this source code is governed by the
+// Apache License, Version 2.0, that can be found in the LICENSE file.
+
 // Command guestinit is /init of the Intel TDX kit's guest initrd. As PID 1 it
 // mounts /dev, /proc and /sys, lifts RLIMIT_MEMLOCK, loads the kit's modules
 // (the tdx_guest driver and what it depends on) in order, runs /inteltdx.test

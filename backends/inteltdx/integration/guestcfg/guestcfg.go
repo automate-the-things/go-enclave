@@ -1,3 +1,11 @@
+// Copyright (c) 2025 Jeremy Hahn
+// Copyright (c) 2025 Automate The Things, LLC
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// This file is part of go-enclave. Use of this source code is governed by the
+// Apache License, Version 2.0, that can be found in the LICENSE file.
+
 // Package guestcfg is the contract between the Intel TDX kit's host side and
 // its guest: the kernel command line parameters the host sets, and the console
 // lines the guest prints.
@@ -53,13 +61,14 @@ type Config struct {
 }
 
 // DefaultRun is the in-guest test selection for a mode. Only a trust domain
-// with debugging off runs conformance; a debuggable trust domain runs the
-// refusal, and the plain control runs the refusal and holds the needle the
-// host scan must find.
+// with debugging off runs conformance and the refusal of a non-root process,
+// and holds the needle the host scan must not find; a debuggable trust domain
+// runs the refusal, and the plain control runs the refusal and holds the
+// needle the host scan must find.
 func DefaultRun(mode string) string {
 	switch mode {
 	case ModeTD:
-		return "^TestIntelTdx_Guest(Conformance|HoldNeedle)$"
+		return "^TestIntelTdx_Guest(Conformance|NonRootRefusal|HoldNeedle)$"
 	case ModeTDDebug:
 		return "^TestIntelTdx_GuestRefusal$"
 	default:
