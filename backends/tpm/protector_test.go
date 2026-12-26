@@ -790,6 +790,52 @@ func TestProtector_RefusesBeforeDeviceWork(t *testing.T) {
 	}
 }
 
+// TestProtector_NilContextNeverEnds pins that a nil ctx is one that never
+// ends: Protect and Unprotect run to completion with it, and the refusals
+// that precede device work still come back as errors, not panics.
+func TestProtector_NilContextNeverEnds(t *testing.T) {
+	var nilCtx context.Context
+	t.Run("round_trip", func(t *testing.T) {
+		p, d, a := newTestProtector()
+		blob, err := p.Protect(nilCtx, canary(32))
+		if err != nil {
+			t.Fatalf("Protect: %v", err)
+		}
+		key := make([]byte, 32)
+		if err := p.Unprotect(nilCtx, blob, key); err != nil {
+			t.Fatalf("Unprotect: %v", err)
+		}
+		if !bytes.Equal(key, canary(32)) {
+			t.Fatal("Unprotect did not return the protected key")
+		}
+		if len(d.commands()) == 0 {
+			t.Fatal("the device saw no commands")
+		}
+		a.check(t)
+	})
+	cases := map[string]struct {
+		run    func(p *KeyProtector) error
+		target error
+	}{
+		"protect_empty_key": {func(p *KeyProtector) error {
+			_, err := p.Protect(nilCtx, nil)
+			return err
+		}, ErrKeySize},
+		"unprotect_one_byte_blob": {func(p *KeyProtector) error {
+			return p.Unprotect(nilCtx, []byte{0x01}, canary(32))
+		}, enclave.ErrSealedAuthentication},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, _, a := newTestProtector()
+			if err := c.run(p); !errors.Is(err, c.target) {
+				t.Fatalf("got %v, want %v", err, c.target)
+			}
+			a.check(t)
+		})
+	}
+}
+
 func TestProtector_LengthMismatchIsAuthentication(t *testing.T) {
 	p, d, a := newTestProtector()
 	blob, err := p.Protect(context.Background(), canary(32))
@@ -916,4 +962,82 @@ func TestStreamTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closeCountingRW counts Close calls and, as *os.File does, fails every
+// close after the first.
+type closeCountingRW struct {
+	chunkedRW
+	closes int
+}
+
+func (c *closeCountingRW) Close() error {
+	c.closes++
+	if c.closes > 1 {
+		return errors.New("file already closed")
+	}
+	return nil
+}
+
+func TestStreamTransport_FailedReopen(t *testing.T) {
+	ctx := context.Background()
+	dialErr := errors.New("dial refused")
+	t.Run("dial_keeps_failing", func(t *testing.T) {
+		rw := &closeCountingRW{}
+		tr, err := newStreamTransport(rw, "test", newFakeAllocator())
+		if err != nil {
+			t.Fatalf("newStreamTransport: %v", err)
+		}
+		tr.dial = func(context.Context) (io.ReadWriteCloser, error) { return nil, dialErr }
+		tr.interrupt()
+		if err := tr.reopen(ctx); !errors.Is(err, ErrDeviceUnavailable) {
+			t.Fatalf("reopen = %v, want ErrDeviceUnavailable", err)
+		}
+		if rw.closes != 1 {
+			t.Fatalf("after reopen: %d closes, want 1", rw.closes)
+		}
+		if err := tr.reopen(ctx); !errors.Is(err, ErrDeviceUnavailable) {
+			t.Fatalf("second reopen = %v, want ErrDeviceUnavailable", err)
+		}
+		if rw.closes != 1 {
+			t.Fatalf("after second reopen: %d closes, want 1", rw.closes)
+		}
+		if err := tr.close(); err != nil {
+			t.Fatalf("close = %v, want nil", err)
+		}
+		if rw.closes != 1 {
+			t.Fatalf("after close: %d closes, want 1", rw.closes)
+		}
+	})
+	t.Run("dial_recovers", func(t *testing.T) {
+		old, fresh := &closeCountingRW{}, &closeCountingRW{}
+		tr, err := newStreamTransport(old, "test", newFakeAllocator())
+		if err != nil {
+			t.Fatalf("newStreamTransport: %v", err)
+		}
+		dials := 0
+		tr.dial = func(context.Context) (io.ReadWriteCloser, error) {
+			dials++
+			if dials == 1 {
+				return nil, dialErr
+			}
+			return fresh, nil
+		}
+		tr.interrupt()
+		if err := tr.reopen(ctx); !errors.Is(err, ErrDeviceUnavailable) {
+			t.Fatalf("reopen = %v, want ErrDeviceUnavailable", err)
+		}
+		if err := tr.reopen(ctx); err != nil {
+			t.Fatalf("second reopen = %v, want nil", err)
+		}
+		if old.closes != 1 || fresh.closes != 0 {
+			t.Fatalf("after reopen: old %d, fresh %d closes; want 1, 0", old.closes, fresh.closes)
+		}
+		if err := tr.close(); err != nil {
+			t.Fatalf("close = %v, want nil", err)
+		}
+		if old.closes != 1 || fresh.closes != 1 {
+			t.Fatalf("after close: old %d, fresh %d closes; want 1, 1", old.closes, fresh.closes)
+		}
+	})
 }

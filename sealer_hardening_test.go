@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -162,6 +162,60 @@ func TestSealFrom_Refusals(t *testing.T) {
 	defer m.Destroy()
 	_, err = s.sealFromHandle(ctx, &opaqueHandle{m: m, b: &fakeImporter{}})
 	requireCapability(t, err, fakeImporterName, CapabilityBytes)
+}
+
+// misLendingSource reports the Size of a real locked region but lends a view
+// of its own choosing through WithBytes.
+type misLendingSource struct {
+	*lockedRegion
+	withBytes func(fn func([]byte) error) error
+}
+
+func (m *misLendingSource) WithBytes(fn func([]byte) error) error { return m.withBytes(fn) }
+
+func TestSealFrom_RefusesAnEmptyOrMissingView(t *testing.T) {
+	freshProcessSealer(t)
+	ctx := t.Context()
+	s, err := newEnvelopeSealer()
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	defer s.Destroy()
+
+	cases := []struct {
+		name      string
+		withBytes func(fn func([]byte) error) error
+	}{
+		{"empty view", func(fn func([]byte) error) error { return fn([]byte{}) }},
+		{"nil view", func(fn func([]byte) error) error { return fn(nil) }},
+		{"no view", func(func([]byte) error) error { return nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := newMemoryCopy([]byte("reported-but-not-lent"))
+			if err != nil {
+				t.Fatalf("NewMemoryCopy: %v", err)
+			}
+			defer m.Destroy()
+			src := &misLendingSource{lockedRegion: m, withBytes: tc.withBytes}
+
+			v, err := s.sealFromHandle(ctx, src)
+			if v != nil {
+				_ = v.Destroy()
+			}
+			if !errors.Is(err, ErrEmptyEnclave) || v != nil {
+				t.Errorf("sealFromHandle: value %v, err %v; want nil, ErrEmptyEnclave", v != nil, err)
+			}
+
+			v, err = newSealedFrom(ctx, src)
+			if v != nil {
+				_ = v.Destroy()
+			}
+			if !errors.Is(err, ErrEmptyEnclave) || v != nil {
+				t.Errorf("newSealedFrom: value %v, err %v; want nil, ErrEmptyEnclave", v != nil, err)
+			}
+		})
+	}
 }
 
 // copyOf returns a shallow copy of *p, made through reflect so vet's
@@ -365,7 +419,7 @@ func TestSealer_AnOpenInFlightKeepsItsGeneration(t *testing.T) {
 	}
 	defer w.Destroy()
 
-	e, err := sealer.open(ctx, v.version, blob, sealed, size, newMemorySized, true)
+	e, err := sealer.open(ctx, v.version, v.params, blob, sealed, size, newMemorySized, true)
 	if err != nil {
 		t.Fatalf("the open in flight lost its generation to the value's Destroy: %v", err)
 	}

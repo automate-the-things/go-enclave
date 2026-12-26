@@ -13,23 +13,25 @@ rules.
 | Command | Use |
 |---|---|
 | `make test-<pkg>` | One package with `-race` across `-cpu=1,2,8`. `<pkg>` is `enclave` (the root), `providertest`, `backendtest` or `memscan` |
-| `make test-<feature>` | One feature's unit tests; features are the directories under `docs/` that `scripts/features.map` lists |
+| `make test-<feature>` | All unit tests of the package that holds the feature; features are the directories under `docs/` that `scripts/features.map` lists |
 | `make test` | Every package, then `make test-backend-modules` (the `backends/*` modules) |
-| `make coverage` / `make coverage-<pkg>` | Coverage; fails when any package or the total is below 90% |
-| `make test-fips` | Build and test under `GOFIPS140=latest GODEBUG=fips140=only` |
+| `make coverage` / `make coverage-<pkg>` | Coverage; fails when any root-module package is below 90%; `make coverage` also runs the backend modules' tests, with no floor |
+| `make test-fips` | Build and test under `GODEBUG=fips140=only`, with `GOFIPS140=v1.26.0` and again with `GOFIPS140=latest` |
 | `make test-runtimesecret` | Unit tests under `GOEXPERIMENT=runtimesecret` |
 | `make lint` | gofmt, golangci-lint, actionlint, shellcheck |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates` |
 | `make integration-test` / `make integration-test-<feature>` | The integration suite in the devcontainer (needs Docker); never on the host |
 | `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
+| `make integration-test-amd-sev` | The `amdsev` backend's hardware run, as root on an AMD SEV host: a guest per mode in `AMDSEV_GUESTS` (default `sev sev-es`) and a plain KVM control |
 | `make verify-pr` | The checks a branch passes before its PR opens, on what it changes against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` / `make ci` | The full gate without Docker / with Docker |
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
 
 Run the package or feature under change, not the whole suite. The unit suite
-needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB and a readable `/proc`, and
-fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
+needs a soft `RLIMIT_MEMLOCK` of at least 2 MiB, and fails at startup without
+it, and a readable `/proc`, without which the tests that read it fail
+([prerequisites](CONTRIBUTING.md#unit-test-prerequisites)).
 
 ## Rules
 
@@ -40,8 +42,8 @@ fails at startup without them ([prerequisites](CONTRIBUTING.md#unit-test-prerequ
 - In the root package, constructors return interfaces and concrete types stay
   unexported.
 - Importing a package registers nothing. `main` calls `Register`.
-- The root module depends only on `golang.org/x/sys`. `backends/tpm` and
-  `backends/armtrustzone` are separate modules that require a released root,
+- The root module depends only on `golang.org/x/sys`. `backends/amdsev`,
+  `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` are separate modules that require a released root,
   never the reverse. No `replace` directives and no `go.work`: the Makefile
   sets `GOWORK=off`.
 - Shipped source cites no issue numbers; `make lint-gates` checks this.
@@ -83,6 +85,9 @@ The other constraints are GOOS and GOARCH: per-OS files such as
                             Sealer, backends, Detect, linux-secretmem, WipeAll
 providertest/               conformance suite for KeyProtector and RootUnsealer providers
 backendtest/                conformance suite for backends
+backends/amdsev/            AMD SEV-SNP guest backend, Confiner (its own module);
+                            integration/ is its hardware suite (amdsev tag)
+backends/inteltdx/          Intel TDX trust-domain backend, Confiner (its own module)
 backends/tpm/               TPM 2.0 KeyProtector (its own module)
 backends/armtrustzone/      OP-TEE backend and KeyProtector (its own module)
 internal/memscan/           process-memory scan the residue tests share (Linux)
@@ -105,9 +110,10 @@ Unit tests live beside their source.
   root, agrees with it.
 - Each feature has a folder `docs/<feature>/` with `user.md`,
   `architecture.md`, `engineering.md` and `api.md`.
-- `docs/backends/` also holds the arm-trustzone design and the backend
-  proposals. `docs/sealing/hardware-providers.md` is the TPM provider design.
-- `docs/build-and-release.md` covers the gates, CI and releases.
+- `docs/backends/architecture.md` holds the arm-trustzone design. The TPM
+  provider design is in `docs/sealing/architecture.md` and
+  `docs/sealing/engineering.md`.
+- `docs/build-and-release/engineering.md` covers the gates, CI and releases.
 - Pages carry a status banner (NORMATIVE or REFERENCE) and a
   `Last verified:` date. Where a page and the code disagree, the code is
   right: fix the page and update the date.

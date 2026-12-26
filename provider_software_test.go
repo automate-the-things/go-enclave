@@ -1,15 +1,16 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
 import (
 	"bytes"
+	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
@@ -204,6 +205,30 @@ func TestSoftwareProvider_RefusesAnEndedContext(t *testing.T) {
 				t.Errorf("UnsealRoot(short dst, ended ctx) = %v, want ErrInvalidSize", err)
 			}
 		})
+	}
+}
+
+// TestSoftwareProvider_NilContextNeverEnds pins that a nil ctx behaves as
+// context.Background(): every call succeeds instead of panicking.
+func TestSoftwareProvider_NilContextNeverEnds(t *testing.T) {
+	var nilCtx context.Context
+	p := newSoftwareProvider()
+	t.Cleanup(func() { _ = p.Destroy() })
+	key := bytes.Repeat([]byte{0x5A}, RootKeyBytes)
+
+	blob, err := p.Protect(nilCtx, key)
+	if err != nil {
+		t.Fatalf("Protect(nil ctx) = %v", err)
+	}
+	got := make([]byte, RootKeyBytes)
+	if err := p.Unprotect(nilCtx, blob, got); err != nil {
+		t.Fatalf("Unprotect(nil ctx) = %v", err)
+	}
+	if !bytes.Equal(got, key) {
+		t.Error("Unprotect(nil ctx) recovered the wrong key")
+	}
+	if err := p.UnsealRoot(nilCtx, make([]byte, RootKeyBytes)); err != nil {
+		t.Errorf("UnsealRoot(nil ctx) = %v", err)
 	}
 }
 

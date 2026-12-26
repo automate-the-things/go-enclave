@@ -135,7 +135,7 @@ qemu() {
 }
 
 initrd() {
-  need go cpio find sort
+  need go cpio find sort chmod
   [ -d "$kit/modules" ] || fail "$kit/modules is missing; run the inputs step first"
   stage=$cache/initrd-stage
   rm -rf -- "$stage"
@@ -145,7 +145,13 @@ initrd() {
   (cd "$module" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go test -c -trimpath -tags amdsev -o "$stage/amdsev.test" .) || fail "cannot build the guest test binary"
   cp -f -- "$kit"/modules/* "$stage/modules/"
-  (cd "$stage" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc --quiet) >"$kit/initrd.img.part"
+  # The modes and owners are the guest's, not the builder's umask and uid:
+  # the guest's non-root child must traverse / and run /amdsev.test.
+  chmod 0755 "$stage" "$stage/modules" "$stage/dev" "$stage/proc" "$stage/sys" \
+    "$stage/init" "$stage/amdsev.test"
+  chmod 1777 "$stage/tmp"
+  chmod 0644 "$stage"/modules/*
+  (cd "$stage" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) >"$kit/initrd.img.part"
   mv -f -- "$kit/initrd.img.part" "$kit/initrd.img"
   rm -rf -- "$stage"
   echo "initrd: $kit/initrd.img"

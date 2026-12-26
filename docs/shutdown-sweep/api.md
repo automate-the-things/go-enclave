@@ -1,6 +1,6 @@
 # Shutdown sweep — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -22,9 +22,22 @@ Schemas and error mapping: [engineering.md](engineering.md#error-semantics).
 
 `SweepError` (returned as `*SweepError`), the `BackendSweepFailure` records it
 carries, and the sentinel `ErrSweepInProgress`. `*SweepError` matches
-`ErrEnclaveCorrupted` and `ErrReleasedWithoutWipe`
+`ErrEnclaveCorrupted` when `Corrupt` is above zero and `ErrReleasedWithoutWipe`
+when `Unwiped` is
 ([memory-enclave](../memory-enclave/api.md#errors)) and unwraps to each failed
 backend's error. Contracts: [engineering.md](engineering.md#exported-surface).
+
+```go
+type SweepError struct {
+	Corrupt, Unwiped int
+	Backends         []BackendSweepFailure
+}
+
+type BackendSweepFailure struct {
+	Backend string
+	Err     error
+}
+```
 
 ## Versioning
 

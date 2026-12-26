@@ -1,6 +1,6 @@
 # Locked-memory enclaves — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-12
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -14,7 +14,8 @@ allocation*, never another caller's live key.
 ## Shape chosen
 
 One memory enclave owns one guarded mapping, built by this package over
-`golang.org/x/sys` with one system call per primitive. There is no global
+`golang.org/x/sys` with one system call per primitive (the one exception,
+`sysDisableCoreDumps` on Unix, reads the core limit back after setting it). There is no global
 coordinator on the access path: an enclave's own `sync.RWMutex` is the whole of
 its concurrency story, and a shutdown ledger (see
 [shutdown-sweep](../shutdown-sweep/architecture.md)) is touched only on
@@ -101,7 +102,8 @@ first.
   neither step, returns `ErrProcessHardeningUnsupported` and an empty report.
 - **Status.** `CoreDumpsDisabled` returns what the last `HardenProcess` did to
   `RLIMIT_CORE`, kept in a mutex-guarded record, and
-  `ErrCoreDumpLimitNotApplied` before one has run. Constructors never consult it.
+  `ErrCoreDumpLimitNotApplied` before one has run (on Windows, always
+  `ErrCoreDumpLimitUnsupported`). Constructors never consult it.
 - **Scope.** It is specific to locked memory, not a backend capability: only
   that backend's protection is relative to the process, so dumps and same-uid
   readers are its threat. See [backends](../backends/architecture.md).
@@ -121,7 +123,7 @@ The per-process cost of each step, and what it does not bind, is in
 | memguard `LockedBuffer` | On any mapping failure it purges — unmaps — every live buffer in the process, then panics. Guarding against that needed a process-wide lock that made allocating inside a live borrow deadlock. It also put NaCl secretbox, a non-FIPS algorithm, in every consumer's build graph. |
 | memcall primitives | Its `Free` re-protected and re-wiped the region itself and its `Lock` discarded an `madvise` result, so the release path could not tell which refusal it was recovering from and needed a second, "direct" unmap. It also reported success for core-dump hardening on Windows, where none exists. |
 | Panic on canary corruption | Library code returns its failures. The case for a panic is that `defer e.Destroy()` drops the error; the next `WipeAll` reports every corruption `Destroy` detected, so the evidence survives without one. See [engineering.md](engineering.md#canary-corruption). |
-| `WerRegisterExcludedMemoryBlock` on Windows | Covers WER reports only, and draws on a per-process pool of 512 entries shared with every WER user: failing closed would cap live enclaves and starve other libraries; best effort would be silently partial ([madvise_unsupported.go](../../madvise_unsupported.go)). |
+| `WerRegisterExcludedMemoryBlock` on Windows | Covers WER reports only, and draws on a per-process pool of 512 entries shared with every WER user: failing closed would cap live enclaves and starve other libraries; best effort would be silently partial ([engineering.md](engineering.md#platform-contract)). |
 | Refuse to build enclaves where no per-mapping dump exclusion exists | Would also remove `mlock`, guard pages and canary — strictly worse than losing one control. |
 | A reversible `Freeze` | Re-mutable pages reopen exactly the window `Freeze` closes; the fill is the only reason pages are ever writable. |
 | A finalizer that destroys forgotten enclaves | Not implemented: nothing destroys an enclave except its owner's `Destroy` or an explicit `WipeAll`. An undestroyed enclave holds its pages until one of those or process exit. |
@@ -134,6 +136,8 @@ The per-process cost of each step, and what it does not bind, is in
 | Mapping layout, canary, release sequence, `LockedSize` | [mapping.go](../../mapping.go) |
 | `HardenProcess`, `CoreDumpsDisabled` | [harden.go](../../harden.go), [harden_linux.go](../../harden_linux.go), [harden_unsupported.go](../../harden_unsupported.go); the `RLIMIT_CORE` call in the `osmem` files |
 | `Wipe` and the constant-time copy and compare | [constanttime.go](../../constanttime.go) |
+| `KeyScheduleErasure` (in enclave.go) and the build switch behind it | [secret_erase.go](../../secret_erase.go), [secret_noerase.go](../../secret_noerase.go) |
+| `noCopy`, so `go vet` (copylocks) flags a copied `lockedRegion` | [nocopy.go](../../nocopy.go) |
 | OS primitives, one syscall each | [osmem.go](../../osmem.go), [osmem_unix.go](../../osmem_unix.go), [osmem_windows.go](../../osmem_windows.go), [osmem_unsupported.go](../../osmem_unsupported.go) |
 | Per-mapping core-dump and fork exclusion | [madvise_unix.go](../../madvise_unix.go), [madvise_linux.go](../../madvise_linux.go), [madvise_bsd.go](../../madvise_bsd.go), [madvise_openbsd.go](../../madvise_openbsd.go), [madvise_unsupported.go](../../madvise_unsupported.go) |
 | Shutdown ledger, the holder-counting locks the sweep waits on, and `settleRelease`, the one bookkeeping step after every release | [registry.go](../../registry.go) — see [shutdown-sweep](../shutdown-sweep/architecture.md) |
@@ -168,7 +172,8 @@ flowchart TD
 
 1. **In.** `NewMemory` and `NewMemoryCopy` map an enclave of the slice's length
    and load it frozen; `NewMemory` then wipes the caller's slice (it also wipes
-   it when it refuses), `NewMemoryCopy` leaves it. `NewMemorySized` maps a
+   it when it refuses, except a read-only slice, which it refuses first with
+   `ErrSourceReadOnly` and leaves as it was), `NewMemoryCopy` leaves it. `NewMemorySized` maps a
    writable enclave for the caller to fill in place, so the material is never on
    the heap. An empty slice is `ErrEmptyEnclave`; a size that cannot be mapped is
    `ErrInvalidSize`. A failure is a typed error ([engineering.md](engineering.md#error-semantics)).
@@ -177,14 +182,16 @@ flowchart TD
    ([shutdown-sweep](../shutdown-sweep/architecture.md)).
 3. **Borrowed.** `WithBytes` takes the enclave's read lock and passes the data
    region itself to the function, not a copy: the bytes are readable only inside
-   the call, and the lock holds `Destroy` off for its duration. A nil function is
-   `ErrNilFunc`; a destroyed enclave is `ErrEnclaveDestroyed`.
+   the call, and the lock holds `Destroy` off for its duration. A destroyed
+   enclave is `ErrEnclaveDestroyed`, checked first; a nil function on a live
+   enclave is `ErrNilFunc`.
 4. **Frozen.** `Freeze` takes the write lock, so it cannot land mid-borrow, and
    makes the data region read-only for good.
 5. **Out.** `Destroy` takes the write lock and runs the
    [release sequence](#release-sequence): wipe, canary and guard check, `munlock`,
-   `munmap`, then the ledger and any `Allocator` reservation are settled. Nothing
-   else returns the pages to the kernel.
+   `munmap`, then the ledger and any `Allocator` reservation are settled. `Destroy` and
+   the shutdown sweep, which runs the same release sequence, are the only ways
+   the pages return to the kernel.
 
 ## Trust boundaries
 

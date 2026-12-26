@@ -15,8 +15,12 @@ import (
 const opteeSealVar = "GO_ENCLAVE_OPTEE_SEAL"
 
 // opteeSealAbsentRelease is the trusted-firmware release, pinned as
-// TRUSTED_FIRMWARE_TAG in scripts/tool-pins.sh, whose trusted application is
-// known to have no SEAL. scripts/optee-fixture.sh declares it as
+// TRUSTED_FIRMWARE_TAG in scripts/tool-pins.sh, whose trusted application
+// does not have SEAL and UNSEAL. v0.5.2-alpha's tfw_ta.h, copied as
+// docs/reference/tfw_ta.h, defines TFW_TA_CMD_SEAL and TFW_TA_CMD_UNSEAL
+// (lines 29 and 31); a fixture run at v0.5.2-alpha, once its image exists, is
+// the evidence that its TA answers them.
+// scripts/optee-fixture.sh declares the pinned release as
 // GO_ENCLAVE_OPTEE_SEAL=absent:<release>; a new pin without SEAL must raise
 // both.
 const opteeSealAbsentRelease = "v0.4.2-alpha"
@@ -48,7 +52,7 @@ func (v sealVerdict) String() string {
 // and why. A SEAL that works runs the suite under every value. Otherwise,
 // with knob empty SEAL is expected and any error fails, as it does under
 // "required"; under "absent:<release>", the fixture's declaration that its
-// pinned trusted-firmware release lacks SEAL, TEE_ERROR_BAD_PARAMETERS or
+// pinned trusted-firmware release does not have SEAL, TEE_ERROR_BAD_PARAMETERS or
 // TEE_ERROR_NOT_SUPPORTED from SEAL skips, if <release> is
 // opteeSealAbsentRelease. No error code alone shows that SEAL is absent: a
 // TA with SEAL can answer TEE_ERROR_BAD_PARAMETERS to a broken SEAL call and
@@ -87,7 +91,7 @@ const fakeCmdUndefined uint32 = 0x7fffffff
 // TestSealDecision runs a first Protect against the fake TEE, its SEAL
 // answering as each case says, and checks what the OP-TEE KeyProtector test
 // would do under each GO_ENCLAVE_OPTEE_SEAL value. The fake's TA has SEAL, so
-// only the fixture's declaration that its pinned release lacks SEAL may turn
+// only the fixture's declaration that its pinned release does not have SEAL may turn
 // a SEAL error into a skip.
 func TestSealDecision(t *testing.T) {
 	const legacy = "absent:" + opteeSealAbsentRelease

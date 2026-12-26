@@ -16,7 +16,8 @@ const Name = "sev-snp"
 //
 // It returns [enclave.ErrAllocatorNotConstructed] for a nil a, and an error
 // matching [ErrSNPGuestUnavailable] (a [*GuestError]) on a host, a plain VM,
-// or an SEV or SEV-ES guest without SNP.
+// an SEV or SEV-ES guest without SNP, an SNP guest whose report's POLICY has
+// the DEBUG bit set, or a platform other than Linux.
 //
 // The backend is not an [enclave.Prober]: its handles are the same locked
 // memory the default backend makes, so [enclave.Detect] has no reason to

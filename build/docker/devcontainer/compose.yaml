@@ -44,9 +44,10 @@ x-integration: &integration_service
     GOTOOLCHAIN: local
     GOFLAGS: -mod=readonly
     GOPROXY: "off"
-    # FIPS settings; make integration-test-fips overrides all three and the suite asserts they match the runtime.
+    # FIPS settings; make integration-test-fips sets all three and GODEBUG, and the suite asserts they match the runtime.
     GOFIPS140: "off"
     GO_ENCLAVE_IT_FIPS_MODE: "off"
+    GO_ENCLAVE_IT_FIPS_MODULE: "off"
     # Must equal ulimits.memlock above (see there).
     GO_ENCLAVE_IT_MEMLOCK_BYTES: "16777216"
     GO_ENCLAVE_IT_CORE_BYTES: "1048576"

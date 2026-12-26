@@ -8,14 +8,83 @@ holds, so the whole process lies inside the trust boundary. The backend's
 handles are the root package's locked-memory enclaves; it adds
 `enclave.Confiner`, whose `ConfinesProcess` reports true. Its name is `tdx`.
 
+## Install
+
+The module has one release so far, `v0.13.0-alpha`:
+
+```sh
+go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha
+```
+
+## Device
+
+Inside a TD the kernel provides `/dev/tdx_guest`, root-only by default. Check
+that it exists and that the process can open it read-write:
+
+```sh
+ls -l /dev/tdx_guest
+```
+
+## First run
+
+The program needs a TD and permission to open `/dev/tdx_guest` read-write, so
+run it as root unless you changed the device's mode. It registers the backend
+and prints its name.
+
+The program itself locks no memory. Handles made through the backend do: they
+count against the allocator's budget, 1 MiB here, and against the soft
+`RLIMIT_MEMLOCK` (`ulimit -S -l`).
+
+Save this as `main.go` in the module where you ran the install step (start one
+with `go mod init example.com/app` before it):
+
 ```go
-a, err := enclave.NewAllocator(1 << 20)
-// ...
-b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
-// ...
-if err := enclave.Register(b); err != nil {
-	// ...
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backends/inteltdx"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
+
+func run() error {
+	a, err := enclave.NewAllocator(1 << 20)
+	if err != nil {
+		return err
+	}
+	if err := enclave.SetAllocator(a); err != nil { // one budget for the process
+		return err
+	}
+	b, err := inteltdx.New(a) // errors.Is(err, inteltdx.ErrTDXGuestUnavailable) outside a TD
+	if err != nil {
+		return err
+	}
+	if err := enclave.Register(b); err != nil {
+		return err
+	}
+	fmt.Println("registered:", b.Name())
+	return nil
+}
+```
+
+```sh
+go run .
+```
+
+Anywhere else it exits 1 with an error matching
+`inteltdx.ErrTDXGuestUnavailable`. Where the device does not exist:
+
+```text
+inteltdx: not an Intel TDX trust domain: open: open /dev/tdx_guest: no such file or directory
 ```
 
 ## Detection
@@ -33,14 +102,15 @@ if err := enclave.Register(b); err != nil {
 
 A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
 matching `ErrTDXGuestUnavailable` whose `Op` names the step: `open`, `report`,
-`attributes` (its `Cause` an `*AttributesError` matching `ErrDebugTD`), or
-`platform` off Linux. The TDREPORT's MAC is not checked and the report is not
+`reporttype` (its `Cause` a `*ReportTypeError` when the report's type is not
+`0x81`), `attributes` (its `Cause` an `*AttributesError` matching
+`ErrDebugTD`), or `platform` off Linux. The TDREPORT's MAC is not checked and the report is not
 kept or returned.
 
 The backend is not an `enclave.Prober`: `Detect` never selects it, and
 `main` registers it. Attestation and key protection are not in this module.
 
-The design is [docs/backends/intel-tdx.md](../../docs/backends/intel-tdx.md);
+The design is [docs/backends/architecture.md](../../docs/backends/architecture.md#intel-tdx);
 the TDREPORT layout is pinned in
 [docs/reference](../../docs/reference/README.md#intel-tdx-module).
 
@@ -48,4 +118,10 @@ the TDREPORT layout is pinned in
 
 Unit tests drive every detection step and refusal through an unexported seam
 and run `backendtest.TestBackend` on the success seam; no device is needed.
-The run inside a real TD is a separate hardware suite.
+From the repository root, they run with the other backend modules' unit tests:
+
+```sh
+make test-backend-modules
+```
+
+No hardware suite exists yet: a run inside a real TD is planned.

@@ -1,7 +1,7 @@
 #!/bin/sh
-# tool.sh <tool> <vX.Y.Z>: resolve a pinned analysis tool and print its path; see TOOL_INSTALL, TOOLS_DIR, TOOLCHAIN, GO and the pinned hashes (TRIVY,
-#                 SHELLCHECK): the archive's SHA-256 and the extracted
-# binary's) in scripts/tool-pins.sh. A cached or PATH copy is used only when it verifies at the pin.
+# tool.sh <tool> <vX.Y.Z>: resolve a pinned analysis tool and print its path; see TOOL_INSTALL, TOOLS_DIR, TOOLCHAIN, GO and the pinned hashes
+# (TRIVY: the SHA-256 of its reproducible source build; SHELLCHECK: the
+# archive's and the extracted binary's) in scripts/tool-pins.sh. A cached or PATH copy is used only when it verifies at the pin.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -15,7 +15,9 @@ go=${GO:-go}
 
 matches "$want" '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "$tool: '$want' is not a pinned vX.Y.Z version"
 
-# kind: go (built under TOOLCHAIN) or archive (verified against pinned hashes); ldflags stamp the requested version.
+# kind: go (built under TOOLCHAIN), source (built under TOOLCHAIN and verified
+# against a pinned binary hash) or archive (verified against pinned hashes);
+# ldflags stamp the requested version.
 ldflags=
 kind=go
 # projectbuilt: TOOL_INSTALL=0 is ignored and the tool is built at the pin unless a PATH copy verifies.
@@ -26,10 +28,14 @@ case $tool in
   gosec)         pkg=github.com/securego/gosec/v2/cmd/gosec
                  ldflags="-X main.Version=$want" ;;
   govulncheck)   pkg=golang.org/x/vuln/cmd/govulncheck ;;
+  cyclonedx-gomod) pkg=github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod ;;
   actionlint)    pkg=github.com/rhysd/actionlint/cmd/actionlint
                  projectbuilt=1 ;;
-  trivy|shellcheck) kind=archive ;;
-  *) die "unknown tool '$tool' (known: golangci-lint staticcheck gosec govulncheck actionlint trivy shellcheck)" ;;
+  trivy)         pkg=github.com/aquasecurity/trivy/cmd/trivy
+                 ldflags="-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${want#v}"
+                 kind=source ;;
+  shellcheck)    kind=archive ;;
+  *) die "unknown tool '$tool' (known: golangci-lint staticcheck gosec govulncheck cyclonedx-gomod actionlint trivy shellcheck)" ;;
 esac
 
 # version_of prints the version a binary reports about itself, parsed by the tool's own marker.
@@ -45,6 +51,8 @@ version_of() {
                    v=$(printf '%s\n' "$out" | sed -n 's/^Version: v\{0,1\}\([0-9][^ ]*\).*/\1/p') ;;
     govulncheck)   out=$("$1" -version 2>&1) || return 0
                    v=$(printf '%s\n' "$out" | sed -n 's/^Scanner: govulncheck@v\{0,1\}\([0-9][^ ]*\).*/\1/p') ;;
+    cyclonedx-gomod) out=$("$1" version 2>&1) || return 0
+                   v=$(printf '%s\n' "$out" | sed -n 's/^Version:[[:space:]]*v\{0,1\}\([0-9][^[:space:]]*\).*/\1/p') ;;
     actionlint)    out=$("$1" -version 2>&1) || return 0
                    v=$(printf '%s\n' "$out" | sed -n '1s/^v\{0,1\}\([0-9][0-9.]*\)$/\1/p') ;;
     trivy)         out=$("$1" --version 2>&1) || return 0
@@ -74,28 +82,25 @@ built_with() {
 
 sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
 
-# The pinned hashes for a downloaded tool on this platform, and its archive.
-# Sets: artifact, member (path of the binary inside the archive), sum, binsum.
-archive_pins() {
+# The pinned hashes for a hash-pinned tool on this platform, and the archive of
+# a downloaded one. Sets binsum and, for an archive tool, artifact, member
+# (path of the binary inside the archive) and sum.
+binary_pins() {
   for t in sha256sum uname; do
     command -v "$t" >/dev/null 2>&1 || die "$tool: $t is required to verify it and was not found"
   done
   case $(uname -s):$(uname -m) in
     Linux:x86_64)              arch=AMD64 ;;
     Linux:aarch64|Linux:arm64) arch=ARM64 ;;
-    *) die "$tool: no pinned release checksum for $(uname -s)/$(uname -m); install $tool $want yourself and run with TOOL_INSTALL=0" ;;
+    *) die "$tool: no pinned checksum for $(uname -s)/$(uname -m); install $tool $want yourself and run with TOOL_INSTALL=0" ;;
   esac
   case $tool:$arch in
-    trivy:AMD64)      artifact=trivy_${want#v}_Linux-64bit.tar.gz ;;
-    trivy:ARM64)      artifact=trivy_${want#v}_Linux-ARM64.tar.gz ;;
+    trivy:*)          artifact="the $(uname -m) build of trivy $want" ;;
     shellcheck:AMD64) artifact=shellcheck-$want.linux.x86_64.tar.xz ;;
     shellcheck:ARM64) artifact=shellcheck-$want.linux.aarch64.tar.xz ;;
   esac
   case $tool in
-    trivy)      url=https://github.com/aquasecurity/trivy/releases/download/$want/$artifact
-                member=trivy
-                sum=$(printenv "TRIVY_SHA256_LINUX_$arch" || true)
-                binsum=$(printenv "TRIVY_BIN_SHA256_LINUX_$arch" || true) ;;
+    trivy)      binsum=$(printenv "TRIVY_BIN_SHA256_LINUX_$arch" || true) ;;
     shellcheck) url=https://github.com/koalaman/shellcheck/releases/download/$want/$artifact
                 member=shellcheck-$want/shellcheck
                 sum=$(printenv "SHELLCHECK_SHA256_LINUX_$arch" || true)
@@ -106,8 +111,8 @@ archive_pins() {
 
 # install_archive writes the pinned release binary to $tmp/$tool.
 #
-# trivy and shellcheck are NOT built with `go install`: shellcheck is not Go,
-# Archive tools are trusted only through SHA-256s pinned in this repository.
+# The shellcheck binary is not Go, so it is not built here: its release archive is
+# trusted only through SHA-256s pinned in this repository.
 install_archive() {
   for t in curl tar; do
     command -v "$t" >/dev/null 2>&1 || die "$tool: $t is required to install it and was not found"
@@ -160,10 +165,63 @@ build_gosec() {
   rm -rf "$tmp/mod"
 }
 
+# cyclonedx_once makes one attempt at build_cyclonedx's throwaway-module build.
+cyclonedx_once() {
+  mkdir "$tmp/mod" &&
+    (
+      cd "$tmp/mod" &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" mod init cyclonedx-gomod-build >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" get "$pkg@$want" "golang.org/x/net@$XNET_VERSION" "golang.org/x/crypto@$XCRYPTO_VERSION" "golang.org/x/text@$XTEXT_VERSION" >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN CGO_ENABLED=0 GOBIN=$tmp "$go" install "$pkg" >&2
+    )
+}
+
+# build_cyclonedx builds cyclonedx-gomod in a throwaway module with
+# golang.org/x/net, x/crypto and x/text at their pins: its release requires
+# versions the toolchain image's scan refuses. It still reports its own
+# version, which it reads from the build's module list.
+build_cyclonedx() {
+  matches "${XNET_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XNET_VERSION '${XNET_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  matches "${XCRYPTO_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XCRYPTO_VERSION '${XCRYPTO_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  matches "${XTEXT_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "cyclonedx-gomod: XTEXT_VERSION '${XTEXT_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  retry cyclonedx_once || die "installing $tool $want against golang.org/x/net $XNET_VERSION, golang.org/x/crypto $XCRYPTO_VERSION and golang.org/x/text $XTEXT_VERSION failed"
+  rm -rf "$tmp/mod"
+}
+
+# trivy_once makes one attempt at build_trivy's throwaway-module build.
+trivy_once() {
+  mkdir "$tmp/mod" &&
+    (
+      cd "$tmp/mod" &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" mod init trivy-build >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN "$go" get "$pkg@$want" "golang.org/x/net@$XNET_VERSION" >&2 &&
+        GOTOOLCHAIN=$TOOLCHAIN CGO_ENABLED=0 "$go" build -trimpath -ldflags "$ldflags" -o "$tmp/$tool" "$pkg" >&2
+    )
+}
+
+# build_trivy builds trivy from source at $want in a throwaway module with
+# golang.org/x/net at XNET_VERSION, under TOOLCHAIN. trivy's release binaries
+# are built with an older Go and x/net than the toolchain image's scan accepts,
+# so the archives are not used. go.sum and the checksum database verify the
+# modules; -trimpath and CGO_ENABLED=0 make the build reproducible, so the
+# binary must hash to TRIVY_BIN_SHA256_LINUX_<arch> before it is trusted.
+build_trivy() {
+  matches "${XNET_VERSION-}" '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "trivy: XNET_VERSION '${XNET_VERSION-}' is not a pinned vX.Y.Z version (scripts/tool-pins.sh)"
+  retry trivy_once || die "building $tool $want against golang.org/x/net $XNET_VERSION with $TOOLCHAIN failed"
+  rm -rf "$tmp/mod"
+  got=$(sha256_of "$tmp/$tool")
+  [ "$got" = "$binsum" ] || die "$tool: CHECKSUM MISMATCH for $artifact: got $got, pinned $binsum. Raise TRIVY_BIN_SHA256_LINUX_<arch> with TRIVY_VERSION, XNET_VERSION or the Go toolchain, never on its own."
+  chmod 0755 "$tmp/$tool"
+}
+
 # verified reports whether the binary at $1 may be used without installing.
 verified() {
   [ -x "$1" ] || return 1
-  if [ "$kind" = archive ]; then
+  if [ "$kind" != go ]; then
     [ "$(sha256_of "$1")" = "$binsum" ]
   else
     [ "$(built_with "$1")" = "$TOOLCHAIN" ] && [ "$(version_of "$1")" = "$want" ]
@@ -180,10 +238,10 @@ case $mode in
     bin=$(command -v "$tool" 2>/dev/null) ||
       die "$tool is not on PATH and TOOL_INSTALL=0 forbids installing it. CI expects it baked into the runner image at $want; locally, run without TOOL_INSTALL=0 to install the pinned version into the repository."
     case $bin in /*) ;; *) die "$tool resolved to '$bin', which is not an absolute path" ;; esac
-    if [ "$kind" = archive ]; then
+    if [ "$kind" != go ]; then
       # Checked before the binary is run for its version: a planted binary can
       # print any version, and must not be executed to find out.
-      archive_pins
+      binary_pins
       [ "$(sha256_of "$bin")" = "$binsum" ] ||
         die "$tool at $bin does not hash to the pinned binary SHA-256 $binsum. A binary that reports $want is not the release that was reviewed; treat this as a supply-chain event."
     fi
@@ -203,7 +261,10 @@ case $mode in
     [ -n "${TOOLS_DIR-}" ] || die "TOOLS_DIR is unset"
     case $TOOLS_DIR in /*) ;; *) die "TOOLS_DIR '$TOOLS_DIR' is not an absolute path" ;; esac
     case $TOOLS_DIR in *"$NL"*) die "TOOLS_DIR contains a newline" ;; esac
-    if [ "$kind" = go ]; then
+    if [ "$kind" != go ]; then
+      binary_pins
+    fi
+    if [ "$kind" != archive ]; then
       # Resolved here, from the module in the working directory, only when a Go
       # tool is being installed: the Makefile does not pay for it per target.
       TOOLCHAIN=${TOOLCHAIN:-$("$go" env GOVERSION)}
@@ -211,7 +272,6 @@ case $mode in
         die "TOOLCHAIN '${TOOLCHAIN-}' is not a Go toolchain name; the Makefile resolves it inside the module (#83)"
       dir=$TOOLS_DIR/$tool-$want-$TOOLCHAIN
     else
-      archive_pins
       dir=$TOOLS_DIR/$tool-$want
     fi
     bin=$dir/$tool
@@ -228,7 +288,7 @@ case $mode in
       esac
     fi
     if ! verified "$bin"; then
-      if [ "$kind" = go ]; then
+      if [ "$kind" != archive ]; then
         echo "tool.sh: installing $tool $want with $TOOLCHAIN into $dir" >&2
       else
         echo "tool.sh: installing $tool $want from its pinned release archive into $dir" >&2
@@ -241,8 +301,12 @@ case $mode in
       trap 'rm -rf "$tmp"' EXIT
       if [ "$kind" = archive ]; then
         install_archive
+      elif [ "$kind" = source ]; then
+        build_trivy
       elif [ "$tool" = gosec ]; then
         build_gosec
+      elif [ "$tool" = cyclonedx-gomod ]; then
+        build_cyclonedx
       else
         retry go_install_once >&2 ||
           die "installing $tool $want failed"

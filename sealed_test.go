@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -147,12 +147,17 @@ func TestSealed_EnvelopeVersions(t *testing.T) {
 				t.Fatalf("Seal: %v", err)
 			}
 			t.Cleanup(func() { _ = sealed.Destroy() })
-			v2 := sealed.(*sealedValue)
+			v3 := sealed.(*sealedValue)
 
-			t.Run("a new seal writes version 2 and round-trips", func(t *testing.T) {
-				if v2.version != sealedVersionV2 {
-					t.Fatalf("version = %d, want %d", v2.version, sealedVersionV2)
+			t.Run("a new seal writes version 3 and round-trips", func(t *testing.T) {
+				if v3.version != sealedVersionV3 {
+					t.Fatalf("version = %d, want %d", v3.version, sealedVersionV3)
 				}
+				opens(t, v3)
+			})
+
+			v2 := sealAtVersion(t, s, sealedVersionV2)
+			t.Run("a version 2 envelope opens unchanged", func(t *testing.T) {
 				opens(t, v2)
 			})
 
@@ -164,10 +169,14 @@ func TestSealed_EnvelopeVersions(t *testing.T) {
 			t.Run("each version's AAD refuses the other's envelope", func(t *testing.T) {
 				refused(t, atVersion(v2, sealedVersionV1), ErrSealedAuthentication)
 				refused(t, atVersion(v1, sealedVersionV2), ErrSealedAuthentication)
+				// Stripping version 3's header leaves an envelope that does
+				// not authenticate: the header is in the AAD.
+				refused(t, atVersion(v3, sealedVersionV2), ErrSealedAuthentication)
+				refused(t, atVersion(v3, sealedVersionV1), ErrSealedAuthentication)
 			})
 
 			t.Run("an unknown version is refused", func(t *testing.T) {
-				for _, version := range []uint8{1, 3, 255} {
+				for _, version := range []uint8{1, 4, 255} {
 					refused(t, atVersion(v2, version), ErrUnknownSealedVersion)
 				}
 				// The refusal left the envelope intact.
@@ -1903,6 +1912,94 @@ func TestSealed_OpenInPerOperationMode(t *testing.T) {
 	e.Destroy()
 	if got := a.InUse(); got != 0 {
 		t.Errorf("after Destroy the Allocator holds %d bytes, want 0", got)
+	}
+}
+
+// TestSealed_NilContextNeverEnds pins that every sealing entry point treats a
+// nil ctx as context.Background() in both modes: each call succeeds, and
+// NewSealed still wipes its source.
+func TestSealed_NilContextNeverEnds(t *testing.T) {
+	var nilCtx context.Context
+	modes := map[string]func() SealerOption{
+		"ModeRootKey":      func() SealerOption { return WithRootUnsealer(NewSoftwareProvider()) },
+		"ModePerOperation": func() SealerOption { return WithKeyProtector(NewSoftwareProvider()) },
+	}
+	for name, opt := range modes {
+		t.Run(name, func(t *testing.T) {
+			freshProcessSealer(t)
+			s, err := NewSealer(opt())
+			if err != nil {
+				t.Fatalf("NewSealer: %v", err)
+			}
+			t.Cleanup(func() { _ = s.Destroy() })
+			if err := SetSealer(s); err != nil {
+				t.Fatalf("SetSealer: %v", err)
+			}
+
+			src, err := NewMemory(append([]byte(nil), sealedMaterial...))
+			if err != nil {
+				t.Fatalf("NewMemory: %v", err)
+			}
+			t.Cleanup(func() { _ = src.Destroy() })
+
+			data := append([]byte(nil), sealedMaterial...)
+			viaNew, err := NewSealed(nilCtx, data)
+			if err != nil {
+				t.Fatalf("NewSealed(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaNew.Destroy() })
+			if !bytes.Equal(data, make([]byte, len(data))) {
+				t.Error("NewSealed(nil ctx) left its source unwiped")
+			}
+
+			viaNewFrom, err := NewSealedFrom(nilCtx, src)
+			if err != nil {
+				t.Fatalf("NewSealedFrom(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaNewFrom.Destroy() })
+
+			viaSeal, err := s.Seal(nilCtx, append([]byte(nil), sealedMaterial...))
+			if err != nil {
+				t.Fatalf("Seal(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaSeal.Destroy() })
+
+			viaSealFrom, err := s.SealFrom(nilCtx, src)
+			if err != nil {
+				t.Fatalf("SealFrom(nil ctx) = %v", err)
+			}
+			t.Cleanup(func() { _ = viaSealFrom.Destroy() })
+
+			a, err := NewAllocator(openBudget(8))
+			if err != nil {
+				t.Fatalf("NewAllocator: %v", err)
+			}
+			for vname, v := range map[string]Sealed{
+				"NewSealed": viaNew, "NewSealedFrom": viaNewFrom,
+				"Seal": viaSeal, "SealFrom": viaSealFrom,
+			} {
+				e, err := v.Open(nilCtx)
+				if err != nil {
+					t.Fatalf("%s: Open(nil ctx) = %v", vname, err)
+				}
+				if !holds(e, sealedMaterial) {
+					t.Errorf("%s: Open(nil ctx) recovered the wrong material", vname)
+				}
+				_ = e.Destroy()
+
+				for bname, b := range map[string]Backend{"DefaultBackend": DefaultBackend(), "Allocator": a} {
+					h, err := v.OpenIn(nilCtx, b)
+					if err != nil {
+						t.Fatalf("%s: OpenIn(nil ctx, %s) = %v", vname, bname, err)
+					}
+					ba, ok := h.(ByteAccess)
+					if !ok || !holds(ba, sealedMaterial) {
+						t.Errorf("%s: OpenIn(nil ctx, %s) recovered the wrong material", vname, bname)
+					}
+					_ = h.Destroy()
+				}
+			}
+		})
 	}
 }
 

@@ -27,6 +27,11 @@ var errorSentinels = map[string]error{
 	"ErrShortRandom":          ErrShortRandom,
 	"ErrInvalidUUID":          ErrInvalidUUID,
 	"ErrBackendClosed":        ErrBackendClosed,
+	"ErrVaultGroupUnset":      ErrVaultGroupUnset,
+	"ErrVaultGroupRefused":    ErrVaultGroupRefused,
+	"ErrVaultFull":            ErrVaultFull,
+	"ErrVaultItemSize":        ErrVaultItemSize,
+	"ErrVaultItemUnknown":     ErrVaultItemUnknown,
 }
 
 // errorContractRow is the contract of one exported error type or sentinel.
@@ -106,6 +111,34 @@ func errorContractRows() []errorContractRow {
 			full: &UUIDError{Text: "not-a-uuid"},
 			is:   []string{"ErrInvalidUUID"},
 			msg:  `armtrustzone: not an RFC 9562 UUID: "not-a-uuid"`,
+		},
+		{
+			name: "VaultGroupError",
+			zero: &VaultGroupError{},
+			full: &VaultGroupError{GID: 990, Group: "enclave-vault", Member: "mallory", Primary: true},
+			is:   []string{"ErrVaultGroupRefused"},
+			msg:  `armtrustzone: the vault group is refused: account "mallory" has group "enclave-vault" (gid 990) as its primary group; its only member must be the process's own account`,
+		},
+		{
+			name: "VaultFullError",
+			zero: &VaultFullError{},
+			full: &VaultFullError{Origin: OriginTrustedApp},
+			is:   []string{"ErrVaultFull"},
+			msg:  "armtrustzone: the vault store is full: result 0xffff000c, origin 4",
+		},
+		{
+			name: "VaultItemSizeError",
+			zero: &VaultItemSizeError{},
+			full: &VaultItemSizeError{N: 4097},
+			is:   []string{"ErrVaultItemSize"},
+			msg:  "armtrustzone: the vault item size is outside 1 to 4096 bytes: 4097",
+		},
+		{
+			name: "VaultItemUnknownError",
+			zero: &VaultItemUnknownError{},
+			full: &VaultItemUnknownError{Command: vaultCmdFetch, Origin: OriginTrustedApp},
+			is:   []string{"ErrVaultItemUnknown"},
+			msg:  "armtrustzone: the vault holds no such item: command 0x00000003: result 0xffff0008, origin 4",
 		},
 	}
 	// Every sentinel is a row of its own: it matches itself and no other.

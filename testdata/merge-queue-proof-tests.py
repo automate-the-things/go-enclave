@@ -8,8 +8,10 @@ run under bash with their `${{ }}` results filled in.
 
   Q0   the shape: preflight has checks: read and exports tree, mq_skip and
        mq_proof; lint, image, lint-gates, integration, template-harness and
-       gitleaks each skip on their own `,<key>,` in mq_skip; CI Gate needs
-       gitleaks and checks it as `diff`.
+       gitleaks each skip on their own `,<key>,` in mq_skip; integration-image
+       (ci-template v1.85.0) skips only when both `,integration-image,` and
+       `,integration,` are listed, as its image feeds integration; CI Gate
+       needs gitleaks and checks it as `diff`.
   Q1   a pull_request run prints the tested-tree notice and makes no call.
   Q2   a merge_group run, one green PR run of the same tree: every job that
        succeeded there is listed, mq_proof is its id.
@@ -87,6 +89,9 @@ for job, key in (("lint", "lint"), ("image", "image"), ("lint-gates", "lint-gate
     iff = re.search(r"\n    if: \$\{\{(.*)\}\}", b)
     check(iff is not None and f"!contains(needs.preflight.outputs.mq_skip, ',{key},')" in iff.group(1),
           f"Q0 {job} skips on ',{key},' in mq_skip")
+iib = re.search(r"\n    if: \$\{\{(.*)\}\}", job_block("integration-image"))
+check(iib is not None and "!(contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',integration,'))" in iib.group(1),
+      "Q0 integration-image skips only when it and integration were both proven")
 gate = job_block("ci-gate")
 needs = re.search(r"needs: \[([^\]]*)\]", gate)
 check(needs is not None and "gitleaks" in [s.strip() for s in needs[1].split(",")], "Q0 CI Gate needs gitleaks")
@@ -103,6 +108,7 @@ check("persist-credentials: false" in gl and "\n    permissions:\n      contents
 TREE_STEP = "Tested tree and merge queue proof (v1.80)"
 SCRIPT = step_script(pre, TREE_STEP)
 PROOF_JOBS = step_env(pre, TREE_STEP, "MQ_PROOF_JOBS")
+SCOPE_JOBS = step_env(pre, TREE_STEP, "MQ_SCOPE_JOBS")   # v1.86.0
 
 FAKE_CURL = r"""#!/bin/bash
 out= url=
@@ -117,6 +123,8 @@ case "$url" in
   */check-runs/*/annotations\?*) id=${url%/annotations\?*}; id=${id##*/}; f="$FAKE_DIR/ann.$id";;
   *) f=/nonexistent;;
 esac
+# v1.86.0: a job's annotations with no fixture are GitHub's empty list.
+case "$url" in */check-runs/*/annotations\?*) [ -f "$f" ] || { printf 200; echo '[]' > "${out:-/dev/null}"; exit 0; };; esac
 if [ ! -f "$f" ]; then printf 404; exit 0; fi
 head -1 "$f" | tr -d '\n'; tail -n +2 "$f" > "${out:-/dev/null}"
 """
@@ -169,7 +177,7 @@ def run_tree(event="merge_group", server="https://github.com", ref="refs/heads/g
                "FAKE_DIR": d, "RUNNER_TEMP": d, "GITHUB_OUTPUT": out, "EVENT": event, "SERVER": server,
                "MQ_REF": ref, "GH_RUNS_API": "https://api.github.com/repos/o/r/actions/workflows/ci.yml/runs",
                "GH_REPO_API": "https://api.github.com/repos/o/r", "JOB_TOKEN": "placeholder",
-               "MQ_PROOF_JOBS": PROOF_JOBS}
+               "MQ_PROOF_JOBS": PROOF_JOBS, "MQ_SCOPE_JOBS": SCOPE_JOBS}
         r = subprocess.run(["bash", "-c", SCRIPT], cwd=w, env=env, capture_output=True, text=True)
         o = dict(l.split("=", 1) for l in open(out).read().splitlines() if "=" in l)
         urls = open(os.path.join(d, "urls")).read().split() if os.path.exists(os.path.join(d, "urls")) else []
@@ -200,6 +208,25 @@ rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_o
 check(rc == 0 and o.get("mq_proof") == "11" and o.get("mq_skip") == ",lint,image,lint-gates,template-harness,gitleaks,",
       f"Q2 green PR run of the same tree proves its jobs (got {o.get('mq_skip')!r}, {o.get('mq_proof')!r})")
 
+# Q10 (v1.86.0): a job whose PR run tested an affected-package selection
+# (ci-scope `scoped ...`) is never proven; the rest of the run still is. An
+# annotation that cannot be read gives no proof at all. CUSTOMIZE: this
+# repository's image job runs make build alone and has no MQ_SCOPE_JOBS key,
+# so the scoped job here is Lint (902) and a full Lint is proven.
+rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_of(ALL_GREEN))},
+                                  ann={900: (200, [("tested-tree", "TREE")]),
+                                       902: (200, [("ci-scope", "scoped tests=3/40 tags=- pkgs=./a ./b ./c")])})
+check(rc == 0 and o.get("mq_proof") == "11" and o.get("mq_skip") == ",image,lint-gates,template-harness,gitleaks,",
+      f"Q10 a scoped Lint is not proven, the rest are (got {o.get('mq_skip')!r})")
+rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_of(ALL_GREEN))},
+                                  ann={900: (200, [("tested-tree", "TREE")]),
+                                       902: (200, [("ci-scope", "full reason=go.sum")])})
+check(rc == 0 and o.get("mq_skip") == ",lint,image,lint-gates,template-harness,gitleaks,",
+      f"Q10 a full Lint is proven (got {o.get('mq_skip')!r})")
+rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_of(ALL_GREEN))},
+                                  ann={900: (200, [("tested-tree", "TREE")]), 902: (500, [])})
+check(o.get("mq_skip") == "" and o.get("mq_proof") == "", f"Q10 an unreadable ci-scope gives no proof (got {o.get('mq_skip')!r})")
+
 # Q3
 rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]),
                                   jobs={11: (200, jobs_of(ALL_GREEN + ["Integration [integration image]"],
@@ -208,6 +235,18 @@ rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]),
                                   ann={900: (200, [("tested-tree", "TREE")])})
 check(o.get("mq_proof") == "11" and ",integration," not in o.get("mq_skip", "") and ",lint-gates," not in o.get("mq_skip", "")
       and ",lint," in o.get("mq_skip", ""), "Q3 a job skipped in the PR run is not listed")
+
+# Q3b (v1.85.2): integration-image is proven with integration, by its own name.
+IT_GREEN = ALL_GREEN + ["Integration image [build once, hand to the jobs]", "Integration [integration image]"]
+rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_of(IT_GREEN))},
+                                  ann={900: (200, [("tested-tree", "TREE")])})
+check(",integration-image," in o.get("mq_skip", "") and ",integration," in o.get("mq_skip", ""),
+      f"Q3b a green integration-image and integration are both listed (got {o.get('mq_skip')!r})")
+rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]),
+                                  jobs={11: (200, jobs_of(IT_GREEN, {"Integration [integration image]": "skipped"}))},
+                                  ann={900: (200, [("tested-tree", "TREE")])})
+check(",integration-image," in o.get("mq_skip", "") and ",integration," not in o.get("mq_skip", ""),
+      "Q3b a skipped integration is not listed beside a green integration-image (the image job then still runs)")
 
 # Q4
 rc, o, log, urls, tree = run_tree(runs=(200, [prun(11)]), jobs={11: (200, jobs_of(ALL_GREEN))},
@@ -253,7 +292,8 @@ def run_gate(results, event, mq_skip="", mq_proof=""):
            "LINT_GATES_SEL": "true", "INTEGRATION_SEL": "true",
            "PULL": "true" if event == "pull_request" else "false",
            "DIFF_EVENT": "true" if event in ("pull_request", "merge_group") else "false",
-           "QUEUE": "true" if event == "merge_group" else "false", "MQ_SKIP": mq_skip, "MQ_PROOF": mq_proof}
+           "QUEUE": "true" if event == "merge_group" else "false", "MQ_SKIP": mq_skip, "MQ_PROOF": mq_proof,
+           "CODE_SEL": "true", "TOOLCHAIN_HIT": "true", "RUNNER_DOCKER": "", "SERVER_URL": "https://github.com"}
     r = subprocess.run(["bash", "-e", "-c", s], env=env, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
@@ -272,6 +312,13 @@ rc, log = run_gate(dict(base, lint="skipped"), "merge_group", ",lint,", "")
 check(rc != 0 and "FAIL lint (skipped)" in log, "G3 mq_skip without mq_proof proves nothing")
 rc, log = run_gate(dict(base, row="success", lint="skipped"), "pull_request", ",lint,", "11")
 check(rc != 0 and "FAIL lint (skipped)" in log, "G3 mq_skip on a pull_request run proves nothing")
+
+rc, log = run_gate(dict(base, **{"integration-image": "skipped", "integration": "skipped"}), "merge_group",
+                   ",integration-image,integration,", "11")
+check(rc == 0 and "SKIP integration-image (tree tested by pull_request run 11)" in log, "G4 merge_group: both proven, both skips pass")
+rc, log = run_gate(dict(base, **{"integration-image": "skipped", "integration": "skipped"}), "merge_group",
+                   ",integration-image,", "11")
+check(rc != 0 and "FAIL integration (skipped)" in log, "G4 merge_group: integration skipped and unproven fails")
 
 # L: the gitleaks scan step, with a stub gitleaks that logs its arguments.
 SCAN = step_script(gl, "gitleaks (the diff only)")

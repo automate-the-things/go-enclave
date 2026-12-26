@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 //go:build linux && (386 || amd64 || arm64 || loong64 || riscv64 || s390x)
 
@@ -87,6 +87,42 @@ func newSecretMemoryForTest(t *testing.T, budget int64) (*secretMemory, Allocato
 		t.Fatalf("NewSecretMemory = %v", err)
 	}
 	return b.(*secretMemory), a
+}
+
+// TestLinuxSecretmem_ImportRefusesAReadOnlySource passes Import the read-only
+// view a frozen enclave lends inside WithBytes: it must refuse it with
+// ErrSourceReadOnly, return no handle and leave the view as it was, not fault
+// on the wipe.
+func TestLinuxSecretmem_ImportRefusesAReadOnlySource(t *testing.T) {
+	b, _ := newSecretMemoryForTest(t, LockedSize(64))
+	want := []byte("0123456789abcdef0123456789abcdef")
+	src, err := NewMemory(bytes.Clone(want))
+	if err != nil {
+		t.Fatalf("NewMemory: %v", err)
+	}
+	defer func() { _ = src.Destroy() }()
+	var got error
+	var h Handle
+	if err := src.WithBytes(func(view []byte) error {
+		got = callWithoutFault(t, func() error {
+			var err error
+			h, err = b.Import(t.Context(), view)
+			return err
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes: %v", err)
+	}
+	if h != nil {
+		_ = h.Destroy()
+		t.Error("Import over a frozen view returned a handle, want nil")
+	}
+	if !errors.Is(got, ErrSourceReadOnly) {
+		t.Errorf("Import over a frozen view = %v, want ErrSourceReadOnly", got)
+	}
+	if eq, err := src.EqualTo(want); err != nil || !eq {
+		t.Errorf("source after the refusal: EqualTo = (%v, %v), want its bytes unchanged", eq, err)
+	}
 }
 
 // assertMemfdSecretRefusal checks err is the backend's typed refusal naming
@@ -339,7 +375,7 @@ func TestLinuxSecretmem_TouchFaultIsTyped(t *testing.T) {
 	// A shared mapping past the end of an empty memfd faults with SIGBUS on first touch.
 	fd, err := unix.MemfdCreate("secretmem-fault", unix.MFD_CLOEXEC)
 	if err != nil {
-		t.Skipf("memfd_create refused (%v): the fault stand-in needs it", err)
+		t.Fatalf("memfd_create refused (%v): the fault stand-in needs it, and the unit suite's kernel prerequisite (Linux 3.17+) includes it", err)
 	}
 	defer unix.Close(fd)
 	p, err := unix.Mmap(fd, 0, int(pageSize), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
@@ -355,17 +391,20 @@ func TestLinuxSecretmem_TouchFaultIsTyped(t *testing.T) {
 	}
 }
 
-// requireMemfdSecret skips where this host refuses memfd_secret, saying why.
-func requireMemfdSecret(t *testing.T, b *secretMemory) {
+// mustProbeMemfdSecret fails the test where this host refuses memfd_secret,
+// naming the refusal and the prerequisite the unit suite needs: memfd_secret
+// enabled (Linux 5.14+, on by default from 6.5, not secretmem.enable=0), not
+// filtered by a seccomp profile or an LSM, and RLIMIT_MEMLOCK headroom.
+func mustProbeMemfdSecret(t *testing.T, b *secretMemory) {
 	t.Helper()
 	if err := b.Probe(context.Background()); err != nil {
 		switch {
 		case errors.Is(err, unix.ENOSYS):
-			t.Skipf("memfd_secret is disabled, absent or filtered here (ENOSYS: secretmem.enable=0, a kernel before 5.14, or a seccomp profile): %v", err)
+			t.Fatalf("memfd_secret is disabled, absent or filtered here (ENOSYS: secretmem.enable=0, a kernel before 5.14, or a seccomp profile); the unit suite needs memfd_secret enabled and not filtered: %v", err)
 		case errors.Is(err, unix.EPERM):
-			t.Skipf("memfd_secret is filtered here (EPERM: a seccomp profile or LSM): %v", err)
+			t.Fatalf("memfd_secret is filtered here (EPERM: a seccomp profile or LSM); the unit suite needs memfd_secret not filtered by seccomp or an LSM: %v", err)
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.ENOMEM):
-			t.Skipf("memfd_secret has no memory or lock headroom here: %v", err)
+			t.Fatalf("memfd_secret has no memory or lock headroom here; the unit suite needs RLIMIT_MEMLOCK headroom for memfd_secret: %v", err)
 		}
 		t.Fatalf("Probe = %v", err)
 	}
@@ -373,7 +412,7 @@ func requireMemfdSecret(t *testing.T, b *secretMemory) {
 
 func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 	b, a := newSecretMemoryForTest(t, 1<<20)
-	requireMemfdSecret(t, b)
+	mustProbeMemfdSecret(t, b)
 	want := []byte("held in memfd_secret pages")
 	h := checkSecretHandle(t, b, a, want)
 	defer func() {
@@ -396,7 +435,7 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 	}
 	mem, err := os.Open("/proc/self/mem")
 	if err != nil {
-		t.Skipf("/proc/self/mem is not readable here (%v)", err)
+		t.Fatalf("/proc/self/mem is not readable here (%v); the unit suite needs a readable /proc", err)
 	}
 	defer mem.Close()
 	got := make([]byte, len(want))

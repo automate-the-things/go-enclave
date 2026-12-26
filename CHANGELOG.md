@@ -11,11 +11,48 @@ migration steps in [Upgrading](docs/README.md#upgrading). Changes waiting for
 the next release are in `changelog.d/<feature>.md`, one file per feature, and
 the release folds them in here.
 
+Only a release cut by hand has a section here. Between two of those, a push to
+`main` that passes CI is tagged as the next alpha, such as v0.13.1-alpha
+([publish on push](docs/build-and-release/engineering.md#publish-on-push)).
+Such a tag has no section: its changes stay in `changelog.d/` until the next
+release cut by hand.
+
 Releases v0.1.0-alpha through v0.11.1-alpha predate the public release. Their
 notes are in the git tags and the
 [GitHub release notes](https://github.com/jeremyhahn/go-enclave/releases).
 
 ## [Unreleased]
+
+## [v0.13.0-alpha] - 2026-12-09
+
+### Changed
+
+- **backend-conformance**: `backendtest.TestBackend` now checks that a Sweeper's `Sweep` under a nil or ended context does not wait on a handle with an open borrow and counts it held.
+
+- **confiner-tdx**: GuestError's text names the device path once: when Cause is an *os.PathError for the same path, the quoted path is left out; the Path field is still set.
+
+### Fixed
+
+- **backend-conformance**: `backendtest`'s Importer check no longer fails a backend that refuses, with a `*CapabilityError` naming `CapabilityImport`, a purpose it holds no import case for: the canceled-context probe imports under the first claimed import case, and the short AES-256-GCM key probe imports under a claimed AES-256-GCM case, or, when none is claimed, also accepts that `*CapabilityError`.
+
+- **linux-secretmem**: A secretmem `Import` or `OpenIn` whose rollback munmap is refused now keeps its `Allocator` charge until `WipeAll` releases the pages, instead of refunding it while the kernel still counts the pages as locked.
+
+- **memory-enclave**: A refused munmap in release's fallback after a denied mprotect is now a `*LockedMemoryError` in the `CleanupError` (matching `ErrLockedMemoryUnavailable`), like every other refused release.
+
+- **provider-conformance**: `providertest`'s residue sweep now also searches for each half of the key, so a provider that keeps only the first or the last 16 bytes of a recovered key is reported; it looked only for the whole key before (#348).
+- **provider-conformance**: the residue sweep no longer reports itself not measured when the runtime unmaps a mapping between reading `/proc/self/maps` and reading that mapping: it reads the mappings again, up to three listings in all, and still fails closed on a mapping that stays unreadable.
+- **provider-conformance**: `providertest.FindingsError` with no findings renders `providertest: no findings` instead of an empty message (#368).
+
+- **sealing**: `NewSealed`, `NewSealedFrom`, `Sealer.Seal`, `Sealer.SealFrom`, `Sealed.Open`, `Sealed.OpenIn` and the `SoftwareProvider`'s `Protect`, `Unprotect` and `UnsealRoot` treat a nil ctx as one that never ends instead of panicking. `NewSealed` given a nil ctx now wipes its source as on every other path.
+- **sealing**: `Sealer.SealFrom` and `NewSealedFrom` now refuse with `ErrEmptyEnclave` a source whose `WithBytes` lends an empty view or never calls its function, instead of returning a `Sealed` that cannot be opened.
+- **sealing**: sealing or opening under a device-held key whose AEAD reports a negative `NonceSize` or `Overhead`, or an `Overhead` that overflows the buffer size, returns a `*CapabilityError` for `CapabilityAEAD` instead of panicking.
+
+### Added
+
+- **confiner-sev-snp**: A new module, backends/amdsev, whose New(a) returns an enclave.Backend named "sev-snp" only inside an AMD SEV-SNP guest on Linux whose attestation report has the POLICY DEBUG bit clear: an enclave.Confiner whose ConfinesProcess is true and an enclave.Importer whose handles are locked-memory enclaves admitted through the Allocator a. On the host, in a plain KVM guest, in an SEV or SEV-ES guest without SNP and in an SNP guest launched with DEBUG set (its Cause a *PolicyError matching ErrDebugPolicy), New returns a *GuestError naming the refused step and matching ErrSNPGuestUnavailable, and claims nothing, as it does off Linux, and nothing registers at import.
+
+- **confiner-tdx**: A new module, backends/inteltdx, whose New(a) returns an enclave.Backend named "tdx" only inside an Intel TDX trust domain on Linux whose TDREPORT has the TDINFO.ATTRIBUTES DEBUG bit clear: an enclave.Confiner whose ConfinesProcess is true and an enclave.Importer whose handles are locked-memory enclaves admitted through the Allocator a. On the host, in a plain KVM guest, in an AMD guest, for a process /dev/tdx_guest refuses and in a TD launched with DEBUG set (its Cause an *AttributesError matching ErrDebugTD), New returns a *GuestError naming the refused step and matching ErrTDXGuestUnavailable, and claims nothing, as it does off Linux, and nothing registers at import.
+- **confiner-tdx**: New refuses a TDREPORT whose REPORTMACSTRUCT.REPORTTYPE.TYPE is not 0x81 (TDX) with a *GuestError at the "reporttype" step, its Cause a new *ReportTypeError carrying the TYPE byte; SUBTYPE and VERSION are not checked.
 
 ## [v0.12.0-alpha] - 2026-11-16
 
@@ -59,7 +96,7 @@ notes are in the git tags and the
 - **keyprotector-providers**: `backends/tpm` gains `FuzzParseBlob`, a native Go fuzz target that holds the sealed-blob parser to its contract on arbitrary input, with no TPM: it never panics or writes the blob, a refusal matches `ErrSealedAuthentication`, and an accepted blob is exactly the framing of its sealed-object public area and bounded private area (#336).
 - **keyprotector-providers**: `backends/tpm`: malformed-response tables and the `FuzzExecuteResponse`, `FuzzCut2B` and `FuzzListType` fuzz targets, with seed corpora, for the TPM command-response path; a test proves the transport never hands the parser less than the response header (#346).
 - **keyprotector-providers**: `backends/tpm` holds every error type and `Err...` sentinel to one contract table: the message carries the package prefix on zero and populated values, `errors.Is` matches only the type's own sentinels, `errors.As` finds the type through `%w` and `errors.Join`, `Unwrap` exposes the cause, and no byte field reaches a message; a source check fails on any exported error type or sentinel without a row (#371).
-- **keyprotector-providers**: `docs/reference/` now carries the TCG standards the TPM provider implements: TPM 2.0 Library Parts 1–3 at revision 01.59 and the TCG EK Credential Profile 2.7, whose storage template shapes the provider's parent, each indexed with its sha256; `docs/sealing/hardware-providers.md` links them where it cites them (#335). Nothing changes for Go callers.
+- **keyprotector-providers**: `docs/reference/` now carries the TCG standards the TPM provider implements: TPM 2.0 Library Parts 1–3 at revision 01.59 and the TCG EK Credential Profile 2.7, whose storage template shapes the provider's parent, each indexed with its sha256; the TPM provider design ([docs/sealing/architecture.md](docs/sealing/architecture.md#tpm-parent)) links them where it cites them (#335). Nothing changes for Go callers.
 
 - **memory-enclave**: an integration test (`TestMemoryEnclave_ImportChangesNoProcessState`) proves a fresh process that links go-enclave but calls nothing in it stays dumpable, has nothing locked (`VmLck` 0), keeps the devcontainer's `RLIMIT_MEMLOCK`, and maps no `secretmem` area, all read back from the kernel.
 
@@ -97,9 +134,10 @@ notes are in the git tags and the
 - **build-and-release**: update `golang.org/x/sys` to v0.50.0 in every module that requires it.
 - **build-and-release**: CI (ci-template v1.35.3) and the code review (code-review v5.10.12) start when a draft pull request is marked ready (`ready_for_review`), so a PR leaves draft with a real gate and no empty commit; a buildgates test pins both triggers.
 
-- **keyprotector-providers**: the secure-element provider's open questions 8-11 in [docs/sealing/hardware-providers.md](docs/sealing/hardware-providers.md#open-questions) carry proposed answers awaiting the owner's sign-off (#264): the provider proposed for go-xkms, not go-enclave, with a pure-Go PKCS#11 loader, SoftHSM as the CI fixture, a caller-supplied random GCM nonce with the usage limit left to the operator, and operator-provisioned keys with the user PIN handed in by the caller; nothing changes for Go callers.
+- **keyprotector-providers**: the secure-element provider's open questions 8-11 on [#264](../../issues/264) carry proposed answers awaiting the owner's sign-off (#264): the provider proposed for go-xkms, not go-enclave, with a pure-Go PKCS#11 loader, SoftHSM as the CI fixture, a caller-supplied random GCM nonce with the usage limit left to the operator, and operator-provisioned keys with the user PIN handed in by the caller; nothing changes for Go callers.
 
 - **public-release**: [Upgrading](docs/README.md#upgrading) covers v0.10.0-alpha, v0.11.0-alpha, v0.11.1-alpha and the next release, with the next release's Go 1.27.4 minimum and how to require the nested `backends/armtrustzone` and `backends/tpm` modules. Documentation only; nothing changes for Go callers.
 
-[Unreleased]: https://github.com/jeremyhahn/go-enclave/compare/v0.12.0-alpha...HEAD
+[Unreleased]: https://github.com/jeremyhahn/go-enclave/compare/v0.13.0-alpha...HEAD
+[v0.13.0-alpha]: https://github.com/jeremyhahn/go-enclave/compare/v0.12.0-alpha...v0.13.0-alpha
 [v0.12.0-alpha]: https://github.com/jeremyhahn/go-enclave/compare/v0.11.1-alpha...v0.12.0-alpha

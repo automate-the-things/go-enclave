@@ -105,6 +105,7 @@ func TestScriptsReleaseWorkflow_OrdersEveryTagInItsOwnRun(t *testing.T) {
 		Run string `yaml:"run"`
 	}
 	type job struct {
+		If    string   `yaml:"if"`
 		Needs []string `yaml:"needs"`
 		Steps []step   `yaml:"steps"`
 	}
@@ -173,7 +174,9 @@ func TestScriptsReleaseWorkflow_OrdersEveryTagInItsOwnRun(t *testing.T) {
 				t.Fatalf("job %s still runs the retired forge's release publisher:\n%s", name, s.Run)
 			}
 		}
-		if name == "verify" {
+		// Verify orders root tags; the backend module tag job has no root
+		// release to order (TestReleaseWorkflow_ModuleTags pins it).
+		if name == "verify" || j.If == moduleTagJobIf {
 			continue
 		}
 		needs := false

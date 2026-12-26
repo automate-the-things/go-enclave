@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -34,9 +34,11 @@ type secretMemory struct {
 // a admits every handle against its budget, so one budget covers this backend
 // and locked memory; a nil or zero Allocator is [ErrNilAllocator] or
 // [ErrAllocatorNotConstructed]. Construction makes no system call: whether the
-// host allows memfd_secret is [Detect]'s question, through Probe, and an
-// [Importer.Import] the host refuses returns a [*MemfdSecretError], never a
-// memory enclave in its place. On a platform without memfd_secret it returns
+// host allows memfd_secret is [Detect]'s question, through Probe. In an
+// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch
+// is a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze
+// steps it shares with locked memory matches [ErrLockedMemoryUnavailable].
+// Neither returns a memory enclave in its place. On a platform without memfd_secret it returns
 // [ErrMemfdSecretUnavailable].
 func NewSecretMemory(a Allocator) (Backend, error) {
 	if err := secretMemorySupported(); err != nil {
@@ -58,7 +60,10 @@ func (s *secretMemory) Rank() int { return secretMemoryRank }
 // Probe checks ctx, then maps one page of memfd_secret memory, touches it and
 // releases it, leaving nothing behind. A refusal is a [*MemfdSecretError]
 // naming the call and its errno: ENOSYS (disabled or too old a kernel), EPERM
-// (filtered), EAGAIN or ENOMEM (no memory or no lock headroom).
+// (filtered), EAGAIN or ENOMEM (no memory or no lock headroom). A fault on
+// the first touch (SIGBUS where the page cannot be allocated) is a
+// [*MemfdSecretError] that names no call or errno: its Cause is the
+// recovered runtime error.
 func (s *secretMemory) Probe(ctx context.Context) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -70,8 +75,14 @@ func (s *secretMemory) Probe(ctx context.Context) error {
 
 // Import moves material into a new frozen handle in memfd_secret memory and
 // wipes the caller's slice on every return path, as the Allocator's Import
-// does.
+// does. Material this process cannot write, such as a frozen enclave's view
+// inside its WithBytes, is refused with [ErrSourceReadOnly] before anything
+// is mapped, and is left as it was.
 func (s *secretMemory) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
+	// First: every path below wipes material, and wiping a frozen view faults.
+	if readOnly(material) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(material)
 	if err := s.allocator.usable(); err != nil {
 		return nil, err

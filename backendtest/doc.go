@@ -16,7 +16,7 @@
 // capability unless Config.VerifyEvidence is set: only the attestation's
 // relying party can tell evidence that binds the nonce from evidence that
 // merely differs between calls. The full list of checks is in
-// docs/backends/architecture.md, "What it checks".
+// docs/backend-conformance/engineering.md, "What it checks".
 //
 //	func TestBackendConformance(t *testing.T) {
 //		err := backendtest.TestBackend(t.Context(), backendtest.Config{

@@ -140,12 +140,12 @@ func hasAll(s string, parts []string) bool {
 	return true
 }
 
-// buildkitImage is the BuildKit image every CI builder runs, pinned by digest:
-// docker buildx create would otherwise pull whatever moby/buildkit tag buildx
-// defaults to.
 // buildkitImageForm is the form devcontainer.sh's builder-create requires
-// of BUILDKIT_IMAGE: <image>:<tag>@sha256:<64 hex>. The test holds the pin by
-// its form, so a BuildKit bump edits scripts/tool-pins.sh alone.
+// of BUILDKIT_IMAGE, the BuildKit image every CI builder runs:
+// <image>:<tag>@sha256:<64 hex>. Without the pin docker buildx create would
+// pull whatever moby/buildkit tag buildx defaults to. scripts/tool-pins.sh
+// holds the only copy of the digest; the test checks its form, so a BuildKit
+// bump edits that file alone.
 var buildkitImageForm = regexp.MustCompile(`^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 
 // buildkitPin returns the value of the last BUILDKIT_IMAGE= line of pins.

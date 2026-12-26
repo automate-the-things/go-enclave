@@ -22,6 +22,9 @@ dist/
 coverage/
 coverage.out
 *.prof
+# Python bytecode: the ci-template suites (testdata/ci-v185-tests.py,
+# ci-v186-tests.py) import testdata/ci_data.py, which python3 compiles here
+__pycache__/
 
 # Go workspace — dependencies resolve from published module versions, not a
 # local workspace, so go.work never belongs in the repository

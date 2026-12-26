@@ -22,6 +22,15 @@ REPO_NAME ?= go-enclave
 # Dependencies resolve from published tags; a stray go.work is ignored.
 export GOWORK := off
 
+# SURFACE_FREEZE arms the exported-API diff in lint-gates, the one
+# public-surface guard it controls (docs/public-surface-stability). Empty, as
+# on main until the release that cuts the version 1 release candidate sets it
+# to 1 here, the diff reports what it finds and passes; 1 fails the build on an
+# incompatible change. Any other value fails. The golden sealed blobs in
+# test-enclave and the release consumer check fail whatever its value.
+SURFACE_FREEZE ?=
+export SURFACE_FREEZE
+
 GOCMD    ?= go
 PKG      := ./...
 COVERAGE_PROFILE := coverage.out
@@ -47,7 +56,7 @@ include scripts/tool-pins.sh
 # version and toolchain). TOOL_INSTALL=0 (CI) installs nothing: a missing or
 # mismatched tool fails closed, with no fallback install. actionlint alone
 # ignores TOOL_INSTALL=0: a verified PATH copy is used, else it is built into
-# TOOLS_DIR at its pin (#146).
+# TOOLS_DIR at its pin.
 TOOL_INSTALL ?= 1
 TOOLS_DIR    := $(CURDIR)/bin/tools
 # TOOLS_DIR derives from the checkout path, so it is raw-bound.
@@ -59,9 +68,9 @@ $(call raw_bind,TOOLS_DIR)
 #   bin=$(call tool,trivy,TRIVY) && "$$bin" ...
 export GO := $(GOCMD)
 export TRIVY_VERSION
-export TRIVY_SHA256_LINUX_AMD64 TRIVY_SHA256_LINUX_ARM64 TRIVY_BIN_SHA256_LINUX_AMD64 TRIVY_BIN_SHA256_LINUX_ARM64
+export TRIVY_BIN_SHA256_LINUX_AMD64 TRIVY_BIN_SHA256_LINUX_ARM64
 export SHELLCHECK_SHA256_LINUX_AMD64 SHELLCHECK_SHA256_LINUX_ARM64 SHELLCHECK_BIN_SHA256_LINUX_AMD64 SHELLCHECK_BIN_SHA256_LINUX_ARM64
-export XTOOLS_VERSION XNET_VERSION
+export XTOOLS_VERSION XNET_VERSION XCRYPTO_VERSION XTEXT_VERSION
 tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 
 # gosec flags live only here; CI runs `make gosec`. golangci-lint runs gosec
@@ -75,7 +84,7 @@ tool = $$(sh scripts/tool.sh $(1) $($(2)_VERSION))
 #     gosec from v2.30.0 descends into them from `./...`, where go list does
 #     not; golangci-lint's gosec scans each backend module, and trivy and
 #     govulncheck still cover buildgates.
-#   SARIF for code scanning, plus text on stdout for Gitea logs.
+#   SARIF for code scanning, plus text on stdout for the CI log.
 #   No -exclude rules: fix the finding or annotate `#nosec G### -- why`.
 GOSEC_FLAGS := -concurrency=4 -severity=medium -confidence=medium -exclude-dir=^test/ \
 	-exclude-dir=^backends/ -exclude-dir=^build/ci/buildgates \
@@ -109,22 +118,24 @@ COVERAGE_THRESHOLD := 90
 # command-line variable is recursively expanded on export, so $(shell ...) in
 # it runs inside make. raw_bind stores each unexpanded and exports it; recipes
 # read only "$$TAG" and the scripts validate the whole string. Never write
-# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(TOOL_INSTALL) or
+# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL) or
 # $(COVERAGE_THRESHOLD) in a recipe.
 #
 # Paths are raw-bound the same way. Only operator flag lists (TESTFLAGS,
 # GOSEC_FLAGS, TRIVY_FS_FLAGS, INTEGRATION_TESTFLAGS, CROSS_TARGETS) and
 # constants defined here are spliced into recipes.
-EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION TOOL_INSTALL COVERAGE_THRESHOLD
+EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD
 $(call raw_bind,$(EXTERNAL_VARS))
 
 # CI VARIABLES: ci.yml passes them, so they are
 # data from a workflow and raw-bound like EXTERNAL_VARS.
 ## MODULE_ENV_FILE=<file>: integration-test: the forge module variables; never read here or printed
-## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset, #293); default the Dockerfile's public proxy
-## IT_IMAGE=<tag>: docker-build, ci-integration: the integration image's tag (default `make -s it-image`)
-## APK_INDEX_SUM=<sum>: docker-build, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build passes it as --build-arg
+## GO_BUILD_PROXY=<url>: docker-build: the Go module proxy the image build fetches through, passed as the BuildKit secret goproxy when set (never a build argument: the image history keeps those) (CI: the hosted runner's GOPROXY, unset); default the Dockerfile's public proxy
+## IT_IMAGE=<tag>: docker-build, docker-build-it, ci-integration: the integration image's tag (default `make -s it-image`)
+## APK_INDEX_SUM=<sum>: docker-build, docker-build-it, it-image: the Alpine package index checksum (scripts/apk-index-sum.sh); it-image hashes it, docker-build and docker-build-it pass it as --build-arg
 ## IT_PROJECT=<name>: integration-test: accepted; each suite names its own compose project (go-enclave-it-*, go-enclave-userns-*)
+## GO_TEST_PKGS=<patterns>: test, coverage, test-backend-modules: only these Go package patterns, space separated and relative to the repository root (./providertest ./backends/tpm/...), each in its own module; unset, every package
+## GO_LINT_PKGS=<patterns>: lint, lint-go: only these package patterns, across the root, build/ci/buildgates and the backend modules; unset, every package
 ## GO_BUILD_TAGS=<tags>: lint, build, coverage, security: must stay empty, no package is tag-gated (userns, integration and optee are their suites' tags)
 # GO_BUILD_TAGS is refused rather than ignored: a tag that reached no target
 # would read as analysed while nothing saw it. The value is never printed.
@@ -155,12 +166,36 @@ PKGDIR_backendtest  := ./backendtest
 PKGDIR_memscan      := ./internal/memscan
 
 # BACKEND MODULES: hardware backends, each its own module at backends/<name>
-# requiring a released root (#206), so the root never depends on them. lint-go,
+# requiring a released root, so the root never depends on them. lint-go,
 # tidy-check, govulncheck, test and cross-build run in each, as for
 # build/ci/buildgates. coverage runs their unit tests too, with -race, after
 # the root packages; the floor measures the root packages only (their device
 # paths need the device).
 BACKEND_MODULES := backends/amdsev backends/armtrustzone backends/inteltdx backends/tpm
+
+# PACKAGE SELECTION. GO_TEST_PKGS (test, coverage, test-backend-modules) and
+# GO_LINT_PKGS (lint-go) narrow a run to Go package patterns relative to the
+# repository root, as CI's selector writes them. Unset, every package runs.
+# Set, scripts/go-pkgs.sh maps each pattern to its module and prints
+# <module>:<pattern> words it has validated; only those reach a recipe, never
+# the raw value. A module no pattern names does not run; build/ci/buildgates
+# is linted, and tested by lint-gates, not by test.
+GO_TEST_PKGS ?=
+GO_LINT_PKGS ?=
+$(call raw_bind,GO_TEST_PKGS GO_LINT_PKGS)
+# go_pkgs VAR,MODULES[,OTHER]: the selection VAR names, or a make error.
+go_pkgs = $(shell sh scripts/go-pkgs.sh $(1) "$(2)" "$(3)")$(if $(filter-out 0,$(.SHELLSTATUS)),$(error $(1): see the message above))
+# sel_pkgs SEL,MODULE: MODULE's patterns in SEL.
+sel_pkgs = $(patsubst $(2):%,%,$(filter $(2):%,$(1)))
+# sel_run SEL,MODULES,CMD: CMD over each MODULE's patterns in SEL, inside the
+# module (the root, ., in place), joined with && and ending in true.
+sel_run = $(strip $(foreach m,$(2),$(if $(call sel_pkgs,$(1),$(m)),$(if $(filter .,$(m)),$(3) $(call sel_pkgs,$(1),$(m)),(cd $(m) && $(3) $(call sel_pkgs,$(1),$(m)))) &&)) true)
+ifneq ($(strip $(GO_TEST_PKGS)),)
+TEST_SEL := $(sort $(call go_pkgs,GO_TEST_PKGS,$(BACKEND_MODULES),build/ci/buildgates))
+endif
+ifneq ($(strip $(GO_LINT_PKGS)),)
+LINT_SEL := $(sort $(call go_pkgs,GO_LINT_PKGS,build/ci/buildgates $(BACKEND_MODULES)))
+endif
 
 # FEATURE MAPPING. A feature is a directory
 # docs/<feature>/, mapped in scripts/features.map to its package, its
@@ -214,7 +249,7 @@ vet: lint-go
 tidy:
 	"$$GOCMD" mod tidy
 
-## tidy-check: fail if go.mod/go.sum (root or build/ci/buildgates) are not tidy
+## tidy-check: fail if go.mod/go.sum (root, build/ci/buildgates and each BACKEND_MODULES module) are not tidy
 # Reports the diff and changes nothing: a gate must not repair what it checks.
 .PHONY: tidy-check
 tidy-check:
@@ -232,9 +267,13 @@ lint: fmt-check lint-go lint-actions lint-scripts
 # linted there too.
 .PHONY: lint-go
 lint-go:
+ifeq ($(strip $(GO_LINT_PKGS)),)
 	@bin=$(call tool,golangci-lint,GOLANGCI) && "$$bin" $(GOLANGCI_FLAGS) $(PKG) && \
 	(cd build/ci/buildgates && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) && \
 	for m in $(BACKEND_MODULES); do (cd "$$m" && "$$bin" $(GOLANGCI_FLAGS) $(PKG)) || exit 1; done
+else
+	@bin=$(call tool,golangci-lint,GOLANGCI) && $(call sel_run,$(LINT_SEL),. build/ci/buildgates $(BACKEND_MODULES),"$$bin" $(GOLANGCI_FLAGS))
+endif
 
 ## lint-actions: actionlint (pinned) over .github/workflows, with the pinned shellcheck on every run: block
 # The pinned shellcheck is passed explicitly: actionlint silently skips shell
@@ -249,7 +288,7 @@ lint-actions:
 # follows the `. lib.sh` every script sources. build/ci/*.sh are the workflows'
 # scripts, and CI_BASH_SCRIPTS the ci-template's bash ones, taken unchanged
 # from it; each names its own shell on its first line.
-CI_BASH_SCRIPTS := scripts/apk-index-sum.sh scripts/apk-mirror.sh scripts/ci-image-cache.sh scripts/ci-image-history.sh scripts/ci-mask-lan.sh scripts/in-toolchain-image.sh scripts/in-toolchain-image_test.sh scripts/install-trivy.sh scripts/reap-stale-ci-stacks.sh scripts/trim-ci-caches.sh
+CI_BASH_SCRIPTS := scripts/apk-index-sum.sh scripts/apk-mirror.sh scripts/ci-free-disk.sh scripts/ci-image-cache.sh scripts/ci-image-history.sh scripts/ci-mask-lan.sh scripts/in-toolchain-image.sh scripts/in-toolchain-image_test.sh scripts/install-trivy.sh scripts/reap-stale-ci-stacks.sh scripts/trim-ci-caches.sh
 .PHONY: lint-scripts
 # The amd-sev kit, scripts/amd-sev-snp/*.sh, is POSIX sh like scripts/*.sh;
 # $(wildcard scripts/*.sh) does not reach the subdirectory, so it is named here.
@@ -275,7 +314,7 @@ gosec:
 govulncheck:
 	@bin=$(call tool,govulncheck,GOVULNCHECK) && SCAN_MODULES=". build/ci/buildgates $(BACKEND_MODULES)" sh scripts/scan.sh govulncheck "a vulnerability (a CVE)" "$$bin" $(PKG)
 
-## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go (#136)
+## lint-runtimesecret: golangci-lint under GOEXPERIMENT=runtimesecret, which builds secret_erase.go
 # The default build never compiles the key-erasure file, so no other lint sees it.
 # The experiment needs the module's own toolchain, so it runs on that go.
 .PHONY: lint-runtimesecret
@@ -319,7 +358,7 @@ trivy-sarif:
 	@$(call trivy_fs,--scanners vuln$(,)secret --exit-code 0 --format sarif --output trivy-results.sarif)
 
 ## security: the security stage — golangci-lint's gosec, gosec and govulncheck (default and runtimesecret builds), modverify, trivy fs
-# ci-security's scans are folded in, so CI's stage (#217) and this target are
+# ci-security's scans are folded in, so CI's stage and this target are
 # one list; release.yml still calls ci-security and trivy.
 .PHONY: security
 security: lint-go gosec gosec-runtimesecret govulncheck govulncheck-runtimesecret modverify trivy
@@ -347,12 +386,32 @@ BENCH_TARGETS    := $(addprefix bench-,$(BENCH_PACKAGES))
 
 ## test: unit tests with the race detector, across the CPU matrix
 .PHONY: test
+ifeq ($(strip $(GO_TEST_PKGS)),)
 test: $(TEST_TARGETS) test-backend-modules
+else
+test: selected-test test-backend-modules
+endif
 
-## test-backend-modules: unit tests of each backend module (BACKEND_MODULES)
+## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
+else
+	$(call sel_run,$(TEST_SEL),$(BACKEND_MODULES),"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+endif
+
+# selected-test, selected-coverage: the root module's GO_TEST_PKGS patterns in
+# one go test, with the flags, profile and floor of test-<pkg> and coverage-<pkg>.
+ifneq ($(strip $(GO_TEST_PKGS)),)
+.PHONY: selected-test selected-coverage
+selected-test:
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS))
+
+selected-coverage: coverage-threshold
+	$(call sel_run,$(TEST_SEL),.,"$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) -covermode=atomic -coverprofile=coverage-selected.out)
+	$(if $(call sel_pkgs,$(TEST_SEL),.),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD" coverage-selected.out)
+endif
 
 ## test-<pkg>, coverage-<pkg>: one package (enclave, providertest, backendtest, memscan); coverage-<pkg> FAILS below COVERAGE_THRESHOLD; bench-enclave: the root package's benchmarks
 .PHONY: $(TEST_TARGETS) $(COVERAGE_TARGETS) $(PROFILE_TARGETS) $(BENCH_TARGETS)
@@ -373,7 +432,11 @@ $(BENCH_TARGETS): bench-%:
 
 ## coverage: unit tests with coverage; FAILS below COVERAGE_THRESHOLD, in total AND per package; then test-backend-modules
 .PHONY: coverage
+ifeq ($(strip $(GO_TEST_PKGS)),)
 coverage: $(COVERAGE_TARGETS) test-backend-modules
+else
+coverage: selected-coverage test-backend-modules
+endif
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -393,16 +456,22 @@ coverage-report: coverage-profile
 	@"$$GOCMD" tool cover -func="$$COVERAGE_PROFILE" | tail -n 1
 	@echo "Wrote $$COVERAGE_HTML"
 
-## test-fips: build + unit tests under Go native FIPS 140-3 strict mode
-# Runs once, without -race or the CPU matrix: it hunts non-approved crypto.
+# v1.26.0 is the pinned Go Cryptographic Module; latest, the toolchain's current source, shows a change in the coming one.
+FIPS_MODULES := v1.26.0 latest
+
+## test-fips: build + unit tests under Go native FIPS 140-3 strict mode, once per module in FIPS_MODULES
+# Runs once per module, without -race or the CPU matrix: it hunts non-approved crypto.
 # STRICT mode (fips140=only), never `on`, which still permits non-approved
 # algorithms. A failure here is the finding: fix the call site.
 .PHONY: test-fips
 test-fips:
-	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" build $(PKG)
-	GOFIPS140=latest GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG)
+	@set -e; for module in $(FIPS_MODULES); do \
+		echo "test-fips: GOFIPS140=$$module GODEBUG=fips140=only"; \
+		GOFIPS140=$$module GODEBUG=fips140=only "$$GOCMD" build $(PKG); \
+		GOFIPS140=$$module GODEBUG=fips140=only "$$GOCMD" test -count=1 $(TEST_TIMEOUT) $(PKG); \
+	done
 
-## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure, #98)
+## test-runtimesecret: unit tests built with GOEXPERIMENT=runtimesecret (key-schedule erasure)
 # See scripts/test-runtimesecret.sh.
 .PHONY: test-runtimesecret
 test-runtimesecret:
@@ -443,9 +512,11 @@ $(call raw_bind,GO_ENCLAVE_IT_PROFILE_OUT)
 # own: the enclave suite drives it in the devcontainer, so that suite is gated on
 # it too (comma-separated import paths, as run-integration-tests.sh takes them).
 INTEGRATION_COVERPKG_enclave := github.com/jeremyhahn/go-enclave,github.com/jeremyhahn/go-enclave/providertest
-# FIPS strict run: same suite with GOFIPS140=latest and fips140=only. The suite
-# fails unless the runtime reports the promised GO_ENCLAVE_IT_FIPS_MODE.
-INTEGRATION_FIPS_ENV  := -e GOFIPS140=latest -e GODEBUG=fips140=only -e GO_ENCLAVE_IT_FIPS_MODE=only
+# FIPS strict run of one module, the shell's $module: same suite with fips140=only.
+# The suite fails unless the runtime reports the promised GO_ENCLAVE_IT_FIPS_MODE
+# and the binary links the promised GO_ENCLAVE_IT_FIPS_MODULE.
+# Valid only inside a loop over FIPS_MODULES, which sets $module.
+INTEGRATION_FIPS_ENV  := -e GOFIPS140=$$module -e GODEBUG=fips140=only -e GO_ENCLAVE_IT_FIPS_MODE=only -e GO_ENCLAVE_IT_FIPS_MODULE=$$module
 $(call raw_bind,DEVCONTAINER_COMPOSE DEVCONTAINER_SERVICE)
 
 IT_TARGETS      := $(addprefix integration-test-,$(INTEGRATION_PACKAGES))
@@ -472,7 +543,7 @@ integration-test-userns:
 ## TRUSTED_FIRMWARE_COMMIT=<sha>: optee-fixture-check, integration-test-arm-trustzone: the commit the tag peels to (pinned); a checkout at any other commit is refused
 ## TRUSTED_FIRMWARE_CACHE=<dir>: optee-fixture-check, integration-test-arm-trustzone: where the checkout lives, one directory per tag (default ~/.cache/go-enclave/trusted-firmware)
 ## GO_ENCLAVE_OPTEE_ENDPOINT=<endpoint>: integration-test-arm-trustzone: the TEE client device in the fixture's guest (default /dev/tee0)
-## GO_ENCLAVE_OPTEE_SEAL=required: integration-test-arm-trustzone: fail, rather than skip, the KeyProtector test when the trusted application has no SEAL; empty (default) makes the fixture declare absent:<TRUSTED_FIRMWARE_TAG>, the pinned release lacking SEAL, which the test skips on; any other value is refused
+## GO_ENCLAVE_OPTEE_SEAL=required: integration-test-arm-trustzone: fail, rather than skip, the KeyProtector test when the trusted application has no SEAL; empty (default) makes the fixture declare absent:<TRUSTED_FIRMWARE_TAG>, which the test skips on only for v0.4.2-alpha, the pinned release, which does not have SEAL and UNSEAL (v0.5.2-alpha's tfw_ta.h, copied in docs/reference/, defines TFW_TA_CMD_SEAL and TFW_TA_CMD_UNSEAL at lines 29 and 31; a fixture run at v0.5.2-alpha, still to come, shows its TA answers them); any other value is refused
 ## TRUSTED_FIRMWARE_URL=<url>: optee-fixture-check, integration-test-arm-trustzone: the forge's trusted-firmware clone URL; empty refuses a clone (the pinned commit, not the URL, is what is trusted)
 ## OPTEE_FIXTURE_IMAGE=<image@digest>: integration-test-arm-trustzone: run the harness in this OP-TEE fixture image, on its prebuilt stack (pinned in scripts/tool-pins.sh; empty runs it on the host); the CI optee job refuses an empty pin
 # The tag and commit come from scripts/tool-pins.sh; a command-line value
@@ -517,7 +588,7 @@ ARM_TRUSTZONE_MODULE := backends/armtrustzone
 # The test binary, compiled in the toolchain image into the ignored bin/.
 ARM_TRUSTZONE_BIN := bin/optee/armtrustzone.test
 .PHONY: integration-test-arm-trustzone
-integration-test-arm-trustzone: docker-build
+integration-test-arm-trustzone: docker-build-toolchain
 	@[ -n "$$TRUSTED_FIRMWARE_TAG" ] || { echo "integration-test-arm-trustzone: TRUSTED_FIRMWARE_TAG is empty; set it to the trusted-firmware release whose make optee-run is the fixture (scripts/tool-pins.sh pins it)" >&2; exit 2; }
 	@mkdir -p $(dir $(ARM_TRUSTZONE_BIN))
 	@bash scripts/in-toolchain-image.sh "$$($(MAKE) -s toolchain-image)" 'cd $(ARM_TRUSTZONE_MODULE) && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -tags=optee -o /tmp/$(notdir $(ARM_TRUSTZONE_BIN)) . >&2 && cat /tmp/$(notdir $(ARM_TRUSTZONE_BIN))' > $(ARM_TRUSTZONE_BIN)
@@ -552,7 +623,7 @@ SWTPM_PORT      ?= 2321
 SWTPM_CTRL_PORT ?= 2322
 $(call raw_bind,SWTPM_PORT SWTPM_CTRL_PORT)
 
-## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance and blob-length tests, under -race, on the host (swtpm and swtpm-tools installed)
+## integration-test-tpm: providertest against the TPM provider on a throwaway swtpm: backends/tpm's swtpm-tagged conformance, blob-length and reclaim tests (TestReclaimAfterInterrupt_OnSWTPM), under -race, on the host (swtpm and swtpm-tools installed)
 # scripts/swtpm-fixture.sh starts swtpm on loopback TCP with its state in a
 # temporary directory, runs the tests with the host's Go against
 # GO_ENCLAVE_SWTPM=tcp:127.0.0.1:$(SWTPM_PORT), and stops swtpm and removes
@@ -563,14 +634,17 @@ $(call raw_bind,SWTPM_PORT SWTPM_CTRL_PORT)
 integration-test-tpm:
 	@sh scripts/swtpm-fixture.sh
 
-## integration-test-fips: every integration suite under FIPS 140-3 strict mode, in the devcontainer
+## integration-test-fips: every integration suite under FIPS 140-3 strict mode, once per module in FIPS_MODULES, in the devcontainer
 .PHONY: integration-test-fips
 integration-test-fips: $(IT_FIPS_TARGETS)
 
 ## integration-test-fips-<pkg>: one package's integration suite under FIPS 140-3 strict mode (enclave)
 .PHONY: $(IT_FIPS_TARGETS)
 $(IT_FIPS_TARGETS): integration-test-fips-%:
-	@sh scripts/integration-test.sh $* "$(INTEGRATION_COVERPKG_$*)" $(INTEGRATION_FIPS_ENV)
+	@set -e; for module in $(FIPS_MODULES); do \
+		echo "$@: GOFIPS140=$$module GODEBUG=fips140=only"; \
+		sh scripts/integration-test.sh $* "$(INTEGRATION_COVERPKG_$*)" $(INTEGRATION_FIPS_ENV); \
+	done
 
 ## lint-integration: golangci-lint over the integration suite, WITH its build tag
 # `make lint` runs without the integration tag and never sees the suite. This
@@ -607,6 +681,11 @@ docker-build-toolchain:
 	if docker image inspect "$$ref" >/dev/null 2>&1; then docker tag "$$ref" "$$repo:latest" && echo "$$ref is already held; tagged $$repo:latest"; \
 	elif ! DOCKER_BUILDKIT=1 docker build "$$@" .; then docker image inspect "$$ref" >/dev/null 2>&1 || { echo "building $$ref failed" >&2; exit 1; }; docker tag "$$ref" "$$repo:latest"; fi && \
 	{ docker image inspect "$$ref" >/dev/null 2>&1 || { echo "$$ref was built but is not in the daemon's image store" >&2; exit 1; }; }
+
+## docker-build-it: Build the integration image alone, tagged IT_IMAGE (default `make -s it-image`), skipped when the tag is held; no toolchain build
+.PHONY: docker-build-it
+docker-build-it:
+	@GO_ENCLAVE_IT_IMAGE="$$IT_IMAGE" sh scripts/devcontainer.sh build-it
 
 ## it-image: Print the integration image's content-addressed tag, go-enclave-ci-it:<hash> of the build context (ci.yml's IT_IMAGE)
 .PHONY: it-image
@@ -675,7 +754,7 @@ changelog-check:
 # API and a local module proxy, since most run for real only on a tag push.
 .PHONY: check-scripts
 check-scripts: vet-buildgates
-	@$(call gates,-run '^TestScripts')
+	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && export CYCLONEDX_GOMOD="$$bin" && $(call gates,-run '^TestScripts')
 
 ## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at the daemon's NCPU
 # A stub docker on PATH; no daemon, no network.
@@ -715,7 +794,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the held run, the gate's cancel conditions, the toolchain image cache and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -729,10 +808,14 @@ check-ci-python-suites:
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py
 	@python3 -I -B testdata/ci-v181-tests.py
+	@python3 -I testdata/ci-v184-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/ci-v185-tests.py
+	@python3 -I testdata/ci-download-timeout-tests.py
 	@python3 -I testdata/main-proof-tests.py
 	@python3 -I testdata/template-harness-tests.py
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
+	@python3 -I testdata/spec-roadmap-check-tests.py
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
@@ -750,13 +833,38 @@ check-ci-python-suites:
 	@python3 -I -B testdata/code-review-v5147-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5150-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5152-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5160-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5161-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5162-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5180-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5190-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5200-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5206-tests.py .github/workflows/code-review.yml
 
-## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites (CI's lint-gates job)
+# SBOM AND LICENCES: one CycloneDX JSON SBOM per Go module, written by the
+# pinned cyclonedx-gomod from the module cache (offline once the cache holds
+# every module's dependencies, as the toolchain image's does). The
+# build/ci/buildgates module and test-only dependencies are build/test scope;
+# every other dependency ships.
+SBOM_DIR := dist/sbom
+SBOM_MODULES := . $(BACKEND_MODULES) build/ci/buildgates
+
+## sbom: one CycloneDX 1.6 JSON SBOM per Go module (root, backends/*, build/ci/buildgates) into dist/sbom/ (scripts/sbom.sh)
+.PHONY: sbom
+sbom:
+	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && CYCLONEDX_GOMOD="$$bin" sh scripts/sbom.sh $(SBOM_DIR) $(SBOM_MODULES)
+
+## licence-check: every dependency's licence, as the SBOMs record it, is on docs/licence-allowlist for its scope (scripts/licence-check.sh)
+.PHONY: licence-check
+licence-check: sbom
+	@sh scripts/licence-check.sh docs/licence-allowlist shipped=$(SBOM_DIR)/root.cdx.json $(foreach m,$(BACKEND_MODULES),shipped=$(SBOM_DIR)/$(subst /,-,$(m)).cdx.json) build-test=$(SBOM_DIR)/build-ci-buildgates.cdx.json
+
+## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
 # does not list it. tidy-check, lint-runtimesecret and lint-integration stay
 # in the image job.
 .PHONY: lint-gates
-lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites
+lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites licence-check
 	@echo "lint-gates completed successfully"
 
 ## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)
@@ -857,6 +965,20 @@ release-alpha:
 release-tag:
 	@sh scripts/release-tag.sh
 
+## release-bump-modules: After the root tag, move every BACKEND_MODULES go.mod and go.sum to require the root at VERSION in the working tree, for the bump pull request; commits, pushes and tags nothing (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-bump-modules.sh: the tree must be clean, the root tag on
+# dev and VERSION resolvable through the module proxy.
+.PHONY: release-bump-modules
+release-bump-modules:
+	@BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/release-bump-modules.sh
+
+## release-tag-modules: After the root tag and the go.mod bump merged, tag each backends/<module>/VERSION on main's HEAD and push the tags (VERSION=vX.Y.Z[-alpha|-rc.N])
+# See scripts/release-tag-modules.sh: every backends/<module>/go.mod must
+# require the root at VERSION, and HEAD's pull request must have CI Gate success.
+.PHONY: release-tag-modules
+release-tag-modules:
+	@sh scripts/release-tag-modules.sh
+
 # RELEASE TARGETS: release.yml calls these, never the scripts directly. Each
 # takes TAG=vX.Y.Z[-pre].
 
@@ -872,12 +994,20 @@ release-verify:
 release-tree-check:
 	@sh scripts/release-tree-check.sh "$$TAG" "$$REF"
 
-## consumer-check: TAG=vX.Y.Z[-pre] — build and run a throwaway consumer of this module at TAG (GOWORK=off)
+## consumer-check: TAG=vX.Y.Z[-pre] [MODULE=backends/<m>] — build and run a throwaway consumer of this module at TAG, or with MODULE build every package of that backend module at TAG and check it selects the root it requires (GOWORK=off)
 # Module resolution comes from the environment (GOPRIVATE, insteadOf, proxy).
+# MODULE must be one of BACKEND_MODULES; TAG is the Go version, not the git tag
+# name (TAG=v0.13.0-alpha for the tag backends/tpm/v0.13.0-alpha).
 .PHONY: consumer-check
 consumer-check:
 	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
-	sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG"
+	BACKEND_MODULES='$(BACKEND_MODULES)' sh scripts/consumer-check.sh "$$("$$GOCMD" list -m)" "$$TAG" $${MODULE:+"$$MODULE"}
+
+## golden-blobs: TAG=vX.Y.Z[-pre] — copy the blob contract v1 vectors the root release TAG shipped into testdata/golden-blobs/TAG/ and record them (needs the module proxy or a module cache holding TAG)
+.PHONY: golden-blobs
+golden-blobs:
+	@test -n "$$TAG" || { echo "ERROR: TAG=vX.Y.Z[-pre] is required"; exit 1; }
+	@sh scripts/golden-blobs.sh "$$TAG"
 
 ## clean: remove build/test artifacts (the pinned-tool cache stays: clean-tools)
 # Removes files, and the report directory only if empty (never rm -rf).

@@ -100,6 +100,11 @@ func TestABIConstants(t *testing.T) {
 		{"TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT", teeParamAttrTypeValueOutput, 2},
 		{"TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT", teeParamAttrTypeMemrefOutput, 6},
 		{"TEE_IOCTL_LOGIN_PUBLIC", teeIOCtlLoginPublic, 0},
+		{"TEE_IOCTL_LOGIN_USER", teeIOCtlLoginUser, 1},
+		{"TEE_IOCTL_LOGIN_GROUP", teeIOCtlLoginGroup, 2},
+		{"TEE_IOCTL_LOGIN_APPLICATION", teeIOCtlLoginApplication, 4},
+		{"TEE_IOCTL_LOGIN_USER_APPLICATION", teeIOCtlLoginUserApplication, 5},
+		{"TEE_IOCTL_LOGIN_GROUP_APPLICATION", teeIOCtlLoginGroupApplication, 6},
 		{"TEE_IOCTL_UUID_LEN", teeIOCtlUUIDLen, uuidLen},
 	}
 	for _, c := range cases {

@@ -6,10 +6,14 @@ import (
 )
 
 // ErrSNPGuestUnavailable reports that this process could not prove it runs
-// inside an SEV-SNP guest: the guest device is absent or refuses the process,
-// its report request failed, and no configfs-tsm report entry names the
-// sev_guest provider. A host, a plain VM and an SEV or SEV-ES guest without
-// SNP all end here. Every [GuestError] matches it.
+// inside an SEV-SNP guest that confines it. It is returned when the platform
+// is not Linux; when the guest device is absent, refuses the process or fails
+// its report request and no configfs-tsm report entry names the sev_guest
+// provider and returns a report; and when the report either path returns has
+// the POLICY DEBUG bit set. A device report with DEBUG set is final:
+// configfs-tsm is not tried after it. A host, a plain VM, an SEV or SEV-ES
+// guest without SNP and an SNP guest launched with DEBUG all end here. Every
+// [GuestError] matches it.
 var ErrSNPGuestUnavailable = errors.New("amdsev: not an SEV-SNP guest")
 
 // ErrWrongProvider reports a configfs-tsm report entry whose provider is not

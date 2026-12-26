@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -46,7 +46,7 @@ func TestHardenProcess_CoreLimitNotLoweredAtImport(t *testing.T) {
 	}
 
 	if rl.Cur == 0 && rl.Max == 0 {
-		t.Skip("RLIMIT_CORE is already 0/0 here, so an import that lowered it could not be told apart")
+		t.Fatal("RLIMIT_CORE is already 0/0 here, so an import that lowered it could not be told apart; the unit suite needs a hard RLIMIT_CORE above 0")
 	}
 	out, err := runTestChild(t, "TestHardenProcess_CoreLimitNotLoweredAtImport", coreImportMarker, inherited)
 	if err != nil {

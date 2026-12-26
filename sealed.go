@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -34,7 +34,7 @@ import (
 // that would leave a schedule there.
 //
 // There is no constructor for sealed bytes: the envelope format is internal,
-// unversioned and keyed to a process-lifetime Sealer.
+// carries an internal version and is keyed to a process-lifetime Sealer.
 //
 // A Sealed owns no locked pages and is not destroyed by [WipeAll].
 // After a sweep it may still report [Sealed.IsAlive] while
@@ -67,7 +67,7 @@ type Sealed interface {
 	// matching both ErrOpenFailed and ctx.Err(), and not ErrSealedAuthentication
 	// unless the provider reported that first (see [ErrOpenFailed]). The value is
 	// left intact, and a destination recovered for an abandoned caller is
-	// destroyed.
+	// destroyed. A nil ctx never ends.
 	Open(ctx context.Context) (ByteAccess, error)
 
 	// OpenIn is [Sealed.Open] into b, any backend that can hold the material.
@@ -86,11 +86,12 @@ type Sealed interface {
 	// importer wipes the scratch, which is then destroyed, so the plaintext never
 	// reaches the heap. The caller owns the returned handle and must Destroy it.
 	//
-	// It returns [ErrInvalidBackend] for a nil or typed-nil b, a
+	// It returns [ErrInvalidBackend] for a nil or typed-nil b and a
 	// [*CapabilityError] naming [CapabilityImport] for a backend that cannot
-	// import, before anything is decrypted, and one naming [CapabilityBytes]
-	// when the handle the backend returned has no [ByteAccess], which is
-	// destroyed. These checks precede the destroyed check. A backend's own
+	// import, before anything is decrypted; these two checks precede the
+	// destroyed check. After the value is decrypted and imported, it returns
+	// a [*CapabilityError] naming [CapabilityBytes] when the handle the
+	// backend returned has no [ByteAccess], which is destroyed. A backend's own
 	// failure is joined under [ErrOpenFailed], except [ErrInvalidImport] and the
 	// capability refusals, which are returned as they are. Otherwise it returns
 	// what Open returns.
@@ -103,8 +104,8 @@ type Sealed interface {
 	// generation, a KEK page) are not charged, so peak use can exceed the budget
 	// by one page (two) per open in flight. A budget refusal, ErrBudgetExhausted
 	// as a [BudgetError], leaves the value intact and is retryable. A context
-	// already ended is refused before the reservation. Sealing is never
-	// budgeted.
+	// already ended is refused before the reservation; a nil ctx never ends.
+	// Sealing is never budgeted.
 	OpenIn(ctx context.Context, b Backend) (Handle, error)
 
 	// IsAlive reports whether this value still holds its ciphertext, that is,
@@ -113,6 +114,14 @@ type Sealed interface {
 	// [Sealed.Open] fails with [ErrSealerWiped]. Use
 	// [Sealed.Openable] for that.
 	IsAlive() bool
+
+	// Parameters reports the sealing AEAD and KEK derivation that open this
+	// value. A value sealed by this package records them in its envelope's
+	// header; an envelope without the header opens with [AEADAES256GCM] and,
+	// in [ModeRootKey], [KEKDerivationHKDFSHA256] ([KEKDerivationNone] in
+	// [ModePerOperation]), and reports those. It holds no lock and calls no
+	// provider, and still answers after [Sealed.Destroy].
+	Parameters() SealingParameters
 
 	// Openable reports whether [Sealed.Open] could still recover this
 	// material, without recovering it. It returns nil if nothing known prevents
@@ -168,6 +177,11 @@ type sealedState struct {
 	// read it without the lock.
 	version uint8
 
+	// params are the sealing AEAD and KEK derivation: version 3's header, or
+	// the headerless default for the sealer's mode. Written once at
+	// construction, so opens and Parameters read them without the lock.
+	params SealingParameters
+
 	// size is the plaintext length; Open sizes its destination exactly so the
 	// AEAD cannot allocate.
 	size int
@@ -191,9 +205,24 @@ const (
 	// sealedVersionV2 binds the version byte into the AAD ahead of the blob.
 	sealedVersionV2 uint8 = 2
 
+	// sealedVersionV3 carries the sealing parameters as a header, the
+	// version byte, the AEAD identifier and the KEK derivation identifier,
+	// and binds that header into the AAD ahead of the blob.
+	sealedVersionV3 uint8 = 3
+
 	// sealedVersionCurrent is the version every new seal writes.
-	sealedVersionCurrent = sealedVersionV2
+	sealedVersionCurrent = sealedVersionV3
 )
+
+// envelopeAAD returns a fresh copy of the AAD an envelope of version binds.
+// Version 3 prefixes its header, version || AEAD || KEK derivation; the
+// headerless versions are sealedAAD's and ignore p.
+func envelopeAAD(version uint8, p SealingParameters, blob []byte) ([]byte, error) {
+	if version != sealedVersionV3 {
+		return sealedAAD(version, blob)
+	}
+	return append([]byte{version, byte(p.AEAD), byte(p.KEKDerivation)}, blob...), nil
+}
 
 // sealedAAD returns a fresh copy of the AAD an envelope of version binds:
 // the blob for contract v1, the version byte then the blob from version 2
@@ -231,12 +260,21 @@ func sealedAAD(version uint8, blob []byte) ([]byte, error) {
 // any underlying failure joined. A context already ended on entry is refused
 // before the process Sealer is looked up, so it never installs the default.
 // A root unsealed for a caller that then gave up is kept and used by the next
-// seal.
+// seal. A nil ctx never ends.
 //
 // On a GOEXPERIMENT=boringcrypto build it always returns ErrSealFailed. A
 // failed seal returns a nil interface.
 func NewSealed(ctx context.Context, data []byte) (Sealed, error) {
-	return sealedOut(newSealed(ctx, data))
+	return sealedOut(newSealed(orBackground(ctx), data))
+}
+
+// orBackground returns ctx, or [context.Background] for a nil ctx, so that a
+// nil ctx never ends and never panics.
+func orBackground(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 // newSealed is [NewSealed] as a *sealedValue, for this package's own callers.
@@ -273,9 +311,9 @@ func sealedOut(v *sealedValue, err error) (Sealed, error) {
 // NewSealedFrom is [Sealer.SealFrom] under the process [Sealer], as
 // [NewSealed] is [Sealer.Seal]: it seals the material src holds and leaves
 // src as it was. A context already ended on entry is refused before the
-// process Sealer is looked up.
+// process Sealer is looked up; a nil ctx never ends.
 func NewSealedFrom(ctx context.Context, src Handle) (Sealed, error) {
-	return sealedOut(newSealedFrom(ctx, src))
+	return sealedOut(newSealedFrom(orBackground(ctx), src))
 }
 
 // newSealedFrom is [NewSealedFrom] as a *sealedValue.
@@ -293,13 +331,14 @@ func newSealedFrom(ctx context.Context, src Handle) (*sealedValue, error) {
 
 // Open implements [Sealed.Open].
 func (s *sealedValue) Open(ctx context.Context) (ByteAccess, error) {
-	return byteAccess(s.openIn(ctx, newMemorySized))
+	return byteAccess(s.openIn(orBackground(ctx), newMemorySized))
 }
 
 // OpenIn implements [Sealed.OpenIn]. A typed-nil *budgetAllocator returns
 // [ErrNilAllocator] and never falls back to an unbudgeted open; that check
 // precedes the destroyed check.
 func (s *sealedValue) OpenIn(ctx context.Context, b Backend) (Handle, error) {
+	ctx = orBackground(ctx)
 	// First: a typed-nil *budgetAllocator is ErrNilAllocator, not ErrInvalidBackend.
 	if a, ok := b.(*budgetAllocator); ok {
 		m, err := s.openAdmitted(ctx, a)
@@ -380,7 +419,7 @@ func (s *sealedValue) openImported(ctx context.Context, imp Importer) (Handle, e
 	defer s.unpin(sealer, blob, sealed)
 
 	// Left writable, never frozen: the importer wipes it.
-	scratch, err := sealer.open(ctx, s.version, blob, sealed, size, newMemorySized, false)
+	scratch, err := sealer.open(ctx, s.version, s.params, blob, sealed, size, newMemorySized, false)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +471,7 @@ func (s *sealedValue) openIn(ctx context.Context, dst func(int) (*lockedRegion, 
 	}
 	defer s.unpin(sealer, blob, sealed)
 
-	return sealer.open(ctx, s.version, blob, sealed, size, dst, true)
+	return sealer.open(ctx, s.version, s.params, blob, sealed, size, dst, true)
 }
 
 // pin registers an open in flight and returns the envelope it may read with
@@ -475,6 +514,17 @@ func (s *sealedValue) IsAlive() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.sealed != nil
+}
+
+// Parameters reports the sealing AEAD and KEK derivation that open this
+// value: the identifiers its header records, or, for an envelope without
+// the header, the default it opens with. A nil value reports the zero
+// SealingParameters.
+func (s *sealedValue) Parameters() SealingParameters {
+	if s == nil || s.sealedState == nil {
+		return SealingParameters{}
+	}
+	return s.params
 }
 
 // Openable implements [Sealed.Openable]; a nil value returns

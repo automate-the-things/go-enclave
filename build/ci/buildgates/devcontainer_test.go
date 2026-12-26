@@ -394,6 +394,43 @@ func TestScriptsDevcontainer_UsernsImageCarriesTheRootTests(t *testing.T) {
 	}
 }
 
+// TestScriptsDevcontainer_IntegrationImageCarriesTheGoldenBlobs pins the cause
+// of a red integration job: TestPublicSurfaceStability_GoldenBlobsRecorded reads
+// testdata/golden-blobs from the source tree, and the integration image, which
+// COPYs its tree by name, carried no testdata. Every file under
+// testdata/golden-blobs must pass the allowlist, and the integration stage must
+// COPY the directory.
+func TestScriptsDevcontainer_IntegrationImageCarriesTheGoldenBlobs(t *testing.T) {
+	root := repoRoot(t)
+	var files []string
+	err := filepath.WalkDir(filepath.Join(root, "testdata", "golden-blobs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		files = append(files, filepath.ToSlash(rel))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("walk testdata/golden-blobs: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("testdata/golden-blobs holds no file: the golden-blob gate has nothing to read")
+	}
+	for _, name := range files {
+		if !dockerignoreAdmits(t, name) {
+			t.Errorf("%s.dockerignore excludes %s: the integration image would not carry it", devcontainerDockerfile, name)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(devcontainerDockerfile)))
+	if err != nil {
+		t.Fatalf("read %s: %v", devcontainerDockerfile, err)
+	}
+	if !regexp.MustCompile(`(?m)^COPY --chown=root:root testdata/golden-blobs/ testdata/golden-blobs/$`).Match(b) {
+		t.Errorf("%s: the integration stage does not COPY testdata/golden-blobs/", devcontainerDockerfile)
+	}
+}
+
 // TestScriptsDevcontainer_UsernsServiceRunsItsTest pins the wiring around the
 // image: the compose service builds the integration stage, the Dockerfile
 // proves at build time that the tagged test files compile, the script runs the

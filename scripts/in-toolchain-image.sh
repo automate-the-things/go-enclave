@@ -5,6 +5,9 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
 
+# v8: the size under which a pr or mq cache volume counts as nearly empty.
+SEED_MIN_KIB=524288
+
 if [ "$#" -lt 2 ]; then
   echo "usage: $0 <image> <command...>" >&2
   exit 2
@@ -30,8 +33,8 @@ case $cache in
 esac
 class=${CI_CACHE_CLASS:-pr}
 case $class in
-  pr | main) ;;
-  *) echo "CI_CACHE_CLASS must be pr or main: $class" >&2; exit 2 ;;
+  pr | mq | main) ;;
+  *) echo "CI_CACHE_CLASS must be pr, mq or main: $class" >&2; exit 2 ;;
 esac
 cpus=${IN_IMAGE_CPUS:-}
 if [ -z "$cpus" ]; then
@@ -94,12 +97,38 @@ if [ -n "$cgroup_parent" ]; then
   args+=(--cgroup-parent "$cgroup_parent")
 fi
 modcache=/tmp/gomodcache
-if [ "$cache" = on ]; then
+if [ "$cache" = on ] && [ -n "${CI_GO_CACHE_DIR:-}" ]; then
+  # A GitHub-hosted job's restored Actions cache, bound in place of the volumes (in-toolchain v7).
+  case $CI_GO_CACHE_DIR in
+    /*) ;;
+    *) echo "CI_GO_CACHE_DIR must be an absolute path: $CI_GO_CACHE_DIR" >&2; exit 2 ;;
+  esac
+  mkdir -p "$CI_GO_CACHE_DIR/gobuild" "$CI_GO_CACHE_DIR/golangci" "$CI_GO_CACHE_DIR/gomod"
+  docker run --rm --network none --cap-drop ALL --cap-add CHOWN \
+    --security-opt no-new-privileges:true --user 0:0 -v "$CI_GO_CACHE_DIR:/c" \
+    "$image" chown -R "$uid:$uid" /c/gobuild /c/golangci /c/gomod >/dev/null
+  args+=(
+    -v "$CI_GO_CACHE_DIR/gobuild:/cache/gobuild" --env GOCACHE=/cache/gobuild
+    -v "$CI_GO_CACHE_DIR/golangci:/cache/golangci" --env GOLANGCI_LINT_CACHE=/cache/golangci
+  )
+  if [ "$network" = bridge ]; then
+    args+=(-v "$CI_GO_CACHE_DIR/gomod:/cache/gomod")
+    modcache=/cache/gomod
+  fi
+elif [ "$cache" = on ]; then
   vols="${prefix}cache-${class}"
+  # A pr or mq volume that is empty or nearly empty (under SEED_MIN_KIB and a quarter of main's) starts from main's, mounted read-only; no other class writes main's (in-toolchain v8).
+  main="${prefix}cache-main"
+  seed=
+  margs=()
+  if [ "$class" != main ]; then
+    seed="for k in gobuild golangci gomod; do [ -d /m/\$k ] || continue; c=\$(du -sk /c/\$k 2>/dev/null | cut -f1); m=\$(du -sk /m/\$k 2>/dev/null | cut -f1); c=\${c:-0}; m=\${m:-0}; if [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ]; then [ \"\$c\" -lt $SEED_MIN_KIB ] && [ \$((c * 4)) -lt \"\$m\" ] || continue; fi; cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
+    margs=(-v "$main-gobuild:/m/gobuild:ro" -v "$main-golangci:/m/golangci:ro" -v "$main-gomod:/m/gomod:ro")
+  fi
   docker run --rm --network none --cap-drop ALL --cap-add CHOWN \
     --security-opt no-new-privileges:true --user 0:0 \
-    -v "$vols-gobuild:/c/gobuild" -v "$vols-golangci:/c/golangci" -v "$vols-gomod:/c/gomod" \
-    "$image" sh -c "for d in /c/*; do [ \"\$(stat -c %u:%g \"\$d\")\" = $uid:$uid ] || chown $uid:$uid \"\$d\"; done" >/dev/null
+    -v "$vols-gobuild:/c/gobuild" -v "$vols-golangci:/c/golangci" -v "$vols-gomod:/c/gomod" "${margs[@]}" \
+    "$image" sh -c "${seed}for d in /c/*; do [ \"\$(stat -c %u:%g \"\$d\")\" = $uid:$uid ] || chown -R $uid:$uid \"\$d\"; done" >/dev/null
   args+=(
     -v "$vols-gobuild:/cache/gobuild" --env GOCACHE=/cache/gobuild
     -v "$vols-golangci:/cache/golangci" --env GOLANGCI_LINT_CACHE=/cache/golangci

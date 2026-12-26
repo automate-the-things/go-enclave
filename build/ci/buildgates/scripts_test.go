@@ -307,7 +307,9 @@ func TestScriptsReleaseCheckTag_RefusesEveryDisagreement(t *testing.T) {
 // ---------------------------------------------------------------------------
 // The forge release-ci-gate.sh reads, faked.
 
-const fakeToken = "0123456789abcdef0123456789abcdef01234567"
+// fakeToken is a 40-hex-digit token the fake forge accepts, built at run
+// time from a fixed pattern so no token-shaped literal sits in the tree.
+var fakeToken = strings.Repeat("0123456789abcdef", 3)[:40]
 
 // fakeForge is the slice of GitHub's API release-ci-gate.sh uses, served at
 // GitHub's paths (/repos/<owner>/<repo>/… under an API root with no path of
@@ -685,13 +687,15 @@ func toolEnv(t *testing.T, bin string, over map[string]string) map[string]string
 		"exit 1\n"
 	writeExecutable(t, goCmd, []byte(goScript))
 	env := map[string]string{
-		"PATH":           bin + ":" + isolatedPath(t),
-		"TOOL_INSTALL":   "0",
-		"TOOLS_DIR":      "",
-		"TOOLCHAIN":      "go1.27.1",
-		"GO":             goCmd,
-		"XTOOLS_VERSION": "v0.52.0",
-		"XNET_VERSION":   "v0.61.0",
+		"PATH":            bin + ":" + isolatedPath(t),
+		"TOOL_INSTALL":    "0",
+		"TOOLS_DIR":       "",
+		"TOOLCHAIN":       "go1.27.1",
+		"GO":              goCmd,
+		"XTOOLS_VERSION":  "v0.52.0",
+		"XNET_VERSION":    "v0.61.0",
+		"XCRYPTO_VERSION": "v0.53.0",
+		"XTEXT_VERSION":   "v0.39.0",
 	}
 	for _, k := range []string{"TRIVY", "SHELLCHECK"} {
 		for _, kind := range []string{"SHA256", "BIN_SHA256"} {
@@ -719,8 +723,9 @@ var toolOutputs = []struct {
 	{"gosec", "v2.29.0", "Version: v2.29.0\nGit tag: \nBuild date: "},
 	{"govulncheck", "v1.8.0", "Scanner: govulncheck@v1.8.0\nGo: go1.27.1\nDB: https://vuln.go.dev"},
 	{"govulncheck", "v1.8.0", "Go: go1.27.1\nScanner: govulncheck@v1.8.0\nDB: https://vuln.go.dev"},
+	{"cyclonedx-gomod", "v1.12.0", "Version:\tv1.12.0\nModuleSum:\th1:x\nGoVersion:\tgo1.27.5\nOS:\t\tlinux\nArch:\t\tamd64"},
 	{"trivy", "v0.75.0", "Version: 0.75.0\nVulnerability DB:\n  Version: 2"},
-	{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net"},
+	{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0\nlicense: GNU General Public License, version 3\nwebsite: https://www.shellcheck.net"},
 }
 
 // pinBinary pins the SHA-256 of the file at p as the binary hash of tool on
@@ -761,15 +766,15 @@ func TestScriptsToolResolve_FailsClosedOnAnythingElse(t *testing.T) {
 		env                                  map[string]string
 		absent                               bool
 	}{
-		{name: "another version", tool: "golangci-lint", version: "v2.15.0", output: toolOutputs[0].output, wantMsg: "is v2.14.0, but the Makefile pins v2.15.0"},
+		{name: "another version", tool: "golangci-lint", version: "v2.16.0", output: toolOutputs[0].output, wantMsg: "is v2.14.0, but the Makefile pins v2.16.0"},
 		{name: "the Go version is not the tool's", tool: "golangci-lint", version: "v1.26.7", output: toolOutputs[0].output, wantMsg: "is v2.14.0"},
 		{name: "unversioned gosec", tool: "gosec", version: "v2.29.0", output: "Version: dev\nGit tag: ", wantMsg: "does not report a version"},
 		{name: "unversioned trivy", tool: "trivy", version: "v0.75.0", output: "Version: dev", wantMsg: "does not report a version"},
 		{name: "unparseable", tool: "staticcheck", version: "v0.8.1", output: "staticcheck (devel)", wantMsg: "does not report a version"},
-		{name: "shellcheck from another distro", tool: "shellcheck", version: "v0.11.0", output: "ShellCheck - shell script analysis tool\nversion: 0.10.0", wantMsg: "is v0.10.0, but the Makefile pins v0.11.0"},
+		{name: "shellcheck from another distro", tool: "shellcheck", version: "v0.12.0", output: "ShellCheck - shell script analysis tool\nversion: 0.10.0", wantMsg: "is v0.10.0, but the Makefile pins v0.12.0"},
 		{name: "built by another Go", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOLCHAIN": "go1.28.0"}, wantMsg: "was built with 'go1.27.1', but this module's toolchain is go1.28.0"},
 		{name: "absent", tool: "govulncheck", version: "v1.8.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
-		{name: "absent shellcheck", tool: "shellcheck", version: "v0.11.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
+		{name: "absent shellcheck", tool: "shellcheck", version: "v0.12.0", absent: true, wantMsg: "not on PATH and TOOL_INSTALL=0 forbids installing it"},
 		{name: "TOOL_INSTALL unset", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOL_INSTALL": ""}, wantMsg: "TOOL_INSTALL must be 0"},
 		{name: "TOOL_INSTALL yes", tool: "gosec", version: "v2.29.0", output: "Version: v2.29.0", env: map[string]string{"TOOL_INSTALL": "yes"}, wantMsg: "TOOL_INSTALL must be 0"},
 		{name: "unknown tool", tool: "sh", version: "v1.0.0", output: "", wantMsg: "unknown tool"},
@@ -804,7 +809,7 @@ func TestScriptsToolResolve_FailsClosedOnAnythingElse(t *testing.T) {
 func TestScriptsToolResolve_ArchiveToolOnPathMustHashToThePin(t *testing.T) {
 	for _, tc := range []struct{ tool, version, output string }{
 		{"trivy", "v0.75.0", "Version: 0.75.0"},
-		{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0"},
+		{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			bin := t.TempDir()
@@ -933,6 +938,96 @@ func TestScriptsToolResolve_GosecBuildsAgainstThePinnedXTools(t *testing.T) {
 	env["XNET_VERSION"] = "latest"
 	if out, ok := runScript(t, t.TempDir(), env, "tool.sh", "gosec", "v2.29.0"); ok || !strings.Contains(out, "XNET_VERSION 'latest' is not a pinned") {
 		t.Fatalf("built gosec against an unpinned x/net (ok=%v):\n%s", ok, out)
+	}
+	env["XNET_VERSION"] = "v0.61.0"
+
+	// cyclonedx-gomod is built the same way, against the pinned x/net,
+	// x/crypto and x/text: its release pins versions the toolchain image's
+	// scan refuses.
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	out, ok = runScript(t, t.TempDir(), env, "tool.sh", "cyclonedx-gomod", "v1.12.0")
+	calls, _ = os.ReadFile(log)
+	want = strings.Repeat("GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 mod init cyclonedx-gomod-build\n"+
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 golang.org/x/net@v0.61.0 golang.org/x/crypto@v0.53.0 golang.org/x/text@v0.39.0\n"+
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod\n", 3)
+	if ok || string(calls) != want || !strings.Contains(out, "against golang.org/x/net v0.61.0, golang.org/x/crypto v0.53.0 and golang.org/x/text v0.39.0 failed") {
+		t.Fatalf("cyclonedx-gomod was not built in a module raising x/net, x/crypto and x/text (ok=%v, go calls %q):\n%s", ok, calls, out)
+	}
+	for _, k := range []string{"XNET_VERSION", "XCRYPTO_VERSION", "XTEXT_VERSION"} {
+		unpinned := mergeEnv(env, map[string]string{k: "latest"})
+		if out, ok := runScript(t, t.TempDir(), unpinned, "tool.sh", "cyclonedx-gomod", "v1.12.0"); ok || !strings.Contains(out, k+" 'latest' is not a pinned") {
+			t.Fatalf("built cyclonedx-gomod against an unpinned %s (ok=%v):\n%s", k, ok, out)
+		}
+	}
+}
+
+// trivy is built from source at TRIVY_VERSION in a throwaway module, against
+// the pinned golang.org/x/net and with the module's toolchain: the release
+// archives carry an x/net and a Go the toolchain image's scan refuses. The
+// build is reproducible (-trimpath, no cgo), so it is trusted, cached or
+// fresh, only when it hashes to the pinned binary SHA-256.
+func TestScriptsToolResolve_TrivyBuildsFromSourceAgainstThePinnedXNet(t *testing.T) {
+	requireLinuxInstallPath(t)
+	const built = "#!/bin/sh\necho 'Version: 0.75.0'\n"
+	log := filepath.Join(t.TempDir(), "go.log")
+	goCmd := filepath.Join(t.TempDir(), "go")
+	writeExecutable(t, goCmd, []byte("#!/bin/sh\n"+
+		"line=\"GOTOOLCHAIN=$GOTOOLCHAIN CGO_ENABLED=${CGO_ENABLED-}\"; prev=; out=\n"+
+		"for a; do if [ \"$prev\" = -o ]; then out=$a; a=OUT; fi; line=\"$line $a\"; prev=$a; done\n"+
+		"echo \"$line\" >> "+log+"\n"+
+		"case $1 in mod|get) exit 0 ;; build) printf '%s' \"$FAKE_TRIVY\" > \"$out\"; exit 0 ;; esac\n"+
+		"exit 1\n"))
+	pinFile := filepath.Join(t.TempDir(), "trivy")
+	if err := os.WriteFile(pinFile, []byte(built), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	sum := sha256Hex(t, pinFile)
+	tools := t.TempDir()
+	env := toolEnv(t, t.TempDir(), map[string]string{
+		"TOOL_INSTALL": "1", "TOOLS_DIR": tools, "GO": goCmd,
+		// As the devcontainer sets it: the build is still static.
+		"CGO_ENABLED":                  "1",
+		"FAKE_TRIVY":                   built,
+		"TRIVY_BIN_SHA256_LINUX_AMD64": sum,
+		"TRIVY_BIN_SHA256_LINUX_ARM64": sum,
+	})
+	out, ok := runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+	calls, _ := os.ReadFile(log)
+	want := "GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 mod init trivy-build\n" +
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=1 get github.com/aquasecurity/trivy/cmd/trivy@v0.75.0 golang.org/x/net@v0.61.0\n" +
+		"GOTOOLCHAIN=go1.27.1 CGO_ENABLED=0 build -trimpath -ldflags -s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.75.0 -o OUT github.com/aquasecurity/trivy/cmd/trivy\n"
+	cached := filepath.Join(tools, "trivy-v0.75.0-go1.27.1", "trivy")
+	if !ok || string(calls) != want || !strings.HasSuffix(strings.TrimSpace(out), "\n"+cached) {
+		t.Fatalf("trivy was not built from source against the pinned x/net (ok=%v, go calls %q):\n%s", ok, calls, out)
+	}
+
+	// The cached build that hashes to the pin is reused without a build.
+	_ = os.Remove(log)
+	out, ok = runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+	if _, err := os.Stat(log); !ok || strings.TrimSpace(out) != cached || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("did not reuse the cached build matching the pinned hash (ok=%v, go log stat %v):\n%s", ok, err, out)
+	}
+
+	// A build that does not hash to the pin is refused and leaves nothing
+	// where the next run would look.
+	other := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "FAKE_TRIVY": built + "# another build\n"})
+	out, ok = runScript(t, t.TempDir(), other, "tool.sh", "trivy", "v0.75.0")
+	if ok || !strings.Contains(out, "CHECKSUM MISMATCH") {
+		t.Fatalf("accepted a build that does not hash to the pin (ok=%v):\n%s", ok, out)
+	}
+	if _, err := os.Stat(filepath.Join(other["TOOLS_DIR"], "trivy-v0.75.0-go1.27.1", "trivy")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused build left a binary behind (stat: %v)", err)
+	}
+
+	missing := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "TRIVY_BIN_SHA256_LINUX_AMD64": "", "TRIVY_BIN_SHA256_LINUX_ARM64": ""})
+	if out, ok := runScript(t, t.TempDir(), missing, "tool.sh", "trivy", "v0.75.0"); ok || !strings.Contains(out, "missing or malformed") {
+		t.Fatalf("built trivy with no pinned binary SHA-256 (ok=%v):\n%s", ok, out)
+	}
+	unpinned := mergeEnv(env, map[string]string{"TOOLS_DIR": t.TempDir(), "XNET_VERSION": "latest"})
+	if out, ok := runScript(t, t.TempDir(), unpinned, "tool.sh", "trivy", "v0.75.0"); ok || !strings.Contains(out, "XNET_VERSION 'latest' is not a pinned") {
+		t.Fatalf("built trivy against an unpinned x/net (ok=%v):\n%s", ok, out)
 	}
 }
 
@@ -1174,8 +1269,7 @@ func sha256Hex(t *testing.T, p string) string {
 func TestScriptsToolResolve_ArchiveToolsAreTrustedOnlyThroughPinnedHashes(t *testing.T) {
 	requireLinuxInstallPath(t)
 	for _, tc := range []struct{ tool, version, output, prefix string }{
-		{"trivy", "v0.75.0", "Version: 0.75.0", "TRIVY"},
-		{"shellcheck", "v0.11.0", "ShellCheck - shell script analysis tool\nversion: 0.11.0", "SHELLCHECK"},
+		{"shellcheck", "v0.12.0", "ShellCheck - shell script analysis tool\nversion: 0.12.0", "SHELLCHECK"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "curl.log")
@@ -1266,21 +1360,21 @@ func TestScriptsToolResolve_UsesAVerifiedCopyOnPath(t *testing.T) {
 	t.Run("archive tool", func(t *testing.T) {
 		log := filepath.Join(t.TempDir(), "curl.log")
 		bin := fakeCurlDir(t, "not the release", log)
-		onPath := fakeTool(t, bin, "trivy", "Version: 0.75.0")
+		onPath := fakeTool(t, bin, "shellcheck", "ShellCheck - shell script analysis tool\nversion: 0.12.0")
 		tools := t.TempDir()
 		env := toolEnv(t, bin, map[string]string{"TOOL_INSTALL": "1", "TOOLS_DIR": tools})
 		pinned := mergeEnv(env, map[string]string{
-			"TRIVY_BIN_SHA256_LINUX_AMD64": sha256Hex(t, onPath),
-			"TRIVY_BIN_SHA256_LINUX_ARM64": sha256Hex(t, onPath),
+			"SHELLCHECK_BIN_SHA256_LINUX_AMD64": sha256Hex(t, onPath),
+			"SHELLCHECK_BIN_SHA256_LINUX_ARM64": sha256Hex(t, onPath),
 		})
 
-		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "trivy", "v0.75.0")
+		out, ok := runScript(t, t.TempDir(), pinned, "tool.sh", "shellcheck", "v0.12.0")
 		if _, err := os.Stat(log); !ok || strings.TrimSpace(out) != onPath || !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("did not use the copy on PATH matching the pinned hash (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
 		// The same self-reported version with other bytes is downloaded
 		// instead, and the tampered download refused.
-		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "trivy", "v0.75.0")
+		out, ok = runScript(t, t.TempDir(), env, "tool.sh", "shellcheck", "v0.12.0")
 		if _, err := os.Stat(log); ok || err != nil || !strings.Contains(out, "CHECKSUM MISMATCH") {
 			t.Fatalf("trusted a copy on PATH on its self-reported version (ok=%v, curl log stat %v):\n%s", ok, err, out)
 		}
@@ -2169,6 +2263,8 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 		{"release-verify TAG", "release-verify", "TAG", nil, false, ""},
 		{"release-verify MAIN_REF", "release-verify", "MAIN_REF", map[string]string{"TAG": "v0.0.1"}, false, ""},
 		{"consumer-check TAG", "consumer-check", "TAG", nil, false, ""},
+		{"consumer-check MODULE", "consumer-check", "MODULE", map[string]string{"TAG": "v0.0.1"}, false, ""},
+		{"release-bump-modules VERSION", "release-bump-modules", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release VERSION", "release", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-candidate VERSION", "release-candidate", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-alpha VERSION", "release-alpha", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
@@ -2584,7 +2680,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	}
 
 	// lint-scripts resolves shellcheck on PATH; its operands are literal.
-	operandLogger(t, fakes, "shellcheck", log, "[ \"$1\" = --version ] && printf 'version: 0.11.0\\n'\nexit 0\n")
+	operandLogger(t, fakes, "shellcheck", log, "[ \"$1\" = --version ] && printf 'version: 0.12.0\\n'\nexit 0\n")
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
@@ -2668,6 +2764,7 @@ func TestScriptsReleaseWorkflow_EveryJobRunsOnTheVerifiedCommit(t *testing.T) {
 		With map[string]string `yaml:"with"`
 	}
 	type job struct {
+		If    string `yaml:"if"`
 		Steps []step `yaml:"steps"`
 	}
 	var wf struct {
@@ -2687,6 +2784,9 @@ func TestScriptsReleaseWorkflow_EveryJobRunsOnTheVerifiedCommit(t *testing.T) {
 	for name, j := range wf.Jobs {
 		if name == "verify" {
 			continue // resolves the tag to the commit the others use
+		}
+		if j.If == moduleTagJobIf {
+			continue // one job checks out the module tag and runs on it; nothing follows
 		}
 		checkouts := 0
 		for _, s := range j.Steps {

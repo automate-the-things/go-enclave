@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034
-# lib.sh: helpers every script in scripts/ sources (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, version_anchor, unreleased_pending).
+# lib.sh: helpers every script in scripts/ sources (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, module_path, module_requires, version_anchor, unreleased_pending).
 LC_ALL=C
 export LC_ALL
 
@@ -37,6 +37,24 @@ VERSION_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 # vX.Y.Z-alpha or vX.Y.Z-rc.N, with no leading zeros, and N from 1. Anything
 # else is a typo or an unsanctioned kind.
 RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-alpha|-rc\.[1-9][0-9]*)?$'
+
+# module_path <go.mod>: the module path the go.mod declares, or nothing.
+module_path() {
+  awk '$1 == "module" { print $2; exit }' "$1" 2>/dev/null || true
+}
+
+# module_requires <module> <go.mod>: the version the go.mod requires <module>
+# at, on one require line or in a require block, or nothing. A trailing
+# comment is ignored.
+module_requires() {
+  awk -v mod="$1" '
+    { sub(/\/\/.*/, "") }
+    $1 == "require" && $2 == "(" { block = 1; next }
+    block && $1 == ")" { block = 0; next }
+    block && $1 == mod { print $2; exit }
+    !block && $1 == "require" && $2 == mod { print $3; exit }
+  ' "$2"
+}
 
 # The version heading, bracketed or not, so a version is never matched by a
 # longer one that starts with it (v0.6.2 is not v0.6.20).

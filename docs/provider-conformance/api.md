@@ -1,6 +1,6 @@
 # Provider conformance — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -11,7 +11,7 @@ author's test binary. Other transports are not applicable (see
 
 | Capability | Embedded Go call | REST / gRPC / QUIC / MCP / Unix socket |
 |---|---|---|
-| Run the conformance suite | `providertest.TestProvider(ctx, providertest.Config{...})` | N/A |
+| Run the conformance suite | `providertest.TestProvider(ctx, providertest.Config{...}) error` | N/A |
 | Distinguish harness error / aborted run / provider defect | `errors.Is(err, providertest.ErrInvalidConfig)`, `errors.Is(err, providertest.ErrAborted)`, `errors.Is(err, providertest.ErrNotMeasured)`, `var pe *providertest.PropertyError; errors.As(err, &pe)` | N/A |
 
 Schemas and error mapping: [engineering.md](engineering.md).
@@ -21,8 +21,9 @@ Schemas and error mapping: [engineering.md](engineering.md).
 Package `providertest`: `TestProvider`, `Config` (fields `New`, `Modes`,
 `SkipResidueSweep`, `SingleUseRoot`, `PublicKey`, `Forge`, `SkipForgery`,
 `Logf`); sentinels `ErrInvalidConfig`, `ErrAborted`, `ErrNotMeasured`; error
-types `ConfigError`, `AbortedError`, `NotMeasuredError`, `PropertyError`,
-`FindingsError`. Contracts and error mapping:
+types `ConfigError` (fields `Field`, `Reason`), `AbortedError` (`Cause`),
+`NotMeasuredError` (`Property`, `Reason`), `PropertyError` (`Property`,
+`Detail`) and `FindingsError` (`Findings`). Contracts and error mapping:
 [engineering.md](engineering.md#exported-surface).
 
 The reference provider is the `enclave.SoftwareProvider` interface that

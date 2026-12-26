@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -287,11 +287,11 @@ func TestReadOnly_ProbesEveryPage(t *testing.T) {
 	ps := int(pageSize)
 	b, err := sysMap(3 * ps)
 	if err != nil {
-		t.Skipf("sysMap: %v", err)
+		t.Fatalf("sysMap: %v", err)
 	}
 	defer func() { _ = sysUnmap(b) }()
 	if err := sysProtect(b[ps:2*ps], protReadOnly); err != nil {
-		t.Skipf("sysProtect: %v", err)
+		t.Fatalf("sysProtect: %v", err)
 	}
 	defer func() { _ = sysProtect(b, protReadWrite) }()
 

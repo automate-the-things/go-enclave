@@ -5,8 +5,10 @@
 // Usage: amdsev-hostscan <pid> <hex-needle>
 //
 // It exits 0 when the needle is not found, 1 when it is (naming each mapping
-// that holds it), and 2 on an error, including when no mapping could be read.
-// A mapping the kernel refuses to read is named on stderr.
+// that holds it, even when another mapping could not be read), and 2 on an
+// error, including when no mapping could be read or when a mapping could not
+// be read and the needle was not found. A mapping the kernel refuses to read
+// is named on stderr.
 package main
 
 import (
@@ -18,6 +20,9 @@ import (
 
 	"github.com/jeremyhahn/go-enclave/backends/amdsev/integration/hostscan"
 )
+
+// scan is the scan run calls; a test replaces it.
+var scan = hostscan.Scan
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -40,19 +45,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil || len(needle) == 0 {
 		return fail("the needle is not a non-empty even-length hex string")
 	}
-	res, err := hostscan.Scan(pid, needle)
+	res, err := scan(pid, needle)
 	for _, s := range res.Skipped {
 		_, _ = fmt.Fprintf(stderr, "amdsev-hostscan: skipped %s\n", s)
+	}
+	// A hit proves the needle is present even when another mapping could not
+	// be read, so hits are reported before an incomplete scan's error.
+	if len(res.Hits) > 0 {
+		for _, h := range res.Hits {
+			_, _ = fmt.Fprintf(stdout, "found in pid %d: %s\n", pid, h)
+		}
+		return 1
 	}
 	if err != nil {
 		return fail("pid %d: %v", pid, err)
 	}
-	if len(res.Hits) == 0 {
-		_, _ = fmt.Fprintf(stdout, "not found in pid %d (%d mappings read)\n", pid, res.Read)
-		return 0
-	}
-	for _, h := range res.Hits {
-		_, _ = fmt.Fprintf(stdout, "found in pid %d: %s\n", pid, h)
-	}
-	return 1
+	_, _ = fmt.Fprintf(stdout, "not found in pid %d (%d mappings read)\n", pid, res.Read)
+	return 0
 }

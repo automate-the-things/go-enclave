@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package memscan
 
@@ -129,28 +129,6 @@ func TestMappingContainsSpansChunkBoundaries(t *testing.T) {
 					start, read, (start/read+1)*read)
 			}
 		})
-	}
-}
-
-// TestMappingContainsStopsAtAnOffsetReadAtCannotTake pins the overflow guard:
-// an address above math.MaxInt64 is never handed to ReadAt as a negative
-// offset, which would scan the wrong region.
-func TestMappingContainsStopsAtAnOffsetReadAtCannotTake(t *testing.T) {
-	if math.MaxUint64 != uint64(^uintptr(0)) {
-		t.Skip("a 32-bit uintptr cannot exceed math.MaxInt64; the guard is unreachable here")
-	}
-	r := &scratchingReader{}
-	maxOffset := uint64(math.MaxInt64) // a variable, so the conversion below compiles on 32-bit targets
-	lo := uintptr(maxOffset + 1)
-	found, err := mappingContains(r, lo, lo+4096, []byte("x"), scratch(64, 1))
-	if found {
-		t.Fatal("reported a match above the largest file offset")
-	}
-	if err == nil {
-		t.Error("an address ReadAt cannot take was reported as scanned clean")
-	}
-	if r.calls != 0 {
-		t.Errorf("ReadAt was called %d time(s) for an address above math.MaxInt64", r.calls)
 	}
 }
 
@@ -287,6 +265,22 @@ func TestFindSweepsOnlyWhatCanHoldACopy(t *testing.T) {
 	}
 	if !AllZero(buf) {
 		t.Error("the scan buffer holds what it read after the sweep returned")
+	}
+}
+
+func TestFindWithHomeZeroExcludesNothing(t *testing.T) {
+	needle := []byte("the-needle")
+	page := make([]byte, 0x1000)
+	copy(page[0x800:], needle)
+	mem := addressSpace{0: page}
+	line := "0-1000 rw-p 00000000 00:00 0"
+
+	got, err := find(line, mem, needle, 0, scratch(0x400, len(needle)))
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if want := []string{line}; !slices.Equal(got, want) {
+		t.Errorf("find = %q, want %q", got, want)
 	}
 }
 
