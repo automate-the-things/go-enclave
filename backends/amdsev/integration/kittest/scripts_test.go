@@ -204,6 +204,19 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	}
 }
 
+// TestAmdSev_TaggedSuiteVets vets the hardware suite, whose amdsev tag keeps it
+// out of every other vet. TestAmdSev_GuestImageInitrdModes already compiles the
+// suite off hardware; this adds the vet, not the first compile. The settings
+// are the ones guest-image.sh builds the suite with.
+func TestAmdSev_TaggedSuiteVets(t *testing.T) {
+	cmd := exec.Command("go", "vet", "-tags", "amdsev", ".")
+	cmd.Dir = filepath.Join(scripts(t), "..", "..", "backends", "amdsev", "integration")
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go vet -tags amdsev: %v\n%s", err, out)
+	}
+}
+
 // TestAmdSev_GuestImageInitrdModes packs the initrd under umask 077 and
 // requires every entry's mode and owner to be the script's, not the
 // builder's: the guest's non-root child must traverse / and run
