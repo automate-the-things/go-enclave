@@ -158,10 +158,11 @@ func (b *Backend) Probe(ctx context.Context) error {
 }
 
 // Random returns a memory enclave handle of n bytes filled by GET_RANDOM, in
-// chunks of at most 4096 bytes, each written straight into the handle. n below
-// 1 is a [SizeError], refused before the TA is called. On any failure,
-// including a canceled ctx, no handle is returned and the bytes already
-// written are wiped.
+// chunks of at most 4096 bytes. Each is written straight into the handle, or,
+// when the driver cannot register the handle's pages, through driver shared
+// memory that is cleared after each chunk. n below 1 is a [SizeError], refused
+// before the TA is called. On any failure, including a canceled ctx, no handle
+// is returned and the bytes already written are wiped.
 func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 	if n < 1 {
 		return nil, &SizeError{N: n}
@@ -190,8 +191,9 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 
 // Close wipes the live vault items, waiting out a read in flight on each,
 // ends the TA session and the vault session, if one is open, and closes the
-// device. It waits out a call in flight, and is idempotent;
-// later calls return [ErrBackendClosed].
+// device. It waits out a call in flight. A second Close, and any later call
+// that reaches the TA, returns [ErrBackendClosed]. An item whose wipe fails
+// stays in the vault, and Close returns that error.
 //
 // Close leaves [Backend.Random] handles usable by design: their bytes are in
 // normal-world locked memory, not in the TA, so they outlive the sessions.

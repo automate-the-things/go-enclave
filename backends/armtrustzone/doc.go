@@ -33,18 +33,19 @@
 //
 //	b, err := armtrustzone.Connect("/dev/tee0", armtrustzone.WithVaultGroup(gid))
 //	vb, err := b.Vault()
-//	h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial)) Before any session
+//	h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial))
 //
-// opens, Connect reads /etc/group and /etc/passwd and refuses with a
-// [VaultGroupError] ([ErrVaultGroupRefused]) when an account other than the
-// effective uid's is in the group, or the group or a database cannot be
-// read; it reads those local files only, not NSS sources. The vault boundary is that service account: every process in the
-// group can list and fetch its items. Application-bound login is the end
-// state once the Linux TEE core supports it; it refuses those logins today.
-// A full store is [ErrVaultFull], an item outside 1 to 4096 bytes
-// [ErrVaultItemSize] and an item the vault does not hold
-// [ErrVaultItemUnknown]. [Backend.Sweep] never waits; [Backend.Close] waits
-// out a read in flight and wipes the live items.
+// Before any session opens, Connect reads /etc/group and /etc/passwd and
+// refuses with a [VaultGroupError] ([ErrVaultGroupRefused]) when an account
+// other than the effective uid's is in the group, or the group or a database
+// cannot be read; it reads those local files only, not NSS sources. The vault
+// boundary is that service account: every process in the group can list and
+// fetch its items. Application-bound login is the end state once the Linux
+// TEE core supports it; it refuses those logins today. A full store is
+// [ErrVaultFull], an item outside 1 to 4096 bytes [ErrVaultItemSize] and an
+// item the vault does not hold [ErrVaultItemUnknown]. [Backend.Sweep] waits
+// for no call in flight; [Backend.Close] waits out a read in flight and wipes
+// the live items.
 //
 // The design is docs/backends/architecture.md, section arm-trustzone.
 package armtrustzone

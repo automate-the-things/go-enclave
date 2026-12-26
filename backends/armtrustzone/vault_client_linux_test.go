@@ -316,8 +316,8 @@ func TestVaultClient_WipeBounded(t *testing.T) {
 		if err != nil {
 			t.Fatalf("vaultStore: %v", err)
 		}
-		// A hung TA: the wipe gives up at its bound, even though the
-		// caller's context never ends.
+		// A TA that hangs until it is asked to cancel: the wipe gives up at
+		// its bound, even though the caller's context never ends.
 		c.wipeTimeout = 50 * time.Millisecond
 		f.blockOn(vaultCmdWipe)
 		done := make(chan error, 1)
