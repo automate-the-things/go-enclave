@@ -757,6 +757,41 @@ func TestSuiteCatchesAnUnauthenticatedProvider(t *testing.T) {
 		"a blob this provider did not produce is refused")
 }
 
+// acceptAnyBlobProtector recovers the keys it protected, and reports success
+// for every blob its inner provider refuses as a forgery.
+type acceptAnyBlobProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *acceptAnyBlobProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+
+func (p *acceptAnyBlobProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := p.inner.Unprotect(ctx, blob, key)
+	if errors.Is(err, enclave.ErrSealedAuthentication) {
+		return nil // THE DEFECT.
+	}
+	return err
+}
+
+// TestSuiteNamesEveryTamperCaseAProviderAccepts requires a finding for each
+// kind of foreign blob, so no case can leave the suite unseen.
+func TestSuiteNamesEveryTamperCaseAProviderAccepts(t *testing.T) {
+	wantFail(t, perOp(func() (any, error) {
+		inner := software()
+		t.Cleanup(func() { _ = inner.Destroy() })
+		return &acceptAnyBlobProtector{inner: inner}, nil
+	}),
+		"Unprotect ACCEPTED a nil blob",
+		"Unprotect ACCEPTED an empty blob",
+		"Unprotect ACCEPTED a truncated blob",
+		"Unprotect ACCEPTED an extended blob",
+		"Unprotect ACCEPTED a random same-length blob",
+		"Unprotect ACCEPTED a bit-flipped (byte 0 of")
+}
+
 // wrongErrorProtector refuses forgeries but reports them as infrastructure
 // faults rather than ErrSealedAuthentication.
 type wrongErrorProtector struct{ inner enclave.SoftwareProvider }
