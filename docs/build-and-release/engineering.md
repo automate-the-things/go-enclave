@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -49,10 +49,12 @@ make release-alpha|release-candidate|release VERSION=…
                       └─ release.yml on the tag (a concurrency group of its own, never cancelled)
                            verify       make release-verify; resolves the tag to its commit (build/ci/release-tag.sh);
                                         release-version-check.sh --merged: the v* tags its commit descends from
-                           gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips
+                           gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips,
+                                        make sbom-bundle at the tag's version → artifact sbom
                            integration  needs verify and gate: make ci-integration
                            consumer     needs verify: make consumer-check
-                           publish      needs all four: gh release create (pre-release for alpha, beta, rc)
+                           publish      needs all four: sha256sum -c on the artifact sbom, then
+                                        gh release create (pre-release for alpha, beta, rc)
 CI green on a push to main
   └─ release-on-push.yml: next PATCH -alpha tag on the pushed commit, created through the API
        └─ gh workflow run release.yml --ref <tag>: the same jobs as above
@@ -70,7 +72,10 @@ tag. The tag is what a Go consumer resolves; once the four gate jobs pass,
 `publish` creates the GitHub release for it with `gh release create --verify-tag`,
 as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
 the commits since the previous `v*` tag (`git log`). go-enclave is a library and
-builds no binary or image, so the release has no assets. A release that already
+builds no binary or image, so the release has no assets. `gate` hands the SBOMs
+of the tagged commit to `publish` as the workflow artifact `sbom`
+([below](#sbom-and-licences)); `publish` checks their sums before it creates the
+release and attaches nothing. A release that already
 exists is left as it is, so a re-run publishes nothing twice. A red run
 creates no GitHub release: `publish` runs only when every gate job passed. The
 tag exists before the run and stays after a red one, so `go get` can still
@@ -477,6 +482,27 @@ files, and test-only modules marked with component scope `optional`. It
 reads the module cache, so it runs offline wherever the cache holds every
 module's dependencies, as the toolchain image's does. The format is the
 copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx).
+
+`cyclonedx-gomod` has no option for the module's own version: it reads the
+tags of the git repository around the module, and records a pseudo-version of
+the commit when none applies. `make sbom SBOM_ROOT_VERSION=vX.Y.Z` (or
+`vX.Y.Z-<pre-release>`) sets the version the root SBOM records.
+`scripts/sbom.sh` then copies the root module, without its `.git`, to a
+temporary directory, makes the copy a repository of one commit with that one
+tag, and runs the generator there; the generated file is not edited and the
+checkout gets no tag. A value of any other form is refused before an SBOM is
+written. The other five modules are generated in place and keep their
+pseudo-version: a root tag is not their version. Without the variable, every
+module is generated in place.
+
+`make sbom-bundle` runs `make licence-check`, then `scripts/sbom-bundle.sh`,
+which writes `SHA256SUMS` over the SBOMs into `dist/sbom/` and packs it and
+them into `dist/sbom.tar`. Owner, mode and time in the tar are fixed, so the
+same SBOMs give the same bytes. It refuses an empty directory and any file
+that is not one CycloneDX 1.6 document named `*.cdx.json`, and then leaves no
+tar. The `gate` job of `release.yml` runs it in the toolchain image with
+`SBOM_ROOT_VERSION` set to the tag, and uploads the tar as the artifact
+`sbom`; the `publish` job downloads it and runs `sha256sum -c SHA256SUMS`.
 
 `make licence-check` runs `make sbom`, then checks every component's licence
 in those SBOMs against [licence-allowlist](../licence-allowlist), whose header
@@ -992,7 +1018,7 @@ rules.
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
 | `verify-pr.sh`, `go-pkgs.sh` | `make verify-pr`'s steps, in order, stopping at the first failure; the packages a `GO_TEST_PKGS` or `GO_LINT_PKGS` selection names, per module |
-| `sbom.sh`, `licence-check.sh` | `make sbom` and `make licence-check` ([above](#sbom-and-licences)) |
+| `sbom.sh`, `licence-check.sh`, `sbom-bundle.sh` | `make sbom`, `make licence-check` and `make sbom-bundle` ([above](#sbom-and-licences)) |
 | `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
 | `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`) |
 | `assert-build-tags.sh` | Fails when a `GO_BUILD_TAGS` tag changes no selected file (the set is empty in this repository, so CI skips the step) |
