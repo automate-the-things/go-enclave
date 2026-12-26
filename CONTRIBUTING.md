@@ -183,6 +183,9 @@ Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`,
   entry, nor does anything that changes nothing for callers. A raised
   minimum Go version, a security fix, a dependency change that affects
   consumers and a change of supported platforms do get one.
+- `make verify-pr` prints a note when shipped Go code changes with no
+  fragment; it does not fail, and a change callers cannot see says so in the
+  pull request body.
 
 ## Naming
 
