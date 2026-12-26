@@ -18,7 +18,7 @@ func dirWith(t *testing.T, names ...string) string {
 	return d
 }
 
-func TestModulesInOrder_LoadsByNumber(t *testing.T) {
+func TestIntelTdx_ModulesInOrder(t *testing.T) {
 	d := dirWith(t, "2-tdx-guest.ko.zst", "10-j.ko.zst", "1-tsm.ko.zst", "3-c.ko.zst", "4-d.ko.zst", "5-e.ko.zst", "6-f.ko.zst", "7-g.ko.zst", "8-h.ko.zst", "9-i.ko.zst")
 	got, err := modulesInOrder(d)
 	if err != nil {
@@ -37,41 +37,35 @@ func TestModulesInOrder_LoadsByNumber(t *testing.T) {
 	}
 }
 
-func TestModulesInOrder_AGapIsRefused(t *testing.T) {
-	d := dirWith(t, "1-tsm.ko.zst", "3-tdx-guest.ko.zst")
-	if _, err := modulesInOrder(d); err == nil || !strings.Contains(err.Error(), "no module 2") {
-		t.Fatalf("err %v; want one naming the missing module 2", err)
-	}
-}
-
-func TestModulesInOrder_AnEmptyDirectoryNamesTheDriver(t *testing.T) {
-	if _, err := modulesInOrder(dirWith(t)); err == nil || !strings.Contains(err.Error(), "tdx_guest") {
-		t.Fatalf("err %v; want one naming the tdx_guest driver", err)
-	}
-}
-
-func TestModulesInOrder_AMissingDirectoryIsRefused(t *testing.T) {
-	if _, err := modulesInOrder(filepath.Join(t.TempDir(), "none")); err == nil || !strings.Contains(err.Error(), "modules:") {
-		t.Fatalf("err %v; want a modules: error", err)
-	}
-}
-
-func TestModulesInOrder_AMisnamedFileIsRefused(t *testing.T) {
-	for _, name := range []string{"tdx-guest.ko.zst", "0-tdx-guest.ko.zst", "x-tdx-guest.ko.zst", "-1-tdx-guest.ko.zst"} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := modulesInOrder(dirWith(t, name)); err == nil || !strings.Contains(err.Error(), "<n>-<module>") || !strings.Contains(err.Error(), name) {
-				t.Fatalf("err %v; want one naming %s and <n>-<module>", err, name)
-			}
-		})
-	}
-}
-
-func TestModulesInOrder_ADirectoryIsRefused(t *testing.T) {
-	d := t.TempDir()
-	if err := os.Mkdir(filepath.Join(d, "1-tsm"), 0o750); err != nil {
+func TestIntelTdx_ModulesInOrderRefuses(t *testing.T) {
+	withDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(withDir, "1-tsm"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := modulesInOrder(d); err == nil || !strings.Contains(err.Error(), "1-tsm") {
-		t.Fatalf("err %v; want one naming 1-tsm", err)
+	const form = "<n>-<module>"
+	for _, tc := range []struct {
+		name, dir string
+		want      []string // what the error names
+	}{
+		{"a gap", dirWith(t, "1-tsm.ko.zst", "3-tdx-guest.ko.zst"), []string{"no module 2"}},
+		{"an empty directory", dirWith(t), []string{"tdx_guest"}},
+		{"a missing directory", filepath.Join(t.TempDir(), "none"), []string{"modules:"}},
+		{"no number", dirWith(t, "tdx-guest.ko.zst"), []string{form, "tdx-guest.ko.zst"}},
+		{"number zero", dirWith(t, "0-tdx-guest.ko.zst"), []string{form, "0-tdx-guest.ko.zst"}},
+		{"not a number", dirWith(t, "x-tdx-guest.ko.zst"), []string{form, "x-tdx-guest.ko.zst"}},
+		{"a negative number", dirWith(t, "-1-tdx-guest.ko.zst"), []string{form, "-1-tdx-guest.ko.zst"}},
+		{"a directory entry", withDir, []string{form, "1-tsm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := modulesInOrder(tc.dir)
+			if err == nil || got != nil {
+				t.Fatalf("modulesInOrder = %v, %v; want a refusal and no modules", got, err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("err %v; want one naming %q", err, w)
+				}
+			}
+		})
 	}
 }

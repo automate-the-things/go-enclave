@@ -2,20 +2,22 @@ package guestcfg
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestParse_EachModeTakesItsDefaults(t *testing.T) {
+func TestIntelTdx_Parse(t *testing.T) {
 	for _, tc := range []struct {
 		name, cmdline string
 		want          Config
 	}{
-		{"td", "console=ttyS0 panic=-1 inteltdx.mode=td", Config{ModeTD, DefaultRun(ModeTD), DefaultHold}},
-		{"td-debug", "inteltdx.mode=td-debug", Config{ModeTDDebug, DefaultRun(ModeTDDebug), DefaultHold}},
-		{"plain", "inteltdx.mode=plain quiet", Config{ModePlain, DefaultRun(ModePlain), DefaultHold}},
+		{"td defaults", "console=ttyS0 panic=-1 inteltdx.mode=td", Config{ModeTD, DefaultRun(ModeTD), DefaultHold}},
+		{"td-debug defaults", "inteltdx.mode=td-debug", Config{ModeTDDebug, DefaultRun(ModeTDDebug), DefaultHold}},
+		{"plain defaults", "inteltdx.mode=plain quiet", Config{ModePlain, DefaultRun(ModePlain), DefaultHold}},
+		{"run and hold", "inteltdx.mode=td inteltdx.run=^TestIntelTdx_GuestHoldNeedle$ inteltdx.hold=30", Config{ModeTD, "^TestIntelTdx_GuestHoldNeedle$", 30 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := Parse(tc.cmdline)
@@ -26,60 +28,59 @@ func TestParse_EachModeTakesItsDefaults(t *testing.T) {
 	}
 }
 
-func TestParse_RunAndHoldOverrideTheDefaults(t *testing.T) {
-	c := "inteltdx.mode=td inteltdx.run=^TestIntelTdx_GuestHoldNeedle$ inteltdx.hold=30"
-	want := Config{ModeTD, "^TestIntelTdx_GuestHoldNeedle$", 30 * time.Second}
-	if got, err := Parse(c); err != nil || got != want {
-		t.Fatalf("Parse(%q) = %+v, %v; want %+v", c, got, err, want)
+func TestIntelTdx_ParseRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, names string // names is the parameter the refusal names
+		cmdlines    []string
+	}{
+		{"bad hold", "inteltdx.hold", []string{"inteltdx.mode=td inteltdx.hold=0", "inteltdx.mode=td inteltdx.hold=-5", "inteltdx.mode=td inteltdx.hold=x", "inteltdx.mode=td inteltdx.hold="}},
+		{"unknown mode", "inteltdx.mode", []string{"inteltdx.mode=snp", "inteltdx.mode=TD", "inteltdx.mode=td_debug", "inteltdx.mode="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, c := range tc.cmdlines {
+				got, err := Parse(c)
+				if err == nil || errors.Is(err, ErrNotKitGuest) || !strings.Contains(err.Error(), tc.names) || got != (Config{}) {
+					t.Errorf("Parse(%q) = %+v, %v; want no config and a refusal naming %s", c, got, err, tc.names)
+				}
+			}
+		})
 	}
-}
-
-func TestParse_DefaultsSelectByMode(t *testing.T) {
-	if DefaultRun(ModeTD) == DefaultRun(ModePlain) {
-		t.Fatal("td and plain select the same in-guest tests")
-	}
-	if !strings.Contains(DefaultRun(ModeTD), "Conformance") {
-		t.Errorf("DefaultRun(td) = %q; want the conformance test", DefaultRun(ModeTD))
-	}
-	// A debuggable trust domain and a plain guest are refused by the backend:
-	// they run the refusal, never conformance.
-	for _, m := range []string{ModeTDDebug, ModePlain} {
-		if got := DefaultRun(m); !strings.Contains(got, "Refusal") || strings.Contains(got, "Conformance") {
-			t.Errorf("DefaultRun(%s) = %q; want the refusal, not conformance", m, got)
+	t.Run("not a kit guest", func(t *testing.T) {
+		for _, c := range []string{"", "console=ttyS0 root=/dev/sda1", "amdsev.mode=snp", "inteltdx.run=^TestX$ inteltdx.hold=30"} {
+			if got, err := Parse(c); !errors.Is(err, ErrNotKitGuest) || got != (Config{}) {
+				t.Errorf("Parse(%q) = %+v, %v; want ErrNotKitGuest and no config", c, got, err)
+			}
 		}
-	}
-	if DefaultHold <= 0 {
-		t.Errorf("DefaultHold = %v; want a positive hold", DefaultHold)
+	})
+}
+
+// TestIntelTdx_DefaultRunSelectsByMode checks each mode's selection against
+// every in-guest test. Only a trust domain with debugging off is accepted by
+// the backend, so only it runs the conformance and the non-root refusal; the
+// other two run the refusal. The needle is held in td and in plain, the two
+// guests the host scan compares.
+func TestIntelTdx_DefaultRunSelectsByMode(t *testing.T) {
+	guestTests := []string{"TestIntelTdx_GuestConformance", "TestIntelTdx_GuestNonRootRefusal", "TestIntelTdx_GuestRefusal", "TestIntelTdx_GuestHoldNeedle"}
+	for mode, want := range map[string][]string{
+		ModeTD:      {"TestIntelTdx_GuestConformance", "TestIntelTdx_GuestNonRootRefusal", "TestIntelTdx_GuestHoldNeedle"},
+		ModeTDDebug: {"TestIntelTdx_GuestRefusal"},
+		ModePlain:   {"TestIntelTdx_GuestRefusal", "TestIntelTdx_GuestHoldNeedle"},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			run := regexp.MustCompile(DefaultRun(mode))
+			for _, name := range guestTests {
+				if got := run.MatchString(name); got != slices.Contains(want, name) {
+					t.Errorf("DefaultRun(%s) = %q: selects %s = %t; want %t", mode, run, name, got, !got)
+				}
+			}
+			if run.MatchString("TestIntelTdx_HostScan") {
+				t.Errorf("DefaultRun(%s) = %q selects a host test", mode, run)
+			}
+		})
 	}
 }
 
-func TestParse_BadHoldIsRefused(t *testing.T) {
-	for _, c := range []string{"inteltdx.mode=td inteltdx.hold=0", "inteltdx.mode=td inteltdx.hold=-5", "inteltdx.mode=td inteltdx.hold=x", "inteltdx.mode=td inteltdx.hold="} {
-		_, err := Parse(c)
-		if err == nil || errors.Is(err, ErrNotKitGuest) || !strings.Contains(err.Error(), "inteltdx.hold") {
-			t.Errorf("Parse(%q) = %v; want a refusal naming inteltdx.hold", c, err)
-		}
-	}
-}
-
-func TestParse_UnknownModeIsRefused(t *testing.T) {
-	for _, c := range []string{"inteltdx.mode=snp", "inteltdx.mode=TD", "inteltdx.mode=td_debug", "inteltdx.mode="} {
-		_, err := Parse(c)
-		if err == nil || errors.Is(err, ErrNotKitGuest) || !strings.Contains(err.Error(), "inteltdx.mode") {
-			t.Errorf("Parse(%q) = %v; want a refusal naming inteltdx.mode", c, err)
-		}
-	}
-}
-
-func TestParse_NoModeIsNotAKitGuest(t *testing.T) {
-	for _, c := range []string{"", "console=ttyS0 root=/dev/sda1", "amdsev.mode=snp", "inteltdx.run=^TestX$ inteltdx.hold=30"} {
-		if got, err := Parse(c); !errors.Is(err, ErrNotKitGuest) || got != (Config{}) {
-			t.Errorf("Parse(%q) = %+v, %v; want ErrNotKitGuest and no config", c, got, err)
-		}
-	}
-}
-
-func TestParse_Modes(t *testing.T) {
+func TestIntelTdx_Modes(t *testing.T) {
 	want := []string{ModeTD, ModeTDDebug}
 	if got := TDModes(); !slices.Equal(got, want) {
 		t.Fatalf("TDModes() = %v; want %v", got, want)
@@ -99,7 +100,7 @@ func TestParse_Modes(t *testing.T) {
 	}
 }
 
-func TestParse_Markers(t *testing.T) {
+func TestIntelTdx_Markers(t *testing.T) {
 	if ExitMarker != "inteltdx-guest: exit " {
 		t.Errorf("ExitMarker = %q", ExitMarker)
 	}
