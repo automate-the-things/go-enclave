@@ -121,15 +121,17 @@ func scanMaps(maps string, mem io.ReaderAt, needle []byte) Result {
 }
 
 // readable parses a /proc/<pid>/maps line and reports the range of a mapping
-// with read permission that /proc/<pid>/mem can serve: not the kernel's vvar
-// and vsyscall pages, and not past the largest file offset.
+// with read permission that /proc/<pid>/mem can serve: not [vvar],
+// [vvar_vclock] or [vsyscall], and not past the largest file offset. [vdso]
+// can be read, so it is scanned.
 func readable(line string) (lo, hi uint64, ok bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 5 || !strings.HasPrefix(fields[1], "r") {
 		return 0, 0, false
 	}
-	if len(fields) > 5 && strings.HasPrefix(fields[5], "[v") {
-		return 0, 0, false // [vvar], [vvar_vclock], [vsyscall]
+	switch strings.Join(fields[5:], " ") {
+	case "[vvar]", "[vvar_vclock]", "[vsyscall]":
+		return 0, 0, false // the kernel's own pages, as in internal/memscan
 	}
 	a, b, found := strings.Cut(fields[0], "-")
 	if !found {
