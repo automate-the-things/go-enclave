@@ -36,17 +36,16 @@ func registerForTest(t *testing.T, b Backend) {
 	})
 }
 
-// mustReturn runs fn and panics if it does not return in time. It panics
-// rather than failing t because a stuck fn may hold the registry lock, which
-// the test's cleanups need.
+// mustReturn runs fn and ends the process if fn does not return in time. A
+// stuck fn may hold the registry lock, which the test's cleanups need, and a
+// panic on the test's own goroutine runs those cleanups first. So the panic
+// comes from the timer's goroutine, where nothing recovers it.
 func mustReturn(what string, fn func()) {
-	done := make(chan struct{})
-	go func() { defer close(done); fn() }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
+	timer := time.AfterFunc(10*time.Second, func() {
 		panic(what + " did not return: the registry lock is held across a call into a backend")
-	}
+	})
+	defer timer.Stop()
+	fn()
 }
 
 // lookupNamer is a backend whose Name reads the registry, so it deadlocks if
