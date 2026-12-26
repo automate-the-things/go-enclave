@@ -374,7 +374,7 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 // already done, so no item is left behind. After c.wipeTimeout
 // (vaultWipeTimeout when unset) it gives up with context.DeadlineExceeded
 // while waiting for the session, or when the trusted application answers that
-// it was cancelled or the ioctl fails; otherwise it waits for the answer and
+// it was canceled or the ioctl fails; otherwise it waits for the answer and
 // returns the command's own result.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	return c.vaultWipeWith(ctx, name, true)
@@ -524,7 +524,7 @@ func (c *client) registerShm(buf []byte) (int, int32, error) {
 // them as the TA left them. A ctx that ends during the call sends
 // TEE_IOC_CANCEL for it, and the call still waits for the TA's answer: it
 // returns ctx's error if the ioctl failed or the TA answered that it was
-// cancelled, and otherwise the command's own result. The session lock is
+// canceled, and otherwise the command's own result. The session lock is
 // held.
 func (c *client) invoke(ctx context.Context, fn uint32, params *[teeNumParams]teeParam) error {
 	if err := ctx.Err(); err != nil {
