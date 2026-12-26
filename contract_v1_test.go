@@ -7,11 +7,14 @@ import (
 	"crypto/fips140"
 	"crypto/hkdf"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -36,6 +39,18 @@ const (
 	refEnvelopeV1       = 0
 	refEnvelopeV2       = 2
 	refSoftwareBlobSize = refHeaderLen + refNonceLen + refKeyLen + refTagLen // 66
+)
+
+// The version 3 header, version || AEAD || KEK derivation. The version is
+// defined in docs/sealing/engineering.md, "Envelope version"; the identifiers
+// are in the table of its "Sealing parameters".
+const (
+	refEnvelopeV3    = 3
+	refAEADAES256GCM = 1
+	refKDFNone       = 0
+	refKDFSHA256     = 1
+	refKDFSHA384     = 2
+	refKDFSHA512     = 3
 )
 
 const contractV1Dir = "testdata/contract-v1"
@@ -67,8 +82,15 @@ type contractVector struct {
 	DEK             hexBytes `json:"dek"`
 	BlobNonce       hexBytes `json:"blob_nonce"`
 	EnvelopeVersion uint8    `json:"envelope_version"`
-	Plaintext       hexBytes `json:"plaintext"`
-	SealedNonce     hexBytes `json:"sealed_nonce"`
+
+	// AEAD and KEKDerivation are the header of a version 3 envelope. Absent
+	// means 0: no header before version 3, and no KEK derivation (refKDFNone)
+	// in a version 3 SoftwareProvider vector.
+	AEAD          uint8 `json:"aead,omitempty"`
+	KEKDerivation uint8 `json:"kek_derivation,omitempty"`
+
+	Plaintext   hexBytes `json:"plaintext"`
+	SealedNonce hexBytes `json:"sealed_nonce"`
 
 	// DerivedKey is the HKDF output: the wrapping key for ModeRootKey, the
 	// Protect key for a SoftwareProvider. No file stores it: a reader
@@ -148,16 +170,20 @@ func (r contractRef) seal(dek, nonce, plaintext, aad []byte) []byte {
 	return r.gcm(dek).Seal(append([]byte(nil), nonce...), nonce, plaintext, aad)
 }
 
-// aad is the blob for envelope version 1 (zero), 0x02 || blob for version 2.
-func (contractRef) aad(version uint8, blob []byte) []byte {
-	if version == refEnvelopeV2 {
-		return append([]byte{refEnvelopeV2}, blob...)
+// aad is v's blob for envelope version 1 (zero), 0x02 || blob for version 2
+// and 0x03 || AEAD || KEK derivation || blob for version 3.
+func (contractRef) aad(v contractVector) []byte {
+	switch v.EnvelopeVersion {
+	case refEnvelopeV2:
+		return append([]byte{refEnvelopeV2}, v.Blob...)
+	case refEnvelopeV3:
+		return append([]byte{refEnvelopeV3, v.AEAD, v.KEKDerivation}, v.Blob...)
 	}
-	return append([]byte(nil), blob...)
+	return append([]byte(nil), v.Blob...)
 }
 
-func (contractRef) hkdf(secret, salt []byte, info string) []byte {
-	k, err := hkdf.Key(sha256.New, secret, salt, info, refKeyLen)
+func (contractRef) hkdf(h func() hash.Hash, secret, salt []byte, info string) []byte {
+	k, err := hkdf.Key(h, secret, salt, info, refKeyLen)
 	if err != nil {
 		panic(err)
 	}
@@ -173,18 +199,31 @@ func (r contractRef) build(v contractVector) contractVector {
 		v.KEKBlob = r.wrap(v.DerivedKey, refBlobVersion, refKindKEK, v.KEKGeneration, v.KEKNonce, v.KEK)
 		v.Blob = r.wrap(v.KEK, refBlobVersion, refKindDEK, v.KEKGeneration, v.BlobNonce, v.DEK)
 	}
-	v.AAD = r.aad(v.EnvelopeVersion, v.Blob)
+	v.AAD = r.aad(v)
 	v.Sealed = r.seal(v.DEK, v.SealedNonce, v.Plaintext, v.AAD)
 	return v
 }
 
 // derive is the HKDF of v's root key the document specifies: the Protect key
 // for a SoftwareProvider vector, the wrapping key for a ModeRootKey vector.
+// Only the wrapping key of a version 3 envelope takes its hash from the header.
 func (r contractRef) derive(v contractVector) []byte {
 	if v.KEK == nil {
-		return r.hkdf(v.RootKey, nil, refProtectInfo)
+		return r.hkdf(sha256.New, v.RootKey, nil, refProtectInfo)
 	}
-	return r.hkdf(v.RootKey, v.WrappingSalt, refWrappingInfo)
+	h := sha256.New
+	if v.EnvelopeVersion == refEnvelopeV3 {
+		switch v.KEKDerivation {
+		case refKDFSHA256:
+		case refKDFSHA384:
+			h = sha512.New384
+		case refKDFSHA512:
+			h = sha512.New
+		default:
+			panic(fmt.Sprintf("%s: no KEK derivation %d in the document", v.Name, v.KEKDerivation))
+		}
+	}
+	return r.hkdf(h, v.RootKey, v.WrappingSalt, refWrappingInfo)
 }
 
 // mutate is base's blob changed as m says.
@@ -223,17 +262,20 @@ var contractPlaintext = []byte("go-enclave contract v1 known-answer plaintext")
 
 // contractInputs are the inputs every vector file is generated from.
 func contractInputs() (software, rootKey []contractVector, refusals []contractRefusal) {
-	for _, version := range []uint8{refEnvelopeV1, refEnvelopeV2} {
-		suffix := map[uint8]string{refEnvelopeV1: "envelope-v1", refEnvelopeV2: "envelope-v2"}[version]
+	addSoftware := func(suffix string, version, aead, kdf uint8) {
 		software = append(software, contractVector{
 			Name:            "software-provider-" + suffix,
 			RootKey:         pattern(0x00, refKeyLen),
 			DEK:             pattern(0x60, refKeyLen),
 			BlobNonce:       pattern(0xa0, refNonceLen),
 			EnvelopeVersion: version,
+			AEAD:            aead,
+			KEKDerivation:   kdf,
 			Plaintext:       contractPlaintext,
 			SealedNonce:     pattern(0xc0, refNonceLen),
 		})
+	}
+	addRootKey := func(suffix string, version, aead, kdf uint8) {
 		rootKey = append(rootKey, contractVector{
 			Name:            "root-key-" + suffix,
 			RootKey:         pattern(0x00, refKeyLen),
@@ -244,10 +286,20 @@ func contractInputs() (software, rootKey []contractVector, refusals []contractRe
 			DEK:             pattern(0x60, refKeyLen),
 			BlobNonce:       pattern(0xa0, refNonceLen),
 			EnvelopeVersion: version,
+			AEAD:            aead,
+			KEKDerivation:   kdf,
 			Plaintext:       contractPlaintext,
 			SealedNonce:     pattern(0xc0, refNonceLen),
 		})
 	}
+	addSoftware("envelope-v1", refEnvelopeV1, 0, 0)
+	addSoftware("envelope-v2", refEnvelopeV2, 0, 0)
+	addSoftware("envelope-v3", refEnvelopeV3, refAEADAES256GCM, refKDFNone)
+	addRootKey("envelope-v1", refEnvelopeV1, 0, 0)
+	addRootKey("envelope-v2", refEnvelopeV2, 0, 0)
+	addRootKey("envelope-v3-hkdf-sha256", refEnvelopeV3, refAEADAES256GCM, refKDFSHA256)
+	addRootKey("envelope-v3-hkdf-sha384", refEnvelopeV3, refAEADAES256GCM, refKDFSHA384)
+	addRootKey("envelope-v3-hkdf-sha512", refEnvelopeV3, refAEADAES256GCM, refKDFSHA512)
 	refuse := func(file, base string, mutations ...string) {
 		for _, m := range mutations {
 			refusals = append(refusals, contractRefusal{
@@ -359,7 +411,7 @@ func (r contractRef) verify(t *testing.T, v contractVector) {
 		unwrap("kek_blob", wrapping, v.KEKBlob, header(refBlobVersion, refKindKEK, v.KEKGeneration), v.KEKNonce, v.KEK)
 		unwrap("blob", v.KEK, v.Blob, header(refBlobVersion, refKindDEK, v.KEKGeneration), v.BlobNonce, v.DEK)
 	}
-	if !bytes.Equal(v.AAD, r.aad(v.EnvelopeVersion, v.Blob)) {
+	if !bytes.Equal(v.AAD, r.aad(v)) {
 		t.Errorf("%s: aad is not the documented AAD", v.Name)
 	}
 	if !bytes.HasPrefix(v.Sealed, v.SealedNonce) {
@@ -446,6 +498,12 @@ func TestContractV1_PackageConstants(t *testing.T) {
 		{"softwareProtectKeyInfo", softwareProtectKeyInfo, refProtectInfo},
 		{"sealedVersionV1", int(sealedVersionV1), refEnvelopeV1},
 		{"sealedVersionV2", int(sealedVersionV2), refEnvelopeV2},
+		{"sealedVersionV3", int(sealedVersionV3), refEnvelopeV3},
+		{"AEADAES256GCM", int(AEADAES256GCM), refAEADAES256GCM},
+		{"KEKDerivationNone", int(KEKDerivationNone), refKDFNone},
+		{"KEKDerivationHKDFSHA256", int(KEKDerivationHKDFSHA256), refKDFSHA256},
+		{"KEKDerivationHKDFSHA384", int(KEKDerivationHKDFSHA384), refKDFSHA384},
+		{"KEKDerivationHKDFSHA512", int(KEKDerivationHKDFSHA512), refKDFSHA512},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %v, the document says %v", c.name, c.got, c.want)
@@ -500,14 +558,27 @@ func softwareProviderFor(t *testing.T, v contractVector) *softwareProvider {
 	return p
 }
 
+// vectorParameters are the parameters v's envelope opens with: its header for
+// version 3, the headerless default for its mode before that.
+func vectorParameters(v contractVector) SealingParameters {
+	if v.EnvelopeVersion == sealedVersionV3 {
+		return SealingParameters{AEAD: SealingAEAD(v.AEAD), KEKDerivation: KEKDerivation(v.KEKDerivation)}
+	}
+	if v.KEK != nil {
+		return headerlessParameters(ModeRootKey)
+	}
+	return headerlessParameters(ModePerOperation)
+}
+
 // rootKeyStateFor is a ModeRootKey hierarchy over v's root and salt holding
 // v's KEK generation: current, or retired so its KEK blob is unwrapped under
 // the wrapping key.
 func rootKeyStateFor(t *testing.T, v contractVector, retired bool) *sealerState {
 	t.Helper()
+	params := vectorParameters(v)
 	wrapping := bytes.Clone(v.RootKey)
-	if err := deriveWrappingKey(wrapping, bytes.Clone(v.WrappingSalt)); err != nil {
-		t.Fatalf("deriveWrappingKey: %v", err)
+	if err := deriveWrappingKeyWith(params.KEKDerivation, wrapping, bytes.Clone(v.WrappingSalt)); err != nil {
+		t.Fatalf("deriveWrappingKeyWith: %v", err)
 	}
 	if !bytes.Equal(wrapping, v.DerivedKey) {
 		t.Fatalf("%s: the package's wrapping key differs from derived_key", v.Name)
@@ -515,12 +586,14 @@ func rootKeyStateFor(t *testing.T, v contractVector, retired bool) *sealerState 
 	gen := v.KEKGeneration
 	s := &sealerState{
 		mode:     ModeRootKey,
+		params:   params,
 		root:     mustRegion(t, wrapping),
 		kek:      mustRegion(t, v.KEK),
 		kekGen:   gen,
 		kekBlobs: map[uint32][]byte{gen: bytes.Clone(v.KEKBlob)},
 		kekRefs:  map[uint32]*atomic.Int64{gen: new(atomic.Int64)},
 	}
+	s.unprotect = s.unprotectRootKey
 	if retired {
 		s.kek, s.kekGen = mustRegion(t, pattern(0xe0, refKeyLen)), gen+1
 		s.kekRefs[gen+1] = new(atomic.Int64)
@@ -531,9 +604,9 @@ func rootKeyStateFor(t *testing.T, v contractVector, retired bool) *sealerState 
 // openSealed opens v's sealed string under dek with the package's AAD.
 func openSealed(t *testing.T, v contractVector, dek *lockedRegion) {
 	t.Helper()
-	aad, err := sealedAAD(v.EnvelopeVersion, v.Blob)
+	aad, err := envelopeAAD(v.EnvelopeVersion, vectorParameters(v), v.Blob)
 	if err != nil {
-		t.Fatalf("sealedAAD: %v", err)
+		t.Fatalf("envelopeAAD: %v", err)
 	}
 	if !bytes.Equal(aad, v.AAD) {
 		t.Errorf("%s: the package's AAD differs from aad", v.Name)
@@ -544,6 +617,25 @@ func openSealed(t *testing.T, v contractVector, dek *lockedRegion) {
 	}
 	if !bytes.Equal(out, v.Plaintext) {
 		t.Errorf("%s: opened to %x, want the plaintext", v.Name, out)
+	}
+}
+
+// openWhole opens v's whole envelope through a Sealed's Open under e. The
+// value is not destroyed: it holds no reference on its KEK generation.
+func openWhole(t *testing.T, v contractVector, e *envelopeSealer) {
+	t.Helper()
+	sv := &sealedValue{sealedState: &sealedState{
+		sealer: e, sealed: bytes.Clone(v.Sealed), blob: bytes.Clone(v.Blob),
+		size: len(v.Plaintext), version: v.EnvelopeVersion, params: vectorParameters(v),
+		sealedAtGen: sweepGeneration(),
+	}}
+	opened, err := sv.Open(t.Context())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer opened.Destroy()
+	if !holds(opened, v.Plaintext) {
+		t.Error("Open did not return the plaintext")
 	}
 }
 
@@ -567,6 +659,7 @@ func TestContractV1_PackageOpens(t *testing.T) {
 						t.Fatal("unprotectRootKey recovered another DEK")
 					}
 					openSealed(t, v, dek)
+					openWhole(t, v, &envelopeSealer{sealerState: s})
 				})
 			}
 			continue
@@ -593,18 +686,7 @@ func TestContractV1_PackageOpens(t *testing.T) {
 			if err != nil {
 				t.Fatalf("envelopeOf: %v", err)
 			}
-			sv := &sealedValue{sealedState: &sealedState{
-				sealer: e, sealed: bytes.Clone(v.Sealed), blob: bytes.Clone(v.Blob),
-				size: len(v.Plaintext), version: v.EnvelopeVersion, sealedAtGen: sweepGeneration(),
-			}}
-			opened, err := sv.Open(t.Context())
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer opened.Destroy()
-			if !holds(opened, v.Plaintext) {
-				t.Error("Open did not return the plaintext")
-			}
+			openWhole(t, v, e)
 		})
 	}
 
@@ -633,5 +715,46 @@ func TestContractV1_PackageOpens(t *testing.T) {
 				t.Errorf("unwrap of %s = %v, want ErrSealedAuthentication", r.Name, err)
 			}
 		})
+	}
+}
+
+// TestContractV1_HeaderIsAuthenticated changes one header field of each
+// version 3 vector and opens it with the right data key and blob: only the
+// AAD differs, so the AEAD is what refuses.
+func TestContractV1_HeaderIsAuthenticated(t *testing.T) {
+	vectors, _ := loadContractVectors(t)
+	tested := 0
+	for _, v := range vectors {
+		if v.EnvelopeVersion != refEnvelopeV3 {
+			continue
+		}
+		tested++
+		t.Run(v.Name, func(t *testing.T) {
+			dek := mustRegion(t, v.DEK)
+			if err := openGoldenSealed(v, dek); err != nil {
+				t.Fatalf("the unchanged vector does not open: %v", err)
+			}
+			refuses := func(name string, change func(*contractVector)) {
+				t.Run(name, func(t *testing.T) {
+					changed := v
+					change(&changed)
+					if err := openGoldenSealed(changed, dek); !errors.Is(err, ErrSealedAuthentication) {
+						t.Errorf("open = %v, want ErrSealedAuthentication", err)
+					}
+				})
+			}
+			for _, kdf := range []uint8{refKDFNone, refKDFSHA256, refKDFSHA384, refKDFSHA512} {
+				if kdf != v.KEKDerivation {
+					refuses(fmt.Sprintf("derivation %d", kdf), func(c *contractVector) { c.KEKDerivation = kdf })
+				}
+			}
+			refuses("AEAD 2", func(c *contractVector) { c.AEAD = 2 })
+			for _, version := range []uint8{refEnvelopeV1, refEnvelopeV2} {
+				refuses(fmt.Sprintf("read as version %d", version), func(c *contractVector) { c.EnvelopeVersion = version })
+			}
+		})
+	}
+	if tested == 0 {
+		t.Fatal("no version 3 vector")
 	}
 }

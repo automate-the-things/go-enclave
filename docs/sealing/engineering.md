@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -69,6 +69,8 @@ This section is normative. It fixes the bytes the code writes today; it adds
 no field to them. The known-answer vectors in
 [`testdata/contract-v1`](../../testdata/contract-v1/) pin these bytes, for
 this package and for a second implementer (see [Test strategy](#test-strategy)).
+They cover [envelope versions](#envelope-version) 0, 2 and 3, version 3 under
+each KEK derivation.
 
 ### Sealed envelope
 
@@ -660,7 +662,9 @@ Each command runs from a clone of the repository.
   [`testdata/contract-v1`](../../testdata/contract-v1/) pin [blob contract
   v1](#blob-contract-v1): `contract_v1_test.go` rebuilds every byte with a
   standard-library reference encoder written from this document and opens
-  every vector, and every refusal, through the package's own paths.
+  every vector, and every refusal, through the package's own paths. The
+  vectors cover envelope versions 0, 2 and 3, version 3 under each KEK
+  derivation.
 - Linux tests sweep the process's memory with `memscan.Find` for complete
   copies of known plaintext at chosen moments, as evidence that the tested
   executions left plaintext only in locked pages. The sweep reads every
