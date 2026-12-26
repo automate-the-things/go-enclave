@@ -10,9 +10,11 @@ package enclave
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeBackend is a backend with a chosen name.
@@ -32,6 +34,60 @@ func registerForTest(t *testing.T, b Backend) {
 		delete(backends, b.Name())
 		backendsMu.Unlock()
 	})
+}
+
+// mustReturn runs fn and panics if it does not return in time. It panics
+// rather than failing t because a stuck fn may hold the registry lock, which
+// the test's cleanups need.
+func mustReturn(what string, fn func()) {
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		panic(what + " did not return: the registry lock is held across a call into a backend")
+	}
+}
+
+// lookupNamer is a backend whose Name reads the registry, so it deadlocks if
+// Register calls it with the registry locked.
+type lookupNamer struct{ lookupErr error }
+
+const lookupNamerName = "test-name-uses-registry"
+
+func (b *lookupNamer) Name() string {
+	_, b.lookupErr = Lookup(LockedMemoryBackendName)
+	_ = BackendNames()
+	return lookupNamerName
+}
+
+func TestRegister_CallsNameWithTheRegistryUnlocked(t *testing.T) {
+	b := &lookupNamer{}
+	// Not registerForTest: its cleanup calls Name with the registry locked.
+	t.Cleanup(func() {
+		backendsMu.Lock()
+		delete(backends, lookupNamerName)
+		backendsMu.Unlock()
+	})
+	var err error
+	mustReturn("Register", func() { err = Register(b) })
+	if err != nil {
+		t.Fatalf("Register = %v", err)
+	}
+	if b.lookupErr != nil {
+		t.Fatalf("Lookup from inside Name = %v", b.lookupErr)
+	}
+	if got, err := Lookup(lookupNamerName); err != nil || got != b {
+		t.Fatalf("Lookup(%q) = (%v, %v), want the registered instance", lookupNamerName, got, err)
+	}
+}
+
+// TestImport_RegistersOnlyTheDefaultBackend checks what the registry held when
+// TestMain started: after every package initializer, before any test.
+func TestImport_RegistersOnlyTheDefaultBackend(t *testing.T) {
+	if want := []string{LockedMemoryBackendName}; !slices.Equal(backendsAtStart, want) {
+		t.Fatalf("importing the package registered %q, want %q", backendsAtStart, want)
+	}
 }
 
 func TestRegister_ConcurrentRegistrationsAndLookups(t *testing.T) {

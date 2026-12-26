@@ -23,7 +23,12 @@ import (
 // drop the capability and raise the soft limit to at most the hard.
 const testMemlockRequirement = 2 << 20
 
+// backendsAtStart is what the registry held before any test ran: what
+// importing the package registered.
+var backendsAtStart []string
+
 func TestMain(m *testing.M) {
+	backendsAtStart = BackendNames()
 	lim, err := DiscoverLockedMemoryLimit()
 	if err != nil {
 		// The requirement cannot be checked, so it is not assumed met.
