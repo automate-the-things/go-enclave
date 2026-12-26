@@ -1,8 +1,17 @@
 // Package hostscan scans another process's readable memory for a needle, from
 // outside it: every readable mapping in /proc/<pid>/maps, read through
-// /proc/<pid>/mem. It is the scan internal/memscan does in-process, done
-// across the process boundary, and the SEV-SNP kit runs it as root against a
-// guest's QEMU process.
+// /proc/<pid>/mem. The SEV-SNP kit runs it as root against a guest's QEMU
+// process.
+//
+// The root module's internal/memscan is a separate scan, because the two answer
+// different questions. This one reads another process and asks what the host
+// can see, so it reads file mappings too, goes on past a mapping it cannot read
+// and records it in Result.Skipped, and leaves its buffer as it is.
+// internal/memscan reads its own process and asks what residue is left there,
+// so it reads only the mappings that can hold a runtime copy, stops a sweep at
+// the first of them it cannot read, steps over guard pages, and wipes its
+// buffer, which would otherwise be a copy for the next read to find. This
+// module could not import it in any case: it is internal to the root module.
 package hostscan
 
 import (
