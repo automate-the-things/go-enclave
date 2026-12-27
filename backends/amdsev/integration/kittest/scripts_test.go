@@ -88,7 +88,7 @@ func write(t *testing.T, path, body string) {
 }
 
 // checkout is a fake checkout holding script and the lib.sh it sources, for a
-// path that needs stand-ins for the script's neighbours. It returns the root
+// path that needs stand-ins for the scripts beside it. It returns the root
 // and the script's directory.
 func checkout(t *testing.T, script string) (root, dir string) {
 	t.Helper()
@@ -568,7 +568,7 @@ func TestAmdSev_RunStopsAtTheHostRecord(t *testing.T) {
 }
 
 // TestAmdSev_RunMakesTheResultsPathAbsolute runs run.sh with a relative
-// AMDSEV_RESULTS up to step 4, its neighbours, go and sudo replaced by
+// AMDSEV_RESULTS up to step 4, the scripts it calls, go and sudo replaced by
 // stand-ins. Step 4 starts the host test binary from inside the results
 // directory, so the path the binary is handed must be absolute and name it.
 func TestAmdSev_RunMakesTheResultsPathAbsolute(t *testing.T) {
