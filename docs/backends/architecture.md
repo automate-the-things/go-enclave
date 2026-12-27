@@ -657,16 +657,16 @@ readable by the normal-world process and kernel like any memory enclave. The
 | `*Backend` | An `enclave.Backend`, `enclave.Prober` and `enclave.Sweeper` named `arm-trustzone`, rank 2. Its native API is `Random`, `KeyProtector`, `Vault`, `Sweep` and `Close`. |
 | `*VaultBackend` | The `*Backend` with its vault session open, from `Backend.Vault`, `Connector.Connect` or `enclave.As`. It adds `Import`, so it is an `enclave.Importer`. |
 | `Connector` | A value to register by name before connecting. Its `Options` are passed to `Connect`. Its `Connect` returns the `*VaultBackend` when the vault session is open and the `*Backend` otherwise, as an `enclave.Backend`. It is no `Prober`. |
-| handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. |
-| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. |
+| handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. They stay writable: they do not implement `Freezer`. |
+| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. Their `Backend()` is the `*Backend`, not the `*VaultBackend` that imported them; `enclave.As` on it reaches the `*VaultBackend`. |
 | `*KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`, over the TA's SEAL and UNSEAL commands. |
 
 The backend implements `Prober`, so [`Detect`](../backend-detection/architecture.md)
 can select it. Rank 2 places it above secretmem (1) and locked memory (0):
 its random bytes come from the secure world, beyond the reach of this
 process's memory. `*Backend` is a `Sweeper`, but not an `Importer`,
-`Attester` or `Confiner`, so `OpenIn` and `WithBackend` refuse it with a
-`*CapabilityError` ([a missing capability](#a-missing-capability)).
+`Attester` or `Confiner`, so `OpenIn`, and `NewSealer` for a `ModeRootKey`
+sealer given it by `WithBackend`, refuse it with a `*CapabilityError` ([a missing capability](#a-missing-capability)).
 The `*VaultBackend` is an `Importer`.
 
 ### arm-trustzone data flow
