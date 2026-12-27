@@ -25,6 +25,18 @@ func scratch(chunk, needleLen int) []byte {
 	return make([]byte, chunk+needleLen-1)
 }
 
+// find returns the hits of a sweep of maps, without its guard page count.
+func find(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte) ([]string, error) {
+	r, err := sweep(maps, mem, needle, home, buf)
+	return r.Hits, err
+}
+
+// mappingContains reports what mappingScan found, without its guard page count.
+func mappingContains(mem io.ReaderAt, lo, hi uintptr, needle, buf []byte) (bool, error) {
+	found, _, err := mappingScan(mem, lo, hi, needle, buf)
+	return found, err
+}
+
 // TestMappingContainsWipesTheScanBuffer pins the per-mapping wipe. The buffer
 // ends a scan holding whatever it last read; carried into the scan of the
 // mapping the buffer itself lives in, the sweep would find its own copy of the

@@ -40,7 +40,7 @@ var (
 // Find returns the /proc/self/maps lines of every swept mapping (see
 // sweptMapping) that contains needle, excluding the one that contains home.
 // Pass 0 for home to exclude nothing. The scan buffer is wiped after every
-// mapping (see mappingContains).
+// mapping (see mappingScan).
 //
 // It fails closed: a swept mapping it cannot read returns an
 // *UnreadableMappingError (ErrUnreadableMapping), and a sweep that read nothing
@@ -132,13 +132,12 @@ func resweep(readMaps func() (string, error), mem io.ReaderAt, needle []byte, ho
 	return res, nil
 }
 
-// find is Find over a maps listing, reading through buf in overlapping chunks; it fails closed.
-func find(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte) ([]string, error) {
-	r, err := sweep(maps, mem, needle, home, buf)
-	return r.Hits, err
-}
-
-// sweep is find, and also counts the guard pages it skipped.
+// sweep scans the mappings of a maps listing for needle, reading through buf,
+// and returns the lines of those that contain it and the number of guard pages
+// it skipped. It leaves out the mapping that contains home (0 leaves out none),
+// those sweptMapping rejects and the kernel's own (see kernelMapping). It fails
+// closed: it stops at a mapping it cannot read with an *UnreadableMappingError
+// and what it found before it, and returns ErrEmptySweep if it read none.
 func sweep(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte) (Result, error) {
 	var r Result
 	read := 0
@@ -188,14 +187,9 @@ func kernelMapping(path string) bool {
 	return false
 }
 
-// mappingContains reports whether [lo, hi) of mem contains needle, and wipes the part of buf it used.
-func mappingContains(mem io.ReaderAt, lo, hi uintptr, needle, buf []byte) (bool, error) {
-	found, _, err := mappingScan(mem, lo, hi, needle, buf)
-	return found, err
-}
-
-// mappingScan is mappingContains, and also counts the guard pages it skipped
-// before it returned.
+// mappingScan reports whether [lo, hi) of mem contains needle, and how many
+// guard pages it skipped before it returned. It reads through buf in
+// overlapping chunks, and wipes the part of buf it used.
 func mappingScan(mem io.ReaderAt, lo, hi uintptr, needle, buf []byte) (bool, int, error) {
 	used, guards := 0, 0
 	// clear is a memclr of memory buf still references, so it is not elided.
