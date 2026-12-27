@@ -2,6 +2,7 @@
 # A pushed tag starts it; release-on-push.yml dispatches it (workflow_dispatch) on the -alpha tag it writes for a green push to main, which a workflow-token tag cannot start by itself.
 # Consumer builds a throwaway module outside the repository against the tag, and every job checks out the SHA Verify resolved.
 # Publish creates the GitHub release for the tag once every gate job passed (a pre-release for an alpha, beta or rc tag); go-enclave is a library, so the release carries notes only.
+# Gate also builds the SBOM of every module, the root one at the tag's version, and hands them to Publish as the artifact sbom; Publish checks their sums and attaches nothing.
 # A backend module tag backends/<m>/vX.Y.Z runs only Module consumer: make consumer-check for that module at that version.
 # A dispatch on a ref that is no v* or backends/<m>/v* tag runs no job.
 
@@ -138,6 +139,26 @@ jobs:
       - name: make ci-lint
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make ci-lint
+
+      # The image works on a copy of the checkout, so the bundle comes back on
+      # stdout. The tag becomes part of a command line there: refuse any
+      # character a shell or make could read as more than text.
+      - name: make sbom-bundle
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          case $TAG in
+            '' | *[!0-9A-Za-z.+-]*) echo "::error::the tag is empty or has a character outside [0-9A-Za-z.+-]"; exit 1 ;;
+          esac
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make sbom-bundle SBOM_ROOT_VERSION=$TAG >&2 && cat dist/sbom.tar" > "$RUNNER_TEMP/sbom.tar"
+
+      - name: Upload the SBOM bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom.tar
+          if-no-files-found: error
 
       - name: make ci-build
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -297,6 +318,7 @@ jobs:
   # The GitHub release for a root tag, once Verify, Gate, Integration and Consumer
   # all passed. An alpha, beta or rc tag is a pre-release. The notes are the
   # commits since the previous v* tag; there is no binary or image to attach.
+  # The job checks the SBOM bundle Gate uploaded and does not attach it.
   # A release that already exists is left as it is, so a re-run is a no-op.
   publish:
     name: Publish
@@ -316,6 +338,19 @@ jobs:
               *) echo "::error::$r; nothing is published"; exit 1 ;;
             esac
           done
+
+      - name: Download the SBOM bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom
+
+      - name: Check the SBOM bundle's sums
+        run: |
+          mkdir "$RUNNER_TEMP/sbom-files"
+          tar -xf "$RUNNER_TEMP/sbom/sbom.tar" -C "$RUNNER_TEMP/sbom-files"
+          cd "$RUNNER_TEMP/sbom-files"
+          sha256sum -c SHA256SUMS
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

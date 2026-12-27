@@ -149,6 +149,9 @@ $(call raw_bind,$(CI_VARS))
 # before the first $(shell ...) below can expand it on export.
 AMDSEV_GUESTS ?= sev sev-es
 $(call raw_bind,AMDSEV_GUESTS)
+# The version the root module's SBOM records; empty leaves it to cyclonedx-gomod.
+SBOM_ROOT_VERSION ?=
+$(call raw_bind,SBOM_ROOT_VERSION)
 
 # Every GOOS/GOARCH a consumer may build for; 32-bit targets catch uintptr
 # comparisons that do not compile there.
@@ -849,15 +852,20 @@ check-ci-python-suites:
 SBOM_DIR := dist/sbom
 SBOM_MODULES := . $(BACKEND_MODULES) build/ci/buildgates
 
-## sbom: one CycloneDX 1.6 JSON SBOM per Go module (root, backends/*, build/ci/buildgates) into dist/sbom/ (scripts/sbom.sh)
+## sbom: one CycloneDX 1.6 JSON SBOM per Go module (root, backends/*, build/ci/buildgates) into dist/sbom/ (scripts/sbom.sh); SBOM_ROOT_VERSION=vX.Y.Z sets the version the root one records
 .PHONY: sbom
 sbom:
-	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && CYCLONEDX_GOMOD="$$bin" sh scripts/sbom.sh $(SBOM_DIR) $(SBOM_MODULES)
+	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && CYCLONEDX_GOMOD="$$bin" $(if $(value SBOM_ROOT_VERSION),SBOM_ROOT_VERSION="$$SBOM_ROOT_VERSION" )sh scripts/sbom.sh $(SBOM_DIR) $(SBOM_MODULES)
 
 ## licence-check: every dependency's licence, as the SBOMs record it, is on docs/licence-allowlist for its scope (scripts/licence-check.sh)
 .PHONY: licence-check
 licence-check: sbom
 	@sh scripts/licence-check.sh docs/licence-allowlist shipped=$(SBOM_DIR)/root.cdx.json $(foreach m,$(BACKEND_MODULES),shipped=$(SBOM_DIR)/$(subst /,-,$(m)).cdx.json) build-test=$(SBOM_DIR)/build-ci-buildgates.cdx.json
+
+## sbom-bundle: licence-check, then SHA256SUMS over the SBOMs and both packed into dist/sbom.tar, reproducibly (scripts/sbom-bundle.sh)
+.PHONY: sbom-bundle
+sbom-bundle: licence-check
+	@sh scripts/sbom-bundle.sh $(SBOM_DIR) dist/sbom.tar
 
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint

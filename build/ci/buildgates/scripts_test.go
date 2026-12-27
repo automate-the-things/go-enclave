@@ -2245,6 +2245,144 @@ func requireNoMarkers(t *testing.T, marker, context, out string) {
 	}
 }
 
+// TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish reads release.yml: the
+// gate job builds the SBOM bundle for the tag in the toolchain image and
+// uploads it, the publish job downloads it and checks its sums, and no job
+// attaches a file to the release. The two scripts also run here, against a
+// stand-in image runner and against a good and a tampered bundle.
+func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
+	wf := loadReleaseWorkflow(t)
+	find := func(job, what string, match func(releaseStep) bool) (int, releaseStep) {
+		t.Helper()
+		found := -1
+		steps := wf.Jobs[job].Steps
+		for i, step := range steps {
+			if !match(step) {
+				continue
+			}
+			if found >= 0 {
+				t.Fatalf("release.yml job %s has two steps that %s", job, what)
+			}
+			found = i
+		}
+		if found < 0 {
+			t.Fatalf("release.yml job %s has no step that %s", job, what)
+		}
+		return found, steps[found]
+	}
+	runStep := func(dir string, env map[string]string, script string) (string, error) {
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Dir = dir
+		cmd.Env = layerEnv(os.Environ(), env)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	bundleAt, bundle := find("gate", "runs make sbom-bundle", func(s releaseStep) bool { return strings.Contains(s.Run, "make sbom-bundle") })
+	if got, want := bundle.Env["TAG"], "${{ needs.verify.outputs.tag }}"; got != want {
+		t.Errorf("the bundle step's TAG is %q, want %q", got, want)
+	}
+	if strings.Contains(bundle.Run, "${{") {
+		t.Errorf("the bundle step's script holds an expression:\n%s", bundle.Run)
+	}
+	uploadAt, upload := find("gate", "uploads an artifact", func(s releaseStep) bool { return strings.HasPrefix(s.Uses, "actions/upload-artifact@") })
+	if uploadAt <= bundleAt {
+		t.Error("the gate job uploads the bundle before it builds it")
+	}
+	if upload.With["name"] != "sbom" || upload.With["path"] != "${{ runner.temp }}/sbom.tar" || upload.With["if-no-files-found"] != "error" {
+		t.Errorf("the gate job's upload is %v, want sbom.tar as sbom, and an error without it", upload.With)
+	}
+	tagCommand := regexp.MustCompile(`\bgit\b[^\n]*\b(tag|fetch)\b`)
+	for i, step := range wf.Jobs["gate"].Steps {
+		if tagCommand.MatchString(step.Run) {
+			t.Errorf("gate step %d creates or fetches a tag:\n%s", i, step.Run)
+		}
+		for _, key := range []string{"fetch-depth", "fetch-tags"} {
+			if v, set := step.With[key]; set {
+				t.Errorf("gate step %d sets %s: %s", i, key, v)
+			}
+		}
+	}
+
+	// The step's script, with a stand-in for in-toolchain-image.sh that
+	// records its arguments and prints the bundle.
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, filepath.Join(work, "scripts", "in-toolchain-image.sh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\necho the bundle\n"))
+	calls := filepath.Join(work, "calls")
+	stepEnv := func(tag string) map[string]string {
+		return map[string]string{"TOOLCHAIN_IMAGE": "the-image", "RUNNER_TEMP": work, "TAG": tag}
+	}
+	marker := t.TempDir()
+	for _, tag := range append(hostileValues(marker), "", "v1.2.3 x", "backends/tpm/v1.2.3") {
+		out, err := runStep(work, stepEnv(tag), bundle.Run)
+		requireNoMarkers(t, marker, fmt.Sprintf("the bundle step with TAG=%q", tag), out)
+		if err == nil {
+			t.Errorf("the bundle step accepted TAG=%q:\n%s", tag, out)
+		}
+		if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the bundle step reached the toolchain image with TAG=%q (stat: %v)", tag, err)
+		}
+	}
+	if out, err := runStep(work, stepEnv("v1.2.3-alpha"), bundle.Run); err != nil {
+		t.Fatalf("the bundle step refused v1.2.3-alpha: %v\n%s", err, out)
+	}
+	if got, want := readFile(t, calls), "the-image\nmake sbom-bundle SBOM_ROOT_VERSION=v1.2.3-alpha >&2 && cat dist/sbom.tar\n"; got != want {
+		t.Errorf("in-toolchain-image.sh was called with\n%s\nwant\n%s", got, want)
+	}
+	if got := readFile(t, filepath.Join(work, "sbom.tar")); got != "the bundle\n" {
+		t.Errorf("the bundle step wrote %q to sbom.tar", got)
+	}
+
+	stageAt, _ := find("publish", "checks the stages", func(s releaseStep) bool { return s.Env["RESULTS"] != "" })
+	downloadAt, download := find("publish", "downloads an artifact", func(s releaseStep) bool { return strings.HasPrefix(s.Uses, "actions/download-artifact@") })
+	sumsAt, sums := find("publish", "runs sha256sum -c", func(s releaseStep) bool { return strings.Contains(s.Run, "sha256sum -c") })
+	createAt, _ := find("publish", "creates the release", func(s releaseStep) bool { return strings.Contains(s.Run, "gh release create") })
+	if stageAt >= downloadAt || downloadAt >= sumsAt || sumsAt >= createAt {
+		t.Errorf("publish checks the stages, downloads, checks the sums and creates the release at steps %d, %d, %d, %d; want that order", stageAt, downloadAt, sumsAt, createAt)
+	}
+	if download.With["name"] != "sbom" || download.With["path"] != "${{ runner.temp }}/sbom" {
+		t.Errorf("publish downloads %v, want sbom into the runner's sbom directory", download.With)
+	}
+	sboms := writeTree(t, map[string]string{"root.cdx.json": minimalSBOM})
+	good := filepath.Join(t.TempDir(), "sbom.tar")
+	bundleSBOMs(t, sboms, good)
+	if err := os.WriteFile(filepath.Join(sboms, "root.cdx.json"), []byte(minimalSBOM+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tampered := filepath.Join(t.TempDir(), "sbom.tar")
+	if out, err := exec.Command("tar", "-cf", tampered, "-C", sboms, "SHA256SUMS", "root.cdx.json").CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v\n%s", err, out)
+	}
+	for tarball, want := range map[string]bool{good: true, tampered: false} {
+		temp := writeTree(t, map[string]string{"sbom/sbom.tar": readFile(t, tarball)})
+		if out, err := runStep(t.TempDir(), map[string]string{"RUNNER_TEMP": temp}, sums.Run); (err == nil) != want {
+			t.Errorf("the publish check of %s: %v, want success %v\n%s", tarball, err, want, out)
+		}
+	}
+
+	for name, job := range wf.Jobs {
+		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release upload") {
+				t.Errorf("%s step %d runs gh release upload", name, i)
+			}
+			if !strings.Contains(step.Run, "gh release create") {
+				continue
+			}
+			for _, line := range strings.Split(step.Run, "\n") {
+				if strings.Contains(line, "gh release create") && strings.TrimSpace(line) != `if ! gh release create "$TAG" "${flags[@]}"; then` {
+					t.Errorf("%s step %d passes gh release create more than the tag and its flags: %s", name, i, line)
+				}
+			}
+			if strings.Contains(step.Run, "sbom") || strings.Contains(step.Run, "SHA256SUMS") {
+				t.Errorf("%s step %d creates the release and names the SBOMs:\n%s", name, i, step.Run)
+			}
+		}
+	}
+}
+
 // TestScriptsMakeEntryPoints_TreatHostileValuesAsData drives every make target
 // that takes an externally controlled value, with each hostile value, both as
 // a make command-line assignment and through the environment. Nothing may
@@ -2271,6 +2409,7 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 		{"release-tag VERSION", "release-tag", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-tree-check TAG", "release-tree-check", "TAG", map[string]string{"REF": "main"}, false, ""},
 		{"release-tree-check REF", "release-tree-check", "REF", map[string]string{"TAG": "v0.0.1"}, false, ""},
+		{"sbom SBOM_ROOT_VERSION", "sbom", "SBOM_ROOT_VERSION", nil, false, ""},
 		{"lint-scripts TOOL_INSTALL", "lint-scripts", "TOOL_INSTALL", nil, false, ""},
 		// `coverage` checks the floor before the suite runs, so a refused value
 		// costs nothing.
