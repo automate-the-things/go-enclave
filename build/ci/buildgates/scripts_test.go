@@ -1521,6 +1521,11 @@ func TestScriptsRelease_ChecksTheVersionBeforeWritingAnything(t *testing.T) {
 			t.Fatalf("release.sh runs %q before the version check:\n%s", write, script)
 		}
 	}
+	// The previous release's golden blobs are checked before the first write.
+	blobs := strings.Index(script, `"$here/golden-blobs-check.sh"`)
+	if blobs < 0 || blobs > strings.Index(script, `"$here/changelog-assemble.sh"`) {
+		t.Fatalf("release.sh does not run golden-blobs-check.sh before changelog-assemble.sh:\n%s", script)
+	}
 }
 
 // releaseRepo is a scratch repository on main for scripts/release.sh: a dev
@@ -2137,6 +2142,7 @@ func TestScriptsRelease_CandidatesFollowOneAnother(t *testing.T) {
 	r.git(r.dir, "add", "-A")
 	r.git(r.dir, "commit", "-q", "-m", "fix")
 	r.git(r.dir, "push", "-q", "dev", "main")
+	r.recordGoldenBlobs("v1.5.0-rc.1")
 	r.cut("candidate", "v1.5.0-rc.2")
 	if got := r.git(r.bare, "tag", "-l"); got != "v1.5.0-rc.1\nv1.5.0-rc.2" {
 		t.Fatalf("dev holds tags %q", got)

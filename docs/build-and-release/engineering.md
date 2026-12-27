@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -249,6 +249,10 @@ Before it writes anything, it refuses:
 - any branch but `main`, and a local `main` that is not `dev`'s `main` as just fetched;
 - a tag, or a branch `release/<version>`, that exists locally or on `dev`; an unreachable `dev` refuses too;
 - a version that does not move forward (`release-version-check.sh`);
+- a previous release (the version in `VERSION`) with no golden sealed blobs in
+  `testdata/golden-blobs/` (`golden-blobs-check.sh`). A previous version that
+  was never tagged on `dev` shipped nothing and is passed over; see
+  [Golden sealed blobs](../public-surface-stability/engineering.md#golden-sealed-blobs);
 - a dirty tree.
 
 It does not read `main`'s `CI Gate` (see [the rule](#the-ci-gate-rule)).
@@ -1009,7 +1013,7 @@ rules.
 | `coverage-gate.sh`, `test-runtimesecret.sh` | The coverage floor; the unit tests under `GOEXPERIMENT=runtimesecret` |
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
-| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `golden-blobs-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `release-tree-check.sh`, `consumer-check.sh`, `golden-blobs.sh` | The [post-tag targets](#post-tag-targets) |
