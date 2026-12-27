@@ -1011,10 +1011,11 @@ guest; until it has a host, `backendtest` inside an SNP guest is unproven
   requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
   allocator `New` was given returns, each wrapped so that its `Backend()` is
-  this backend; the backend makes handles only through `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
-  guest root read the process's memory as they would outside a confidential
-  VM. What the backend adds is the claim, which a caller can require with
-  a type assertion to `enclave.Confiner`.
+  this backend; the backend makes handles only through `Import`. SNP adds
+  nothing per handle inside the guest: the guest kernel and guest root read the
+  process's memory as they would outside a confidential VM. What the backend
+  adds is the claim, which a caller can require with a type assertion to
+  `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no SNP guest interface exists, and `New` refuses as it
@@ -1103,10 +1104,11 @@ waits for a host with Intel TDX, and until then the unit tests run.
   fixed for the backend's life and never blocks, as `Confiner` requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
   allocator `New` was given returns, each wrapped so that its `Backend()` is
-  this backend; the backend makes handles only through `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
-  guest root read the process's memory as they would outside a confidential
-  VM. What the backend adds is the claim, which a caller can require with
-  a type assertion to `enclave.Confiner`.
+  this backend; the backend makes handles only through `Import`. TDX adds
+  nothing per handle inside the TD: the guest kernel and guest root read the
+  process's memory as they would outside a confidential VM. What the backend
+  adds is the claim, which a caller can require with a type assertion to
+  `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no TDX guest device exists, and `New` refuses as it does
