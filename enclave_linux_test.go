@@ -158,8 +158,8 @@ func TestNewMemory_LockedMemoryExhausted(t *testing.T) {
 func lockedMemoryExhaustionChild(t *testing.T) {
 	t.Helper()
 
-	// One page is below what a single guarded allocation needs, so the very
-	// first lock attempt fails.
+	// The ceiling has room for one locked page at most, so an allocation in
+	// the loop below fails.
 	setCeiling, _ := injectMemlockCeiling(t)
 	setCeiling(uint64(os.Getpagesize()))
 
@@ -185,7 +185,7 @@ func lockedMemoryExhaustionChild(t *testing.T) {
 	}
 	t.Log(faultConfirmed)
 
-	// The constructor wipes its argument before every return, failure included.
+	// The constructor wipes its argument on this failure too.
 	for i, b := range failedSource {
 		if b != 0 {
 			t.Fatalf("source[%d] = %#x after %v, want the slice wiped", i, b, lastErr)
@@ -251,7 +251,7 @@ func foreignFailureChild(t *testing.T) {
 
 	const material = "server-private-key-material"
 
-	// Allocated before the ceiling; nothing below touches it.
+	// Allocated before the ceiling; the code below only reads it.
 	a, err := newMemory([]byte(material))
 	if err != nil {
 		t.Fatalf("could not allocate the enclave under test before any ceiling was injected: %v", err)
@@ -414,7 +414,8 @@ const (
 	sizedReservationReleased = "NewSized released its reservation on a lock failure"
 )
 
-// TestAllocator_NewSized_RefusalNeverAttemptsMapping pins that admission decides before any memory is mapped.
+// TestAllocator_NewSized_RefusalNeverAttemptsMapping pins that admission refuses an over-budget request
+// that the kernel would refuse to lock.
 func TestAllocator_NewSized_RefusalNeverAttemptsMapping(t *testing.T) {
 	if os.Getenv(sizedAdmissionMarker) == "1" {
 		sizedAdmissionChild(t)
@@ -691,7 +692,7 @@ func TestMemory_FreezeIsWhatPutsMaterialOnTheFallbackPath(t *testing.T) {
 				return prevUnmap(b)
 			})
 
-			// L1: only the frozen arm skipped the wipe, so only it reports one.
+			// Only the frozen arm skipped the wipe, so only it reports one.
 			rerr := e.m.release()
 			if got := errors.Is(rerr, ErrReleasedWithoutWipe); got != tc.wantResidual {
 				t.Fatalf("release = %v: matches ErrReleasedWithoutWipe = %v, want %v", rerr, got, tc.wantResidual)
