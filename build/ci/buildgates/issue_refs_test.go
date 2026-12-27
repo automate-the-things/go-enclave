@@ -19,15 +19,16 @@ import (
 	"testing"
 )
 
-// shippedSourceDirs are the published packages whose comments render on
-// pkg.go.dev, relative to the repository root. Not recursive.
+// shippedSourceDirs are the package directories the gate reads, relative to the
+// repository root. Not recursive: backendtest and the backends/ modules are
+// published too, and are not read.
 var shippedSourceDirs = []string{".", "providertest"}
 
 // issueRefPattern matches a tracker citation: a bare "#123" (not "PKCS#11"),
 // "go-enclave#123", or an issue/pull URL path.
 var issueRefPattern = regexp.MustCompile(`(^|[^\w#])#[0-9]+\b|go-enclave#[0-9]+|/(issues|pulls?)/[0-9]+`)
 
-// issueRefsIn returns "line: text" for every comment line in src that cites
+// issueRefsIn returns "text (line N)" for every comment line in src that cites
 // the issue tracker.
 func issueRefsIn(t *testing.T, name string, src []byte) []string {
 	t.Helper()
@@ -50,8 +51,8 @@ func issueRefsIn(t *testing.T, name string, src []byte) []string {
 	return hits
 }
 
-// TestShippedSourceCitesNoIssues pins that comments in the published,
-// non-test Go files carry no issue or pull-request references: history belongs
+// TestShippedSourceCitesNoIssues pins that comments in the non-test Go files of
+// shippedSourceDirs carry no issue or pull-request references: history belongs
 // in commits and CHANGELOG.md, rationale in docs/.
 func TestShippedSourceCitesNoIssues(t *testing.T) {
 	root := repoRoot(t)
