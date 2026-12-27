@@ -179,6 +179,32 @@ func TestScriptsMakefile_T3bContract(t *testing.T) {
 	}
 }
 
+// TestScriptsMakefile_CiLintRunsEveryLintGate fails when ci-lint, the release
+// gate's one lint step, does not run lint-gates, or lists a gate of its own
+// beside it: a second list falls behind the first.
+func TestScriptsMakefile_CiLintRunsEveryLintGate(t *testing.T) {
+	mk := readRepoFile(t, "Makefile")
+	ciLint, _, ok := makeRule(mk, "ci-lint")
+	if !ok {
+		t.Fatal("Makefile defines no ci-lint")
+	}
+	gates, _, ok := makeRule(mk, "lint-gates")
+	if !ok {
+		t.Fatal("Makefile defines no lint-gates")
+	}
+	if len(gates) < 10 {
+		t.Fatalf("lint-gates has %d prerequisites, want at least 10: %q", len(gates), gates)
+	}
+	if !slices.Contains(ciLint, "lint-gates") {
+		t.Errorf("ci-lint does not run lint-gates: %q", ciLint)
+	}
+	for _, gate := range gates {
+		if slices.Contains(ciLint, gate) {
+			t.Errorf("ci-lint lists %s, which lint-gates runs", gate)
+		}
+	}
+}
+
 // gosecUnscanned names the trees `make gosec` skips: test/, which is never
 // shipped, and the nested modules, which gosec from v2.30.0 walks into from
 // `./...` where go list does not.
