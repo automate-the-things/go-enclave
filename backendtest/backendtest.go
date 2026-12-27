@@ -387,7 +387,10 @@ func checkDestroy(r *report, property, who string, h enclave.Handle) {
 	judgeDestroy(r, property, who, h, destroy(h))
 }
 
-// judgeDestroy fails property unless err is an outcome the Destroy contract allows.
+// judgeDestroy fails property unless err, the outcome of destroy, is one the
+// suite accepts. A nil error needs a dead handle. ErrLockedMemoryUnavailable
+// was retried and fails when every attempt returned it. Any other error passes
+// only when the handle is dead.
 func judgeDestroy(r *report, property, who string, h enclave.Handle, err error) {
 	switch {
 	case err == nil && h.IsAlive():
@@ -758,6 +761,17 @@ func operations(ctx context.Context, b enclave.Backend, h enclave.Handle, materi
 		}
 	}
 	return ops
+}
+
+// recovered runs fn and returns its error, or its panic as a *panicError. The
+// checks call it in the goroutines they start.
+func recovered(fn func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = &panicError{value: p}
+		}
+	}()
+	return fn()
 }
 
 // exercise runs ops in a worker goroutine, recovering a panic as a *panicError.

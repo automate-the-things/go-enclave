@@ -249,8 +249,8 @@ func (e *nilHandleError) Error() string {
 	return fmt.Sprintf("%s returned a nil handle (%T) with a nil error; a handle factory returns a live handle or an error", e.step, e.handle)
 }
 
-// panicError carries a panic out of a concurrency worker to the check, which
-// reports it as panic safety.
+// panicError carries a panic out of a goroutine a check started to the check,
+// which reports it as panic safety.
 type panicError struct{ value any }
 
 func (e *panicError) Error() string {

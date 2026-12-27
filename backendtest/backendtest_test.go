@@ -208,6 +208,8 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		{name: "panic", property: "panic safety", detail: "fake: ConfinesProcess", cfg: fakeConfig(faults{panicConfine: true})},
 		{name: "Probe panics", property: "panic safety", detail: "fake: Probe", cfg: fakeConfig(faults{panicProbe: true})},
 		{name: "panic under concurrent use only", property: "panic safety", detail: "fake: WithBytes under concurrent use", cfg: fakeConfig(faults{panicConcurrent: true})},
+		{name: "Sweep panics with a borrow open", property: "panic safety", detail: "fake: Sweep with a borrow open", cfg: fakeConfig(faults{panicSweepHeld: true})},
+		{name: "WithBytes panics after a Sweep with the borrow open", property: "panic safety", detail: "fake: WithBytes after a Sweep with the borrow open", cfg: fakeConfig(faults{panicSweptBorrow: true})},
 		{name: "Name changes", property: "backend identity", detail: "Name changed from", cfg: fakeConfig(faults{unstableName: true})},
 		{name: "Backend is nil", property: "handle lifecycle", detail: "Backend returned nil", also: []PropertyError{
 			{Property: "handle lifecycle", Detail: "Backend changed"},

@@ -1,6 +1,6 @@
 # Provider conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -20,7 +20,7 @@ Package `providertest` (import path `github.com/jeremyhahn/go-enclave/providerte
 | `Config.Logf func(format string, args ...any)` | Receives what was measured, skipped and why. Pass `t.Logf`; nil discards the notes. |
 | `ErrInvalidConfig` / `*ConfigError{Field, Reason}` | `cfg` cannot be run (`New` nil, `Modes` empty or invalid, `PublicKey` or `Forge` without `ModePerOperation`); no provider was tested. Returned bare, not in a `*FindingsError`. |
 | `ErrAborted` / `*AbortedError{Cause}` | `ctx` ended before the run finished; unwraps to `ctx.Err()` and renders as `ErrAborted`'s text, `": "` and `Cause`. Never a pass. |
-| `ErrNotMeasured` / `*NotMeasuredError{Property, Reason}` | A property could not be measured (residue sweep off Linux, without locked memory, or blind; a `PublicKey` provider without `Forge`) and `cfg` did not accept that. Neither a pass nor a provider defect. |
+| `ErrNotMeasured` / `*NotMeasuredError{Property, Reason}` | A property could not be measured (residue sweep off Linux, without locked memory, or blind; a `PublicKey` provider without `Forge`; an `UnsealRoot` check whose locked destinations this host could not allocate) and `cfg` did not accept that, which it cannot for the `UnsealRoot` destinations. Neither a pass nor a provider defect. |
 | `*PropertyError{Property, Detail}` | One failed assertion; several can share a `Property`. Walk them via `FindingsError.Findings`. |
 | `*FindingsError{Findings}` | What `TestProvider` returns when the run found anything: every `*PropertyError`, `*NotMeasuredError` and `*AbortedError`, in order. `errors.Is`/`errors.As` reach each through `Unwrap() []error`. |
 
@@ -151,7 +151,9 @@ own goroutine once the provider returns, never under a running provider.
 5. **Fail closed when unmeasured.** A residue sweep that cannot run (non-Linux,
    no locked memory, blind control) returns `ErrNotMeasured`, never `nil`,
    unless `Config.SkipResidueSweep` records why that is accepted; so does a
-   `PublicKey` provider without `Forge`, unless `Config.SkipForgery` does.
+   `PublicKey` provider without `Forge`, unless `Config.SkipForgery` does. An
+   `UnsealRoot` check whose locked destinations this host could not allocate
+   returns it too, and no `Config` field accepts that.
 6. **A provider panic is not a finding.** The suite recovers no panic, so one in
    a provider call ends the test process. A caller can recover it only when the
    call ran on the caller's goroutine, not in the concurrency or ended-context
@@ -164,8 +166,8 @@ own goroutine once the provider returns, never under a running provider.
 | `nil` | Every property was measured and held, except those `cfg` relaxed | Read `Logf` output for what was relaxed. |
 | matches `ErrInvalidConfig` | `New` nil, `Modes` empty or invalid, `PublicKey` or `Forge` without `ModePerOperation` | Fix the test harness. |
 | matches `ErrAborted` | Run incomplete | Re-run with a longer deadline; inspect any `*PropertyError` among the findings. |
-| matches `ErrNotMeasured` | A property could not be measured | Run on Linux with locked memory, or set `SkipResidueSweep` with the reason it is acceptable; for a `PublicKey` provider set `Forge`, or `SkipForgery` with the reason; inspect any `*PropertyError` among the findings. |
-| `*PropertyError`s in the `*FindingsError` | Provider violates the seam. The `RootUnsealer` checks also report a locked destination they could not allocate this way ("allocating locked destinations for the root", or "a locked destination"): raise `RLIMIT_MEMLOCK` to room for four locked pages beyond what the provider holds before blaming the provider. | Fix the provider. |
+| matches `ErrNotMeasured` | A property could not be measured | Run on Linux with locked memory, or set `SkipResidueSweep` with the reason it is acceptable; for a `PublicKey` provider set `Forge`, or `SkipForgery` with the reason. An `UnsealRoot` check whose locked destinations this host could not allocate (up to four locked pages of data at once) is accepted by no `Config` field: raise `RLIMIT_MEMLOCK`. Inspect any `*PropertyError` among the findings. |
+| `*PropertyError`s in the `*FindingsError` | Provider violates the seam. | Fix the provider. |
 
 Every sentinel and error type is declared in
 [errors.go](../../providertest/errors.go). `AbortedError` matches its sentinel
@@ -191,7 +193,8 @@ before any provider runs, that each `KeyProtector` and `RootUnsealer` fault,
 a forged blob, an `Unprotect` that changes or spends the blob, and a missing
 provider or seam is reported, that an ended run
 context aborts the run without also reporting the unmeasured sweep, and that
-locked memory too short for the residue sweep is reported as not measured.
+locked memory too short for the residue sweep or for the root checks'
+destinations is reported as not measured.
 
 ## Observability
 
