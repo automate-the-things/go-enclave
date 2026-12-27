@@ -1,5 +1,7 @@
-# The AMD SEV hardware jobs: the amd-sev tests on self-hosted runners whose
-# hosts are AMD EPYC with SEV enabled in firmware and in kvm_amd.
+# The amd-sev jobs, four in all. Two hardware jobs run the amd-sev tests on
+# self-hosted runners whose hosts are AMD EPYC with SEV enabled in firmware and
+# in kvm_amd. Two hosted jobs carry the cloud acceptance, the same conformance
+# in a provider's SEV-SNP guest.
 #
 # amd-sev runs the SEV and SEV-ES guests (AMDSEV_GUESTS "sev sev-es") on the
 # runner labelled amd-sev. That host has no SEV-SNP, and this job runs no SNP
@@ -12,7 +14,7 @@
 # AMD_SEV_SNP_RUNNER is 'online'; until then the SNP row's hardware acceptance
 # stays open.
 #
-# Each job runs make integration-test-amd-sev for the guests AMDSEV_GUESTS
+# Each hardware job runs make integration-test-amd-sev for the guests AMDSEV_GUESTS
 # lists: it records the host (CPU family and model, SEV firmware API version,
 # host kernel, QEMU and OVMF versions), builds the guest kit from pinned inputs
 # (scripts/amd-sev-snp/pins.sh, each by version and sha256), boots a fresh
@@ -25,10 +27,23 @@
 # is 'online' while that hardware runner is registered; unset, the job does
 # not start, so no run waits on a runner that is not there.
 #
-# Neither job is a need of CI Gate: one hardware host must not hold every pull
+# amd-sev-snp-cloud-config reads the repository variables AMD_SEV_CLOUD_ACCOUNT
+# and AMD_SEV_CLOUD_COST_CEILING (scripts/amd-sev-snp/cloud-config.sh). With
+# neither set it says in a notice and in the job summary that the cloud
+# acceptance did not run; with one set it fails. amd-sev-snp-cloud runs only
+# when both are set, and until a provider is supported it then fails
+# (scripts/amd-sev-snp/cloud-run.sh). A skipped amd-sev-snp-cloud is not a
+# pass: the cloud acceptance stays open.
+#
+# This workflow cancels superseded runs. The job that first starts a paid guest
+# therefore needs a concurrency group of its own without cancellation, a step
+# under always() that removes the guest, and an expiry the provider itself
+# enforces.
+#
+# No job here is a need of CI Gate: one hardware host must not hold every pull
 # request. They run on dispatch, on a push to main, and on a pull request from
-# this repository that touches the backend, the kit or its tests; a fork's head
-# never reaches a hardware runner.
+# this repository that touches the backend, the kit or its tests; a fork's pull
+# request runs no job here.
 name: AMD SEV hardware
 
 on:
@@ -143,3 +158,38 @@ jobs:
             cat -- "$f"
             echo "::endgroup::"
           done
+
+  amd-sev-snp-cloud-config:
+    name: SEV-SNP provider guest configuration
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [ubuntu-latest]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.config.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Decide whether the provider guest runs
+        id: config
+        env:
+          AMD_SEV_CLOUD_ACCOUNT: ${{ vars.AMD_SEV_CLOUD_ACCOUNT }}
+          AMD_SEV_CLOUD_COST_CEILING: ${{ vars.AMD_SEV_CLOUD_COST_CEILING }}
+        run: sh scripts/amd-sev-snp/cloud-config.sh
+
+  amd-sev-snp-cloud:
+    name: SEV-SNP provider guest
+    needs: amd-sev-snp-cloud-config
+    if: ${{ needs.amd-sev-snp-cloud-config.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [ubuntu-latest]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: SEV-SNP provider guest tests
+        run: make integration-test-amd-sev-cloud

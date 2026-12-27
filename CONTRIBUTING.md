@@ -143,6 +143,7 @@ fixture image, and the amd-sev target on an AMD SEV host.
 | `make integration-test-tpm` | `providertest` against the TPM provider on a throwaway `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | `backendtest` and `providertest` against the arm-trustzone backend, in the guest of the pinned OP-TEE fixture image (`make optee-fixture-image` prints it) |
 | `make integration-test-amd-sev` | The `amdsev`-tagged `TestAmdSev_` tests of `backends/amdsev/integration`, as root on an AMD EPYC host with SEV: a fresh guest per mode `AMDSEV_GUESTS` lists (`sev`, `sev-es`, `snp`; default `sev sev-es`) and a plain KVM control, with the host refusal and a scan of each guest's QEMU memory for its needle. A listed mode the host cannot run fails the run |
+| `make integration-test-amd-sev-cloud` | The amd-sev-snp conformance (`TestAmdSev_CloudGuestConformance`) in a cloud provider's SEV-SNP guest. No provider is supported yet, so it fails saying so |
 
 Every integration test is named with its feature's prefix, such as
 `TestSealing_` or `TestLinuxSecretmem_`, and `scripts/features.map` maps each

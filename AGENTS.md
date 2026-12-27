@@ -24,6 +24,7 @@ rules.
 | `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
 | `make integration-test-amd-sev` | The `amdsev` backend's hardware run, as root on an AMD SEV host: a guest per mode in `AMDSEV_GUESTS` (default `sev sev-es`) and a plain KVM control |
+| `make integration-test-amd-sev-cloud` | The `amdsev` backend's conformance in a cloud provider's SEV-SNP guest; it fails until a provider is supported |
 | `make verify-pr` | The checks a branch passes before its PR opens, on what it changes against `VERIFY_BASE` (default `main`) |
 | `make ci-fast` / `make ci` | The full gate without Docker / with Docker |
 | `make docker-run CMD='make test'` | Any target in the pinned toolchain image, offline |
