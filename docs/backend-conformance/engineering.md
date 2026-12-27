@@ -31,7 +31,7 @@ The suite holds a backend to the contract in
 
 | Field | Contract |
 |---|---|
-| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it once, or once for each `HandleCase` it covers, so it must tolerate repeated calls. A nil backend, typed nil included, is a finding. |
+| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it one or more times, often for each `HandleCase` it covers, so it must tolerate repeated calls. The suite does not close or release a backend. A nil backend, typed nil included, is a finding. |
 | `BackendCapabilities []enclave.Capability` | Exactly what the backend itself claims: `CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityAttest`, `CapabilityProbe`. |
 | `Handles []HandleCase` | Required, at least one. |
 | `SkipResidueSweep string` | If set, the residue sweep does not run and the reason goes to `Logf`; it is not a `*NotMeasuredError`. |
@@ -104,8 +104,8 @@ Each bold name is the `Property` of the `*PropertyError` the check reports;
 the `Property` of backend identity, backend capabilities are exact, handle
 capabilities are exact, handle lifecycle, concurrent use and residue is in
 lower case. A check that panics is reported as **panic safety**, including a
-panic in any goroutine a check starts, so the suite never panics on a backend's
-panic.
+panic in any goroutine a check starts. A panic in a goroutine the backend
+starts itself cannot be recovered and ends the test process.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
    empty; case names are non-empty and unique; each case sets exactly one of
@@ -123,7 +123,9 @@ panic.
 4. **Handle lifecycle**, for every case. Making the handle succeeds (an
    imported case needs a backend that is an `Importer`) and returns a non-nil
    handle whose dynamic type is a pointer. `Backend()` is non-nil and is the
-   backend under test (by `As`), before and after `Destroy`. A new handle is
+   backend under test, before and after `Destroy`: the same value, or one that
+   `enclave.As` finds it in; a backend whose type is not comparable is matched
+   by `Name`. A new handle is
    alive with a positive `Size`, and an imported one is the material's size.
    After `Destroy` twice, `IsAlive` is false and `Size` is 0. The handle
    must be dead after `Destroy` returned nil or any error but one: a `Destroy`
@@ -191,7 +193,7 @@ panic.
      requires (`IsAlive`, `Size` and every error-returning method), and a
      second `Sweep` returns 0 and nil again. With a `ByteAccess` handle's
      borrow held open, `Sweep` under a nil and an ended `ctx` returns within
-     the bound, counts the held handle, leaves its material intact, and a
+     2 seconds, counts the held handle, leaves its material intact, and a
      later `Sweep` destroys it. When no case claims `CapabilityBytes` there is
    no borrow to hold: that probe does not run, and the suite leaves a note on
    `Logf` instead of a finding.
@@ -215,7 +217,9 @@ panic.
    state of item 4, `IsAlive`, `Size` and `Backend` apart from the
    error-returning methods. Run it under `-race`.
 7. **Residue** (Linux, [internal/memscan](../../internal/memscan/memscan_linux.go)),
-   for every case that claims `ByteAccess`. A locked copy of the material is
+   for every case that claims `CapabilityBytes`. A sweep reads the process's
+   readable mappings except a read-only view of a file on disk, the kernel's
+   `[vvar]`, `[vvar_vclock]` and `[vsyscall]`, and guard pages. A locked copy of the material is
    the needle. A control sweep with the handle alive must find the material
    outside the needle. After `Destroy`, a second sweep must find it nowhere. A
    backend that claims `CapabilitySweep` is measured again on a fresh handle
@@ -268,7 +272,7 @@ comparison and has its constants checked only.
 
 Linear in the number of cases: each case builds a handful of handles per
 check, plus 32 goroutines for the concurrency check and two scans of the
-process's readable mappings per residue measurement, one with the handle alive
+process's memory (item 7) per residue measurement, one with the handle alive
 and one after it ends. The concurrency check
 holds one borrow open for at most 20 ms per case.
 
@@ -278,8 +282,9 @@ None beyond `Config`. The suite persists nothing.
 
 ## Test strategy
 
-`backendtest/backendtest_test.go` runs the suite against the `Allocator` (the
-locked-memory backend) and against well-behaved fakes, and drives the invalid
+`backendtest/example_test.go` runs the suite against the locked-memory
+backend, which must pass. `backendtest/backendtest_test.go` runs it against
+well-behaved fakes, and drives the invalid
 config, unchecked capability, aborted run and residue paths.
 `backendtest/fake_test.go` holds a deliberately broken fake for each check, and
 the check must catch it;
@@ -296,6 +301,11 @@ re-executed child, the check neither installs the process allocator nor hides
 a `New` that does. `residue_test.go` proves the residue check plants no copy
 of the material of its own, and `guardpages_test.go` that its note reports
 the kernel guard pages each sweep skipped.
+`import_purpose_test.go` runs backends that import only some purposes, which
+pass. `secretmem_linux_test.go` runs the suite against the `memfd_secret`
+backend, with the residue sweep waived because `/proc/self/mem` cannot read its
+pages, and `secretmem_unsupported_test.go` checks that the constructor refuses
+where the platform has no such backend.
 `frozenhead_unix_test.go` and `frozenhead_windows_test.go` are the
 per-platform probes of a frozen mapping's first page. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
 runs them and `make coverage-backendtest` holds the package to the coverage
