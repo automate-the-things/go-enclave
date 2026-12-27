@@ -399,8 +399,8 @@ func TestSealing_SealerRotatesKEKGenerationsUnderRealLockedMemory(t *testing.T) 
 			t.Fatalf("NewSealer: %v", err)
 		}
 
-		// One generation's worth first, to measure the steady footprint: the
-		// wrapping key and one KEK.
+		// One value first, to measure the steady footprint: the wrapping key,
+		// one KEK and the provider's own root.
 		first := newNeedle(t)
 		v0 := sealNeedle(t, ctx, s, first)
 		defer v0.Destroy()
@@ -1050,7 +1050,8 @@ func requireContextFailure(t *testing.T, what string, err, sentinel, ctxErr erro
 	}
 }
 
-// forEach runs fn(0..n-1) on workers goroutines and fails on the first error.
+// forEach runs fn(0..n-1) on workers goroutines and, once every call has
+// returned, fails if any of them did.
 func forEach(t *testing.T, n, workers int, fn func(i int) error) {
 	t.Helper()
 	var (
