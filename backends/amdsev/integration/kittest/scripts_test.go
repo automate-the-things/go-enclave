@@ -174,6 +174,24 @@ func TestAmdSev_HostRecordSEVOnlyHost(t *testing.T) {
 	}
 }
 
+// A CPU record without a stepping prints it as unknown and leaves a ready host
+// ready: the stepping is recorded, not required.
+func TestAmdSev_HostRecordReadyWithoutAStepping(t *testing.T) {
+	root, klog := snpRoot(t)
+	cpuinfo := filepath.Join(root, "proc", "cpuinfo")
+	b, err := os.ReadFile(cpuinfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := strings.Replace(string(b), "stepping\t: 1\n", "", 1)
+	if without == string(b) {
+		t.Fatal("the fixture has no stepping to remove")
+	}
+	write(t, cpuinfo, without)
+	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog}).
+		want(t, 0, "cpu stepping: unknown\n", "amd-sev: ready\n")
+}
+
 func TestAmdSev_HostRecordRefusesAnUnknownGuest(t *testing.T) {
 	root, klog := snpRoot(t)
 	for _, g := range []string{"tdx", "plain", "sev snp-x", " "} {
@@ -393,6 +411,25 @@ func TestAmdSev_GuestImageInitrdModes(t *testing.T) {
 	}
 }
 
+// TestAmdSev_GuestImageInitrdRefusesAKitWithoutModules removes the kit's
+// modules, as an inputs step stopped between its renames leaves it: the initrd
+// step refuses the kit and keeps the initrd it had.
+func TestAmdSev_GuestImageInitrdRefusesAKitWithoutModules(t *testing.T) {
+	cache := t.TempDir()
+	kit := filepath.Join(cache, "kit")
+	for _, name := range []string{"OVMF.amdsev.fd", "vmlinuz", "initrd.img", "modules/1-sev-guest.ko"} {
+		write(t, filepath.Join(kit, name), "earlier")
+	}
+	if err := os.RemoveAll(filepath.Join(kit, "modules")); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "guest-image.sh", []string{"AMDSEV_CACHE=" + cache}, "initrd").
+		want(t, 2, filepath.Join(kit, "modules")+" is missing", "run the inputs step first")
+	if b, err := os.ReadFile(filepath.Join(kit, "initrd.img")); err != nil || string(b) != "earlier" {
+		t.Errorf("the refused step changed initrd.img: %q, %v", b, err)
+	}
+}
+
 type newcEntry struct{ mode, uid, gid uint64 }
 
 // newcEntries parses a cpio newc archive into its entries by name, with
@@ -554,11 +591,11 @@ func TestAmdSev_RunStopsAtTheHostRecord(t *testing.T) {
 		want(t, 2, "AMDSEV_GUESTS")
 }
 
-// TestAmdSev_RunMakesTheResultsPathAbsolute runs run.sh with a relative
-// AMDSEV_RESULTS up to step 4, the scripts it calls, go and sudo replaced by
-// stand-ins. Step 4 starts the host test binary from inside the results
-// directory, so the path the binary is handed must be absolute and name it.
-func TestAmdSev_RunMakesTheResultsPathAbsolute(t *testing.T) {
+// runToStep4 runs run.sh from work under env up to step 4, the scripts it
+// calls, go and sudo replaced by stand-ins, and returns the AMDSEV_RESULTS the
+// host test binary was handed. The run must succeed.
+func runToStep4(t *testing.T, work string, env ...string) string {
+	t.Helper()
 	root, dir := checkout(t, "run.sh")
 	write(t, filepath.Join(dir, "host-record.sh"), "echo recorded\n")
 	write(t, filepath.Join(dir, "guest-image.sh"), "exit 0\n")
@@ -576,11 +613,17 @@ done
 `,
 		"sudo": "[ \"$1 $2\" = \"-n --\" ] || exit 9\nshift 2\nexec \"$@\"\n",
 	})
-	work := t.TempDir()
-	r := shIn(t, work, filepath.Join(dir, "run.sh"), []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_RESULTS=out", path})
+	r := shIn(t, work, filepath.Join(dir, "run.sh"), append(env, path))
 	r.want(t, 0, "handed:")
 	_, handed, _ := strings.Cut(r.stdout, "handed:")
-	handed = strings.TrimSpace(handed)
+	return strings.TrimSpace(handed)
+}
+
+// TestAmdSev_RunMakesTheResultsPathAbsolute runs run.sh with a relative
+// AMDSEV_RESULTS. Step 4 starts the host test binary from inside the results
+// directory, so the path the binary is handed must be absolute and name it.
+func TestAmdSev_RunMakesTheResultsPathAbsolute(t *testing.T) {
+	handed := runToStep4(t, t.TempDir(), "AMDSEV_CACHE="+t.TempDir(), "AMDSEV_RESULTS=out")
 	if !filepath.IsAbs(handed) {
 		t.Fatalf("the host test binary was handed AMDSEV_RESULTS=%q, want an absolute path", handed)
 	}
@@ -593,6 +636,39 @@ done
 // need not hold go: run.sh must build amdsev-hostscan before that step and
 // hand host-scan.sh its absolute path in AMDSEV_HOSTSCAN, so nothing under
 // sudo builds. Reaching step 4 needs the hardware, so this reads the script.
+// TestAmdSev_RunIgnoresCDPATH exports a CDPATH whose directory holds the same
+// relative names as the caller's: run.sh must use the caller's directories and
+// leave the other ones' files alone, since it empties the results directory.
+func TestAmdSev_RunIgnoresCDPATH(t *testing.T) {
+	for _, tc := range []struct {
+		name, results string // results is relative to the working directory
+		env           []string
+	}{
+		{"results", "out", []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_RESULTS=out"}},
+		{"cache", "cache/results", []string{"AMDSEV_CACHE=cache"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decoy := t.TempDir()
+			kept := filepath.Join(decoy, tc.results, "kept")
+			write(t, kept, "not the run's")
+			work, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Checked however the run ends.
+			defer func() {
+				if b, err := os.ReadFile(kept); err != nil || string(b) != "not the run's" {
+					t.Errorf("the run touched the directory CDPATH names: %q, %v", b, err)
+				}
+			}()
+			handed := runToStep4(t, work, append(tc.env, "CDPATH="+decoy)...)
+			if want := filepath.Join(work, tc.results); handed != want {
+				t.Errorf("the host test binary was handed AMDSEV_RESULTS=%q, want %q", handed, want)
+			}
+		})
+	}
+}
+
 func TestAmdSev_RunBuildsTheScannerBeforeSudo(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(scripts(t), "run.sh"))
 	if err != nil {
