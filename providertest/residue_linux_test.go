@@ -25,7 +25,7 @@ import (
 // exists only on Linux; TestResidueSweepReportsItselfNotRunOffLinux
 // (residue_unsupported_test.go) pins the behavior elsewhere.
 func TestSuiteCatchesAProviderThatRetainsACopy(t *testing.T) {
-	kept := &retainingProtector{inner: software()}
+	kept := &retainingProtector{inner: software(t)}
 	wantFail(t, perOp(func() (any, error) { return kept, nil }),
 		"no copy of the key is findable in the process after Unprotect returns")
 	// Hold the retained copies past the sweep so the failure cannot be
@@ -165,7 +165,7 @@ func TestSuiteCatchesAKeyRetainedInAFileOrDeviceMapping(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.setup(t)
-			p.inner = software()
+			p.inner = software(t)
 			wantFail(t, perOp(func() (any, error) { return p, nil }), property+": ", "RETAINED a copy")
 			if p.stored == 0 {
 				t.Fatal("the planted provider stored nothing; the control proved nothing")
