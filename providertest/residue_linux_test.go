@@ -27,7 +27,7 @@ import (
 func TestSuiteCatchesAProviderThatRetainsACopy(t *testing.T) {
 	kept := &retainingProtector{inner: software(t)}
 	wantFail(t, perOp(func() (any, error) { return kept, nil }),
-		"no copy of the key is findable in the process after Unprotect returns")
+		"no copy of the key is findable in the process after Unprotect returns", "RETAINED a copy")
 	// Hold the retained copies past the sweep so the failure cannot be
 	// explained away as garbage the collector had not yet reached.
 	if len(kept.kept) == 0 {
@@ -154,6 +154,47 @@ func TestSuiteCatchesAKeyRetainedInAFileOrDeviceMapping(t *testing.T) {
 			fd := memfd(t)
 			mapFd(t, fd, unix.PROT_READ, unix.MAP_SHARED)
 			return &mappedRetainer{fd: fd}
+		}},
+		{"read-only mapping of an unlinked file written through its descriptor", func(t *testing.T) *mappedRetainer {
+			path := filepath.Join(t.TempDir(), "unlinked")
+			fd := openFile(t, path, unix.O_RDWR|unix.O_CREAT)
+			sizedFile(t, fd)
+			mapFd(t, fd, unix.PROT_READ, unix.MAP_SHARED)
+			if err := unix.Unlink(path); err != nil {
+				t.Fatalf("unlink: %v", err)
+			}
+			return &mappedRetainer{fd: fd}
+		}},
+		{"read-only /dev/shm mapping written through its descriptor", func(t *testing.T) *mappedRetainer {
+			f, err := os.CreateTemp("/dev/shm", "providertest-retainer-*")
+			if err != nil {
+				t.Fatalf("create in /dev/shm: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = f.Close()
+				_ = os.Remove(f.Name())
+			})
+			fd := int(f.Fd())
+			sizedFile(t, fd)
+			mapFd(t, fd, unix.PROT_READ, unix.MAP_SHARED)
+			return &mappedRetainer{fd: fd}
+		}},
+		{"System V shared memory segment", func(t *testing.T) *mappedRetainer {
+			id, err := unix.SysvShmGet(unix.IPC_PRIVATE, page, unix.IPC_CREAT|0o600)
+			if err != nil {
+				t.Fatalf("shmget: %v", err)
+			}
+			b, err := unix.SysvShmAttach(id, 0, 0)
+			// Removed at once: the segment lives until its last detach.
+			_, rmErr := unix.SysvShmCtl(id, unix.IPC_RMID, nil)
+			if err != nil {
+				t.Fatalf("shmat: %v", err)
+			}
+			t.Cleanup(func() { _ = unix.SysvShmDetach(b) })
+			if rmErr != nil {
+				t.Fatalf("shmctl(IPC_RMID): %v", rmErr)
+			}
+			return &mappedRetainer{fd: -1, region: b}
 		}},
 		{"private writable file mapping", func(t *testing.T) *mappedRetainer {
 			return &mappedRetainer{fd: -1, region: mapFd(t, tempFile(t), rw, unix.MAP_PRIVATE)}
