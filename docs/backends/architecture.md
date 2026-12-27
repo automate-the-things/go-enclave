@@ -673,8 +673,9 @@ The `*VaultBackend` is an `Importer`.
 
 1. `Connect(endpoint)` opens the device (`/dev/tee0`), checks
    `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session
-   with the TA by its UUID, and runs GET_INFO. A missing device, a missing TA,
-   a refused session or another interface version is a typed error, and
+   with the TA by its UUID, and runs GET_INFO. A missing or refusing device is
+   a `*DeviceError`, a missing TA or a refused session a `*SessionError`, and
+   an interface other than version 1 with flags 0 an `*InterfaceError`;
    everything opened so far is closed.
 2. `Probe(ctx)` runs GET_INFO again. `Detect` calls it.
 3. `Random(ctx, n)` refuses `n < 1` before the TA is called, allocates a
@@ -685,32 +686,40 @@ The `*VaultBackend` is an `Importer`.
    application answers `TEE_ERROR_CANCEL` or the ioctl fails. A cancel that
    arrives during the last chunk can come too late: if the trusted application
    finishes that chunk anyway, the handle is returned.
-4. Calls to the TA are serialized on the session. A caller waiting for the
+4. Calls are serialized on each session: the TA's and the vault's have a lock
+   each, so a vault call does not wait for `Random`. A caller waiting for a
    session leaves with its context's error as soon as the context ends. A
    `ctx` that ends during a call issues `TEE_IOC_CANCEL`, but the call returns
-   only when the trusted application answers, and a command that finished
-   anyway keeps its result. `Connect` and a vault handle's `WithBytes`,
-   `EqualTo` and `Destroy` take no context, so a caller cannot cancel them.
+   only when the ioctl does. It returns the context's error when the trusted
+   application answers `TEE_ERROR_CANCEL` or the ioctl fails; a command that
+   finished anyway keeps its result. `Connect` and a vault handle's
+   `WithBytes`, `EqualTo` and `Destroy` take no context, so a caller cannot
+   cancel them. `Destroy` waits out a read in flight on its item, then gives
+   its WIPE the 30 seconds of step 8; `Connect` and the reads have no limit.
 5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
    `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
    when any account other than the effective uid's is in the group, by the
-   member list of every group record with the gid or by primary gid; a group
-   with no members is accepted. A missing group or an unreadable database is a
-   refusal too. It then opens a second session, on the vault TA's UUID with
-   `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
-   the option no vault session opens, `*Backend` implements no `Import`
-   and `Backend.Vault` returns `ErrVaultGroupUnset`; with it,
-   `Backend.Vault` and `Connector.Connect` return the `*VaultBackend` that
-   imports.
+   member list of every group record with the gid or by primary gid. The
+   account is the first `/etc/passwd` record with the effective uid: a second
+   name for the same uid counts as another account. A group with no members is
+   accepted. A missing group or an unreadable database is a refusal too. It then opens the TA's session (step 1) and a second one, on
+   the vault TA's UUID with `GROUP` login as that gid, and checks the vault's
+   GET_INFO pair. The check does not ask whether the process itself is in the
+   group: the Linux TEE core does, and its refusal is a `*DeviceError`. Without
+   the option no vault session opens and `Backend.Vault` returns
+   `ErrVaultGroupUnset`; with it, `Backend.Vault` and `Connector.Connect`
+   return the `*VaultBackend` that imports. `*Backend` itself never has an
+   `Import`.
 6. `Import(ctx, material, opts...)` checks the options, the context and the
    length before any call, STOREs the item and wipes `material` on every
    return. Read-only `material` is the exception: it is refused with the root
    package's `ErrSourceReadOnly` and left as it was. Each `WithBytes` FETCHes
    the item into a locked buffer that is destroyed when the callback returns;
-   `Destroy` WIPEs it. An invalid option, or an AES-256-GCM key that is not 32
-   bytes, is the root package's `ErrInvalidImport`, an empty import its
-   `ErrEmptyEnclave`, a size above 4096 bytes `ErrVaultItemSize`, a full store
-   `ErrVaultFull` and an item the vault does not hold `ErrVaultItemUnknown`.
+   `Destroy` WIPEs it, and succeeds when the vault no longer holds it. An
+   invalid option, or an AES-256-GCM key that is not 32 bytes, is the root
+   package's `ErrInvalidImport`, an empty import its `ErrEmptyEnclave`, a size above 4096 bytes `ErrVaultItemSize` and a full
+   store `ErrVaultFull`. A read of an item the vault does not hold is
+   `ErrVaultItemUnknown`.
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
    handles. It waits for no lock: a handle a call in flight holds, or an item
    whose wipe finds the vault session busy or fails, counts as held. It runs
@@ -720,9 +729,10 @@ The `*VaultBackend` is an `Importer`.
    ends the sessions and closes the device. Each wipe has 30 seconds to get the
    vault session and finish; then it is cancelled. `Close` as a whole has no
    time limit: it waits for the trusted application to answer the cancel, and
-   for any call in flight. An item whose wipe fails stays in the vault, and
-   `Close` returns the failure. A second `Close` changes nothing; it and later
-   calls that reach a trusted application return `ErrBackendClosed`.
+   for any call in flight. An item whose wipe fails may stay in the vault, and
+   `Close` returns the failure. `Random` handles stay usable. A second
+   `Close` changes nothing; it and later calls that reach a trusted
+   application return `ErrBackendClosed`.
 
 ### arm-trustzone trust boundary
 
