@@ -312,7 +312,8 @@ mean nothing outside locked memory. A backend with a scarce resource budgets
 it in its own module, in its own unit.
 
 `Allocator` is the locked-memory backend: it implements `Backend`
-(name `"locked-memory"`) and `Importer`, so a budgeted locked memory is
+(name `"locked-memory"`) and `Importer`, and the value the constructors return
+is a `Prober` too. So a budgeted locked memory is
 injected like any other backend, `WithBackend(a)`. A memory enclave's
 `Backend()` then returns the admitting `Allocator`, or `DefaultBackend()` for an
 unbudgeted enclave. An `Allocator` is not registered: the registered
@@ -348,17 +349,21 @@ in [locked-memory-budget](../locked-memory-budget/architecture.md).
   The plaintext still never reaches the heap. A backend without `Importer` is
   a `*CapabilityError{Capability: CapabilityImport}` before anything is
   decrypted; a returned handle without `ByteAccess` is destroyed and refused
-  with `CapabilityBytes`.
+  with `CapabilityBytes`. If that handle's `Destroy` fails, the sealer keeps
+  the handle for its own `Destroy` to retry.
 - **The sealer's own keys.** `NewSealer(…, WithBackend(b))` chooses where a
   `ModeRootKey` sealer holds its wrapping key and KEKs (default: locked
   memory), importing each with `PurposeWrappingKey` and
   `AlgorithmAES256GCM`. A key handle that implements `AEAD` wraps inside the
-  device; one with only `ByteAccess` wraps in-process. `NewSealer` refuses a
-  `b` without `Importer` eagerly, but it cannot refuse one whose handles will
+  device; one with only `ByteAccess` wraps in-process. For such a sealer
+  `NewSealer` refuses a `b` without `Importer` eagerly (`DefaultBackend()` is
+  accepted and keeps the keys in locked memory), but it cannot refuse one whose handles will
   lack both: no handle exists at construction, and a `Backend` declares
   nothing about future handles. That check runs where each key is imported,
   when the sealer first unseals its root or creates a KEK, which destroys the
-  handle and fails with `*CapabilityError{Capability: CapabilityAEAD}`.
+  handle and fails with `*CapabilityError{Capability: CapabilityAEAD}`. In
+  `ModePerOperation` the provider holds every key: `b` need not be an
+  `Importer`, and only its `Confiner` claim is read.
 - **Seal from an enclave.** `Sealer.SealFrom(ctx, src Handle)` and
   `NewSealedFrom(ctx, src Handle)`, named to pair with `Seal` and `NewSealed`.
   `src` needs `ByteAccess` (else `CapabilityBytes`), is read under its own
@@ -370,8 +375,8 @@ in [locked-memory-budget](../locked-memory-budget/architecture.md).
   of a read-only slice. A
   `data` that is a view into a frozen enclave (passed from inside `WithBytes`)
   makes that wipe fault, and a fault on a protected page kills the process.
-  `Seal` first probes `data`: it writes each end back unchanged with
-  `debug.SetPanicOnFault` set, so a read-only page panics recoverably instead,
+  `Seal` first probes `data`: it writes one byte of each page `data` spans, and
+  its last byte, back unchanged with `debug.SetPanicOnFault` set, so a read-only page panics recoverably instead,
   and refuses it with `ErrSealSourceReadOnly`, wiping nothing, before any key
   is touched. Any read-only memory is caught, not only an enclave's. The
   remedy it names is `SealFrom`.
@@ -391,7 +396,11 @@ on, which is a sealing question.
 
 ### `WipeAll` and the shutdown sweep
 
-`WipeAll(ctx)` runs in two phases, inside the one sweep slot it already takes:
+One sweep runs at a time in a process. A `WipeAll` that finds another running
+waits for it as long as `ctx` allows (a nil `ctx` does not wait), and if it is
+never admitted it sweeps nothing and returns `ErrSweepInProgress` with the
+number of memory enclaves in the ledger. An admitted `WipeAll(ctx)` runs in two
+phases:
 
 1. **Locked memory**: every memory enclave in the ledger, an `Allocator`'s
    included. The built-in backend does not implement `Sweeper`, so it is never
@@ -409,7 +418,8 @@ waiting, everything not held is released even under a done or nil `ctx`, a
 nil `ctx` never waits and never panics, and a `ctx` ending mid-sweep is not an
 error. `WipeAll` passes `ctx` through unchanged, `nil` included, so every
 `Sweeper` handles a nil `ctx` itself ([backend.go](../../backend.go)). The
-count it returns is the sum of every held count.
+count it returns is the number of memory enclaves still in the ledger plus
+every backend's held count; a negative held count adds nothing.
 
 Backend failures extend the existing `*SweepError` with `Backends
 []BackendSweepFailure` (one entry per backend whose `Sweep` failed, in name
@@ -417,8 +427,9 @@ order) and `Unwrap() []error`; there is no second error type, so one
 `errors.As(err, &se)` covers the whole sweep. `Is` keeps matching
 `ErrEnclaveCorrupted` and `ErrReleasedWithoutWipe` from the counts; `Unwrap`
 makes each backend's own typed error reachable with `errors.Is` and
-`errors.As`. `WipeAll` returns a `*SweepError` when any of the three is
-non-zero, and `Error()` adds one line per failed backend, its name quoted. The
+`errors.As`. An admitted `WipeAll` returns a `*SweepError` when it found a
+corrupt enclave, one released without a wipe, or a failed backend, and
+nil otherwise, even with a non-zero count. `Error()` adds one line per failed backend, its name quoted. The
 sweep's own design is in [shutdown-sweep](../shutdown-sweep/architecture.md).
 
 `Sweep` releases what lives for the process: TEE memory, device sessions,
