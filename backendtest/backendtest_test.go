@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	enclave "github.com/jeremyhahn/go-enclave"
@@ -81,115 +82,177 @@ func TestBackendConformance_RetryableDestroy(t *testing.T) {
 // held, fails the Sweeper property.
 func TestBackendConformance_SweepCountsAHeldBorrow(t *testing.T) {
 	err := runFake(context.Background(), fakeConfig(faults{sweepHidesHeld: true}))
-	if !hasProperty(err, "Sweeper") {
-		t.Fatalf("TestBackend did not report property %q: %v", "Sweeper", err)
+	const detail = "want it counted held"
+	if !hasFinding(err, "Sweeper", detail) {
+		t.Fatalf("TestBackend did not report property %q with detail %q: %v", "Sweeper", detail, err)
 	}
 }
 
 // TestBackendConformance_BrokenFakesFail proves each check fails: every fake
-// carries one defect, and the run must report the property that names it.
+// carries one defect, and the run must report the finding that names it: its
+// property and the text of its detail.
 func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 	tests := []struct {
 		name     string
 		property string
-		cfg      Config
+		// detail is text the finding for property must contain.
+		detail string
+		// also are further findings the same run must hold, each Detail a
+		// text its finding must contain.
+		also []PropertyError
+		cfg  Config
 	}{
-		{name: "bad name", property: "backend identity", cfg: fakeConfig(faults{badName: true})},
-		{name: "backend capability overclaim", property: "backend capabilities are exact", cfg: fakeConfig(faults{noSweep: true})},
-		{name: "backend capability underclaim", property: "backend capabilities are exact", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "bad name", property: "backend identity", detail: "backend names are 1 to 64 bytes", cfg: fakeConfig(faults{badName: true})},
+		{name: "backend capability overclaim", property: "backend capabilities are exact", detail: "Config claims backend capability", cfg: fakeConfig(faults{noSweep: true})},
+		{name: "backend capability underclaim", property: "backend capabilities are exact", detail: "Config does not claim backend capability", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.BackendCapabilities = c.BackendCapabilities[:3]
 		})},
-		{name: "handle capability underclaim", property: "handle capabilities are exact", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "handle capability underclaim", property: "handle capabilities are exact", detail: "Config does not claim handle capability", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[0].Capabilities = []enclave.Capability{enclave.CapabilityBytes, enclave.CapabilityFreeze}
 		})},
-		{name: "handle capability overclaim", property: "handle capabilities are exact", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "handle capability overclaim", property: "handle capabilities are exact", detail: "Config claims handle capability", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[3].Capabilities = []enclave.Capability{enclave.CapabilityDecrypt, enclave.CapabilitySign}
 		})},
-		{name: "non pointer handle", property: "handle lifecycle", cfg: nonPointerConfig()},
-		{name: "destroy leaves live", property: "handle lifecycle", cfg: fakeConfig(faults{destroyLeavesLive: true})},
-		{name: "racing Destroy returns nil and leaves live", property: "concurrent use", cfg: fakeConfig(faults{racingDestroyLeavesLive: true})},
-		{name: "racing Destroy returns before the held borrow exits", property: "concurrent use", cfg: fakeConfig(faults{racingDestroyReturnsEarly: true})},
-		{name: "capabilities work after a racing Destroy", property: "concurrent use", cfg: fakeConfig(faults{racingDestroyKeepsWorking: true})},
-		{name: "Size racing Destroy is neither live nor destroyed", property: "concurrent use", cfg: fakeConfig(faults{sizeRacesDestroy: true})},
-		{name: "Freeze racing Destroy fails", property: "concurrent use", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
-		{name: "handle of another backend", property: "handle lifecycle", cfg: fakeConfig(faults{foreignBackend: true})},
-		{name: "byte access lies", property: "ByteAccess", cfg: fakeConfig(faults{byteAccessLies: true})},
-		{name: "view length is not Size", property: "ByteAccess", cfg: fakeConfig(faults{sizeLies: true})},
-		{name: "WithBytes drops fn's error", property: "ByteAccess", cfg: fakeConfig(faults{withBytesDropsErr: true})},
-		{name: "Freeze is a no-op", property: "Freezer", cfg: fakeConfig(faults{freezeNoop: true})},
-		{name: "Freeze refuses", property: "Freezer", cfg: fakeConfig(faults{freezeRefuses: true})},
-		{name: "Freeze protects only the first page", property: "Freezer", cfg: edit(fakeConfig(faults{freezeHeadOnly: true}), func(c *Config) {
+		{name: "non pointer handle", property: "handle lifecycle", detail: "not a pointer to shared state", cfg: nonPointerConfig()},
+		{name: "destroy leaves live", property: "handle lifecycle", detail: "returned nil and left the handle alive", also: []PropertyError{
+			{Property: "Deriver", Detail: "Destroy of a derived handle returned"},
+		}, cfg: fakeConfig(faults{destroyLeavesLive: true})},
+		{name: "racing Destroy returns nil and leaves live", property: "concurrent use", detail: "Destroy during concurrent operations returned nil and left the handle alive", cfg: fakeConfig(faults{racingDestroyLeavesLive: true})},
+		{name: "racing Destroy returns before the held borrow exits", property: "concurrent use", detail: "Destroy returned while a WithBytes borrow was still open", cfg: fakeConfig(faults{racingDestroyReturnsEarly: true})},
+		{name: "capabilities work after a racing Destroy", property: "concurrent use", detail: "after a Destroy racing concurrent operations returned nil, WithBytes called fn", also: []PropertyError{
+			{Property: "concurrent use", Detail: "after a Destroy racing concurrent operations returned nil, Size is"},
+		}, cfg: fakeConfig(faults{racingDestroyKeepsWorking: true})},
+		{name: "Size racing Destroy is neither live nor destroyed", property: "concurrent use", detail: "neither the live size", cfg: fakeConfig(faults{sizeRacesDestroy: true})},
+		{name: "Freeze racing Destroy fails", property: "concurrent use", detail: "concurrent operation returned fake: factory failure", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
+		{name: "handle of another backend", property: "handle lifecycle", detail: "not the backend under test", cfg: fakeConfig(faults{foreignBackend: true})},
+		{name: "byte access lies", property: "ByteAccess", detail: "WithBytes view does not hold the imported material", also: []PropertyError{
+			{Property: "ByteAccess", Detail: "EqualTo(altered material)"},
+			{Property: "ByteAccess", Detail: "EqualTo(wrong length)"},
+			{Property: "concurrent use", Detail: "saw bytes other than the handle's material"},
+		}, cfg: fakeConfig(faults{byteAccessLies: true})},
+		{name: "view length is not Size", property: "ByteAccess", detail: "WithBytes view length is", cfg: fakeConfig(faults{sizeLies: true})},
+		{name: "WithBytes drops fn's error", property: "ByteAccess", detail: "it returns fn's error", cfg: fakeConfig(faults{withBytesDropsErr: true})},
+		{name: "Freeze is a no-op", property: "Freezer", detail: "still writable after Freeze returned nil", cfg: fakeConfig(faults{freezeNoop: true})},
+		{name: "Freeze refuses", property: "Freezer", detail: "Freeze of a fresh live handle returned", cfg: fakeConfig(faults{freezeRefuses: true})},
+		{name: "Freeze protects only the first page", property: "Freezer", detail: "still writable after Freeze returned nil", cfg: edit(fakeConfig(faults{freezeHeadOnly: true}), func(c *Config) {
 			c.Handles[0].ImportSize = 2 * os.Getpagesize()
 		})},
-		{name: "Freeze destroys", property: "Freezer", cfg: fakeConfig(faults{freezeDestroys: true})},
-		{name: "Freeze after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{freezeAfterDestroy: true})},
-		{name: "Derive ignores info", property: "Deriver", cfg: fakeConfig(faults{deriveIgnoresInfo: true})},
-		{name: "Derive is not deterministic", property: "Deriver", cfg: fakeConfig(faults{deriveRandom: true})},
-		{name: "Derive ignores canceled context", property: "Deriver", cfg: fakeConfig(faults{deriveIgnoresCanceled: true})},
-		{name: "Derive returns the wrong size", property: "Deriver", cfg: fakeConfig(faults{deriveWrongSize: true})},
-		{name: "Derive fails", property: "Deriver", cfg: fakeConfig(faults{deriveFails: true})},
-		{name: "Derive after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{deriveAfterDestroy: true})},
-		{name: "Sign with the wrong key", property: "crypto.Signer", cfg: fakeConfig(faults{signWrongKey: true})},
-		{name: "RSA Sign with the wrong key", property: "crypto.Signer", cfg: fakeConfig(faults{signerKey: "rsa", signWrongKey: true})},
-		{name: "Ed25519 Sign with the wrong key", property: "crypto.Signer", cfg: fakeConfig(faults{signerKey: "ed25519", signWrongKey: true})},
-		{name: "Sign after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{signAfterDestroy: true})},
-		{name: "Public changes after Destroy", property: "handle lifecycle", cfg: fakeConfig(faults{publicChanges: true})},
-		{name: "Decrypt accepts tamper", property: "crypto.Decrypter", cfg: fakeConfig(faults{decryptAcceptsTamper: true})},
-		{name: "Decrypt returns the wrong plaintext", property: "crypto.Decrypter", cfg: fakeConfig(faults{decryptWrong: true})},
-		{name: "Decrypt after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{decryptAfterDestroy: true})},
-		{name: "aead accepts tamper", property: "AEAD", cfg: fakeConfig(faults{aeadAcceptsTamper: true})},
-		{name: "Seal ignores dst", property: "AEAD", cfg: fakeConfig(faults{aeadIgnoresDst: true})},
-		{name: "AEAD accepts any nonce length", property: "AEAD", cfg: fakeConfig(faults{aeadIgnoresNonceSize: true})},
-		{name: "AEAD understates Overhead", property: "AEAD", cfg: fakeConfig(faults{aeadBadOverhead: true})},
-		{name: "AEAD after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{aeadAfterDestroy: true})},
-		{name: "Attest ignores the nonce", property: "Attester", cfg: fakeConfig(faults{attestIgnoresNonce: true})},
-		{name: "Attest ignores the nonce with fresh random evidence", property: "Attester", cfg: fakeConfig(faults{attestRandom: true})},
-		{name: "Attest truncates a long nonce", property: "Attester", cfg: fakeConfig(faults{attestTruncates: true})},
-		{name: "Attest accepts an empty nonce", property: "Attester", cfg: fakeConfig(faults{attestAcceptsEmpty: true})},
-		{name: "Attest refuses a 1-byte nonce", property: "Attester", cfg: fakeConfig(faults{attestRefusesShort: true})},
-		{name: "Attest ignores canceled context", property: "Attester", cfg: fakeConfig(faults{attestIgnoresCanceled: true})},
-		{name: "Attest returns empty evidence", property: "Attester", cfg: fakeConfig(faults{attestEmptyEvidence: true})},
-		{name: "Attest after Destroy succeeds", property: "handle lifecycle", cfg: fakeConfig(faults{attestAfterDestroy: true})},
-		{name: "import does not wipe", property: "Importer", cfg: fakeConfig(faults{noWipe: true})},
-		{name: "import ignores canceled context", property: "Importer", cfg: fakeConfig(faults{importIgnoresCanceled: true})},
-		{name: "import accepts bad AES size", property: "Importer", cfg: fakeConfig(faults{acceptBadAESSize: true})},
-		{name: "import alters the material", property: "Importer", cfg: fakeConfig(faults{importAltersMaterial: true})},
-		{name: "imported AEAD holds another key", property: "Importer", cfg: fakeConfig(faults{aeadWrongKey: true})},
-		{name: "imported AES key reports the wrong Overhead", property: "Importer", cfg: fakeConfig(faults{aeadBadOverhead: true})},
-		{name: "imported material is opaque", property: "Importer", cfg: fakeConfig(faults{materialOpaque: true})},
-		{name: "refused import returns a live handle", property: "Importer", cfg: fakeConfig(faults{importRefusalLive: true})},
-		{name: "sweeper leaves live", property: "Sweeper", cfg: fakeConfig(faults{sweepLeavesLive: true})},
-		{name: "Sweep keeps the material of handles it reports dead", property: "Sweeper", cfg: fakeConfig(faults{sweepKeepsMaterial: true})},
-		{name: "repeated sweep reports held", property: "Sweeper", cfg: fakeConfig(faults{sweepTwiceHeld: true})},
-		{name: "Sweep waits on a held borrow", property: "Sweeper", cfg: fakeConfig(faults{sweepWaitsOnHeld: true})},
-		{name: "Sweep reports an ended context as an error", property: "Sweeper", cfg: fakeConfig(faults{sweepReportsEnded: true})},
-		{name: "confiner unstable", property: "Confiner", cfg: fakeConfig(faults{unstableConfine: true})},
-		{name: "Rank unstable", property: "Prober", cfg: fakeConfig(faults{unstableRank: true})},
-		{name: "Probe unstable", property: "Prober", cfg: fakeConfig(faults{unstableProbe: true})},
-		{name: "panic", property: "panic safety", cfg: fakeConfig(faults{panicConfine: true})},
-		{name: "Probe panics", property: "panic safety", cfg: fakeConfig(faults{panicProbe: true})},
-		{name: "panic under concurrent use only", property: "panic safety", cfg: fakeConfig(faults{panicConcurrent: true})},
-		{name: "Config.New fails", property: "backend identity", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "Freeze destroys", property: "Freezer", detail: "the handle is not alive after Freeze", cfg: fakeConfig(faults{freezeDestroys: true})},
+		{name: "Freeze after Destroy succeeds", property: "handle lifecycle", detail: "Freeze returned <nil>, want ErrEnclaveDestroyed", cfg: fakeConfig(faults{freezeAfterDestroy: true})},
+		{name: "Derive ignores info", property: "Deriver", detail: "Derive with different info gave the same material", cfg: fakeConfig(faults{deriveIgnoresInfo: true})},
+		{name: "Derive is not deterministic", property: "Deriver", detail: "two Derive calls with the same info gave different material", cfg: fakeConfig(faults{deriveRandom: true})},
+		{name: "Derive ignores canceled context", property: "Deriver", detail: "already-canceled context returned a handle", also: []PropertyError{
+			{Property: "Deriver", Detail: "already-canceled context returned <nil>"},
+		}, cfg: fakeConfig(faults{deriveIgnoresCanceled: true})},
+		{name: "Derive returns the wrong size", property: "Deriver", detail: "the derived handle's Size is", cfg: fakeConfig(faults{deriveWrongSize: true})},
+		{name: "Derive fails", property: "Deriver", detail: "Derive returned enclave: ", cfg: fakeConfig(faults{deriveFails: true})},
+		{name: "Derive after Destroy succeeds", property: "handle lifecycle", detail: "Derive returned a handle", also: []PropertyError{
+			{Property: "handle lifecycle", Detail: "Derive returned <nil>, want ErrEnclaveDestroyed"},
+		}, cfg: fakeConfig(faults{deriveAfterDestroy: true})},
+		{name: "Sign with the wrong key", property: "crypto.Signer", detail: "ECDSA SHA-256 signature from Sign does not verify", cfg: fakeConfig(faults{signWrongKey: true})},
+		{name: "RSA Sign with the wrong key", property: "crypto.Signer", detail: "RSA PKCS #1 v1.5 SHA-256 signature from Sign does not verify", also: []PropertyError{
+			{Property: "crypto.Signer", Detail: "RSA PSS SHA-256 signature from Sign does not verify"},
+		}, cfg: fakeConfig(faults{signerKey: "rsa", signWrongKey: true})},
+		{name: "Ed25519 Sign with the wrong key", property: "crypto.Signer", detail: "Ed25519 signature from Sign does not verify", cfg: fakeConfig(faults{signerKey: "ed25519", signWrongKey: true})},
+		{name: "Sign after Destroy succeeds", property: "handle lifecycle", detail: "Sign returned <nil>, want ErrEnclaveDestroyed", cfg: fakeConfig(faults{signAfterDestroy: true})},
+		{name: "Public changes after Destroy", property: "handle lifecycle", detail: "Public changed", cfg: fakeConfig(faults{publicChanges: true})},
+		{name: "Decrypt accepts tamper", property: "crypto.Decrypter", detail: "Decrypt accepted a tampered ciphertext", cfg: fakeConfig(faults{decryptAcceptsTamper: true})},
+		{name: "Decrypt returns the wrong plaintext", property: "crypto.Decrypter", detail: "did not return the message", cfg: fakeConfig(faults{decryptWrong: true})},
+		{name: "Decrypt after Destroy succeeds", property: "handle lifecycle", detail: "Decrypt returned <nil>, want ErrEnclaveDestroyed", cfg: fakeConfig(faults{decryptAfterDestroy: true})},
+		{name: "aead accepts tamper", property: "AEAD", detail: "Open of tampered ciphertext", also: []PropertyError{
+			{Property: "AEAD", Detail: "Open with different additional data"},
+		}, cfg: fakeConfig(faults{aeadAcceptsTamper: true})},
+		{name: "Seal ignores dst", property: "AEAD", detail: "Seal did not append to dst", cfg: fakeConfig(faults{aeadIgnoresDst: true})},
+		{name: "AEAD accepts any nonce length", property: "AEAD", detail: "Seal with wrong nonce length", also: []PropertyError{
+			{Property: "AEAD", Detail: "Open with wrong nonce length"},
+		}, cfg: fakeConfig(faults{aeadIgnoresNonceSize: true})},
+		{name: "AEAD understates Overhead", property: "AEAD", detail: "more than Overhead", cfg: fakeConfig(faults{aeadBadOverhead: true})},
+		{name: "AEAD after Destroy succeeds", property: "handle lifecycle", detail: "Seal returned <nil>, want ErrEnclaveDestroyed", also: []PropertyError{
+			{Property: "handle lifecycle", Detail: "Open returned"},
+		}, cfg: fakeConfig(faults{aeadAfterDestroy: true})},
+		{name: "Attest ignores the nonce", property: "Attester", detail: "evidence for two different nonces is identical", cfg: fakeConfig(faults{attestIgnoresNonce: true})},
+		{name: "Attest ignores the nonce with fresh random evidence", property: "Attester", detail: "does not verify against that nonce", cfg: fakeConfig(faults{attestRandom: true})},
+		{name: "Attest truncates a long nonce", property: "Attester", detail: "Attest accepted a 65-byte nonce", cfg: fakeConfig(faults{attestTruncates: true})},
+		{name: "Attest accepts an empty nonce", property: "Attester", detail: "Attest accepted a 0-byte nonce", cfg: fakeConfig(faults{attestAcceptsEmpty: true})},
+		{name: "Attest refuses a 1-byte nonce", property: "Attester", detail: "Attest refused a 1-byte nonce", cfg: fakeConfig(faults{attestRefusesShort: true})},
+		{name: "Attest ignores canceled context", property: "Attester", detail: "Attest with an already-canceled context returned", cfg: fakeConfig(faults{attestIgnoresCanceled: true})},
+		{name: "Attest returns empty evidence", property: "Attester", detail: "both are required", cfg: fakeConfig(faults{attestEmptyEvidence: true})},
+		{name: "Attest after Destroy succeeds", property: "handle lifecycle", detail: "Attest returned <nil>, want ErrEnclaveDestroyed", cfg: fakeConfig(faults{attestAfterDestroy: true})},
+		{name: "import does not wipe", property: "Importer", detail: "source on success", also: []PropertyError{
+			{Property: "Importer", Detail: "after invalid options"},
+			{Property: "Importer", Detail: "after invalid material length"},
+			{Property: "Importer", Detail: "after context cancellation"},
+		}, cfg: fakeConfig(faults{noWipe: true})},
+		{name: "import ignores canceled context", property: "Importer", detail: "already-canceled context returned <nil>", cfg: fakeConfig(faults{importIgnoresCanceled: true})},
+		{name: "import accepts bad AES size", property: "Importer", detail: "AES-256-GCM key length returned <nil>", cfg: fakeConfig(faults{acceptBadAESSize: true})},
+		{name: "import alters the material", property: "Importer", detail: "does not hold the imported material", cfg: fakeConfig(faults{importAltersMaterial: true})},
+		{name: "imported AEAD holds another key", property: "Importer", detail: "it does not hold the imported key", cfg: fakeConfig(faults{aeadWrongKey: true})},
+		{name: "imported AES key reports the wrong Overhead", property: "Importer", detail: "an AES-256-GCM handle reports NonceSize", cfg: fakeConfig(faults{aeadBadOverhead: true})},
+		{name: "imported material is opaque", property: "Importer", detail: "a PurposeMaterial handle is", cfg: fakeConfig(faults{materialOpaque: true})},
+		{name: "refused import returns a live handle", property: "Importer", detail: "a refused import holds no material", cfg: fakeConfig(faults{importRefusalLive: true})},
+		{name: "sweeper leaves live", property: "Sweeper", detail: "handle is alive after Sweep(", also: []PropertyError{
+			{Property: "Sweeper", Detail: "handle is alive after the borrow ended and Sweep ran"},
+		}, cfg: fakeConfig(faults{sweepLeavesLive: true})},
+		{name: "Sweep keeps the material of handles it reports dead", property: "Sweeper", detail: "WithBytes returned <nil>, want ErrEnclaveDestroyed", also: []PropertyError{
+			{Property: "Sweeper", Detail: "WithBytes called fn"},
+			{Property: "Sweeper", Detail: "the handle reads destroyed before the borrow ends"},
+		}, cfg: fakeConfig(faults{sweepKeepsMaterial: true})},
+		{name: "repeated sweep reports held", property: "Sweeper", detail: "a repeated Sweep", also: []PropertyError{
+			{Property: "Sweeper", Detail: "Sweep once the borrow ended"},
+		}, cfg: fakeConfig(faults{sweepTwiceHeld: true})},
+		{name: "Sweep waits on a held borrow", property: "Sweeper", detail: "it waits for the borrow", cfg: fakeConfig(faults{sweepWaitsOnHeld: true})},
+		{name: "Sweep reports an ended context as an error", property: "Sweeper", detail: "a context ending is not an error", cfg: fakeConfig(faults{sweepReportsEnded: true})},
+		{name: "confiner unstable", property: "Confiner", detail: "ConfinesProcess changed from", cfg: fakeConfig(faults{unstableConfine: true})},
+		{name: "Rank unstable", property: "Prober", detail: "Rank changed from", cfg: fakeConfig(faults{unstableRank: true})},
+		{name: "Probe unstable", property: "Prober", detail: "Probe(done) =", cfg: fakeConfig(faults{unstableProbe: true})},
+		{name: "panic", property: "panic safety", detail: "fake: ConfinesProcess", cfg: fakeConfig(faults{panicConfine: true})},
+		{name: "Probe panics", property: "panic safety", detail: "fake: Probe", cfg: fakeConfig(faults{panicProbe: true})},
+		{name: "panic under concurrent use only", property: "panic safety", detail: "fake: WithBytes under concurrent use", cfg: fakeConfig(faults{panicConcurrent: true})},
+		{name: "Name changes", property: "backend identity", detail: "Name changed from", cfg: fakeConfig(faults{unstableName: true})},
+		{name: "Backend is nil", property: "handle lifecycle", detail: "Backend returned nil", also: []PropertyError{
+			{Property: "handle lifecycle", Detail: "Backend changed"},
+			{Property: "Deriver", Detail: "the derived handle's Backend is not its parent's"},
+		}, cfg: fakeConfig(faults{backendNil: true})},
+		{name: "handle never alive", property: "handle lifecycle", detail: "new handle is not alive", also: []PropertyError{
+			{Property: "Deriver", Detail: "the derived handle is not alive"},
+		}, cfg: fakeConfig(faults{neverAlive: true})},
+		{name: "Size is always 0", property: "handle lifecycle", detail: "new handle size is 0", cfg: fakeConfig(faults{sizeZero: true})},
+		{name: "Destroy is always refused", property: "handle lifecycle", detail: "on each of", cfg: fakeConfig(faults{destroyAlwaysRefused: true})},
+		{name: "Destroy fails and leaves live", property: "handle lifecycle", detail: "returned fake: factory failure and left the handle alive", cfg: fakeConfig(faults{destroyFails: true})},
+		{name: "Derive returns nil and nil", property: "Deriver", detail: "Derive returned a nil handle and a nil error", cfg: fakeConfig(faults{deriveNil: true})},
+		{name: "Open ignores dst", property: "AEAD", detail: "Open round trip appended to dst", cfg: fakeConfig(faults{aeadOpenIgnoresDst: true})},
+		{name: "Attest refuses the longest nonce", property: "Attester", detail: "Attest refused a 64-byte nonce", cfg: fakeConfig(faults{attestRefusesMax: true})},
+		{name: "import accepts a nil option", property: "Importer", detail: "Import with a nil option returned <nil>", cfg: fakeConfig(faults{importAcceptsNil: true})},
+		{name: "Sweep alters borrowed material", property: "Sweeper", detail: "the material changed while the borrow was open", cfg: fakeConfig(faults{sweepAltersHeld: true})},
+		{name: "Probe fails under a nil context", property: "Prober", detail: "Probe(nil) =", cfg: fakeConfig(faults{probeNilFails: true})},
+		{name: "Probe fails under concurrent use", property: "Prober", detail: "a concurrent Probe", cfg: fakeConfig(faults{probeConcurrentFails: true})},
+		{name: "Config.New fails", property: "backend identity", detail: "Config.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return nil, errFake }
 		})},
-		{name: "Config.New returns a typed nil", property: "backend identity", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "Config.New returns a typed nil", property: "backend identity", detail: "Config.New returned a nil backend", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return (*fakeBackend)(nil), nil }
 		})},
-		{name: "case New fails", property: "handle lifecycle", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "case New fails", property: "handle lifecycle", detail: "signer.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[2].New = func(context.Context, enclave.Backend) (enclave.Handle, error) { return nil, errFake }
 		})},
-		{name: "case New returns a typed nil", property: "handle lifecycle", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "case New returns a typed nil", property: "handle lifecycle", detail: "signer.New returned a nil handle", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[2].New = func(context.Context, enclave.Backend) (enclave.Handle, error) { return (*signerHandle)(nil), nil }
 		})},
-		{name: "imported case without an Importer", property: "handle lifecycle", cfg: edit(nonPointerConfig(), func(c *Config) {
+		{name: "imported case without an Importer", property: "handle lifecycle", detail: "does not provide", cfg: edit(nonPointerConfig(), func(c *Config) {
 			c.Handles = []HandleCase{{Name: "material", Import: []enclave.ImportOption{}, ImportSize: materialBytes}}
 		})},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := runFake(context.Background(), tc.cfg)
-			if !hasProperty(err, tc.property) {
-				t.Fatalf("TestBackend did not report property %q: %v", tc.property, err)
+			want := append([]PropertyError{{Property: tc.property, Detail: tc.detail}}, tc.also...)
+			for _, w := range want {
+				if !hasFinding(err, w.Property, w.Detail) {
+					t.Errorf("TestBackend did not report property %q with detail %q", w.Property, w.Detail)
+				}
+			}
+			if t.Failed() {
+				t.Logf("TestBackend = %v", err)
 			}
 		})
 	}
@@ -415,13 +478,19 @@ func TestBackendConformance_UniformMaterialUnmeasured(t *testing.T) {
 
 // hasProperty reports whether err holds a PropertyError for property.
 func hasProperty(err error, property string) bool {
+	return hasFinding(err, property, "")
+}
+
+// hasFinding reports whether err holds a PropertyError for property whose
+// Detail contains detail.
+func hasFinding(err error, property, detail string) bool {
 	var fe *FindingsError
 	if !errors.As(err, &fe) {
 		return false
 	}
 	for _, f := range fe.Findings {
 		var pe *PropertyError
-		if errors.As(f, &pe) && pe.Property == property {
+		if errors.As(f, &pe) && pe.Property == property && strings.Contains(pe.Detail, detail) {
 			return true
 		}
 	}

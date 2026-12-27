@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -47,6 +48,35 @@ type faults struct {
 	// importRefusalLive makes an Import refused with ErrInvalidImport also
 	// return a live handle holding the material.
 	importRefusalLive bool
+	// unstableName makes Name alternate between two valid names.
+	unstableName bool
+	// backendNil makes every handle's Backend return nil, neverAlive makes
+	// IsAlive false from the start and sizeZero makes Size 0 from the start.
+	backendNil, neverAlive, sizeZero bool
+	// destroyAlwaysRefused makes every Destroy return
+	// ErrLockedMemoryUnavailable, so no retry ever releases the handle.
+	destroyAlwaysRefused bool
+	// destroyFails makes Destroy return errFake, which is no documented
+	// refusal, and leave the handle alive.
+	destroyFails bool
+	// deriveNil makes a Derive that would succeed return a nil handle and a
+	// nil error; its refusals are unchanged.
+	deriveNil bool
+	// aeadOpenIgnoresDst makes Open return the plaintext alone, without dst.
+	aeadOpenIgnoresDst bool
+	// attestRefusesMax makes Attest refuse a nonce of exactly maxNonce bytes.
+	attestRefusesMax bool
+	// importAcceptsNil makes Import skip nil options instead of refusing them.
+	importAcceptsNil bool
+	// sweepAltersHeld makes Sweep change a byte of the material of a handle
+	// it leaves held.
+	sweepAltersHeld bool
+	// probeNilFails makes Probe return errFake under a nil context alone.
+	probeNilFails bool
+	// probeConcurrentFails makes Probe return errFake after its first three
+	// calls: the suite makes three in sequence on a fresh backend before the
+	// concurrent ones, so only those see the failure.
+	probeConcurrentFails bool
 
 	noWipe, importIgnoresCanceled, acceptBadAESSize, importAltersMaterial bool
 
@@ -203,6 +233,7 @@ type fakeBackend struct {
 
 	mu       sync.Mutex
 	handles  []enclave.Handle
+	names    int
 	sweeps   int
 	confines int
 	ranks    int
@@ -240,6 +271,12 @@ func (f *fakeBackend) fake() *fakeBackend { return f }
 func (f *fakeBackend) Name() string {
 	if f.badName {
 		return "Bad_Name"
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.names++
+	if f.unstableName && f.names%2 == 0 {
+		return "other-backend"
 	}
 	return "fake-backend"
 }
@@ -309,6 +346,13 @@ func (f *fakeBackend) Import(ctx context.Context, material []byte, opts ...encla
 	if err := ended(ctx, f.importIgnoresCanceled); err != nil {
 		return nil, err
 	}
+	if f.importAcceptsNil {
+		opts = slices.DeleteFunc(slices.Clone(opts), func(o enclave.ImportOption) bool { return o == nil })
+		if len(opts) == 0 {
+			// NewImportSpec refuses the empty purpose no option leaves.
+			opts = []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial)}
+		}
+	}
 	spec, err := enclave.NewImportSpec(opts...)
 	if err != nil {
 		return f.refuse(material, err)
@@ -372,15 +416,24 @@ func (f *fakeBackend) Sweep(ctx context.Context) (int, error) {
 	for _, h := range handles {
 		if isBorrowed(h) && !f.sweepWaitsOnHeld && (noWait || f.sweepHidesHeld) {
 			f.track(h)
+			if f.sweepAltersHeld {
+				// Through mem, as the handle's own WithBytes counts a borrow.
+				_ = h.(*memHandle).mem.WithBytes(func(b []byte) error {
+					b[0] ^= 1
+					return nil
+				})
+			}
 			if !f.sweepHidesHeld {
 				held++
 			}
 			continue
 		}
-		// A refused release is resumed by the next Destroy.
-		err := h.Destroy()
-		for errors.Is(err, enclave.ErrLockedMemoryUnavailable) {
-			err = h.Destroy()
+		// A refused release is resumed by the next Destroy, within a bound:
+		// destroyAlwaysRefused never releases.
+		for range destroyAttempts {
+			if err := h.Destroy(); !errors.Is(err, enclave.ErrLockedMemoryUnavailable) {
+				break
+			}
 		}
 	}
 	if f.sweepReportsEnded {
@@ -409,14 +462,15 @@ func (f *fakeBackend) Rank() int {
 	return 100
 }
 
-func (f *fakeBackend) Probe(context.Context) error {
+func (f *fakeBackend) Probe(ctx context.Context) error {
 	if f.panicProbe {
 		panic("fake: Probe")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.probes++
-	if f.unstableProbe && f.probes%2 == 0 {
+	if f.unstableProbe && f.probes%2 == 0 || f.probeNilFails && ctx == nil ||
+		f.probeConcurrentFails && f.probes > 3 {
 		return errFake
 	}
 	return nil
@@ -434,7 +488,7 @@ func (f *faults) attest(ctx context.Context, nonce []byte, subject string) (encl
 		return enclave.Evidence{}, err
 	}
 	if len(nonce) == 0 && !f.attestAcceptsEmpty || len(nonce) > maxNonce && !f.attestTruncates ||
-		len(nonce) == 1 && f.attestRefusesShort {
+		len(nonce) == 1 && f.attestRefusesShort || len(nonce) == maxNonce && f.attestRefusesMax {
 		return enclave.Evidence{}, enclave.ErrInvalidNonce
 	}
 	if f.attestEmptyEvidence {
@@ -513,7 +567,9 @@ type handleCore struct {
 // strayBackend is a backend no handle under test belongs to.
 var strayBackend = &fakeBackend{}
 
-func (h *handleCore) IsAlive() bool { return !h.retired() && h.mem.IsAlive() }
+func (h *handleCore) IsAlive() bool {
+	return !h.backend.neverAlive && !h.retired() && h.mem.IsAlive()
+}
 
 // retire reports the handle dead while it keeps the material, for the faults
 // that do.
@@ -532,7 +588,7 @@ func (h *handleCore) Size() int {
 	if h.backend.sizeRacesDestroy && h.backend.destroying.Load() {
 		return -1
 	}
-	if h.gone() {
+	if h.gone() || h.backend.sizeZero {
 		return 0
 	}
 	n := h.mem.Size()
@@ -543,16 +599,24 @@ func (h *handleCore) Size() int {
 }
 
 func (h *handleCore) Backend() enclave.Backend {
-	if h.backend.foreignBackend {
+	switch {
+	case h.backend.foreignBackend:
 		return strayBackend
+	case h.backend.backendNil:
+		return nil
 	}
 	return h.backend.self
 }
 
 func (h *handleCore) Destroy() error {
 	f := h.backend
-	if f.destroyLeavesLive {
+	switch {
+	case f.destroyLeavesLive:
 		return nil
+	case f.destroyAlwaysRefused:
+		return enclave.ErrLockedMemoryUnavailable
+	case f.destroyFails:
+		return errFake
 	}
 	// Only the suite's concurrency check calls Destroy with a borrow open.
 	racing := f.inFlight.Load() > 0
@@ -621,6 +685,9 @@ func (h *handleCore) derive(ctx context.Context, info []byte, n int, wrap func(h
 		out = randomBytes(n)
 	}
 	defer enclave.Wipe(out)
+	if f.deriveNil {
+		return nil, nil
+	}
 	c, err := f.core(out)
 	if err != nil {
 		return nil, err
@@ -784,6 +851,9 @@ func (h *keyHandle) Open(dst, nonce, ciphertext, aad []byte) ([]byte, error) {
 			out = append(dst, "not authenticated"...)
 			return nil
 		}
+		if h.backend.aeadOpenIgnoresDst {
+			dst = nil
+		}
 		var oerr error
 		if out, oerr = g.Open(dst, nonce, ciphertext, aad); oerr != nil {
 			return enclave.ErrAEADAuthentication
@@ -894,6 +964,15 @@ var otherKey = sync.OnceValue(func() *ecdsa.PrivateKey {
 	return k
 })
 
+// otherEd25519Key is an Ed25519 key no handle holds.
+var otherEd25519Key = sync.OnceValue(func() ed25519.PrivateKey {
+	_, k, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return k
+})
+
 // rsaKey is every decrypter's key, generated once for the run: 2048 bits,
 // the least FIPS 140-only mode accepts.
 var rsaKey = sync.OnceValue(func() *rsa.PrivateKey {
@@ -928,6 +1007,10 @@ func (h *signerHandle) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpt
 	key := h.key
 	if h.backend.signWrongKey {
 		key = otherKey()
+		if h.backend.signerKey == "ed25519" {
+			// An ECDSA key refuses Ed25519's options, so it would sign nothing.
+			key = otherEd25519Key()
+		}
 	}
 	var sig []byte
 	err := h.mem.WithBytes(func([]byte) error {
