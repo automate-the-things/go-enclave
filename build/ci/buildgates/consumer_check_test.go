@@ -25,6 +25,12 @@ case "$1 ${2-}" in
   [ "${FAKE_GO_FAIL-}" != get ] || fail get
   echo "$2" > .fake-get ;;
 "list -m")
+  if [ -n "${FAKE_GO_ROOT-}" ]; then
+    case "$4 $5" in
+    "{{.GoMod}} "*) echo "$FAKE_GO_MOD"; exit 0 ;;
+    *" $FAKE_GO_ROOT") echo "$FAKE_GO_ROOT_VERSION|"; exit 0 ;;
+    esac
+  fi
   asked=$(cat .fake-get); asked=${asked#*@}
   printf '%s|%s|%s\n' "${FAKE_GO_VERSION-$asked}" "${FAKE_GO_REPLACE-}" "${FAKE_GO_DIR-$GOMODCACHE/$4@$asked}" ;;
 "mod verify")
@@ -35,6 +41,8 @@ case "$1 ${2-}" in
   [ -f main.go ] || fail "build (no main.go)"
   printf '#!/bin/sh\nprintf "%%s\\n" "${FAKE_CONSUMER_OUT-consumer-check: ok}"\nexit "${FAKE_CONSUMER_RC-0}"\n' > "$3"
   chmod +x "$3" ;;
+"build "*/...)
+  [ "${FAKE_GO_FAIL-}" != build ] || fail build ;;
 *) fail "unexpected go $*" ;;
 esac
 `
@@ -51,12 +59,14 @@ func consumerFakeEnv(t *testing.T, over map[string]string) (env map[string]strin
 	writeExecutableDir(t, bin)
 	writeExecutable(t, filepath.Join(bin, "go"), []byte(consumerFakeGo))
 	iso := isolatedPath(t)
-	cp, err := exec.LookPath("cp")
-	if err != nil {
-		t.Fatalf("cp is required: %v", err)
-	}
-	if err := os.Symlink(cp, filepath.Join(iso, "cp")); err != nil {
-		t.Fatalf("symlink cp: %v", err)
+	for _, name := range []string{"awk", "cp"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatalf("%s is required: %v", name, err)
+		}
+		if err := os.Symlink(p, filepath.Join(iso, name)); err != nil {
+			t.Fatalf("symlink %s: %v", name, err)
+		}
 	}
 	tmp = t.TempDir()
 	log = filepath.Join(t.TempDir(), "go.log")
@@ -277,6 +287,30 @@ func TestScriptsConsumerCheck_ABackendModuleAtItsVersionBuildsAgainstTheRootItRe
 			t.Fatalf("ok=%v, want the go get refusal:\n%s", ok, out)
 		}
 	})
+	for _, tc := range []struct {
+		name, selected, fail, wantMsg string
+	}{
+		{"another root selected", "v1.0.1", "", "the build list selects " + fakeConsumerModule + " at v1.0.1|, not the v1.0.0 "},
+		{"packages that do not build", "v1.0.0", "build", "the packages of " + fakeConsumerModule + "/" + consumerBackend + "@" + fakeConsumerVersion + " do not build"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gomod := filepath.Join(writeTree(t, map[string]string{
+				"go.mod": "module " + fakeConsumerModule + "/" + consumerBackend + "\n\ngo 1.24\n\nrequire " + fakeConsumerModule + " v1.0.0\n",
+			}), "go.mod")
+			env, tmp, _ := consumerFakeEnv(t, map[string]string{
+				"BACKEND_MODULES":      consumerBackend,
+				"FAKE_GO_ROOT":         fakeConsumerModule,
+				"FAKE_GO_ROOT_VERSION": tc.selected,
+				"FAKE_GO_MOD":          gomod,
+				"FAKE_GO_FAIL":         tc.fail,
+			})
+			out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", fakeConsumerModule, fakeConsumerVersion, consumerBackend)
+			if ok || !strings.Contains(out, "consumer-check: "+tc.wantMsg) {
+				t.Fatalf("ok=%v, want the refusal %q:\n%s", ok, tc.wantMsg, out)
+			}
+			requireWorkRemoved(t, tmp)
+		})
+	}
 	t.Run("module not listed", func(t *testing.T) {
 		out, ok := runScript(t, t.TempDir(), env, "consumer-check.sh", modulePath, consumerBackendVer, "backends/tpm")
 		if ok || !strings.Contains(out, "MODULE 'backends/tpm' is not one of BACKEND_MODULES") {
