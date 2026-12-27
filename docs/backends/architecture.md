@@ -462,14 +462,17 @@ Three things close that exposure, and a backend can supply two of them:
 the opt-in strict mode, with `ErrKeyScheduleExposed` and the typed error
 `KeyScheduleExposedError`, whose `Name` is the key class: `"wrapping-key"` or
 `"dek"`. With the option, `NewSealer` refuses a configuration in which any key
-class's schedule would be exposed, naming the first such class. A class is
+class's schedule would be exposed. A class is
 covered when the build erases, the sealer's backend confines, or, for the
 wrapping key and the KEKs, their handles offload. DEKs are generated per value
 in the process, so only erasure or confinement covers them.
 
-A `ModeRootKey` sealer whose keys stay in this process's locked memory (no
-importing backend) is refused naming `"wrapping-key"`, the first class it
-finds exposed; every other configuration is refused naming `"dek"`.
+A `ModeRootKey` sealer with no importing backend (no `WithBackend`, or
+`DefaultBackend()`) is refused naming `"wrapping-key"`; every other
+configuration is refused naming `"dek"`. An `Allocator` and the
+linux-secretmem backend are importing backends, so a sealer over one is refused
+naming `"dek"` although its wrapping key is used in this process too: no handle
+exists yet to ask.
 
 **Offload alone never satisfies the option.** Offloading the wrapping key and
 KEKs still leaves every DEK's schedule in-process, so a sealer without
