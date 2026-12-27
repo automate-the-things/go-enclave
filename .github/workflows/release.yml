@@ -316,8 +316,9 @@ jobs:
           MODULE=${ref%/*} TAG=${ref##*/} make consumer-check
 
   # The GitHub release for a root tag, once Verify, Gate, Integration and Consumer
-  # all passed. An alpha, beta or rc tag is a pre-release. The notes are the
-  # commits since the previous v* tag; there is no binary or image to attach.
+  # all passed. An alpha, beta or rc tag is a pre-release. The notes are
+  # scripts/release-body.sh's: the changelog entries that apply to the tag, then
+  # the commits since the previous v* tag. There is no binary or image to attach.
   # The job checks the SBOM bundle Gate uploaded and does not attach it.
   # A release that already exists is left as it is, so a re-run is a no-op.
   publish:
@@ -359,11 +360,17 @@ jobs:
           persist-credentials: false
 
       # GitHub only: Gitea has no gh release.
-      - name: Create the GitHub release
+      - name: Write the release notes
         if: github.server_url == 'https://github.com'
         env:
           TAG: ${{ needs.verify.outputs.tag }}
           SHA: ${{ needs.verify.outputs.sha }}
+        run: sh scripts/release-body.sh "$TAG" "$SHA" > "$RUNNER_TEMP/notes.md"
+
+      - name: Create the GitHub release
+        if: github.server_url == 'https://github.com'
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -372,14 +379,7 @@ jobs:
             echo "The release for $TAG already exists; nothing to do."
             exit 0
           fi
-          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA^" 2>/dev/null) || prev=
-          notes="$RUNNER_TEMP/notes.md"
-          {
-            echo "Changes since ${prev:-the first commit}:"
-            echo
-            git log --no-merges --format='- %s (%h)' ${prev:+"$prev.."}"$SHA"
-          } > "$notes"
-          flags=(--verify-tag --title "$TAG" --notes-file "$notes")
+          flags=(--verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md")
           case $TAG in
             *alpha*|*beta*|*rc*) flags+=(--prerelease) ;;
           esac
@@ -387,4 +387,4 @@ jobs:
             gh release view "$TAG" >/dev/null 2>&1 || { echo "::error::could not create the release for $TAG"; exit 1; }
             echo "The release for $TAG was created meanwhile; nothing to do."
           fi
-          echo "Published the release for $TAG (after ${prev:-no earlier tag})."
+          echo "Published the release for $TAG."
