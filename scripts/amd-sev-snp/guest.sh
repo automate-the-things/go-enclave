@@ -39,12 +39,15 @@
 # and exits with <status>; without that line, or on its own errors, it exits 2.
 # A real run refuses unless /dev/kvm exists, and for sev, sev-es and snp also
 # /dev/sev.
+#
+# For tests, AMDSEV_ROOT prefixes the two device paths in that check.
 set -eu
 # shellcheck source=../lib.sh
 . "${0%/*}/../lib.sh"
 
 fail() { echo "$prog: $*" >&2; exit 2; }
 
+root=${AMDSEV_ROOT:-}
 kit=${AMDSEV_KIT:-${HOME:-/nonexistent}/.cache/go-enclave/amd-sev-snp/kit}
 ovmf=${AMDSEV_OVMF:-}
 kernel=${AMDSEV_KERNEL:-}
@@ -158,9 +161,9 @@ if [ -n "$dry" ]; then
   exit 0
 fi
 
-[ -e /dev/kvm ] || fail "/dev/kvm is missing: the guest needs KVM on the host CPU"
+[ -e "$root/dev/kvm" ] || fail "/dev/kvm is missing: the guest needs KVM on the host CPU"
 if [ "$mode" != plain ]; then
-  [ -e /dev/sev ] || fail "/dev/sev is missing: an $mode guest needs the host's SEV firmware (the BIOS SEV setting on, and kvm_amd loaded with $mode enabled)"
+  [ -e "$root/dev/sev" ] || fail "/dev/sev is missing: an $mode guest needs the host's SEV firmware (the BIOS SEV setting on, and kvm_amd loaded with $mode enabled)"
 fi
 [ -x "$qemu" ] || fail "$qemu: not an executable; build the kit with scripts/amd-sev-snp/guest-image.sh"
 

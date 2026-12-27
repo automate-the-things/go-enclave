@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-// amdsevGuest runs scripts/amd-sev-snp/amdsev-guest.sh with args and an empty OVMF,
+// amdsevGuest runs scripts/amd-sev-snp/guest.sh with args and an empty OVMF,
 // kernel and initrd in a temporary directory, and returns its combined output
-// and whether it exited zero.
-func amdsevGuest(t *testing.T, args ...string) (string, bool) {
+// and whether it exited zero. The script looks for its devices under root, or
+// on the host when root is empty.
+func amdsevGuest(t *testing.T, root string, args ...string) (string, bool) {
 	t.Helper()
 	dir := t.TempDir()
 	for _, f := range []string{"OVMF.fd", "bzImage", "initrd.img"} {
@@ -19,7 +20,7 @@ func amdsevGuest(t *testing.T, args ...string) (string, bool) {
 			t.Fatal(err)
 		}
 	}
-	argv := append([]string{filepath.Join(repoRoot(t), "scripts", "amd-sev-snp", "amdsev-guest.sh"),
+	argv := append([]string{filepath.Join(repoRoot(t), "scripts", "amd-sev-snp", "guest.sh"),
 		"--ovmf", filepath.Join(dir, "OVMF.fd"),
 		"--kernel", filepath.Join(dir, "bzImage"),
 		"--initrd", filepath.Join(dir, "initrd.img"),
@@ -27,7 +28,7 @@ func amdsevGuest(t *testing.T, args ...string) (string, bool) {
 		"--qemu", filepath.Join(dir, "no-such-qemu")}, args...)
 	cmd := exec.Command("sh", argv...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "AMDSEV_APPEND=")
+	cmd.Env = append(os.Environ(), "AMDSEV_APPEND=", "AMDSEV_ROOT="+root)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err == nil
 }
@@ -49,6 +50,12 @@ func TestAMDSEVGuest_DryRunPrintsTheModesQEMUObjects(t *testing.T) {
 			"kernel-hashes=on",
 			"memory-backend-memfd",
 		}, []string{"sev-guest,", "debug=on"}},
+		{"sev", []string{
+			"confidential-guest-support=sev0",
+			"-object sev-guest,id=sev0,",
+			"policy=0x1,", // NODBG alone
+			"kernel-hashes=on",
+		}, []string{"sev-snp-guest", "memory-backend-memfd"}},
 		{"sev-es", []string{
 			"confidential-guest-support=sev0",
 			"-object sev-guest,id=sev0,",
@@ -58,9 +65,9 @@ func TestAMDSEVGuest_DryRunPrintsTheModesQEMUObjects(t *testing.T) {
 		{"plain", nil, []string{"sev-snp-guest", "sev-guest", "confidential-guest-support"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			out, ok := amdsevGuest(t, "--dry-run", tc.mode)
+			out, ok := amdsevGuest(t, "", "--dry-run", tc.mode)
 			if !ok {
-				t.Fatalf("amdsev-guest.sh --dry-run %s failed:\n%s", tc.mode, out)
+				t.Fatalf("guest.sh --dry-run %s failed:\n%s", tc.mode, out)
 			}
 			if n := strings.Count(out, "\n"); n != 0 {
 				t.Fatalf("dry run printed %d lines, want one command line:\n%s", n+1, out)
@@ -96,31 +103,45 @@ func TestAMDSEVGuest_RefusesWhatItMustRefuse(t *testing.T) {
 		{"a missing kernel", []string{"--dry-run", "--kernel", "/nonexistent/bzImage", "snp"}, "/nonexistent/bzImage"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, ok := amdsevGuest(t, tc.args...)
+			out, ok := amdsevGuest(t, "", tc.args...)
 			if ok || !strings.Contains(out, tc.msg) {
-				t.Fatalf("amdsev-guest.sh %v = ok=%v, want a refusal naming %q:\n%s", tc.args, ok, tc.msg, out)
+				t.Fatalf("guest.sh %v = ok=%v, want a refusal naming %q:\n%s", tc.args, ok, tc.msg, out)
 			}
 		})
 	}
 }
 
-// A real run needs /dev/kvm, and SNP and SEV-ES also /dev/sev; without them
+// A real run needs /dev/kvm, and SEV, SEV-ES and SNP also /dev/sev; without them
 // the script refuses before it starts QEMU.
 func TestAMDSEVGuest_RefusesWithoutTheDevices(t *testing.T) {
+	const pastTheDevices = "no-such-qemu: not an executable"
+	empty, kvmOnly := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(kvmOnly, "dev"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kvmOnly, "dev", "kvm"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		mode, dev string
+		name, root, mode, want string
 	}{
-		{"plain", "/dev/kvm"},
-		{"sev-es", "/dev/sev"},
-		{"snp", "/dev/sev"},
+		{"plain without kvm", empty, "plain", "/dev/kvm is missing"},
+		{"sev without kvm", empty, "sev", "/dev/kvm is missing"},
+		{"sev-es without kvm", empty, "sev-es", "/dev/kvm is missing"},
+		{"snp without kvm", empty, "snp", "/dev/kvm is missing"},
+		{"sev without sev", kvmOnly, "sev", "/dev/sev is missing"},
+		{"sev-es without sev", kvmOnly, "sev-es", "/dev/sev is missing"},
+		{"snp without sev", kvmOnly, "snp", "/dev/sev is missing"},
+		// The plain guest needs only /dev/kvm: it gets as far as QEMU.
+		{"plain with kvm", kvmOnly, "plain", pastTheDevices},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			if _, err := os.Stat(tc.dev); err == nil {
-				t.Skipf("%s exists here", tc.dev)
+		t.Run(tc.name, func(t *testing.T) {
+			out, ok := amdsevGuest(t, tc.root, tc.mode)
+			if ok || !strings.Contains(out, tc.want) {
+				t.Fatalf("guest.sh %s = ok=%v, want a refusal saying %q:\n%s", tc.mode, ok, tc.want, out)
 			}
-			out, ok := amdsevGuest(t, tc.mode)
-			if ok || !strings.Contains(out, "/dev/") || strings.Contains(out, "no-such-qemu: not found") {
-				t.Fatalf("amdsev-guest.sh %s without %s = ok=%v, want a refusal naming the device:\n%s", tc.mode, tc.dev, ok, out)
+			if tc.want != pastTheDevices && strings.Contains(out, pastTheDevices) {
+				t.Fatalf("guest.sh %s went on to QEMU after the missing device:\n%s", tc.mode, out)
 			}
 		})
 	}
@@ -129,7 +150,7 @@ func TestAMDSEVGuest_RefusesWithoutTheDevices(t *testing.T) {
 // Neither script reaches the network: no download tool, no URL, and the host
 // scan helper builds with the module proxy off.
 func TestAMDSEVGuest_ScriptsDownloadNothing(t *testing.T) {
-	for _, s := range []string{"amdsev-guest.sh", "amdsev-host-scan.sh"} {
+	for _, s := range []string{"guest.sh", "host-scan.sh"} {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "amd-sev-snp", s))
 		if err != nil {
 			t.Fatalf("read scripts/amd-sev-snp/%s: %v", s, err)
@@ -139,7 +160,7 @@ func TestAMDSEVGuest_ScriptsDownloadNothing(t *testing.T) {
 				t.Errorf("scripts/amd-sev-snp/%s contains %q", s, w)
 			}
 		}
-		if s == "amdsev-host-scan.sh" && !strings.Contains(string(src), "GOPROXY=off") {
+		if s == "host-scan.sh" && !strings.Contains(string(src), "GOPROXY=off") {
 			t.Errorf("scripts/amd-sev-snp/%s does not build its helper with GOPROXY=off", s)
 		}
 	}
