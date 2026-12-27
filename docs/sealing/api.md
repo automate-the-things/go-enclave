@@ -1,6 +1,6 @@
 # Sealing and the provider seam — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -49,7 +49,7 @@ Every exported symbol of the feature. The contract of each is in
 | `SealingAEAD` | `uint8` type | The AEAD that seals a value under its data key, recorded in the envelope header. `String()` names it (`AES-256-GCM`, `ChaCha20-Poly1305`, else `SealingAEAD(n)`). |
 | `AEADAES256GCM`, `AEADChaCha20Poly1305` | `SealingAEAD` constants | Identifiers 1 and 2. AES-256-GCM is the default and the only AEAD; identifier 2, ChaCha20-Poly1305, is reserved and refused with `ErrAlgorithmUnavailable`. |
 | `KEKDerivation` | `uint8` type | How a `ModeRootKey` sealer derives its KEK-wrapping key, recorded in the envelope header. `String()` names it (`none`, `HKDF-SHA-256`, `HKDF-SHA-384`, `HKDF-SHA-512`, else `KEKDerivation(n)`). |
-| `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`, `KEKDerivationHKDFSHA512` | `KEKDerivation` constants | Identifiers 0 to 3. None is what a `ModePerOperation` sealer records, a value to read: `WithKEKDerivation(KEKDerivationNone)` is refused with `ErrUnsupportedAlgorithm`. HKDF-SHA-256 is the `ModeRootKey` default. |
+| `KEKDerivationNone`, `KEKDerivationHKDFSHA256`, `KEKDerivationHKDFSHA384`, `KEKDerivationHKDFSHA512` | `KEKDerivation` constants | Identifiers 0 to 3. None is what a `ModePerOperation` sealer records, a value to read: `WithKEKDerivation(KEKDerivationNone)` is refused with `ErrUnsupportedAlgorithm` in `ModeRootKey`; with `WithKeyProtector`, `WithKEKDerivation` is refused with `ErrInvalidSealerOption` whatever its value. HKDF-SHA-256 is the `ModeRootKey` default. |
 | `SealingParameters` | struct | `AEAD` and `KEKDerivation`, as `Sealed.Parameters` reports them. |
 | `SetSealer`, `NewSealed`, `NewSealedFrom` | functions | The process sealer: install it, seal under it. |
 | `KeyScheduleErasure` | function | Whether this build erases AES key schedules. |
@@ -87,7 +87,9 @@ The same paths also return errors defined by other features, documented where
 they belong, with their meaning on a sealing path in
 [engineering.md](engineering.md#error-semantics): `ErrEmptyEnclave`,
 `ErrEnclaveDestroyed`, `ErrLockedMemoryUnavailable`, `ErrBudgetExhausted`, `ErrInvalidBackend`,
-`ErrNilAllocator` (`OpenIn` given a typed-nil allocator), `ErrCleanupFailed`
+`ErrNilAllocator` (`OpenIn` given a typed-nil allocator),
+`ErrMemfdSecretUnavailable` (`OpenIn` into `NewSecretMemory` when the kernel
+refuses secretmem pages; under `ErrOpenFailed`), `ErrCleanupFailed`
 (`*CleanupError`), `*CapabilityError`, `ErrInvalidSize` (`SoftwareProvider.UnsealRoot`
 given a destination that is not 32 bytes) and `ErrInvalidImport` (a backend's
 `Import` broke its contract; returned as is) (the [feature index](../README.md)
