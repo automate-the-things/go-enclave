@@ -92,7 +92,7 @@ func userNamespaceChild(t *testing.T) {
 	if original.Max != rlimInfinity && original.Max < ceiling {
 		ceiling = original.Max
 	}
-	// Past the ceiling by at least one whole page, whatever its size.
+	// The smallest whole number of pages past the ceiling.
 	over := int((ceiling/uint64(pageSize) + 1) * uint64(pageSize))
 	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{Cur: ceiling, Max: original.Max}); err != nil {
 		t.Fatalf("setrlimit: %v", err)
