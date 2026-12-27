@@ -13,9 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -199,21 +196,9 @@ func TestErrorContractIsComplete(t *testing.T) {
 // names of its exported ...Error types and Err... sentinels.
 func exportedErrorDecls(t *testing.T) (types, sentinels []string) {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
-	fset := token.NewFileSet()
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		for _, decl := range f.Decls {
+	_, files := parseSources(t)
+	for _, f := range files {
+		for _, decl := range f.ast.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok {
 				continue
