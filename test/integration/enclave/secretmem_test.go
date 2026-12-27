@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	enclave "github.com/jeremyhahn/go-enclave"
@@ -150,4 +151,89 @@ func TestLinuxSecretmem_OpenInDecryptsIntoSecretmem(t *testing.T) {
 	if h, err := s.OpenIn(ctx, b); h != nil || !errors.Is(err, enclave.ErrOpenFailed) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("OpenIn(canceled) = %v, %v; want ErrOpenFailed carrying context.Canceled", h, err)
 	}
+}
+
+// TestLinuxSecretmem_MappingsAreLockedUndumpableAndGuarded checks the smaps
+// flags, size, backing, permissions and guards of imported and opened handles.
+func TestLinuxSecretmem_MappingsAreLockedUndumpableAndGuarded(t *testing.T) {
+	mustSecretMemory(t)
+	isolated(t, childOpts{}, func(t *testing.T) {
+		b, err := newSecretMemory()
+		if err != nil {
+			t.Fatalf("NewSecretMemory: %v", err)
+		}
+
+		type subject struct {
+			name string
+			h    enclave.Handle
+			size int
+		}
+		var subjects []subject
+		add := func(name string, size int, h enclave.Handle, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			t.Cleanup(func() {
+				if err := h.Destroy(); err != nil {
+					t.Errorf("%s: Destroy: %v", name, err)
+				}
+			})
+			subjects = append(subjects, subject{name: name, h: h, size: size})
+		}
+		importOf := func(material []byte) (enclave.Handle, error) {
+			return b.(enclave.Importer).Import(t.Context(), material, enclave.WithPurpose(enclave.PurposeMaterial))
+		}
+
+		h, err := importOf(bytes.Repeat([]byte{1}, 32))
+		add("Import", 32, h, err)
+		large := 3*int(enclave.LockedSize(1)) + 1
+		h, err = importOf(bytes.Repeat([]byte{2}, large))
+		add("Import (multi-page)", large, h, err)
+
+		src, err := importOf(bytes.Repeat([]byte{3}, 40))
+		if err != nil {
+			t.Fatalf("Import of the material to seal: %v", err)
+		}
+		t.Cleanup(func() { _ = src.Destroy() })
+		sealed, err := enclave.NewSealedFrom(t.Context(), src)
+		if err != nil {
+			t.Fatalf("NewSealedFrom: %v", err)
+		}
+		t.Cleanup(func() { _ = sealed.Destroy() })
+		h, err = sealed.OpenIn(t.Context(), b)
+		add("Sealed.OpenIn", 40, h, err)
+
+		maps := readSmaps(t)
+		for _, s := range subjects {
+			addr := dataAddr(t, s.h.(enclave.ByteAccess))
+			v, i, ok := vmaAt(maps, addr)
+			if !ok {
+				t.Errorf("%s: data address %#x is in no mapping", s.name, addr)
+				continue
+			}
+			if !v.flags["lo"] {
+				t.Errorf("%s: mapping is not locked (no VM_LOCKED \"lo\"): %s", s.name, v)
+			}
+			// The kernel sets VM_DONTDUMP on secretmem itself, so this does
+			// not show that the module asked for the exclusion.
+			if !v.flags["dd"] {
+				t.Errorf("%s: mapping is not excluded from core dumps (no VM_DONTDUMP \"dd\"): %s", s.name, v)
+			}
+			if !v.flags["dc"] {
+				t.Errorf("%s: mapping is not excluded from fork (no VM_DONTCOPY \"dc\"): %s", s.name, v)
+			}
+			if want := enclave.LockedSize(s.size); v.size() != want {
+				t.Errorf("%s: mapping is %d bytes, want LockedSize(%d) = %d: %s", s.name, v.size(), s.size, want, v)
+			}
+			if !strings.Contains(v.name, "secretmem") {
+				t.Errorf("%s: mapping is named %q, want the kernel's secretmem file: %s", s.name, v.name, v)
+			}
+			// Frozen, and shared: secretmem has no private mapping.
+			if v.perms != "r--s" {
+				t.Errorf("%s: permissions %s, want r--s: %s", s.name, v.perms, v)
+			}
+			checkGuards(t, s.name, maps, i)
+		}
+	})
 }
