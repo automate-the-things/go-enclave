@@ -5,7 +5,9 @@
 #   1 fmt       make fmt-check
 #   2 lint      golangci-lint --new-from-rev=<merge base>, root and every
 #               touched nested module; a full lint when no base ref exists
-#   3 spec      make changelog-check: changelog.d/ against docs/SPEC.md
+#   3 spec      make changelog-check: changelog.d/ against docs/SPEC.md; a
+#               changelog: line also notes shipped Go code changed with no
+#               fragment, and never fails for it
 #   4 workflows make check-ci-python-suites check-buildgates, only when the
 #               diff touches .github/ or testdata/*-tests.*
 #   5 coverage  each root-module package new since the merge base meets the
@@ -152,6 +154,25 @@ fi
 # 3. SPEC agreement.
 "$mk" --no-print-directory -s changelog-check || fail spec "make changelog-check"
 say "spec: ran make changelog-check"
+# Whether callers can see a change is for the author and the reviewer to
+# judge, so a missing fragment is a note, not a failure. -G leaves out a file
+# whose only changed lines are blank or start with "/" (comments).
+if [ -z "$base" ]; then
+  say "changelog: skipped (no base)"
+else
+  src=$(git diff --name-only --no-renames -G'^[[:space:]]*[^/[:space:]]' "$base" HEAD -- \
+    '*.go' ':!*_test.go' ':!build' ':!scripts' ':!test' ':!internal' ':!*/internal/*' \
+    ':!backends/*/integration/*' ':!*testdata/*')
+  frag=$(git diff --name-only --no-renames --diff-filter=d "$base" HEAD -- 'changelog.d/*.md')
+  if [ -z "$src" ]; then
+    say "changelog: skipped (no shipped Go code changed)"
+  elif [ -n "$frag" ]; then
+    say "changelog: the diff edits a fragment"
+  else
+    # shellcheck disable=SC2086 # one word per file
+    say "changelog: NOTE no changelog.d/ fragment for" $src "- add one, or say in the pull request body why callers see no change"
+  fi
+fi
 
 # 4. Workflow pin tests.
 if [ -z "$base" ]; then
