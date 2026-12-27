@@ -1,6 +1,7 @@
 // The TPM provider lives in its own module on purpose, as the arm-trustzone
 // backend does: it requires the root module, never the reverse, so the root's
-// go.mod gains no dependency. Do NOT add a replace or a go.work.
+// go.mod gains no dependency. It has no replace directive and the repository
+// has no go.work.
 module github.com/jeremyhahn/go-enclave/backends/tpm
 
 go 1.27.5

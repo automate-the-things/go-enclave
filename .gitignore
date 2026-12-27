@@ -41,8 +41,7 @@ trivy-results.sarif
 *.swp
 *.swo
 
-# Agent and tool state: never commit. The releasability gate
-# (build/ci/buildgates/releasability_test.go) refuses it if it is tracked.
+# Local tool state, never committed
 .serena/
 .claude/
 scheduled_tasks.lock
