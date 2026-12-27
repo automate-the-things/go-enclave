@@ -480,6 +480,46 @@ func TestBackendConformance_UniformMaterialUnmeasured(t *testing.T) {
 	}
 }
 
+// TestBackendConformance_NameRuleIsTheRootPackages holds validBackendName, a
+// copy, to the root package's rule, which NewImportSpec applies to the
+// algorithm name of a key purpose.
+func TestBackendConformance_NameRuleIsTheRootPackages(t *testing.T) {
+	tests := []struct {
+		name, in string
+		want     bool
+	}{
+		{name: "empty", in: ""},
+		{name: "one letter", in: "a", want: true},
+		{name: "one digit", in: "7", want: true},
+		{name: "inner separators", in: "aes-256.gcm", want: true},
+		{name: "64 bytes", in: strings.Repeat("a", 64), want: true},
+		{name: "65 bytes", in: strings.Repeat("a", 65)},
+		{name: "leading dash", in: "-a"},
+		{name: "leading dot", in: ".a"},
+		{name: "trailing dash", in: "a-"},
+		{name: "trailing dot", in: "a."},
+		{name: "separator alone", in: "-"},
+		{name: "upper case", in: "aBc"},
+		{name: "underscore", in: "a_b"},
+		{name: "non-ASCII byte", in: "a\xffb"},
+		{name: "non-ASCII letter", in: "a\u00e9b"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := enclave.NewImportSpec(enclave.WithPurpose(enclave.PurposeDataKey), enclave.WithAlgorithm(enclave.Algorithm(tc.in)))
+			if err != nil && !errors.Is(err, enclave.ErrInvalidImport) {
+				t.Fatalf("NewImportSpec(%q) = %v, want nil or ErrInvalidImport", tc.in, err)
+			}
+			if root := err == nil; root != tc.want {
+				t.Errorf("the root package accepts %q: %v, want %v", tc.in, root, tc.want)
+			}
+			if got := validBackendName(tc.in); got != tc.want {
+				t.Errorf("validBackendName(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 // hasProperty reports whether err holds a PropertyError for property.
 func hasProperty(err error, property string) bool {
 	return hasFinding(err, property, "")
