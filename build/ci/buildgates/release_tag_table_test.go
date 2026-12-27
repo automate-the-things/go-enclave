@@ -37,8 +37,8 @@ func releaseTagTableRepo(t *testing.T) (string, string) {
 
 // runReleaseTagTable runs build/ci/release-tag.sh in dir with GITHUB_REF set to
 // ref and GITHUB_OUTPUT set to an emptied file in dir, or to "" when noOutput
-// (the script treats an empty variable as unset), and returns the script's output, whether it exited 0 and the output file's
-// contents.
+// (the script treats an empty variable as unset), and returns the script's
+// output, whether it exited 0 and the output file's contents.
 func runReleaseTagTable(t *testing.T, dir, ref string, noOutput bool) (string, bool, string) {
 	t.Helper()
 	outFile := filepath.Join(dir, "github-output")
