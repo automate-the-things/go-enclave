@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// Releasability gate: no tracked text file may hold a 192.168.0.0/16 address or
+// Releasability gate: no tracked text file may hold a 192.168/16 address or
 // match a site rule (addresses, hosts, owner paths; see patternsEnv), and no
 // internal file (internalFileRules) may be tracked. `lab-string-ok: <reason>`
 // waives a content finding on its line and the next.
@@ -684,8 +684,8 @@ func trackedFiles(root string) ([]string, error) {
 
 // scanTree applies the file rules and the content rules to the named files, read relative to root. A
 // tracked file missing from the working tree (a deletion in progress) and a
-// binary file get the file rules only; a symlink is judged by its target text, since that
-// text is what git stores and publishes.
+// binary file get the file rules only; a symlink is judged by its target text,
+// since that text is what git stores and publishes.
 func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, error) {
 	var findings []leakFinding
 	for _, name := range files {
