@@ -55,7 +55,7 @@ func refuseMemfdSecret(t *testing.T, errno syscall.Errno) *atomic.Int32 {
 
 // memfdStandIn makes memfd_secret an ordinary memfd, which ftruncate, a shared
 // mmap and the first touch treat alike, so the backend's path runs on any
-// Linux kernel and under any seccomp profile that allows memfd_create.
+// Linux kernel and seccomp profile that allow memfd_create (Linux 3.17+).
 func memfdStandIn(t *testing.T, seals int) {
 	t.Helper()
 	withMemfdSecret(t, func(flags int) (int, error) {
@@ -307,8 +307,9 @@ func TestLinuxSecretmem_ImportBudgetRefusal(t *testing.T) {
 	}
 }
 
-// checkSecretHandle runs a handle through its lifecycle: contents, the
-// backend it names, frozen pages, the budget and release.
+// checkSecretHandle imports want and checks the wiped source, the backend the
+// handle names, its contents, its one-page charge and Freeze. It returns the
+// live handle; the caller releases it.
 func checkSecretHandle(t *testing.T, b *secretMemory, a Allocator, want []byte) Handle {
 	t.Helper()
 	material := bytes.Clone(want)
@@ -421,8 +422,7 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 		}
 	}()
 
-	// The pages refuse the kernel's access paths: /proc/self/mem cannot read
-	// them, while the borrow can.
+	// /proc/self/mem cannot read the pages, while the borrow can.
 	var addr uintptr
 	if err := h.(ByteAccess).WithBytes(func(p []byte) error {
 		addr = uintptr(unsafe.Pointer(unsafe.SliceData(p)))
