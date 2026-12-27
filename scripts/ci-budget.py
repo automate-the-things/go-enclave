@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""ci-budget.py v1.3: the CI time budget of one repository (ci-budget-template v1.3).
-v1.3 (ci-template v1.86.0): a run that selected affected packages reports
-both numbers, the selection (tests N of M packages) beside the critical path,
-and says that the merge queue runs every package. Read from the `ci-scope`
-annotations of the Lint and Devcontainer image jobs (checks: read); a reply
-it cannot read leaves the line out and never changes the verdict.
+"""ci-budget.py v1.3: the CI time budget of one repository.
 
 A pull request's CI completes in under 30 minutes. What a repository controls,
 and what this check enforces, is the run's critical path without waits: the
 longest chain through the workflow's `needs:` graph, summing each job's run
 time only (started_at to completed_at), as if every job started the moment
-the jobs it needs finished. Runner wait is the fleet's, not the repository's:
-the wall time and every job's wait are measured and reported beside it, and
-never fail the budget. Software convention: handbook
-software/conventions/ci-standard.md §13 and ci-strategy.md §1.
+the jobs it needs finished. Runner wait depends on the runners, not on the
+repository: the wall time and every job's wait are measured and reported
+beside it, and never fail the budget.
 
 For one run, or for the newest N successful runs of the workflow per event,
 it reads the Actions API (the run, its jobs and their steps), rebuilds the
@@ -21,10 +15,17 @@ it reads the Actions API (the run, its jobs and their steps), rebuilds the
 
   - the critical path without waits, job by job, against the budget (hard);
   - the wall time (start to the last job's end) and each job's runner wait
-    (created_at to started_at), against the targets Infrastructure owns;
+    (created_at to started_at), against their targets;
   - the three longest jobs and each one's slowest steps;
   - every job over the job limit, the next things to split, and the one job
     on the critical path to split first.
+
+A run that selects affected packages reports both numbers, the selection
+(tests N of M packages) beside the critical path, and says that the merge
+queue runs every package. The selection is read from the `ci-scope`
+annotations of the Lint and Devcontainer image jobs, or of the jobs whose
+name prefixes CI_BUDGET_SCOPE_JOBS lists (checks: read); a reply it cannot
+read leaves the line out and never changes the verdict.
 
 Exit status: 0 within the budget (or an event the budget does not cover:
 schedule, dispatch), 1 over the hard limit, 2 could not measure. A run it
@@ -45,9 +46,9 @@ Options:
   --minutes M        the hard limit on the critical path (default 30;
                      the workflow passes CI_BUDGET_MINUTES)
   --job-minutes M    a job over this is named as the next thing to split (20)
-  --wait-minutes M   a job waiting longer is reported for Infrastructure (10)
-  --wall-minutes M   a wall over this is reported for Infrastructure (the
-                     budget, by default)
+  --wait-minutes M   a job waiting longer is reported (10)
+  --wall-minutes M   a wall over this is reported (the budget, by
+                     default)
   --mode MODE        report (default) or enforce: the check conclusion over
                      the limit, neutral or failure (CI_BUDGET_MODE)
   --workflow FILE    the workflow file for --last (default ci.yml)
