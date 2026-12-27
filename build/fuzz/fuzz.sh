@@ -14,8 +14,8 @@ fuzztime=${FUZZTIME:-30s}
 fuzz=${FUZZ:-}
 fuzz_pkg=${FUZZ_PKG:-}
 
-# FUZZTIME: a duration such as 1m30s or an iteration count such as 100x, a
-# subset of what go test's -fuzztime accepts (no sign, no µs, no bare .5s).
+# FUZZTIME: a duration such as 1m30s or an iteration count such as 100x,
+# with no sign, no µs and a digit before any decimal point (0.5s, not .5s).
 case $fuzztime in
   *[!0-9a-z.]*) die "FUZZTIME must be a Go duration or Nx: $fuzztime" 2 ;;
 esac
