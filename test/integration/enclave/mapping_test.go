@@ -11,6 +11,7 @@
 package enclave_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -428,4 +429,83 @@ func TestMemoryEnclave_ConstructionFailsClosedWhenAnExclusionIsRefused(t *testin
 			})
 		})
 	}
+}
+
+// TestMemoryEnclave_FailedOperationLeavesAnotherEnclaveIntact pins that a
+// failed operation touches no other enclave: with mlock, mprotect and munmap
+// refused in turn for an operation on one enclave, a second enclave still opens
+// and holds exactly its bytes, and its canary is whole when it is destroyed.
+func TestMemoryEnclave_FailedOperationLeavesAnotherEnclaveIntact(t *testing.T) {
+	const failingLen = 48
+	isolated(t, childOpts{}, func(t *testing.T) {
+		// The injector routes munmap by length, so the bystander spans more
+		// pages than the enclave whose operations fail.
+		want := make([]byte, 2*unix.Getpagesize())
+		for i := range want {
+			want[i] = byte(i*7 + i>>8 + 1)
+		}
+		if mappingLen(len(want)) == mappingLen(failingLen) {
+			t.Fatal("both enclaves have the same mapping length: a munmap refusal would not tell them apart")
+		}
+		f := installFaultInjector(t, mappingLen(failingLen))
+		bystander, err := enclave.NewMemoryCopy(want)
+		if err != nil {
+			t.Fatalf("NewMemoryCopy: %v", err)
+		}
+		requireIntact := func(after string) {
+			t.Helper()
+			if err := bystander.WithBytes(func(b []byte) error {
+				if !bytes.Equal(b, want) {
+					t.Errorf("after %s the other enclave no longer holds its bytes", after)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("after %s the other enclave does not open: %v", after, err)
+			}
+		}
+		requireIntact("construction")
+
+		f.refuse(unix.SYS_MLOCK, unix.ENOMEM, 0)
+		_, err = enclave.NewMemorySized(failingLen)
+		requireRefused(t, f, unix.SYS_MLOCK)
+		f.allow(unix.SYS_MLOCK)
+		if !errors.Is(err, enclave.ErrLockedMemoryUnavailable) || !errors.Is(err, unix.ENOMEM) {
+			t.Errorf("NewMemorySized with mlock refused = %v, want ErrLockedMemoryUnavailable carrying ENOMEM", err)
+		}
+		requireIntact("a refused mlock")
+
+		frozen, err := enclave.NewMemory(make([]byte, failingLen))
+		if err != nil {
+			t.Fatalf("NewMemory: %v", err)
+		}
+		f.refuseProt(unix.SYS_MPROTECT, unix.EPERM, unix.PROT_READ|unix.PROT_WRITE)
+		err = frozen.Destroy()
+		requireRefused(t, f, unix.SYS_MPROTECT)
+		f.allow(unix.SYS_MPROTECT)
+		if !errors.Is(err, enclave.ErrReleasedWithoutWipe) || !errors.Is(err, unix.EPERM) {
+			t.Errorf("Destroy with mprotect refused = %v, want ErrReleasedWithoutWipe carrying EPERM", err)
+		}
+		requireIntact("a refused mprotect")
+
+		retained, err := enclave.NewMemorySized(failingLen)
+		if err != nil {
+			t.Fatalf("NewMemorySized: %v", err)
+		}
+		f.refuse(unix.SYS_MUNMAP, unix.ENOMEM, 0)
+		err = retained.Destroy()
+		requireRefused(t, f, unix.SYS_MUNMAP)
+		f.allow(unix.SYS_MUNMAP)
+		if !errors.Is(err, enclave.ErrLockedMemoryUnavailable) || errors.Is(err, enclave.ErrReleasedWithoutWipe) {
+			t.Errorf("Destroy with munmap refused = %v, want ErrLockedMemoryUnavailable (pages still held)", err)
+		}
+		requireIntact("a refused munmap")
+
+		if err := retained.Destroy(); err != nil {
+			t.Errorf("Destroy after the munmap refusal lifted = %v, want nil", err)
+		}
+		requireIntact("the retried release")
+		if err := bystander.Destroy(); err != nil {
+			t.Errorf("destroying the other enclave = %v, want nil", err)
+		}
+	})
 }
