@@ -443,3 +443,50 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 		t.Fatalf("/proc/self/mem read the material (%d bytes, err %v)", n, err)
 	}
 }
+
+// TestLinuxSecretmem_ProcessVMReadvIsRefused pins that process_vm_readv(2)
+// cannot read a live handle's pages, while it reads ordinary heap memory.
+func TestLinuxSecretmem_ProcessVMReadvIsRefused(t *testing.T) {
+	b, a := newSecretMemoryForTest(t, 1<<20)
+	mustProbeMemfdSecret(t, b)
+	want := []byte("held in memfd_secret pages")
+	h := checkSecretHandle(t, b, a, want)
+	defer func() {
+		if err := h.Destroy(); err != nil {
+			t.Errorf("Destroy = %v", err)
+		}
+	}()
+
+	readv := func(addr uintptr) ([]byte, int, error) {
+		dst := make([]byte, len(want))
+		local := []unix.Iovec{{Base: unsafe.SliceData(dst)}}
+		local[0].SetLen(len(dst))
+		remote := []unix.RemoteIovec{{Base: addr, Len: len(dst)}}
+		n, err := unix.ProcessVMReadv(os.Getpid(), local, remote, 0)
+		return dst, n, err
+	}
+
+	// Without this control, a kernel or container that forbids the call
+	// altogether would pass for secretmem refusing it.
+	heap := bytes.Clone(want)
+	got, n, err := readv(uintptr(unsafe.Pointer(unsafe.SliceData(heap))))
+	runtime.KeepAlive(heap)
+	if err != nil || n != len(want) || !bytes.Equal(got, want) {
+		t.Fatalf("process_vm_readv of heap memory = %d bytes, %v; the unit suite needs the call allowed on its own process", n, err)
+	}
+
+	var addr uintptr
+	if err := h.(ByteAccess).WithBytes(func(p []byte) error {
+		addr = uintptr(unsafe.Pointer(unsafe.SliceData(p)))
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes = %v", err)
+	}
+	got, n, err = readv(addr)
+	if err == nil {
+		t.Errorf("process_vm_readv read %d bytes of a secretmem handle, want a refusal", n)
+	}
+	if !allZero(got) {
+		t.Error("process_vm_readv wrote to the destination buffer, want it left zero")
+	}
+}
