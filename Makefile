@@ -159,6 +159,11 @@ CROSS_TARGETS := linux/amd64 linux/arm64 linux/386 linux/arm \
 	darwin/amd64 darwin/arm64 freebsd/amd64 openbsd/amd64 netbsd/amd64 dragonfly/amd64 \
 	illumos/amd64 solaris/amd64 aix/ppc64 windows/amd64 windows/386 \
 	android/arm64
+# Built and vetted, with no test binary linked: Go links ios externally, which
+# needs Apple's toolchain, so ios cannot be in CROSS_TARGETS.
+BUILD_ONLY_TARGETS := ios/arm64
+# The build must fail, with the identifier osmem_unsupported.go names.
+UNSUPPORTED_TARGETS := js/wasm wasip1/wasm plan9/amd64
 
 # Per-package targets (test-, coverage-, bench-<pkg>). The root package is enclave;
 # memscan is internal/memscan, the process-memory sweep the Linux tests share.
@@ -710,10 +715,12 @@ toolchain-image:
 build:
 	"$$GOCMD" build $(PKG)
 
-## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH
+## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH (ios: compile and vet the root module), and check that an unsupported GOOS fails to compile with the named error
 .PHONY: cross-build
 cross-build:
 	@sh scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh builds $(BUILD_ONLY_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh refuses $(UNSUPPORTED_TARGETS) -- .
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && sh ../../scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)) || exit 1; done
 
 # BUILD GATES: their own module under build/ci/buildgates (it needs a YAML parser
@@ -765,7 +772,7 @@ check-scripts: vet-buildgates
 check-in-toolchain-image:
 	@bash scripts/in-toolchain-image_test.sh
 
-## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, lint-integration and release-verify pass and fail as they should
+## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, platform-build, lint-integration and release-verify pass and fail as they should
 # Stub go, swtpm and swtpm_ioctl on PATH and a scratch git tree; no toolchain,
 # TPM, network or Docker.
 .PHONY: check-project-scripts
