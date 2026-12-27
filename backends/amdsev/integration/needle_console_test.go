@@ -117,16 +117,7 @@ func writeConsole(t *testing.T, lines ...string) string {
 // appendConsole appends a line to the console, as the guest does.
 func appendConsole(t *testing.T, serial, line string) {
 	t.Helper()
-	f, err := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(line + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	appendRaw(t, serial, line+"\n")
 }
 
 func TestNeedleIn_HeldNeedle(t *testing.T) {

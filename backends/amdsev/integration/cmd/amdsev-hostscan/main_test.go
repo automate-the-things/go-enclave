@@ -35,7 +35,7 @@ func TestAmdSev_RunRefusesBadArguments(t *testing.T) {
 	}
 }
 
-// TestRunFoundAndNotFound scans a child shell whose $0 is a marker string.
+// TestAmdSev_RunFoundAndNotFound scans a child shell whose $0 is a marker string.
 func TestAmdSev_RunFoundAndNotFound(t *testing.T) {
 	marker := "amdsev-hostscan-test-marker-5e1f"
 	cmd := exec.Command("sh", "-c", "echo ready; read -r x", marker)
