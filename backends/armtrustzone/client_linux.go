@@ -178,31 +178,19 @@ func (c *client) fillThroughDriverShm(ctx context.Context, dst []byte, plan []ch
 	for _, ch := range plan {
 		size = max(size, ch.n)
 	}
-	alloc := teeShmAllocData{Size: uint64(size)}
-	shmFD, err := c.drv.ioctl(c.fd, teeIOCShmAlloc, unsafe.Pointer(&alloc)) //nolint:gosec // the TEE ioctl ABI passes the struct's address to the kernel
-	if err != nil {
-		return c.deviceError("shm-alloc", err)
-	}
-	defer func() { _ = c.drv.close(shmFD) }()
-	shm, err := c.drv.mmap(shmFD, size)
-	if err != nil {
-		return &DeviceError{Endpoint: c.endpoint, Op: "mmap", Cause: os.NewSyscallError("mmap", err)}
-	}
-	defer func() {
-		clear(shm)
-		_ = c.drv.munmap(shm)
-	}()
-	for _, ch := range plan {
-		err := c.getRandom(ctx, alloc.ID, 0, ch.n)
-		if err == nil {
-			copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+	return c.withDriverShm(size, func(id int32, shm []byte) error {
+		for _, ch := range plan {
+			err := c.getRandom(ctx, id, 0, ch.n)
+			if err == nil {
+				copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+			}
+			clear(shm[:ch.n])
+			if err != nil {
+				return err
+			}
 		}
-		clear(shm[:ch.n])
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // getRandom invokes TFW_TA_CMD_GET_RANDOM for n bytes at off in the shared

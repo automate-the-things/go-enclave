@@ -81,6 +81,7 @@ type fakeShm struct {
 	mem        []byte
 	mapped     bool
 	registered bool
+	random     bool // a GET_RANDOM has used it as driver memory
 }
 
 // fakeInvoke records one TEE_IOC_INVOKE the TA ran.
@@ -450,6 +451,12 @@ func (f *fakeTEE) invoke(fd int, b *teeInvokeBuf) (<-chan struct{}, error) {
 		if p.A > uint64(len(s.mem)) || p.B > uint64(len(s.mem))-p.A {
 			f.faultf("param %d: [%d, +%d) is outside shared memory %d of %d bytes", i, p.A, p.B, id, len(s.mem))
 			return nil, unix.EINVAL
+		}
+		if b.Arg.Func == taCmdGetRandom && !f.vaultSess[b.Arg.Session] && !s.registered {
+			if s.random && len(bytes.TrimLeft(s.mem, "\x00")) != 0 {
+				f.faultf("shared memory %d was not wiped after a GET_RANDOM chunk", id)
+			}
+			s.random = true
 		}
 		w := s.mem[p.A : p.A+p.B : p.A+p.B]
 		mems[i] = w
