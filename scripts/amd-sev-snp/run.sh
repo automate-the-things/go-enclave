@@ -40,7 +40,9 @@ cache=$(cd "$cache" && pwd)
 results=${AMDSEV_RESULTS:-$cache/results}
 export AMDSEV_CACHE="$cache"
 
+# Absolute for the same reason: the host tests resolve it from inside it.
 mkdir -p "$results"
+results=$(cd "$results" && pwd)
 rm -f -- "${results:?}"/*
 guests=${AMDSEV_GUESTS-sev sev-es}
 AMDSEV_GUESTS=$guests sh "$here/host-record.sh" >"$results/host-record.txt" 2>&1 || {
