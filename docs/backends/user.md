@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -245,9 +245,9 @@ account in the local files. Give the group no password (`!` in
 `/etc/gshadow`): with one, `newgrp` admits any account that knows it, and
 the check does not read `/etc/gshadow`. `Close` waits for every call in
 flight, an `Import`'s store included, and has no time limit if the trusted
-application hangs. A full store is `ErrVaultFull`, an item outside 1 to 4096 bytes
-`ErrVaultItemSize`, and an item the vault no longer holds
-`ErrVaultItemUnknown`.
+application hangs. A full store is `ErrVaultFull`, an item above 4096 bytes
+`ErrVaultItemSize`, an empty one `enclave.ErrEmptyEnclave`, and an item the
+vault no longer holds `ErrVaultItemUnknown`.
 
 The vault's boundary is the service account: every process in the group can
 list and fetch the group's items. Binding items to one executable waits on

@@ -256,8 +256,9 @@ func (e *VaultFullError) Error() string {
 func (e *VaultFullError) Is(target error) bool { return target == ErrVaultFull }
 
 // ErrVaultItemSize reports an item outside the vault's 1 to 4096 bytes,
-// refused before the vault TA is called. Every [VaultItemSizeError]
-// matches it.
+// refused before the vault TA is called; [VaultBackend.Import] returns it
+// for an item above 4096 bytes and [enclave.ErrEmptyEnclave] for an empty
+// one. Every [VaultItemSizeError] matches it.
 var ErrVaultItemSize = errors.New("armtrustzone: the vault item size is outside 1 to 4096 bytes")
 
 // VaultItemSizeError is the error behind [ErrVaultItemSize].
