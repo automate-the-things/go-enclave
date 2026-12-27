@@ -1403,7 +1403,8 @@ func TestConfigIsValidated(t *testing.T) {
 		{
 			name:  "no modes claimed",
 			cfg:   Config{New: func() (any, error) { return software(), nil }},
-			want:  "Config.Modes is empty",
+			want: "Config.Modes is empty; name the modes this provider serves, since the provider must not " +
+				"implement the interface of a mode left out",
 			field: "Modes",
 		},
 		{
