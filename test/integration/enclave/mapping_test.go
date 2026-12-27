@@ -27,7 +27,7 @@ import (
 	"github.com/jeremyhahn/go-enclave/test/internal/devcontainer"
 )
 
-// Enclave pages as the kernel sees them, RLIMIT_CORE hardening, and recovery from seccomp-injected refusals.
+// Enclave pages as the kernel sees them, RLIMIT_CORE after an import, and recovery from seccomp-injected refusals.
 
 // TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded checks every enclave mapping's smaps flags, size, permissions and guards.
 func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T) {
@@ -235,8 +235,8 @@ func procLimit(path, row string) (soft, hard string, err error) {
 	return "", "", fmt.Errorf("%s: no %q row", path, row)
 }
 
-// TestMemoryEnclave_RefusedMlockRollsBackConstruction pins that a refused mlock fails every
-// constructor with ErrLockedMemoryUnavailable, refunds the Allocator charge in
+// TestMemoryEnclave_RefusedMlockRollsBackConstruction pins that a refused mlock fails
+// NewMemory, Allocator.New and Allocator.NewSized with ErrLockedMemoryUnavailable, refunds the Allocator charge in
 // full, leaves nothing on the ledger, and the next allocation succeeds.
 func TestMemoryEnclave_RefusedMlockRollsBackConstruction(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
