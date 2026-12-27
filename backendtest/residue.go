@@ -174,11 +174,11 @@ func copyByByte(dst, src []byte) {
 	}
 }
 
-// residueHandle makes hc's handle. For an imported case it leaves no copy of
-// the material outside locked memory: the material is generated in a locked
-// source, which Import wipes and which is released before the sweep. A case
-// with New makes its own material, and a copy New leaves where the sweep reads
-// is a finding.
+// residueHandle makes hc's handle. For an imported case it makes no copy of
+// the material outside locked memory itself: it generates the material in a
+// locked source, which it releases before the sweep. A case with New makes its
+// own material. A copy that Import or New leaves where the sweep reads is a
+// finding.
 func residueHandle(r *report, b enclave.Backend, hc HandleCase) (enclave.Handle, error) {
 	if hc.New != nil {
 		h, _, err := newHandleFromBackend(r.ctx, b, hc)
