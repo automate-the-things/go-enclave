@@ -182,6 +182,10 @@ To look at the budget without allocating, such as for a health report, call
 or false if none is installed yet, and never installs the default, so the
 binary can still call `SetAllocator`.
 
+On Linux, `NewSecretMemory(a)` admits its `memfd_secret` handles through `a`, so
+one budget covers them and ordinary enclaves
+([linux-secretmem](../linux-secretmem/user.md)).
+
 For a path that receives untrusted input before authentication, give it its own
 smaller allocator funded from the process budget (`TransferTo`), so a flood is
 refused there and authenticated work keeps its headroom.
@@ -204,8 +208,8 @@ refused there and authenticated work keeps its headroom.
 | `ErrBudgetExceedsRLimit` at startup | Configured budget above `ulimit -l` | Lower the budget or raise the limit. |
 | `ErrAllocatorInstalled` | `SetAllocator` after a library's `ProcessAllocator` call succeeded and installed the default, or after an earlier `SetAllocator` call succeeded: an allocator is installed once per process | Install once, early in `main`. |
 | `Available()` is 0, `InUse() > Limit()` | `ForceLimit` over-subscribed the allocator | Wait for enclaves to be destroyed, or raise the budget. |
-| `ErrNilAllocator` from `SetAllocator` | The `Allocator` is nil: an unset field or a skipped configuration step | Construct the allocator, or use `ProcessAllocator()`. |
-| `ErrAllocatorNotConstructed` from `SetAllocator` or `TransferTo` | An `Allocator` implemented outside this package (a wrapper or a fake) | Pass the `Allocator` that `NewAllocator`, `NewAllocatorWithinRLimit` or `ProcessAllocator()` returned; every copy of it shares the same budget. |
+| `ErrNilAllocator` from `SetAllocator` or `NewSecretMemory` | The `Allocator` is nil: an unset field or a skipped configuration step | Construct the allocator, or use `ProcessAllocator()`. |
+| `ErrAllocatorNotConstructed` from `SetAllocator`, `TransferTo` or `NewSecretMemory` | An `Allocator` implemented outside this package (a wrapper or a fake) | Pass the `Allocator` that `NewAllocator`, `NewAllocatorWithinRLimit` or `ProcessAllocator()` returned; every copy of it shares the same budget. |
 | Budget not returned after a failed allocation | The kernel refused to unmap the rolled-back pages while they were still locked, so they stay charged until a `WipeAll` reclaims them. A refused `munlock` alone, or a refused `munmap` of pages already unlocked, keeps no charge | Expected; the shutdown sweep refunds it. |
 | Budget not returned after `Destroy` | `Destroy` returned `ErrLockedMemoryUnavailable`: the kernel refused to unlock or unmap the pages, so the enclave keeps its reservation | Call `Destroy` again; a `WipeAll` also retries it. |
 
