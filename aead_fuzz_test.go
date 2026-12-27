@@ -44,8 +44,14 @@ func FuzzOpenWithKeyInto(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in, inAAD []byte, dstLen uint8) {
 		dst := fuzzDestination(int(dstLen))
 		err := openWithKeyInto(key, in, inAAD, dst)
+		genuine := bytes.Equal(in, sealed) && bytes.Equal(inAAD, aad) && len(dst) == len(plaintext)
 		switch {
+		case genuine && err != nil:
+			t.Fatalf("openWithKeyInto(the sealed payload) = %v, want it opened", err)
 		case err == nil:
+			if !genuine {
+				t.Fatal("openWithKeyInto opened an input other than the sealed payload under its AAD")
+			}
 			if !bytes.Equal(dst, plaintext) {
 				t.Fatal("openWithKeyInto opened a payload sealWithKey did not produce")
 			}
