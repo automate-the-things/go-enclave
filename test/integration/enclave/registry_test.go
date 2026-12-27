@@ -252,8 +252,8 @@ func (c *manualDeadline) expire() {
 }
 
 // requireWaiting blocks until a sweep consults ctx.Err, which WipeAll does only
-// when it is about to wait for a held borrow, and fails if the sweep returns
-// first.
+// when an enclave it owes is held or its lock is contended, and fails if the
+// sweep returns first.
 func requireWaiting(t *testing.T, what string, waiting <-chan struct{}, res <-chan sweepResult) {
 	t.Helper()
 	select {
