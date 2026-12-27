@@ -1,6 +1,6 @@
 # Backend conformance — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 The suite holds a backend to the contract in
@@ -11,7 +11,7 @@ The suite holds a backend to the contract in
 
 | Identifier | Contract |
 |---|---|
-| `TestBackend(ctx, cfg) error` | Runs every check once against fresh backends. A nil `ctx` is `context.Background()`. Returns nil, or one of the errors below; a backend's panic is a finding, except one raised in the goroutines of the `Sweeper` held-borrow probe, which ends the test process. |
+| `TestBackend(ctx, cfg) error` | Runs every check once against fresh backends. A nil `ctx` is `context.Background()`. Returns nil, or one of the errors below; a backend's panic is a finding. |
 | `Config` | The run's input ([fields](#config)). |
 | `HandleCase` | One kind of handle the backend makes ([fields](#handlecase)). |
 | `ErrInvalidConfig`, `ConfigError{Field, Reason}` | The `Config` cannot be run; no backend was tested. Returned on its own, not inside a `FindingsError`. Text: `backendtest: Config.<Field> <Reason>`. |
@@ -103,10 +103,9 @@ Match with `errors.Is` and `errors.As`, never the text.
 Each bold name is the `Property` of the `*PropertyError` the check reports;
 the `Property` of backend identity, backend capabilities are exact, handle
 capabilities are exact, handle lifecycle, concurrent use and residue is in
-lower case. A check that panics is reported as **panic safety**, including a panic in one
-of the concurrent-use goroutines. The held-borrow probe of the `Sweeper` check
-is the exception: its `WithBytes` and `Sweep` calls run on goroutines that do
-not recover, so a panic there ends the test process.
+lower case. A check that panics is reported as **panic safety**, including a
+panic in any goroutine a check starts, so the suite never panics on a backend's
+panic.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
    empty; case names are non-empty and unique; each case sets exactly one of

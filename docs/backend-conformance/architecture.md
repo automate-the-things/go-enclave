@@ -1,6 +1,6 @@
 # Backend conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > The conformance suite for the [backend seam](../backends/architecture.md). Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -55,11 +55,8 @@ joins the findings.
   party can tell evidence that binds a nonce from evidence that differs
   between calls, so the suite certifies `Attester` only when `VerifyEvidence`
   is set.
-- **Panics are findings.** A check that panics, including in a concurrent-use
-  goroutine, is reported as **panic safety** instead of crashing the caller.
-  The held-borrow probe of the `Sweeper` check is the exception: its `WithBytes`
-  and `Sweep` calls run on goroutines that do not recover, so a panic there ends
-  the test process.
+- **Panics are findings.** A check that panics, including in any goroutine it
+  starts, is reported as **panic safety** instead of crashing the caller.
 
 ## Rejected alternatives
 
