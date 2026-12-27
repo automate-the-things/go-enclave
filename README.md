@@ -107,7 +107,7 @@ Every enclave is locked memory, counted against the process's
 `RLIMIT_MEMLOCK`. Check the soft limit in the shell that runs the program:
 
 ```sh
-ulimit -l
+ulimit -Sl
 ```
 
 It prints KiB, or `unlimited`. Raise it with `ulimit -S -l 2048`, up to the hard
