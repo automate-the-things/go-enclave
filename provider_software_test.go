@@ -281,9 +281,8 @@ func TestSoftwareProvider_Destroy(t *testing.T) {
 	}
 }
 
-// TestSoftwareProvider_OpenableDoesNotGenerateARoot pins that Openable has no
-// side effects: it does not generate a root for a provider that sealed
-// nothing.
+// TestSoftwareProvider_OpenableDoesNotGenerateARoot pins that Health, which
+// Openable asks, does not generate a root for a provider that sealed nothing.
 func TestSoftwareProvider_OpenableDoesNotGenerateARoot(t *testing.T) {
 	p := newSoftwareProvider()
 
