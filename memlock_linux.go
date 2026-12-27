@@ -43,7 +43,10 @@ func memlockRLimitEnforced() bool {
 // readUIDMap returns /proc/self/uid_map; a test seam.
 var readUIDMap = func() ([]byte, error) { return os.ReadFile("/proc/self/uid_map") }
 
-// inInitialUserNamespace reports whether this process runs in the initial user namespace.
+// inInitialUserNamespace reports whether this process appears to run in the
+// initial user namespace, judged by its uid_map alone: a child namespace that
+// maps the full uid range onto itself also reads as initial. An unreadable
+// uid_map reports false.
 func inInitialUserNamespace() bool {
 	m, err := readUIDMap()
 	if err != nil {
