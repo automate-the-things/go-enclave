@@ -107,8 +107,10 @@ no `WithVaultGroup`, and its `Connect` takes the device path alone. On `main`,
 `Connect(path, WithVaultGroup(gid))` also opens a session on the vault trusted
 application, and `Backend.Vault` returns a `VaultBackend` whose `Import` stores
 material in the vault trusted application's secure-world RAM and wipes the
-caller's slice. A read of the handle copies the item into a locked normal-world
-buffer that is destroyed when the read returns.
+caller's slice; it refuses a slice in read-only memory with
+`enclave.ErrSourceReadOnly` and leaves it as it was. A read of the handle copies
+the item into a locked normal-world buffer that is destroyed when the read
+returns.
 
 `gid` names a dedicated group that the process belongs to. `Connect` refuses it
 with a `*VaultGroupError` when the group has a member other than the process's
