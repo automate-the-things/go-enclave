@@ -595,7 +595,7 @@ window that closes at the next collection instead of at heap reuse.
 relies on erasure should check it at startup.
 
 Everywhere else (`KeyScheduleErasure() == false`) the exposure is exactly as
-described above. `make test-runtimesecret` proves the claim by sweeping the
+described above. `make test-runtimesecret` proves the claim for `withAEAD` by sweeping the
 process's memory for a key after GC: a control run outside `secret.Do` must
 find the schedule (so the sweep can see what it claims is erased), and the
 same operations through `withAEAD` must leave nothing.
@@ -675,7 +675,9 @@ Each command runs from a clone of the repository.
   [`testdata/contract-v1`](../../testdata/contract-v1/) pin [blob contract
   v1](#blob-contract-v1): `contract_v1_test.go` rebuilds every byte with a
   standard-library reference encoder written from this document and opens
-  every vector, and every refusal, through the package's own paths. The
+  every vector, and every refusal, through the package's own paths. FIPS
+  strict mode refuses a GCM with a caller's nonce, so there the reference
+  opens the vectors instead of rebuilding them. The
   vectors cover envelope versions 0, 2 and 3, version 3 under each KEK
   derivation.
 - Linux tests sweep the process's memory with `memscan.Find` for complete
@@ -683,8 +685,9 @@ Each command runs from a clone of the repository.
   executions left plaintext only in locked pages. The sweep reads every
   readable anonymous mapping, named or not, every writable mapping, and
   memfd, `/dev/shm`, SysV and unlinked mappings whatever their write
-  permission; it leaves out only mappings without read permission and
-  read-only views of files on disk. A mapping it cannot read fails the whole
+  permission; it leaves out only mappings without read permission,
+  read-only views of files on disk and the locked mapping that holds the
+  needle itself. A mapping it cannot read fails the whole
   sweep: it relists the mappings and retries, three listings in all, and the
   test fails if the error remains. It steps over only pages
   `/proc/self/pagemap` marks as guard regions, and never reads `[vvar]`,
@@ -730,7 +733,9 @@ Each command runs from a clone of the repository.
   a throwaway swtpm on 127.0.0.1 (`SWTPM_PORT`, default 2321, and
   `SWTPM_CTRL_PORT`, default 2322), runs the module's swtpm-tagged tests under
   `-race` against it, and stops it on exit. Without `swtpm` on `PATH` the
-  target fails; it does not skip. CI runs it on the full tier.
+  target fails; it does not skip. CI runs it on the full tier; a pull request
+  on that tier runs it only when it changes `backends/tpm/`,
+  `scripts/swtpm-fixture.sh` or `.github/workflows/ci.yml`.
 - `make test-fips` runs the suite in FIPS strict mode, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest` (see [FIPS 140-3](#fips-140-3)).
 
 ## TPM provider (`backends/tpm`)
