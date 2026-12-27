@@ -1,6 +1,6 @@
 # Backends — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > The backend seam. The declarations in [backend.go](../../backend.go) and [errors.go](../../errors.go) are canonical; exact signatures are in [engineering.md](engineering.md#interface-signatures) and the conformance suite is [backend-conformance](../backend-conformance/architecture.md). Conflicts with this document are defects.
 
 ## Problem
@@ -654,8 +654,12 @@ The `*VaultBackend` is an `Importer`.
 2. `Probe(ctx)` runs GET_INFO again. `Detect` calls it.
 3. `Random(ctx, n)` refuses `n < 1` before the TA is called, allocates a
    memory enclave of `n` bytes and fills it through GET_RANDOM in chunks of
-   at most 4096 bytes. On any failure, a cancelled `ctx` included, the
-   enclave is destroyed and no handle is returned.
+   at most 4096 bytes. On any failure the enclave is destroyed and no handle
+   is returned. A `ctx` that ends before the last chunk's call is made returns
+   no handle, and so does one that ends during that call when the trusted
+   application answers `TEE_ERROR_CANCEL` or the ioctl fails. A cancel that
+   arrives during the last chunk can come too late: if the trusted application
+   finishes that chunk anyway, the handle is returned.
 4. Calls to the TA are serialized on the session. A caller waiting for the
    session leaves with its context's error as soon as the context ends. A
    `ctx` that ends during a call issues `TEE_IOC_CANCEL`, but the call returns
@@ -675,10 +679,13 @@ The `*VaultBackend` is an `Importer`.
    imports.
 6. `Import(ctx, material, opts...)` checks the options, the context and the
    length before any call, STOREs the item and wipes `material` on every
-   return. Each `WithBytes` FETCHes the item into a locked buffer that is
-   destroyed when the callback returns; `Destroy` WIPEs it. A full store is
-   `ErrVaultFull`, a size outside 1 to 4096 bytes `ErrVaultItemSize` and an
-   item the vault does not hold `ErrVaultItemUnknown`.
+   return. Read-only `material` is the exception: it is refused with the root
+   package's `ErrSourceReadOnly` and left as it was. Each `WithBytes` FETCHes
+   the item into a locked buffer that is destroyed when the callback returns;
+   `Destroy` WIPEs it. An invalid option, or an AES-256-GCM key that is not 32
+   bytes, is the root package's `ErrInvalidImport`, an empty import its
+   `ErrEmptyEnclave`, a size above 4096 bytes `ErrVaultItemSize`, a full store
+   `ErrVaultFull` and an item the vault does not hold `ErrVaultItemUnknown`.
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
    handles. It waits for no lock: a handle a call in flight holds, or an item
    whose wipe finds the vault session busy or fails, counts as held. It runs

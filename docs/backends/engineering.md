@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -321,7 +321,7 @@ UUID's byte order is [RFC 9562](../reference/rfc9562.txt).
 | `ErrVaultGroupUnset` | Itself: no `WithVaultGroup`, so no vault session; `Backend.Vault` returns it, and so does `Import` on a `VaultBackend` built around such a backend. |
 | `*VaultGroupError{GID; Group; Member; Primary; Err}` | `ErrVaultGroupRefused`, and its cause (`fs.ErrNotExist` and the like for a database not read). Names the group and the extra member. |
 | `*VaultFullError{Origin}` | `ErrVaultFull`: STORE answered `TEE_ERROR_OUT_OF_MEMORY`. |
-| `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item outside 1 to 4096 bytes, refused before the TA is called. |
+| `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item above 4096 bytes, refused before the TA is called. `Import` refuses an empty item with the root package's `ErrEmptyEnclave` instead. |
 | `*VaultItemUnknownError{Command; Origin}` | `ErrVaultItemUnknown`: FETCH or WIPE answered `TEE_ERROR_ITEM_NOT_FOUND`. `Destroy` treats it as destroyed. |
 | `*UUIDError{Text}` | `ErrInvalidUUID` |
 | `ErrBackendClosed` | Itself. |

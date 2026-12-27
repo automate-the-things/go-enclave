@@ -1,6 +1,6 @@
 # Sealing and the provider seam — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -156,9 +156,8 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   lands on the heap.
 
 A provider over a device is described below: the [TPM provider](#tpm-provider),
-which ships in a nested module of its own, and the
-[secure-element provider](#secure-element-provider-outline), planned for
-go-xkms.
+which ships in a nested module of its own. Keys on a secure element belong to
+go-xkms ([SPEC scope](../SPEC.md#scope)).
 
 ## TPM provider
 
@@ -330,36 +329,6 @@ TPM keeps no object after the flush.
 | A password session for `TPM2_Unseal` | The key would cross the bus in clear. |
 | Wrapping with a TPM-resident AES key (`TPM2_EncryptDecrypt2`) | The command is optional and absent from some TPMs; sealed data objects are mandatory. |
 
-## Secure-element provider (outline)
-
-A PKCS#11 provider is planned for [go-xkms](https://github.com/jeremyhahn/go-xkms),
-not go-enclave: keys on a secure element belong to go-xkms only
-([SPEC scope](../SPEC.md#scope)). go-enclave ships no secure-element provider
-and gains no module, dependency or code for it. Nothing is decided beyond the
-shape; the questions go-xkms answers before it builds it are open there.
-
-- **Key:** one AES-256 secret key in the token, `CKA_TOKEN`, `CKA_SENSITIVE`,
-  `CKA_ENCRYPT` and `CKA_DECRYPT` true, `CKA_EXTRACTABLE` false, found by its
-  `CKA_ID`. The provider uses the key; it never reads it.
-- **Protect:** `C_EncryptInit` with `CKM_AES_GCM` (a 96-bit nonce, a 128-bit
-  tag, the label `go-enclave v1 PKCS#11 KeyProtector` as AAD), then
-  `C_Encrypt` of the key.
-- **Unprotect:** `C_DecryptInit` and `C_Decrypt` into a locked transient,
-  copied into `key` only when the tag verified and the length is `len(key)`.
-  A tag failure (`CKR_ENCRYPTED_DATA_INVALID`), a `CKA_ID` the token does not
-  hold, a wrong version byte and a malformed blob match
-  `ErrSealedAuthentication`; every other `CKR_` code is the provider's own
-  error.
-- **Health:** nil unconditionally.
-
-| Offset | Length | Field |
-| --- | --- | --- |
-| 0 | 1 | version = 1 |
-| 1 | 1 | k: length of the key's `CKA_ID` |
-| 2 | k | the key's `CKA_ID` |
-| 2 + k | 12 | GCM nonce |
-| 14 + k | n + 16 | ciphertext of the n-byte key, then the GCM tag |
-
 ## Data flow
 
 Where each byte goes, in the default `ModeRootKey`:
@@ -441,8 +410,8 @@ module) and the TrustZone host side
 the OP-TEE trusted application). The TPM and TrustZone providers are nested
 modules, so the root package gains no dependency from them; their removal to
 go-xkms is planned. go-enclave ships no
-secure-element provider: one is outlined for go-xkms
-([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
+secure-element provider: keys on a secure element belong to go-xkms
+([SPEC scope](../SPEC.md#scope)). HSM and KMS providers come from outside go-enclave and are
 injected through `NewSealer(WithKeyProtector(p))`,
 `NewSealer(WithRootUnsealer(p))`, or `SetSealer`; hardware key-protector
 providers are out of go-enclave's [scope](../SPEC.md#scope), so the TPM and
