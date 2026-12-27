@@ -11,19 +11,19 @@ import (
 
 const (
 	// opteeJob is ci.yml's OP-TEE harness job, and opteeStepIf the path gate
-	// every one of its steps after the select step carries.
+	// its disk steps must carry as their whole condition.
 	opteeJob    = "optee"
 	opteeStepIf = "steps.select.outputs.run == 'true'"
-	// opteeFixtureGB is the fixture image's unpacked size, rounded up (the
-	// fixture image contract in docs/backend-conformance/engineering.md). The
-	// disk check's NEED_GB must exceed it: the pull and the toolchain image
-	// come on top.
+	// opteeFixtureGB is the fixture image's unpacked size, rounded up from the
+	// 27.4 GB ci.yml's disk steps give. The disk check's NEED_GB must exceed it:
+	// the pull and the toolchain image come on top.
 	opteeFixtureGB = 28
 	// dockerRootDir is how the disk check finds Docker's data root.
 	dockerRootDir = "docker info --format '{{.DockerRootDir}}'"
 )
 
-// pullsAnImage reports whether a step's command pulls or runs an image.
+// pullsAnImage reports whether a step's command holds one of the listed ways to
+// pull or run an image. `scripts/ci-image-cache.sh pull` is not one of them.
 func pullsAnImage(run string) bool {
 	for _, s := range []string{"make integration-test-", "docker pull", "docker run", "docker create", "in-toolchain-image.sh"} {
 		if strings.Contains(run, s) {
@@ -41,8 +41,9 @@ func makesRoom(run string) bool {
 
 // opteeDiskViolations returns what is wrong with the room the optee job makes
 // for its images: a step frees disk or moves Docker's data root before the
-// first step that pulls or runs an image, and a later step, still before the
-// harness, fails the job when Docker's data root has less than NEED_GB free.
+// first step pullsAnImage matches, and a later step, still before that one,
+// holds the text of a check that fails the job when Docker's data root has less
+// than NEED_GB free. It reads the commands and does not run them.
 func opteeDiskViolations(src []byte) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
