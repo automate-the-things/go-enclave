@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -126,6 +127,13 @@ func TestMappingContainsRestartsAfterAGuardPage(t *testing.T) {
 	if err != nil || found {
 		t.Errorf("halves on either side of a guard page: found, err = %v, %v; want false, nil", found, err)
 	}
+
+	// The page after the guard page is scanned from its first byte.
+	copy(region[2*testPage:], needle)
+	found, err = mappingContains(guarded(space, readerOf(pagemapOf(3, 1))), 0, uintptr(len(region)), needle, scratch(0x800, len(needle)))
+	if err != nil || !found {
+		t.Errorf("needle at the start of the page after a guard page: found, err = %v, %v; want true, nil", found, err)
+	}
 }
 
 // TestMappingContainsFailsOnEIOWithoutTheGuardBit pins that EIO alone excuses
@@ -159,8 +167,8 @@ func TestMappingContainsFailsWhenThePagemapCannotBeRead(t *testing.T) {
 
 	// A pagemap that ends before the page's entry cannot confirm it either.
 	short := readerOf(pagemapOf(1))
-	if _, err := mappingContains(guarded(&guardedSpace{data: region, bad: map[int]bool{1: true}}, short), 0, uintptr(len(region)), needle, scratch(0x800, len(needle))); !errors.Is(err, syscall.EIO) {
-		t.Errorf("EIO with a pagemap too short for the page: err = %v; want EIO", err)
+	if _, err := mappingContains(guarded(&guardedSpace{data: region, bad: map[int]bool{1: true}}, short), 0, uintptr(len(region)), needle, scratch(0x800, len(needle))); !errors.Is(err, syscall.EIO) || !errors.Is(err, io.EOF) {
+		t.Errorf("EIO with a pagemap too short for the page: err = %v; want EIO and the pagemap's EOF", err)
 	}
 
 	// Nor can a /proc/self/pagemap that could not be opened.
@@ -209,7 +217,7 @@ func TestFindSkipsGuardPagesAndReportsTheMapping(t *testing.T) {
 	space := &guardedSpace{data: region, bad: map[int]bool{1: true}}
 	maps := "00000000-00004000 rw-p 00000000 00:00 0\n"
 	hits, err := find(maps, guarded(space, readerOf(pagemapOf(4, 1))), needle, 0x100000, scratch(0x800, len(needle)))
-	if err != nil || len(hits) != 1 {
+	if err != nil || !slices.Equal(hits, []string{strings.TrimSpace(maps)}) {
 		t.Errorf("needle after a guard page: find = %q, %v; want the mapping, nil", hits, err)
 	}
 	_, err = find(maps, guarded(&guardedSpace{data: region, bad: map[int]bool{1: true}}, readerOf(pagemapOf(4))), needle, 0x100000, scratch(0x800, len(needle)))
@@ -274,11 +282,26 @@ func TestFindReportsTheUnreadablePages(t *testing.T) {
 			t.Errorf("%s: kernel = %q; want %q", tc.name, ue.Kernel, unameRelease(t))
 		}
 		msg := err.Error()
-		for _, s := range []string{"0x2000", "0x5000", "pagemap 0x8000000000000000", "kernel " + ue.Kernel, "00000000-00008000 rw-p"} {
+		for _, s := range []string{"0x2000", "0x5000", "pagemap 0x8000000000000000", "kernel " + ue.Kernel, "00000000-00008000 rw-p",
+			fmt.Sprintf("%d unreadable page(s) not marked as guard pages, %d guard page(s)", len(tc.want), tc.guard)} {
 			if !strings.Contains(msg, s) {
 				t.Errorf("%s: error %q does not name %q", tc.name, msg, s)
 			}
 		}
+	}
+
+	// In a mapping that does not start at address 0, a page is named and looked
+	// up by its address, not by its offset in the mapping. The guard bits are on
+	// the readable pages an offset would look up.
+	space := &guardedSpace{data: make([]byte, 8*testPage), bad: map[int]bool{2: true, 5: true}}
+	_, err := find("00001000-00008000 rw-p 00000000 00:00 0\n", guarded(space, readerOf(pagemapOf(8, 1, 4))), []byte("the-needle"), 0x100000, scratch(0x800, 10))
+	var ue *UnreadableMappingError
+	if !errors.As(err, &ue) {
+		t.Fatalf("mapping at 0x1000: find = %v; want an *UnreadableMappingError", err)
+	}
+	want := []UnreadablePage{{Addr: 0x2000, Pagemap: 1 << 63}, {Addr: 0x5000, Pagemap: 1 << 63}}
+	if !slices.Equal(ue.Pages, want) || ue.GuardPages != 0 {
+		t.Errorf("mapping at 0x1000: pages %+v, %d guard; want %+v, 0", ue.Pages, ue.GuardPages, want)
 	}
 }
 
@@ -333,6 +356,12 @@ func TestProcMemReadsTheLivePagemap(t *testing.T) {
 	if want := (addr/p.pageSize + 1) * p.pageSize; end != want {
 		t.Errorf("guardRegion end = %#x; want %#x", end, want)
 	}
+	// The page was written, so its entry has the present or the swapped bit.
+	entry, err := p.pagemapEntry(addr)
+	if err != nil || entry&(1<<63|1<<62) == 0 {
+		t.Errorf("pagemapEntry(written heap page) = %#x, %v; want the present or the swapped bit, nil", entry, err)
+	}
+	runtime.KeepAlive(page)
 }
 
 // TestProcMemRefusesAPagemapOffsetAboveInt64 pins the overflow bound: a page
@@ -340,18 +369,21 @@ func TestProcMemReadsTheLivePagemap(t *testing.T) {
 // wrapped offset; it fails closed with errOffsetRange and no read. A 32-bit
 // uintptr cannot reach the bound, so there the entry is read as usual.
 func TestProcMemRefusesAPagemapOffsetAboveInt64(t *testing.T) {
-	pm := &countingReader{r: readerOf(make([]byte, 8))}
-	p := procMem{pagemap: pm, pageSize: 1}
-	top := ^uintptr(0) // page index ^uintptr(0) with a one-byte page
-	_, guard, err := p.guardRegion(top)
-	if uint64(top) > math.MaxInt64/8 {
-		if !errors.Is(err, errOffsetRange) || guard || pm.calls != 0 {
-			t.Errorf("guardRegion(%#x) = %v, %v after %d reads; want errOffsetRange and no read", top, guard, err, pm.calls)
+	// With a one-byte page the address is the page index. The second one is the
+	// lowest index above the bound on a 64-bit target: its offset is 1<<63.
+	for _, top := range []uintptr{^uintptr(0), ^uintptr(0)>>4 + 1} {
+		pm := &failingPagemap{}
+		p := procMem{pagemap: pm, pageSize: 1}
+		_, guard, err := p.guardRegion(top)
+		if uint64(top) > math.MaxInt64/8 {
+			if !errors.Is(err, errOffsetRange) || guard || pm.calls != 0 {
+				t.Errorf("guardRegion(%#x) = %v, %v after %d reads; want errOffsetRange and no read", top, guard, err, pm.calls)
+			}
+			continue
 		}
-		return
-	}
-	if pm.calls != 1 {
-		t.Errorf("guardRegion(%#x) read the pagemap %d times; want 1", top, pm.calls)
+		if pm.calls != 1 {
+			t.Errorf("guardRegion(%#x) read the pagemap %d times; want 1", top, pm.calls)
+		}
 	}
 }
 
