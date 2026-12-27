@@ -1333,6 +1333,8 @@ func TestHolders_EveryMethodLeavesTheCountBalanced(t *testing.T) {
 		{"Size", func() { _ = e.Size() }},
 		{"IsAlive", func() { _ = e.IsAlive() }},
 		{"String", func() { _ = e.String() }},
+		{"GoString", func() { _ = e.GoString() }},
+		{"Backend", func() { _ = e.Backend() }},
 		{"Freeze", func() { _ = e.Freeze() }},
 		{"Destroy", func() { _ = e.Destroy() }},
 		{"Destroy again", func() { _ = e.Destroy() }},
@@ -1853,13 +1855,25 @@ func TestWipeAll_ReclaimsAFrozenCopyOrphanWhoseUnlockStaysRefused(t *testing.T) 
 				return prevProtect(b, p)
 			})
 			swapSeam(t, &unlockMemory, func([]byte) error { return errors.New("munlock refused") })
+			// Refused while constructing, or the rollback unmaps the pages and
+			// leaves no orphan for the sweep.
+			prevUnmap := swapSeam(t, &unmapMemory, func([]byte) error { return errors.New("munmap refused") })
 
 			r, inUse, err := tc.make(t)
 			if r != nil || err == nil {
 				t.Fatalf("constructor = (%v, %v), want a nil region and an error", r, err)
 			}
+			if got := orphanCount(); got != 1 {
+				t.Fatalf("orphan ledger holds %d after the refused rollback, want 1", got)
+			}
+			if inUse != nil {
+				if got := inUse(); got != pageSize {
+					t.Errorf("Allocator InUse = %d with the orphan's pages still locked, want %d", got, pageSize)
+				}
+			}
 
 			// munlock stays refused; the munmap works.
+			unmapMemory = prevUnmap
 			if remaining := sweep(t); remaining != 0 {
 				t.Errorf("WipeAll = %d with munlock refused and munmap available, want 0: the "+
 					"refused copy's orphan was held at the munlock instead of unmapped", remaining)

@@ -117,6 +117,15 @@ func allocLeakChild(t *testing.T) {
 		t.Fatalf("cannot read /proc/self/maps: %v", err)
 	}
 
+	// Leaked mappings that were never locked can merge into one VMA, which
+	// neither VmLck nor the VMA count shows, so note where each one was.
+	addrs := make(map[uintptr]struct{})
+	prevLock := lockMemory
+	swapSeam(t, &lockMemory, func(b []byte) error {
+		addrs[uintptr(unsafe.Pointer(&b[0]))] = struct{}{}
+		return prevLock(b)
+	})
+
 	const attempts = 256
 	failures := 0
 	for i := 0; i < attempts; i++ {
@@ -155,6 +164,18 @@ func allocLeakChild(t *testing.T) {
 	if drift := vmasAfter - vmasBefore; drift > 16 {
 		t.Fatalf("VMA count drifted by %d over %d failed mappings, want no growth that scales with them "+
 			"(%d before, %d after)", drift, failures, vmasBefore, vmasAfter)
+	}
+	// Released addresses are reused, by the next attempt or by the runtime, so
+	// this allows the same drift; a per-failure leak keeps every address mapped.
+	stillMapped := 0
+	for addr := range addrs {
+		if mappedAt(t, addr) {
+			stillMapped++
+		}
+	}
+	if len(addrs) == 0 || stillMapped > 16 {
+		t.Fatalf("%d of the %d addresses that %d failed mappings used are still mapped, want at least one "+
+			"address used and no growth that scales with the failures", stillMapped, len(addrs), failures)
 	}
 	t.Log(leakNone)
 }
