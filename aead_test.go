@@ -71,9 +71,8 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 		t.Fatalf("aes.NewCipher: %v", err)
 	}
 
-	// A crypto/aes that does not return the expanded-schedule struct
-	// (BoringCrypto, say) leaves the documented exposure unmeasured, so this fails
-	// rather than skips. Every toolchain this repository builds with, including
+	// A crypto/aes that does not return a pointer to a struct leaves the
+	// documented exposure unmeasured, so this fails rather than skips. Every toolchain this repository builds with, including
 	// make test-fips, returns the struct.
 	v := reflect.ValueOf(block)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
@@ -120,7 +119,8 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 	}
 }
 
-// TestSealed_KeysAreDrawnFromTheCSPRNG pins that newKeyEnclave fills keys from the CSPRNG.
+// TestSealed_KeysAreDrawnFromTheCSPRNG checks that two keys from newKeyEnclave
+// differ and that the first is not all zeroes.
 func TestSealed_KeysAreDrawnFromTheCSPRNG(t *testing.T) {
 	a, err := newKeyEnclave(dekBytes)
 	if err != nil {
@@ -172,7 +172,8 @@ func TestSealableWithin_BoundsTheSealedLengthByInt(t *testing.T) {
 // sealableWithin.
 const fuzzSealMax = 64 << 10
 
-// FuzzSealOpenRoundTrip checks that Open(Seal(p)) returns p exactly, through
+// FuzzSealOpenRoundTrip checks that Open(Seal(p)) returns a non-empty p
+// exactly and that sealing an empty p is refused with ErrEmptyEnclave, through
 // one Sealer for the whole target, and that sealableWithin accepts every size
 // up to its limit and refuses every size over it with ErrMaterialTooLarge,
 // for any int width from 32 to 64 bits.
