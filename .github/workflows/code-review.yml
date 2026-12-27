@@ -118,7 +118,10 @@ env:
   TOKEN_FILE: /run/reviewer/token
   # v5.21.0 (owner ruling 2029): NOT CODE is never sent to a model (CI, gitleaks, govulncheck and InfoSec's guard
   # (older notes: the version entries in CHANGELOG-code-review.md)
-  NON_CODE_PATHS: '^(docs/.+|\.changelog/.+|(.+/)?changelog\.d/.+|(.+/)?[^/]+\.(md|markdown|rst|adoc)|[^/]+\.(yml|yaml|toml|json)|(.+/)?[^/]*\.env\.example|(.+/)?(CHANGELOG\.md|ROADMAP\.md|LICENSE|LICENSE\.[A-Za-z0-9_-]+|NOTICE|AUTHORS|CODEOWNERS)|(.+/)?\.(gitignore|gitattributes|editorconfig|dockerignore|trivyignore|gitleaksignore|markdownlintignore|prettierignore|mailmap)|\.(github|gitea|forgejo|circleci|buildkite|devcontainer)/.+|(ci|build)/.+|(.+/)?testdata/.+|(.+/)?scripts/ci-[^/]+|(.+/)?(Makefile|GNUmakefile|makefile|[^/]+\.mk|Dockerfile|Dockerfile\.[A-Za-z0-9_-]+|Containerfile|Containerfile\.[A-Za-z0-9_-]+|[^/]+\.dockerfile|go\.(mod|sum|work|work\.sum)|package(-lock)?\.json|Cargo\.toml|pyproject\.toml|libs\.versions\.toml|composer\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|[^/]+\.lock|[^/]+\.lockfile|Gemfile(\.lock)?|Pipfile(\.lock)?|requirements[^/]*\.txt|[^/]+\.gradle|gradle\.properties|gradle-wrapper\.(jar|properties)|verification-metadata\.xml|vendor/modules\.txt|CMakeLists\.txt|[^/]+\.cmake))$'
+  # CUSTOMIZE: this repository's list is narrower than the template's. Only documentation, changelog and licence
+  # texts are not code; CI, build, dependency and test files, AGENTS.md and CLAUDE.md are reviewed like code.
+  # testdata/code-review-not-code-read-tests.py.
+  NON_CODE_PATHS: '^(docs/.+\.(md|txt|pdf)|(.+/)?changelog\.d/[^/]+\.md|(.+/)?(README|CHANGELOG|CONTRIBUTING|SECURITY|ROADMAP)\.md|(.+/)?(LICENSE|LICENSE\.[A-Za-z0-9_-]+|NOTICE|AUTHORS))$'
   # cr_not_code_re BASE HDR... -> NON_CODE_PATHS|^(x)$ for the BASE commit's .github/ci-template-data.json
   # (older notes: the version entries in CHANGELOG-code-review.md)
   NOT_CODE_SH: |
@@ -129,7 +132,7 @@ env:
         c=$(curl -sS --proto '=https' --max-time 30 --retry 2 --retry-all-errors "$@" -o "$d/d.json" -w '%{http_code}' \
               "$REPO_API/contents/.github/ci-template-data.json?ref=$b") || c=000
         case "$c" in
-          200) x=$(jq -r '.content | @base64d | fromjson | .review_not_code_paths // []
+          200) x=$(jq -r '.content | gsub("\\s"; "") | @base64d | fromjson | .review_not_code_paths // []
                     | if type == "array" and all(.[]; type == "string" and test("^\\^.*[^\\\\]\\$$")) then map("(\(.))") | join("|")
                       else error("not a list of anchored regexes") end' "$d/d.json" 2>/dev/null) || x='!' ;;
           404) ;;
