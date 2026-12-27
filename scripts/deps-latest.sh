@@ -1,5 +1,6 @@
 #!/bin/sh
-# deps-latest.sh — bump internal dependencies to their latest tags, then tidy.
+# deps-latest.sh — bump the root module's direct github.com/jeremyhahn/
+# dependencies to their latest tags, then tidy.
 #
 # Usage: scripts/deps-latest.sh   (from the repository root)
 set -eu
