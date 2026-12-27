@@ -97,3 +97,22 @@ func TestBackendDetection_ReportsWhyItPassedABackendOver(t *testing.T) {
 		t.Fatalf("plain result = %+v, want a CapabilityError for %q", r, enclave.CapabilityProbe)
 	}
 }
+
+// TestBackendDetection_NothingRegisteredListsOnlyLockedMemory pins that Detect
+// covers only the backends the binary registered: with none, its one result is
+// locked memory. It runs in a fresh child, where no other test has registered
+// a backend.
+func TestBackendDetection_NothingRegisteredListsOnlyLockedMemory(t *testing.T) {
+	isolated(t, childOpts{}, func(t *testing.T) {
+		selected, results := enclave.Detect(t.Context())
+		if len(results) != 1 {
+			t.Fatalf("Detect with nothing registered = %+v, want the locked-memory result alone", results)
+		}
+		if r := results[0]; r.Backend != enclave.LockedMemoryBackendName || r.Rank != 0 || r.Err != nil {
+			t.Errorf("Detect result = %+v, want %q at rank 0, usable", r, enclave.LockedMemoryBackendName)
+		}
+		if selected != enclave.DefaultBackend() || selected.Name() != results[0].Backend {
+			t.Errorf("Detect selected %q, want its one result, %q", selected.Name(), results[0].Backend)
+		}
+	})
+}
