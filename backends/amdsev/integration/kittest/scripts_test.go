@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,9 +40,16 @@ type result struct {
 // sh runs script with args under env (added to a minimal environment).
 func sh(t *testing.T, script string, env []string, args ...string) result {
 	t.Helper()
-	cmd := exec.Command("sh", append([]string{filepath.Join(scripts(t), script)}, args...)...)
+	return shIn(t, t.TempDir(), filepath.Join(scripts(t), script), env, args...)
+}
+
+// shIn is sh for the script at path, run from dir.
+func shIn(t *testing.T, dir, path string, env []string, args ...string) result {
+	t.Helper()
+	script := filepath.Base(path)
+	cmd := exec.Command("sh", append([]string{path}, args...)...)
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LC_ALL=C"}, env...)
-	cmd.Dir = t.TempDir()
+	cmd.Dir = dir
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
@@ -77,6 +85,40 @@ func write(t *testing.T, path, body string) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// checkout is a fake checkout holding script and the lib.sh it sources, for a
+// path that needs stand-ins for the script's neighbours. It returns the root
+// and the script's directory.
+func checkout(t *testing.T, script string) (root, dir string) {
+	t.Helper()
+	root = t.TempDir()
+	dir = filepath.Join(root, "scripts", "amd-sev-snp")
+	for from, to := range map[string]string{
+		filepath.Join(scripts(t), script):         filepath.Join(dir, script),
+		filepath.Join(scripts(t), "..", "lib.sh"): filepath.Join(root, "scripts", "lib.sh"),
+	} {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, to, string(b))
+	}
+	return root, dir
+}
+
+// toolPath writes the stand-in tools, name to script body, and returns the
+// PATH setting that finds them first.
+func toolPath(t *testing.T, tools map[string]string) string {
+	t.Helper()
+	d := t.TempDir()
+	for name, body := range tools {
+		write(t, filepath.Join(d, name), "#!/bin/sh\n"+body)
+		if err := os.Chmod(filepath.Join(d, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return "PATH=" + d + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
 // snpRoot is a fake root of an SNP-ready host.
@@ -191,16 +233,91 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	// The kit checks for dpkg-deb before it fetches. A stand-in on PATH lets
 	// the test run where the host has none, and fails if extraction is reached
 	// past the refused digest.
-	tools := t.TempDir()
-	write(t, filepath.Join(tools, "dpkg-deb"), "#!/bin/sh\necho \"dpkg-deb reached past a refused digest: $*\" >&2\nexit 3\n")
-	if err := os.Chmod(filepath.Join(tools, "dpkg-deb"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := "PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")
+	path := toolPath(t, map[string]string{"dpkg-deb": "echo \"dpkg-deb reached past a refused digest: $*\" >&2\nexit 3\n"})
 	r = sh(t, "guest-image.sh", []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_SNAPSHOT=file://" + snap, path}, "inputs")
 	r.want(t, 2, hex.EncodeToString(sum[:]), "refusing it")
 	if strings.Contains(r.stderr, "dpkg-deb reached") {
 		t.Errorf("the kit extracted a package after refusing its digest:\n%s", r.stderr)
+	}
+}
+
+// TestAmdSev_GuestImageInputsKeepsTheKitOnFailure runs the inputs step over a
+// kit an earlier run built, against packages that lack the second module: the
+// step fails naming it and the kit keeps every file it had, so no later step
+// boots a new kernel with part of its modules. With the module back, the step
+// replaces the kernel, the firmware and the modules together.
+func TestAmdSev_GuestImageInputsKeepsTheKitOnFailure(t *testing.T) {
+	root, dir := checkout(t, "guest-image.sh")
+	// A package here is a file naming the tree it unpacks to.
+	tree := t.TempDir()
+	deb := tree + "\n"
+	sum := sha256.Sum256([]byte(deb))
+	snap := t.TempDir()
+	pins := "MODULES_LOAD=\"kernel/first.ko kernel/second.ko\"\nOVMF_FILE=ovmf.fd\nKERNEL_FILE=vmlinuz\n" +
+		"KERNEL_VERSION=1-test\nKERNEL_PKG_VERSION=1\nOVMF_VERSION=1\nQEMU_VERSION=1\nQEMU_URL_DEFAULT=none\nAMDSEV_SNAPSHOT_DEFAULT=none\n"
+	for _, name := range []string{"OVMF", "KERNEL", "MODULES"} {
+		write(t, filepath.Join(snap, name+".deb"), deb)
+		pins += name + "_DEB=" + name + ".deb\n" + name + "_SHA256=" + hex.EncodeToString(sum[:]) + "\n"
+	}
+	write(t, filepath.Join(dir, "pins.sh"), pins)
+	modules := filepath.Join(tree, "usr", "lib", "modules", "1-test", "kernel")
+	release := func(version string) {
+		for _, f := range []string{filepath.Join(tree, "ovmf.fd"), filepath.Join(tree, "vmlinuz"), filepath.Join(modules, "first.ko"), filepath.Join(modules, "second.ko")} {
+			write(t, f, version)
+		}
+	}
+	cache := t.TempDir()
+	kit := filepath.Join(cache, "kit")
+	inputs := func() result {
+		return shIn(t, root, filepath.Join(dir, "guest-image.sh"), []string{
+			"AMDSEV_CACHE=" + cache, "AMDSEV_SNAPSHOT=file://" + snap,
+			toolPath(t, map[string]string{"dpkg-deb": "read -r tree <\"$2\" && exec cp -R -- \"$tree/.\" \"$3\"\n"}),
+		}, "inputs")
+	}
+	holds := func(version string) {
+		t.Helper()
+		want := map[string]string{
+			"OVMF.amdsev.fd": version, "vmlinuz": version,
+			"modules/1-first.ko": version, "modules/2-second.ko": version,
+			"qemu-system-x86_64": "the qemu step's",
+		}
+		got := map[string]string{}
+		if err := filepath.WalkDir(kit, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(kit, p)
+			got[rel] = string(b)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("kit holds %v, want %v", got, want)
+		}
+	}
+
+	write(t, filepath.Join(kit, "qemu-system-x86_64"), "the qemu step's")
+	release("old")
+	inputs().want(t, 0, "2 modules")
+	holds("old")
+
+	release("new")
+	if err := os.Remove(filepath.Join(modules, "second.ko")); err != nil {
+		t.Fatal(err)
+	}
+	inputs().want(t, 2, "kernel/second.ko is not in MODULES.deb")
+	holds("old")
+
+	release("new")
+	inputs().want(t, 0, "2 modules")
+	holds("new")
+	if _, err := os.Stat(kit + ".new"); !os.IsNotExist(err) {
+		t.Errorf("the finished step left %s.new: %v", kit, err)
 	}
 }
 
@@ -448,6 +565,41 @@ func TestAmdSev_RunStopsAtTheHostRecord(t *testing.T) {
 		want(t, 2, "step 1", "cannot run", "the sev_es CPU flag", "/dev/sev")
 	sh(t, "run.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog, "AMDSEV_CACHE=" + cache, "AMDSEV_GUESTS=tdx"}).
 		want(t, 2, "AMDSEV_GUESTS")
+}
+
+// TestAmdSev_RunMakesTheResultsPathAbsolute runs run.sh with a relative
+// AMDSEV_RESULTS up to step 4, its neighbours, go and sudo replaced by
+// stand-ins. Step 4 starts the host test binary from inside the results
+// directory, so the path the binary is handed must be absolute and name it.
+func TestAmdSev_RunMakesTheResultsPathAbsolute(t *testing.T) {
+	root, dir := checkout(t, "run.sh")
+	write(t, filepath.Join(dir, "host-record.sh"), "echo recorded\n")
+	write(t, filepath.Join(dir, "guest-image.sh"), "exit 0\n")
+	if err := os.MkdirAll(filepath.Join(root, "backends", "amdsev", "integration"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := toolPath(t, map[string]string{
+		// What go builds with -o is a program that prints what it was handed.
+		"go": `while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then
+    printf '#!/bin/sh\necho "handed:$AMDSEV_RESULTS"\n' >"$2" && chmod 700 "$2"
+  fi
+  shift
+done
+`,
+		"sudo": "[ \"$1 $2\" = \"-n --\" ] || exit 9\nshift 2\nexec \"$@\"\n",
+	})
+	work := t.TempDir()
+	r := shIn(t, work, filepath.Join(dir, "run.sh"), []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_RESULTS=out", path})
+	r.want(t, 0, "handed:")
+	_, handed, _ := strings.Cut(r.stdout, "handed:")
+	handed = strings.TrimSpace(handed)
+	if !filepath.IsAbs(handed) {
+		t.Fatalf("the host test binary was handed AMDSEV_RESULTS=%q, want an absolute path", handed)
+	}
+	if b, err := os.ReadFile(filepath.Join(handed, "host-record.txt")); err != nil || string(b) != "recorded\n" {
+		t.Errorf("AMDSEV_RESULTS=%s is not the results directory: host-record.txt %q, %v", handed, b, err)
+	}
 }
 
 // Step 4 runs under sudo when the caller is not root, and sudo's secure_path
