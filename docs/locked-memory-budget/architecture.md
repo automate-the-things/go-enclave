@@ -22,7 +22,7 @@ flowchart LR
   lib2["library B"] -- "ProcessAllocator()" --> PA
   PA -- "New / NewSized: CAS on free" --> E["memory enclave (reservation)"]
   E -- "Destroy: free += charge" --> PA
-  K["kernel RLIMIT_MEMLOCK"] -. "DiscoverLockedMemoryLimit<br/>(NewAllocatorWithinRLimit, the lazy default,<br/>and every SetLimit or credit of an allocator that opted in)" .-> PA
+  K["kernel RLIMIT_MEMLOCK"] -. "DiscoverLockedMemoryLimit<br/>(NewAllocatorWithinRLimit, the lazy default,<br/>and every non-negative SetLimit or credit of an allocator that opted in)" .-> PA
 ```
 
 - **`Allocator`** holds the *remaining* budget in one atomic word, `free`.
