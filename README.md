@@ -289,8 +289,8 @@ Intel TDX modules compile elsewhere and work only on Linux.
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every feature, the
-[specification](docs/SPEC.md) gives each feature's status, and the
+The [documentation index](docs/README.md) links the feature pages, the
+[specification](docs/SPEC.md) lists every feature and its status, and the
 [roadmap](ROADMAP.md) says what is done and what comes next. Each feature folder
 under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
 `api.md`; `docs/build-and-release/` holds `engineering.md` alone.
