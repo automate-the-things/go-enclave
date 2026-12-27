@@ -36,7 +36,8 @@ const (
 //
 // SEAL's blob is the TA's own: a 12-byte nonce, then AES-256-GCM of the
 // plaintext under a key only the fake holds, with the associated data as
-// the AAD. UNSEAL answers TEE_ERROR_BAD_FORMAT for a blob too short to be
+// the AAD. sealHead puts more bytes before the nonce, for a TA whose blobs
+// have a longer frame. UNSEAL answers TEE_ERROR_BAD_FORMAT for a blob too short to be
 // one and TEE_ERROR_MAC_INVALID for one that does not open.
 type fakeTEE struct {
 	regMem bool
@@ -56,6 +57,7 @@ type fakeTEE struct {
 	failures   map[uint32]uint32 // command → the code it answers with
 	shortSeals int               // SEALs still to answer TEE_ERROR_SHORT_BUFFER
 	shortSize  uint64            // the size those answers ask for
+	blobHead   int               // zero bytes SEAL puts before the nonce
 	blockCmd   uint32            // a command that waits for its cancel
 	blockSkip  int               // blockCmd calls still to let through first
 	nthCmd     uint32            // a command whose nth call fails
@@ -192,6 +194,13 @@ func (f *fakeTEE) shortSeal(times int, size uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shortSeals, f.shortSize = times, size
+}
+
+// sealHead makes every blob start with n zero bytes, which UNSEAL skips.
+func (f *fakeTEE) sealHead(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blobHead = n
 }
 
 // blockOn makes the next cmd wait for TEE_IOC_CANCEL on its cancel id and
@@ -530,11 +539,13 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 			params[2].B = f.shortSize
 			return teecErrorShortBuffer
 		}
-		need := ns + len(in) + tag
+		need := f.blobHead + ns + len(in) + tag
 		params[2].B = uint64(need)
 		if len(out) < need {
 			return teecErrorShortBuffer
 		}
+		clear(out[:f.blobHead])
+		out = out[f.blobHead:]
 		if _, err := rand.Read(out[:ns]); err != nil {
 			return fakeErrGeneric
 		}
@@ -545,9 +556,10 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 		if types != sealTypes {
 			return fakeErrBadParameters
 		}
-		if len(blob) < ns+tag {
+		if len(blob) < f.blobHead+ns+tag {
 			return teecErrorBadFormat
 		}
+		blob = blob[f.blobHead:]
 		pt, err := f.aead.Open(nil, blob[:ns], blob[ns:], ad)
 		if err != nil {
 			return teecErrorMACInvalid
