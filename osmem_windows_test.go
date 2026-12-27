@@ -13,8 +13,8 @@ import (
 	"testing"
 )
 
-// TestCoreDumpsDisabled_IsTheSentinelOnWindows pins that Windows returns
-// exactly ErrCoreDumpLimitUnsupported.
+// TestCoreDumpsDisabled_IsTheSentinelOnWindows pins that the error
+// Windows returns matches ErrCoreDumpLimitUnsupported.
 func TestCoreDumpsDisabled_IsTheSentinelOnWindows(t *testing.T) {
 	if err := CoreDumpsDisabled(); !errors.Is(err, ErrCoreDumpLimitUnsupported) {
 		t.Fatalf("CoreDumpsDisabled() = %v, want ErrCoreDumpLimitUnsupported", err)
