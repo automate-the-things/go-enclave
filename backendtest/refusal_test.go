@@ -14,14 +14,10 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// errNoHardware is the typed unavailable error of the refusal fakes.
-var errNoHardware = errors.New("fake: the hardware is absent")
-
 // hardwareError is a fake module's typed refusal: it names the failing step.
 type hardwareError struct{ step string }
 
-func (e *hardwareError) Error() string        { return "fake: " + e.step + ": no hardware" }
-func (e *hardwareError) Is(target error) bool { return target == errNoHardware }
+func (e *hardwareError) Error() string { return "fake: " + e.step + ": no hardware" }
 
 // stepOf is the fakes' RefusalConfig.Step.
 func stepOf(err error) (string, bool) {
@@ -50,8 +46,6 @@ var registerRuns atomic.Int64
 func (refusalBackend) Name() string                    { return "refusal-fake" }
 func (refusalBackend) Rank() int                       { return 2 }
 func (refusalBackend) Probe(ctx context.Context) error { return &hardwareError{step: "probe"} }
-func (refusalBackend) String() string                  { return "refusal-fake" }
-func (refusalBackend) GoString() string                { return "refusalBackend{}" }
 func refuseNew() (enclave.Backend, error)              { return nil, &hardwareError{step: "open"} }
 func refuseProbe(ctx context.Context) error            { return &hardwareError{step: "open"} }
 func passingRefusal() RefusalConfig {
@@ -61,22 +55,6 @@ func withNew(f func() (enclave.Backend, error)) RefusalConfig {
 	cfg := passingRefusal()
 	cfg.New = f
 	return cfg
-}
-
-// refusalProperty reports whether err is a FindingsError holding a
-// PropertyError for property.
-func refusalProperty(err error, property string) bool {
-	var fe *FindingsError
-	if !errors.As(err, &fe) {
-		return false
-	}
-	for _, f := range fe.Findings {
-		var pe *PropertyError
-		if errors.As(f, &pe) && pe.Property == property {
-			return true
-		}
-	}
-	return false
 }
 
 // TestCheckRefusalPasses pins that a module that refuses cleanly, in New and
@@ -225,7 +203,7 @@ func TestCheckRefusalCatches(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			err := CheckRefusal(context.Background(), c.cfg)
-			if !refusalProperty(err, c.property) {
+			if !hasProperty(err, c.property) {
 				t.Fatalf("CheckRefusal = %v, want a %s finding", err, c.property)
 			}
 		})
@@ -262,7 +240,7 @@ func TestCheckRefusalBudgetUnbounded(t *testing.T) {
 		t.Fatalf("ForceLimit(MaxInt64) = %v", err)
 	}
 	err = CheckRefusal(context.Background(), budgetFault(alloc))
-	if !refusalProperty(err, PropertyRefusalBudget) {
+	if !hasProperty(err, PropertyRefusalBudget) {
 		t.Fatalf("CheckRefusal = %v, want a %s finding", err, PropertyRefusalBudget)
 	}
 }
@@ -304,7 +282,7 @@ func TestCheckRefusalCancelled(t *testing.T) {
 		if called.Load() {
 			t.Fatal("Probe ran on a context that had already ended")
 		}
-		if refusalProperty(err, PropertyRefusalTyped) || refusalProperty(err, PropertyRefusalProbe) {
+		if hasProperty(err, PropertyRefusalTyped) || hasProperty(err, PropertyRefusalProbe) {
 			t.Fatalf("CheckRefusal = %v, want no finding against Probe", err)
 		}
 	})
@@ -350,7 +328,7 @@ func TestCheckRefusalCancelled(t *testing.T) {
 		if !errors.Is(err, ErrAborted) || !errors.Is(err, context.Canceled) {
 			t.Fatalf("CheckRefusal = %v, want %v from %v", err, ErrAborted, context.Canceled)
 		}
-		if !refusalProperty(err, PropertyRefusalProbe) {
+		if !hasProperty(err, PropertyRefusalProbe) {
 			t.Fatalf("CheckRefusal = %v, want a %s finding for the panic", err, PropertyRefusalProbe)
 		}
 	})
@@ -366,7 +344,7 @@ func TestCheckRefusalCancelled(t *testing.T) {
 		if !errors.Is(err, ErrAborted) || !errors.Is(err, context.Canceled) {
 			t.Fatalf("CheckRefusal = %v, want %v from %v", err, ErrAborted, context.Canceled)
 		}
-		if refusalProperty(err, PropertyRefusalTyped) || refusalProperty(err, PropertyRefusalProbe) {
+		if hasProperty(err, PropertyRefusalTyped) || hasProperty(err, PropertyRefusalProbe) {
 			t.Fatalf("CheckRefusal = %v, want no finding against Probe", err)
 		}
 	})
@@ -415,7 +393,7 @@ func refusalChild(t *testing.T, mode string) {
 			_, _ = enclave.ProcessAllocator()
 			return nil, &hardwareError{step: "open"}
 		}))
-		if !refusalProperty(err, PropertyRefusalBudget) {
+		if !hasProperty(err, PropertyRefusalBudget) {
 			t.Fatalf("CheckRefusal = %v, want a %s finding for a New that installs the allocator", err, PropertyRefusalBudget)
 		}
 	case "leaves":
