@@ -969,14 +969,19 @@ Virtualization with Secure Nested Paging) guest, SPEC row
 [confiner-sev-snp](../SPEC.md#features). The module `backends/amdsev` is
 canonical: where it and this section disagree, this section is fixed to match
 it. An SNP guest encrypts every private page with a key the host never holds,
-and the Reverse Map Table refuses host writes, remaps and replays.
+and the Reverse Map Table refuses host writes, remaps and replays. Its hardware
+suite, `backends/amdsev/integration`, has two CI jobs, each off while no host
+is registered for it. `amd-sev` runs the refusals and the host scan for SEV and
+SEV-ES guests. `amd-sev-snp` runs `backendtest` and the host scan for an SNP
+guest; until it has a host, `backendtest` inside an SNP guest is unproven
+([running the suite](engineering.md#running-the-amd-sev-snp-suite)).
 
 **Scope.**
 
 - **In:** detecting, from userspace, that the process runs in an SEV-SNP
-  guest; the backend seam and `Confiner`; handles that are the root module's
-  locked-memory enclaves; `backendtest` inside an SNP guest; proof that the
-  host cannot find the material.
+  guest whose policy forbids debugging; the backend seam and `Confiner`;
+  handles that are the root module's locked-memory enclaves; `backendtest`
+  inside an SNP guest; proof that the host cannot find the material.
 - **Out:** attestation of the guest (SNP attestation reports, certificate
   chains, verification) and hardware key protectors (the SNP derived key).
   Both belong to go-xkms ([SPEC scope](../SPEC.md#scope)). The backend
@@ -1005,8 +1010,8 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   answer is fixed for the backend's life and never blocks, as `Confiner`
   requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
-  allocator `New` was given returns; the backend makes handles only through
-  `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
+  allocator `New` was given returns, each wrapped so that its `Backend()` is
+  this backend; the backend makes handles only through `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
   a type assertion to `enclave.Confiner`.
@@ -1097,8 +1102,8 @@ waits for a host with Intel TDX, and until then the unit tests run.
   cannot debug, whose private memory holds the whole process. The answer is
   fixed for the backend's life and never blocks, as `Confiner` requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
-  allocator `New` was given returns; the backend makes handles only through
-  `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
+  allocator `New` was given returns, each wrapped so that its `Backend()` is
+  this backend; the backend makes handles only through `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
   guest root read the process's memory as they would outside a confidential
   VM. What the backend adds is the claim, which a caller can require with
   a type assertion to `enclave.Confiner`.
