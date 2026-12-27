@@ -3098,7 +3098,7 @@ func TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse(t *te
 		{"ci-test deleted", image + " ci-test test-fips\n", image + " test-fips\n", []string{"no step runs make ci-test"}},
 		{"test-fips deleted", image + " ci-test test-fips\n", image + " ci-test\n", []string{"no step runs make test-fips"}},
 		{"test-fips in a longer word", image + " ci-test test-fips\n", image + " ci-test test-fips-build\n", []string{"no step runs make test-fips"}},
-		{"target in a comment", lintRun, image + " help # ci-lint\n", []string{"runs ci-lint", "one plain make command"}},
+		{"target in a comment", "run: " + lintRun, "run: |\n          " + image + " help # ci-lint\n", []string{"runs ci-lint", "one plain make command"}},
 		{"failure hidden", lintRun, image + " ci-lint || true\n", []string{"runs ci-lint", "|| true"}},
 		{"failure hidden on another line", "run: " + lintRun, "run: |\n          set +e\n          " + image + " ci-lint\n          true\n", []string{"runs ci-lint", "one plain make command"}},
 		{"step continues on error", buildIf, buildIf + "        continue-on-error: true\n", []string{"runs ci-build", "continue-on-error is true"}},
