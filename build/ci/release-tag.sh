@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-tag.sh writes the tag and its commit to $GITHUB_OUTPUT, refusing anything but a plain version string.
+# release-tag.sh writes the tag in $GITHUB_REF and the checked-out commit to $GITHUB_OUTPUT, refusing a ref that is not a v* tag and a tag name with a character outside 0-9, A-Z, a-z, dot and dash.
 set -eu
 
 case ${GITHUB_REF:-} in
