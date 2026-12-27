@@ -109,7 +109,7 @@ make test
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64` |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names a private host, address or path, or is per-machine or tool state), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
 | `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, `go test -race` on each touched package, `make check-buildgates` and `make check-releasability`, and the test suite of each changed script, all against `VERIFY_BASE` (default `main`) |
-| `make ci-fast` | Lint, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` or all of `make lint-gates` |
+| `make ci-fast` | Lint, `make lint-gates`, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` |
 | `make ci` | `make ci-fast`, then the integration suites (Docker). A pull request must pass CI Gate; run `make verify-pr` before opening it |
 | `make help` | The documented targets and variables |
 
