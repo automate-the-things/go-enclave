@@ -743,15 +743,18 @@ before it writes that buffer is the TA's to wipe. On the go-enclave side:
 - **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM` and
   accepts the handle's own locked, guarded pages through
   `TEE_IOC_SHM_REGISTER`, the TA writes into them. There is no copy, and
-  the handle's own zeroization on `Destroy` wipes the bytes. Each buffer whose
-  address is passed to the driver is pinned (`runtime.Pinner`) until the
-  driver releases it.
+  the handle's own zeroization on `Destroy` wipes the bytes. A registered
+  buffer is pinned (`runtime.Pinner`) until its registration is closed.
 - **Driver shared memory.** Otherwise, when the driver does not claim the
   capability or refuses to register the pages (secretmem pages, for one,
   cannot be pinned), the backend allocates driver shared memory
   (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
   zeroes the shared buffer after each copy and before `munmap`, on every path,
   an error or a cancelled `ctx` included.
+
+A vault item (STORE and FETCH) and the key UNSEAL writes take the same two
+routes. The key SEAL reads always crosses driver shared memory, which is
+zeroed before `munmap`.
 
 `Random` keeps nothing in the secure world. The bytes leave it as soon as
 they are produced, and the handle in the normal world is their only holder.
@@ -762,11 +765,12 @@ vault session logs in with `GROUP` on a dedicated group whose only member is
 the service account of the process that holds the backend. Every process in
 that group, which is every process of that service account, can list and
 fetch the group's items: the vault does not tell one process from another
-inside the account. The connect-time group check keeps any other account
-out of the group; it does not keep another process of the same account out.
-It reads the local files `/etc/group` and `/etc/passwd` only: a member that
-an NSS source such as LDAP or sssd adds is not seen, so the vault group and
-the service account belong in the local files.
+inside the account. The group check refuses a group that holds any other
+account when `Connect` runs; it does not see an account added later, and it
+does not keep another process of the same account out. It reads the local
+files `/etc/group` and `/etc/passwd` only: a member that an NSS source such as
+LDAP or sssd adds is not seen, so the vault group and the service account
+belong in the local files.
 Application-bound login (`APPLICATION` and its variants), which binds the
 items to one executable, is the intended end state once the Linux TEE core
 computes a client identity for it; today the core refuses those logins with
@@ -775,7 +779,9 @@ computes a client identity for it; today the core refuses those logins with
 A blob the `KeyProtector` seals opens only on the device and TA that sealed
 it. The `KeyProtector` meets the
 [provider contract](../sealing/engineering.md#provider-contract); how it does
-is in [engineering](engineering.md#the-arm-trustzone-keyprotector).
+is in [engineering](engineering.md#the-arm-trustzone-keyprotector). The pinned
+fixture's TA has no SEAL or UNSEAL, so its conformance has run only against the
+fake TEE.
 
 ### arm-trustzone vault storage
 
@@ -802,7 +808,7 @@ The published interface settles:
 |---|---|
 | UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA that serves `Random` and SEAL |
 | Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. The Linux TEE core refuses the three application logins with `EINVAL` ([trust boundary](#arm-trustzone-trust-boundary)). So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
-| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
+| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build. go-enclave calls the first four |
 | Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
 | Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |
 | Version and flags | `GET_INFO` answers interface version 1 and flags 0, the same pair as the other TA: the UUID, not the pair, tells the two apart |
@@ -906,8 +912,8 @@ go-enclave's toolchain image. The `ghcr-optee-fixture` workflow publishes that
 image, built from the trusted-firmware release, and go-enclave pins it by
 digest. The fixture's host packages belong to the fixture; copying them into
 the toolchain image would grow every other job's image and drift from the
-pin. A local run without `OPTEE_FIXTURE_IMAGE` builds the stack on the host
-instead, which fetches and builds several GB on its first run.
+pin. A local run with `OPTEE_FIXTURE_IMAGE` set empty builds the stack on the
+host instead, which fetches and builds several GB on its first run.
 
 ### What arm-trustzone does not do
 
@@ -922,6 +928,9 @@ instead, which fetches and builds several GB on its first run.
 - Bind vault items to one executable or one process: under `GROUP` login
   every process of the service account reaches them, until the Linux TEE
   core accepts the application logins ([trust boundary](#arm-trustzone-trust-boundary)).
+- Find items an earlier process left: the backend does not call `LIST`, so an
+  item whose process ended without `Destroy`, `Sweep` or `Close` stays until
+  `MAINT_WIPE_ALL`, a reboot or the end of the TA instance.
 - Reach vault items from `enclave.WipeAll` through a registered `Connector`,
   which is no `Sweeper`: `WipeAll` sweeps a registered `*Backend` or
   `*VaultBackend`, and otherwise `Sweep` or `Close` wipes them.
