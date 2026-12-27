@@ -82,7 +82,7 @@ type fuzzMapping struct {
 // decodeLayout turns layout bytes into maps lines, fuzzRecord bytes each: low
 // and high offsets from fuzzBase, a permission index (its top bit moves the
 // range to the top of the address space) and a path index (its top bit pads
-// the path with tabs, as the kernel pads labeled anonymous mappings).
+// the path with tabs, where the kernel pads with spaces).
 func decodeLayout(layout []byte) []fuzzMapping {
 	var out []fuzzMapping
 	for ; len(layout) >= fuzzRecord; layout = layout[fuzzRecord:] {
@@ -144,10 +144,11 @@ func clip(image []byte, lo, hi uintptr) []byte {
 }
 
 // FuzzFind drives the maps walk over synthetic maps text and an image at a
-// fixed base. The walk never panics, never reads outside a range it sweeps,
-// and reports a line exactly when its swept range holds the needle; a range
-// that runs past the image without the needle is an unreadable mapping. Free
-// form maps text is walked too, with reads held to the ranges its lines list.
+// fixed base. The walk never panics and never reads outside a range it sweeps.
+// A range that runs past the image without the needle is an unreadable mapping
+// and ends the walk; when there is none, the walk reports a line exactly when
+// its swept range holds the needle. Free form maps text is walked too, with
+// reads held to the ranges its lines list.
 func FuzzFind(f *testing.F) {
 	image := bytes.Repeat([]byte("residue-free "), 64)
 	copy(image[0x200:], "SECRET")
