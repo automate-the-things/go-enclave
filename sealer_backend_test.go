@@ -26,11 +26,11 @@ const fakeImporterName = "fake-importer"
 type importMode int
 
 const (
-	importBytes  importMode = iota // a ByteAccess handle
-	importAEAD                     // an AEAD handle whose key never leaves it
-	importOpaque                   // a handle with neither
-	importNil                      // a nil handle and no error
-	importLendingAEAD              // an AEAD handle that also lends its bytes
+	importBytes       importMode = iota // a ByteAccess handle
+	importAEAD                          // an AEAD handle whose key never leaves it
+	importOpaque                        // a handle with neither
+	importNil                           // a nil handle and no error
+	importLendingAEAD                   // an AEAD handle that also lends its bytes
 )
 
 func (m importMode) String() string {
