@@ -83,7 +83,7 @@ func write(t *testing.T, path, body string) {
 func snpRoot(t *testing.T) (root, klog string) {
 	t.Helper()
 	root = t.TempDir()
-	write(t, filepath.Join(root, "proc", "cpuinfo"), "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 17\nmodel name\t: AMD EPYC 9124 16-Core Processor\nflags\t\t: fpu sme sev sev_es sev_snp\n\n")
+	write(t, filepath.Join(root, "proc", "cpuinfo"), "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 17\nmodel name\t: AMD EPYC 9124 16-Core Processor\nstepping\t: 1\nflags\t\t: fpu sme sev sev_es sev_snp\n\n")
 	for _, p := range []string{"sev", "sev_es", "sev_snp"} {
 		write(t, filepath.Join(root, "sys", "module", "kvm_amd", "parameters", p), "Y\n")
 	}
@@ -100,7 +100,7 @@ func snpRoot(t *testing.T) (root, klog string) {
 func sevRoot(t *testing.T) (root, klog string) {
 	t.Helper()
 	root = t.TempDir()
-	write(t, filepath.Join(root, "proc", "cpuinfo"), "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 23\nmodel\t\t: 49\nmodel name\t: AMD EPYC 7302 16-Core Processor\nflags\t\t: fpu sme sev sev_es\n\n")
+	write(t, filepath.Join(root, "proc", "cpuinfo"), "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 23\nmodel\t\t: 49\nmodel name\t: AMD EPYC 7302 16-Core Processor\nstepping\t: 0\nflags\t\t: fpu sme sev sev_es\n\n")
 	write(t, filepath.Join(root, "sys", "module", "kvm_amd", "parameters", "sev"), "Y\n")
 	write(t, filepath.Join(root, "sys", "module", "kvm_amd", "parameters", "sev_es"), "Y\n")
 	write(t, filepath.Join(root, "sys", "module", "kvm_amd", "parameters", "sev_snp"), "N\n")
@@ -114,7 +114,7 @@ func sevRoot(t *testing.T) (root, klog string) {
 func TestAmdSev_HostRecordReadyHost(t *testing.T) {
 	root, klog := snpRoot(t)
 	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog}).
-		want(t, 0, "AuthenticAMD", "AMD EPYC 9124", "1.55", "guests: sev sev-es", "amd-sev: ready")
+		want(t, 0, "AuthenticAMD", "AMD EPYC 9124", "cpu stepping: 1\n", "1.55", "guests: sev sev-es", "amd-sev: ready")
 	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog, "AMDSEV_GUESTS=sev sev-es snp"}).
 		want(t, 0, "guests: sev sev-es snp", "amd-sev: ready")
 }
@@ -201,6 +201,19 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	r.want(t, 2, hex.EncodeToString(sum[:]), "refusing it")
 	if strings.Contains(r.stderr, "dpkg-deb reached") {
 		t.Errorf("the kit extracted a package after refusing its digest:\n%s", r.stderr)
+	}
+}
+
+// TestAmdSev_TaggedSuiteVets vets the hardware suite, whose amdsev tag keeps it
+// out of every other vet. TestAmdSev_GuestImageInitrdModes already compiles the
+// suite off hardware; this adds the vet, not the first compile. The settings
+// are the ones guest-image.sh builds the suite with.
+func TestAmdSev_TaggedSuiteVets(t *testing.T) {
+	cmd := exec.Command("go", "vet", "-tags", "amdsev", ".")
+	cmd.Dir = filepath.Join(scripts(t), "..", "..", "backends", "amdsev", "integration")
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go vet -tags amdsev: %v\n%s", err, out)
 	}
 }
 

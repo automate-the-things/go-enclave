@@ -7,9 +7,9 @@
 # AMDSEV_GUESTS lists the encrypted guests the run boots, from sev, sev-es and
 # snp (default "sev sev-es"); any other word, or an empty list, exits 2.
 # Prints one `key: value` line each for the guests, the CPU (vendor, family,
-# model, model name), the SEV and SNP firmware API versions from the kernel
-# log, the host kernel, and the QEMU and OVMF versions the kit runs. Then it
-# checks what those guests need and exits 2 naming every missing piece:
+# model, stepping, model name), the SEV and SNP firmware API versions from the
+# kernel log, the host kernel, and the QEMU and OVMF versions the kit runs.
+# Then it checks what those guests need and exits 2 naming every missing piece:
 #   - an AMD CPU, with the sev, sev_es or sev_snp flag in /proc/cpuinfo for
 #     each listed guest
 #   - /dev/kvm
@@ -77,6 +77,7 @@ if [ -r "$cpuinfo" ]; then
   echo "cpu vendor: $(field vendor_id)"
   echo "cpu family: $(field 'cpu family')"
   echo "cpu model: $(field model)"
+  echo "cpu stepping: $(field stepping)"
   echo "cpu model name: $(field 'model name')"
 else
   echo "cpu: $cpuinfo is not readable"

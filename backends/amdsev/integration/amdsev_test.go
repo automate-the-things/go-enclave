@@ -4,8 +4,10 @@
 // guests, and the plain KVM control. Its TestAmdSev_Guest
 // tests run inside a guest the kit boots (scripts/amd-sev-snp/guest.sh, with
 // guestinit as /init); its TestAmdSev_Host tests run on the host, as root,
-// under scripts/amd-sev-snp/run.sh. A test run in the wrong place fails. The
-// amdsev build tag selects it, so make test-backend-modules never runs it.
+// under scripts/amd-sev-snp/run.sh. TestAmdSev_CloudGuestConformance is the
+// entry for an SEV-SNP guest a provider booted, and runs there as root. A test
+// run in the wrong place fails. The amdsev build tag selects the suite, so make
+// test-backend-modules never runs it.
 package amdsev_test
 
 import (
@@ -61,10 +63,10 @@ func onHost(t *testing.T) {
 	}
 }
 
-// TestAmdSev_GuestConformance runs the backend conformance suite on the
-// amd-sev backend inside the SEV-SNP guest.
-func TestAmdSev_GuestConformance(t *testing.T) {
-	inGuest(t, guestcfg.ModeSNP)
+// conformsInSNPGuest fails unless the amd-sev backend constructs here, confines
+// the process and passes the backend conformance suite.
+func conformsInSNPGuest(t *testing.T) {
+	t.Helper()
 	b, err := newBackend()
 	if err != nil {
 		t.Fatalf("the amd-sev backend inside an SEV-SNP guest: %v", err)
@@ -76,6 +78,30 @@ func TestAmdSev_GuestConformance(t *testing.T) {
 	if err := backendtest.TestBackend(context.Background(), conformance(t.Logf)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestAmdSev_GuestConformance runs the backend conformance suite on the
+// amd-sev backend inside the SEV-SNP guest.
+func TestAmdSev_GuestConformance(t *testing.T) {
+	inGuest(t, guestcfg.ModeSNP)
+	conformsInSNPGuest(t)
+}
+
+// TestAmdSev_CloudGuestConformance is TestAmdSev_GuestConformance for a
+// provider's SEV-SNP guest, one this kit did not boot. It runs as root, and
+// fails anywhere else, including where amdsev.New refuses.
+func TestAmdSev_CloudGuestConformance(t *testing.T) {
+	b, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guestcfg.Parse(string(b)); !errors.Is(err, guestcfg.ErrNotKitGuest) {
+		t.Fatalf("this is the entry for a guest the kit did not boot, but /proc/cmdline is a kit guest's (%v): TestAmdSev_GuestConformance is the kit's own", err)
+	}
+	if uid := os.Geteuid(); uid != 0 {
+		t.Fatalf("this test runs as root in a provider's SEV-SNP guest; the uid is %d", uid)
+	}
+	conformsInSNPGuest(t)
 }
 
 // refused fails unless newBackend refuses with the typed error.
