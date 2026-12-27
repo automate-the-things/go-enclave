@@ -1,9 +1,11 @@
-// Command guestinit is /init of the SEV-SNP kit's guest initrd. As PID 1 it
+// Command guestinit is /init of the AMD SEV kit's guest initrd. As PID 1 it
 // mounts /dev, /proc, /sys, configfs and /tmp, lifts RLIMIT_MEMLOCK, loads the
 // kit's modules (the TSM report interface and the sev-guest driver) in order,
-// runs /amdsev.test as root with the selection the kernel command line gives
-// (package guestcfg), prints `amdsev-guest: exit <status>` and powers the
-// guest off. scripts/amd-sev-snp/guest-image.sh builds it static.
+// runs /amdsev.test as root with the selection the kernel command line gives,
+// or the mode's default (package guestcfg), prints `amdsev-guest: exit <status>`
+// and powers the guest off. A step that fails before the tests run is named on
+// the console and reported as status 2, and the guest still powers off.
+// scripts/amd-sev-snp/guest-image.sh builds it static.
 package main
 
 import (
