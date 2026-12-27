@@ -1,6 +1,6 @@
 # Provider conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For authors of a `KeyProtector` and/or `RootUnsealer` — a TPM, HSM or cloud-KMS
@@ -154,6 +154,7 @@ Never set any of them to silence a failure you have not explained.
 | UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), or a partial write. |
 | Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call with an ended context that never returns. Any other call that never returns hangs the run until `go test -timeout`. |
 | `ErrNotMeasured` — forged-blob check not run | `PublicKey` is set without `Forge`. Set `Forge`, or `SkipForgery` with the reason. |
+| `ErrNotMeasured` — root check not run | `RLIMIT_MEMLOCK` too low for the locked destinations of an `UnsealRoot` check (up to four locked pages of data at once). Raise it; no `Config` field accepts this. |
 | `ErrNotMeasured` — residue sweep not run | Not Linux, `RLIMIT_MEMLOCK` too low for two locked pages, `/proc/self/mem` unreadable, a blind sweep (with the key deliberately resident in a second locked mapping, it found no match outside the needle's own mapping), or a sweep that failed after its control succeeded. Fix the host, or set `SkipResidueSweep` with the reason. |
 
 ## Test the suite itself
