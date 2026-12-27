@@ -110,10 +110,7 @@ func cachePublishEnv() map[string]string {
 
 func runImageCache(t *testing.T, env map[string]string, args ...string) cacheRun {
 	t.Helper()
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatalf("bash is not on PATH: %v", err)
-	}
+	bash := requireTool(t, "bash")
 	work := t.TempDir()
 	bin := filepath.Join(work, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

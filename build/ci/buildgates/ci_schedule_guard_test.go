@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -140,18 +139,15 @@ var scheduleGuardRuns = []scheduleGuardRun{
 // stubs for scheduleGuardAPITools, first in PATH.
 type scheduleGuardFixture struct{ stubs string }
 
-// newScheduleGuardFixture builds the fixture. skip says why it could not,
-// and is "" when it could: the script needs bash to run.
-func newScheduleGuardFixture(t *testing.T) (fx scheduleGuardFixture, skip string) {
+// newScheduleGuardFixture builds the fixture. The script needs bash to run.
+func newScheduleGuardFixture(t *testing.T) scheduleGuardFixture {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		return fx, fmt.Sprintf("the guard's script is not run: %v", err)
-	}
-	fx.stubs = t.TempDir()
+	requireTool(t, "bash")
+	fx := scheduleGuardFixture{stubs: t.TempDir()}
 	for _, tool := range scheduleGuardAPITools {
 		writeExecutable(t, filepath.Join(fx.stubs, tool), []byte(scheduleGuardStub))
 	}
-	return fx, ""
+	return fx
 }
 
 // stepOutputs reads the name=value lines a step wrote to the file
@@ -260,10 +256,7 @@ func TestScheduleGuardDecidesTheVerdict(t *testing.T) {
 		t.Errorf("%s: %s", ciWorkflowFile, b)
 	}
 	t.Run("the script, run", func(t *testing.T) {
-		fx, skip := newScheduleGuardFixture(t)
-		if skip != "" {
-			t.Skip(skip)
-		}
+		fx := newScheduleGuardFixture(t)
 		for _, b := range fx.violations(t, script) {
 			t.Errorf("%s: %s", ciWorkflowFile, b)
 		}
@@ -284,7 +277,7 @@ func TestScheduleGuardDecidesTheVerdict_RefusesWhatItMustRefuse(t *testing.T) {
 		t.Fatalf("%s: no %s job", ciWorkflowFile, scheduleGuardJob)
 	}
 	job := wf[start:end]
-	fx, skip := newScheduleGuardFixture(t)
+	fx := newScheduleGuardFixture(t)
 	const (
 		offMain    = `[ "$REF" != refs/heads/main ] && [ "$REF" != refs/heads/ci/deps-bump ]; then`
 		checkpoint = `[ "${HEAD_REF#lane-ckpt/}" != "$HEAD_REF" ]; then`
@@ -328,9 +321,6 @@ func TestScheduleGuardDecidesTheVerdict_RefusesWhatItMustRefuse(t *testing.T) {
 			if len(bad) > 0 {
 				return
 			}
-			if skip != "" {
-				t.Skip(skip)
-			}
 			if len(fx.violations(t, script)) == 0 {
 				t.Fatal("no violation; want a refusal")
 			}
@@ -339,9 +329,6 @@ func TestScheduleGuardDecidesTheVerdict_RefusesWhatItMustRefuse(t *testing.T) {
 	// The whole script replaced by a run verdict: the text of the job still
 	// passes, and only a run of the script shows it.
 	t.Run("the script is nothing but a run verdict", func(t *testing.T) {
-		if skip != "" {
-			t.Skip(skip)
-		}
 		always := "echo \"verdict=run\" >> \"$GITHUB_OUTPUT\"\necho \"proof=\" >> \"$GITHUB_OUTPUT\"\n"
 		if len(fx.violations(t, always)) == 0 {
 			t.Fatal("no violation; want a refusal")

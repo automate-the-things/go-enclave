@@ -151,9 +151,7 @@ func runSwtpmInstall(t *testing.T, script string, updateFails, installFails int)
 // exactly three install attempts when install keeps failing, which fails if
 // install leaves the loop.
 func TestSwtpmInstallRetriesBounded(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("no bash")
-	}
+	requireTool(t, "bash")
 	script := swtpmInstallScript(t)
 	const always = 1000
 	cases := []struct {

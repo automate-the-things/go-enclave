@@ -3,7 +3,6 @@ package buildgates
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -204,16 +203,13 @@ var changesRuns = []changesRun{
 // stub git, first in PATH.
 type changesFixture struct{ stubs string }
 
-// newChangesFixture builds the fixture. skip says why it could not, and is
-// "" when it could: the script needs bash to run.
-func newChangesFixture(t *testing.T) (fx changesFixture, skip string) {
+// newChangesFixture builds the fixture. The script needs bash to run.
+func newChangesFixture(t *testing.T) changesFixture {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		return fx, fmt.Sprintf("the changed-files script is not run: %v", err)
-	}
-	fx.stubs = t.TempDir()
+	requireTool(t, "bash")
+	fx := changesFixture{stubs: t.TempDir()}
 	writeExecutable(t, filepath.Join(fx.stubs, "git"), []byte(changesGitStub))
-	return fx, ""
+	return fx
 }
 
 // warns reports whether out holds a ::warning:: line that names variable.
@@ -305,10 +301,7 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan(t *testing.T) {
 		t.Errorf("%s: %s", ciWorkflowFile, b)
 	}
 	t.Run("the script, run", func(t *testing.T) {
-		fx, skip := newChangesFixture(t)
-		if skip != "" {
-			t.Skip(skip)
-		}
+		fx := newChangesFixture(t)
 		for _, b := range fx.violations(t, script) {
 			t.Errorf("%s: %s", ciWorkflowFile, b)
 		}
@@ -344,7 +337,7 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 		t.Fatalf("read %s: %v", ciWorkflowFile, err)
 	}
 	wf := string(src)
-	fx, skip := newChangesFixture(t)
+	fx := newChangesFixture(t)
 	for _, tc := range []struct{ name, old, new string }{
 		{"the lint-gates answer is a constant", "lint_gates: ${{ steps.diff.outputs.lint_gates }}", "lint_gates: 'false'"},
 		{"the docs-only answer is another step's", "docs_only: ${{ steps.diff.outputs.docs_only }}", "docs_only: ${{ steps.optee.outputs.optee }}"},
@@ -369,9 +362,6 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 			if len(bad) > 0 {
 				return
 			}
-			if skip != "" {
-				t.Skip(skip)
-			}
 			if len(fx.violations(t, script)) == 0 {
 				t.Fatal("no violation; want a refusal")
 			}
@@ -380,9 +370,6 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 	// A script whose text of the job passes and whose searches read a failed
 	// search as no match: only a run shows it.
 	t.Run("a failed search reads as no match", func(t *testing.T) {
-		if skip != "" {
-			t.Skip(skip)
-		}
 		bad := fx.violations(t, changesNegatedSearches)
 		for _, variable := range []string{"LINT_GATES_PATTERN", "DOCS_ONLY_PATTERN", "TPM_PATTERN"} {
 			named := false
