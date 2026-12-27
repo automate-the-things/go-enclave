@@ -180,8 +180,3 @@ between them need only green CI on `main` and a green release workflow.
    `main` commit, and `make consumer-check` passes for each.
 8. The published commit is the alpha tag's own commit on `main`; no
    separate publication commit is made.
-
-An automatic `-alpha` of the root module between those releases
-([publish on push](build-and-release/engineering.md#publish-on-push)) is
-gated by the green CI run of its commit and by its tag's release workflow
-only: no maintainer confirms its version, and it tags no backend module.
