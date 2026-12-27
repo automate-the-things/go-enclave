@@ -4,13 +4,16 @@
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.NewSecretMemory` is a software [backend](../backends/user.md) that
-holds material in `memfd_secret(2)` memory. That memory is never swapped and is
-kept out of core dumps, as the memory enclave's is. It is also removed from the kernel's
-direct map, and `/proc/<pid>/mem`, `ptrace` and `process_vm_readv` cannot read
-it. It ranks 1: [detection](../backend-detection/user.md) prefers it to locked
-memory, and prefers a usable hardware backend that reports a higher rank, such
-as arm-trustzone's 2, to it ([architecture](architecture.md)). The amd-sev and
-intel-tdx backends report no rank, so detection never selects them.
+holds material in `memfd_secret(2)` memory. That memory is never swapped,
+because every kernel version marks its pages unevictable, and it is kept out of
+core dumps, as the memory enclave's is. Kernels without the fix for
+CVE-2026-93243 also lock the mapping (`VM_LOCKED`); kernels with it do not, and
+the pages stay out of swap all the same. The memory is also removed from the
+kernel's direct map, and `/proc/<pid>/mem`, `ptrace` and `process_vm_readv`
+cannot read it. It ranks 1: [detection](../backend-detection/user.md) prefers
+it to locked memory, and prefers a usable hardware backend that reports a higher
+rank, such as arm-trustzone's 2, to it ([architecture](architecture.md)). The
+amd-sev and intel-tdx backends report no rank, so detection never selects them.
 
 ## Prerequisites
 
