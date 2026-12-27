@@ -25,6 +25,8 @@ const (
 	concurrencyRuns = 32
 	// maxNonce is the longest nonce Attest takes.
 	maxNonce = 64
+	// maxBackendName is the longest backend name, in bytes, the root package takes.
+	maxBackendName = 64
 	// destroyAttempts bounds the Destroy calls the suite makes while a backend
 	// reports the release refused for a retry to resume.
 	destroyAttempts = 4
@@ -977,15 +979,6 @@ func wrongNonceFor(aead enclave.AEAD) []byte {
 	return make([]byte, aead.NonceSize()-1)
 }
 
-func allZero(b []byte) bool {
-	for _, v := range b {
-		if v != 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func canceledContext(parent context.Context) context.Context {
 	ctx, cancel := context.WithCancel(parent)
 	cancel()
@@ -1005,15 +998,18 @@ func isNilInterface(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
 		return rv.IsNil()
 	default:
 		return false
 	}
 }
 
+// validBackendName reports whether s follows the rule on [enclave.Backend.Name].
+// The root package does not export its rule, so this is a copy; a test holds
+// the two equal.
 func validBackendName(s string) bool {
-	if len(s) == 0 || len(s) > 64 {
+	if len(s) == 0 || len(s) > maxBackendName {
 		return false
 	}
 	for i := 0; i < len(s); i++ {

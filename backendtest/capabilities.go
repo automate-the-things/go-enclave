@@ -21,6 +21,7 @@ import (
 	"time"
 
 	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
 func checkByteAccess(r *report, cfg Config) {
@@ -496,7 +497,7 @@ func checkImporter(r *report, cfg Config) {
 		src := randomBytes(hc.ImportSize)
 		orig := append([]byte(nil), src...)
 		h, ierr := imp.Import(r.ctx, src, hc.Import...)
-		if !allZero(src) {
+		if !memscan.AllZero(src) {
 			r.fail(property, "%s: Import did not wipe the caller's source on success", hc.Name)
 		}
 		if ierr != nil {
@@ -518,7 +519,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, enclave.ErrInvalidImport) {
 		r.fail(property, "Import with a nil option returned %v, want ErrInvalidImport", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after invalid options")
 	}
 	checkRefusedImport(r, property, "with a nil option", refused, err)
@@ -547,7 +548,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, enclave.ErrInvalidImport) && !refusedCap {
 		r.fail(property, "Import with an invalid AES-256-GCM key length returned %v, want ErrInvalidImport", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after invalid material length")
 	}
 	checkRefusedImport(r, property, "with an invalid AES-256-GCM key length", refused, err)
@@ -556,7 +557,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, context.Canceled) {
 		r.fail(property, "Import with an already-canceled context returned %v, want context.Canceled", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after context cancellation")
 	}
 	checkRefusedImport(r, property, "with an already-canceled context", refused, err)
@@ -579,9 +580,6 @@ func checkImportedPurpose(r *report, property string, hc HandleCase, h enclave.H
 	if err != nil {
 		r.fail(property, "%s: NewImportSpec refused the case's options: %v", hc.Name, err)
 		return
-	}
-	if h.Size() != len(material) {
-		r.fail(property, "%s: Size is %d, want imported material size %d", hc.Name, h.Size(), len(material))
 	}
 	ba, hasBytes := h.(enclave.ByteAccess)
 	aead, hasAEAD := h.(enclave.AEAD)

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/internal/memscan"
 	"github.com/jeremyhahn/go-enclave/providertest"
 )
 
@@ -56,15 +57,6 @@ const keyLen = enclave.RootKeyBytes
 // overlap is how long a contended fake holds a call open, so that the suite's
 // concurrent workers are certain to be inside the provider together.
 const overlap = 5 * time.Millisecond
-
-func isAllZero(b []byte) bool {
-	for _, c := range b {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
-}
 
 func fillBytes(b []byte, v byte) {
 	for i := range b {
@@ -297,7 +289,7 @@ func keepsTheCallersSlice(mode afterWipe) func(*lab, *keyFault) {
 			mu.Lock()
 			h := held
 			mu.Unlock()
-			if h == nil || !isAllZero(h) {
+			if h == nil || !memscan.AllZero(h) {
 				return nil
 			}
 			switch mode {
@@ -798,7 +790,7 @@ func keepsTheDestinations(mode forgetful) func(*lab, *rootFault) {
 			dsts [][]byte
 		)
 		f.unseal = func(ctx context.Context, dst []byte) error {
-			clean := isAllZero(dst)
+			clean := memscan.AllZero(dst)
 			if err := f.soft.UnsealRoot(ctx, dst); err != nil {
 				return err
 			}
@@ -815,7 +807,7 @@ func keepsTheDestinations(mode forgetful) func(*lab, *rootFault) {
 				}
 			default:
 				for _, d := range dsts {
-					if isAllZero(d) {
+					if memscan.AllZero(d) {
 						copy(d, dst)
 					}
 				}

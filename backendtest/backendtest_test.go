@@ -130,7 +130,9 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 			{Property: "ByteAccess", Detail: "EqualTo(wrong length)"},
 			{Property: "concurrent use", Detail: "saw bytes other than the handle's material"},
 		}, cfg: fakeConfig(faults{byteAccessLies: true})},
-		{name: "view length is not Size", property: "ByteAccess", detail: "WithBytes view length is", cfg: fakeConfig(faults{sizeLies: true})},
+		{name: "view length is not Size", property: "ByteAccess", detail: "WithBytes view length is", also: []PropertyError{
+			{Property: "handle lifecycle", Detail: "want imported material size"},
+		}, cfg: fakeConfig(faults{sizeLies: true})},
 		{name: "WithBytes drops fn's error", property: "ByteAccess", detail: "it returns fn's error", cfg: fakeConfig(faults{withBytesDropsErr: true})},
 		{name: "Freeze is a no-op", property: "Freezer", detail: "still writable after Freeze returned nil", cfg: fakeConfig(faults{freezeNoop: true})},
 		{name: "Freeze refuses", property: "Freezer", detail: "Freeze of a fresh live handle returned", cfg: fakeConfig(faults{freezeRefuses: true})},
