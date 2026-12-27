@@ -27,7 +27,9 @@ func swapSeam[T any](t testing.TB, seam *T, value T) (prev T) {
 
 // swapCoreDumpSeam replaces the RLIMIT_CORE step with step for the rest of the
 // test, and restores what CoreDumpsDisabled reports when it ends, so a test
-// can run HardenProcess without changing its own process or the next test's.
+// can run HardenProcess without changing its own process's core limit or what
+// the next test reads. It leaves the non-dumpable step in place: a Linux test
+// swaps setDumpable too.
 func swapCoreDumpSeam(t testing.TB, step func() error) {
 	t.Helper()
 	coreDumpLimit.mu.Lock()
