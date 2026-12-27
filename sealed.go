@@ -85,6 +85,9 @@ type Sealed interface {
 	// with [PurposeMaterial]; the
 	// importer wipes the scratch, which is then destroyed, so the plaintext never
 	// reaches the heap. The caller owns the returned handle and must Destroy it.
+	// ctx is passed to the backend's Import and checked again after it: a
+	// context that ended meanwhile fails the open, and the imported handle is
+	// destroyed.
 	//
 	// It returns [ErrInvalidBackend] for a nil or typed-nil b and a
 	// [*CapabilityError] naming [CapabilityImport] for a backend that cannot
@@ -450,6 +453,11 @@ func (s *sealedValue) openImported(ctx context.Context, imp Importer) (Handle, e
 	}
 	if _, ok := h.(ByteAccess); !ok {
 		return nil, sealer.destroyOrRetain(refused, h)
+	}
+	// The import may have blocked: a context that ended meanwhile fails the
+	// open, as it does after a provider call, whatever Import returned.
+	if err := contextFailure[OpenError](ctx, nil); err != nil {
+		return nil, sealer.destroyOrRetain(err, h)
 	}
 	// The import ran after open's last check, and may have blocked: nothing
 	// opened under a sealer destroyed meanwhile is returned.
