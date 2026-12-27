@@ -524,6 +524,16 @@ dependency, version, licence and scope it refuses, and fails after listing
 them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
 request, in the toolchain image and offline.
 
+The repository's three container images have no published SBOM, because they are
+inputs of CI and no release ships them. The toolchain image holds the pinned Go
+and tools the gates run with, the integration image holds the source the
+integration suites test, and the OP-TEE fixture image holds the prebuilt stack
+the arm-trustzone harness boots. `toolchain-image.yml`, `ci.yml` and
+`ghcr-optee-fixture.yml` push them to the container registry for CI to pull.
+`release.yml` builds the toolchain and integration images to run its gates in,
+does not use the fixture image, and neither pushes an image nor attaches one to
+the release.
+
 ### Fuzzing
 
 `make test` only replays each fuzz target's seed corpus in `testdata/fuzz/`.
