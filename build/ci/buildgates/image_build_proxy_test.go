@@ -12,7 +12,9 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Image builds use the public module proxy through GO_BUILD_PROXY, with no forge credential.
+// Image builds that download modules pass the inherited GOPROXY on as
+// GO_BUILD_PROXY, with no forge credential; with GOPROXY unset or empty the
+// Dockerfile's default, the public module proxy, applies.
 // itBuildMakeCall builds the integration image alone (ci-template v1.85.2):
 // its stage is FROM base and fetches no module, so it takes no proxy.
 const (
@@ -37,10 +39,10 @@ func proxyBuildCall(wf string) string {
 // expression that picks a runner by event.
 const hostedRunner = "ubuntu-latest"
 
-// The runs-on expressions of the CI template's own jobs (v1.48, v1.49). On
-// github.com preflight picks the runner: GitHub-hosted, or the bigdisk pool
-// when the hosted pool is full; off github.com each takes its forge label.
-// A pull request from a fork runs preflight GitHub-hosted, never on the pool.
+// The runs-on expressions of the CI template's own jobs. On github.com
+// dockerRunner and gateRunner take the label list preflight outputs, GitHub-hosted
+// or self-hosted; off github.com each takes its forge label. preflight itself
+// is GitHub-hosted on every event.
 const (
 	// preflightRunner (v1.76): ubuntu-latest on every event. The v1.66
 	// CI_RUNNER_POOL=balanced placement and the CI_PREFLIGHT_RUNS_ON
@@ -58,8 +60,7 @@ const (
 	releaseRunner = "[self-hosted linux x64 release]"
 	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
 	// ubuntu-latest, which has python3, on github.com; the batch label on
-	// another forge. It and the v1.80 gitleaks job are the jobs a server_url
-	// choice may pick.
+	// another forge. The v1.80 gitleaks job takes the same value.
 	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
 	// templateHarnessJob is the v1.78 job that runs the template harness.
 	templateHarnessJob = "template-harness"
@@ -215,8 +216,9 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 // lint-gates jobs once took: the check refuses it on every job.
 const poolRunner = `${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}`
 
-// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that no job, lint and
-// lint-gates included, may take a self-hosted runner in any form.
+// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that a job with no entry
+// in the runners map, lint and lint-gates included, may take no self-hosted
+// runner in any form. In ci.yml templateRunners does name both.
 func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 	workflow := func(lint, lintGates, image any) []byte {
 		src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{
@@ -271,8 +273,9 @@ type proxyWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-// imageBuildProxyViolations lists what in one workflow would keep the image
-// build off the hosted runner or its default module proxy.
+// imageBuildProxyViolations lists what in one workflow would take an image
+// build off the runner wantRunsOn gives its job, or give it a module setting
+// other than the inherited GOPROXY passed as GO_BUILD_PROXY.
 func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string, error) {
 	var bad []string
 	if strings.Contains(string(src), "gomodauth") {
