@@ -38,9 +38,10 @@ const (
 
 // Config describes the backend under test.
 type Config struct {
-	// New returns a fresh backend ready for use. It is called at most once per
-	// check, so a check that leaves a backend in a terminal state does not
-	// affect the next.
+	// New returns a fresh backend ready for use. A run calls it many times, and
+	// one check may call it once for each handle case or more; it must succeed
+	// on every call. No two checks share a backend, so a check that leaves one
+	// in a terminal state does not affect the next.
 	New func() (enclave.Backend, error)
 	// BackendCapabilities is exactly what the backend itself claims:
 	// CapabilityImport, CapabilitySweep, CapabilityConfine, CapabilityAttest
@@ -48,8 +49,11 @@ type Config struct {
 	BackendCapabilities []enclave.Capability
 	// Handles are the kinds of handle the backend makes; at least one.
 	Handles []HandleCase
-	// SkipResidueSweep, if set, is the reason the residue sweep may not run.
-	// Without it, a sweep that cannot run is reported as ErrNotMeasured.
+	// SkipResidueSweep, if set, is the reason the residue sweep does not run.
+	// The sweep is then skipped even where it could run, and the reason goes to
+	// Logf. Without it, a sweep that cannot run is reported as ErrNotMeasured.
+	// Either way the sweep covers only the cases that claim CapabilityBytes: the
+	// residue of any other case is not measured, and nothing reports that.
 	SkipResidueSweep string
 	// VerifyEvidence, if set, returns nil when evidence binds nonce and an
 	// error when it does not, as the attestation's relying party would judge
@@ -59,7 +63,9 @@ type Config struct {
 	// differs between calls, and reports CapabilityAttest as an
 	// [*UncheckedCapabilityError] for every Attester it meets.
 	VerifyEvidence func(nonce []byte, evidence enclave.Evidence) error
-	// Logf receives notes about skipped optional measurements.
+	// Logf, if set, receives notes: one for each optional measurement skipped,
+	// one for each residue sweep that ran, and one when the release of the
+	// residue check's own locked memory is refused.
 	Logf func(format string, args ...any)
 }
 

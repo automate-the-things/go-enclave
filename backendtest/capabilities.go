@@ -400,8 +400,10 @@ func checkAEAD(r *report, cfg Config) {
 }
 
 // checkAttester holds the backend's Attester and every case's to the nonce
-// contract. Evidence is never parsed, so binding is checked as evidence that
-// differs when the nonce does.
+// contract. The suite never parses evidence: it requires evidence that differs
+// when the nonce does, and Config.VerifyEvidence, when set, checks that the
+// evidence binds its nonce. When VerifyEvidence is nil the capability is
+// reported as unchecked.
 func checkAttester(r *report, cfg Config) {
 	const property = "Attester"
 	if hasCap(cfg.BackendCapabilities, enclave.CapabilityAttest) {

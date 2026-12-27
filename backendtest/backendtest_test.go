@@ -11,8 +11,8 @@ import (
 	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
-// errFake is the error the fakes' factories fail with.
-var errFake = errors.New("fake: factory failure")
+// errFake is the fakes' general failure, one no contract documents.
+var errFake = errors.New("fake: planted failure")
 
 // TestBackendConformance_Fake pins that the fake every broken fake is built
 // from passes, so each finding below is its fault's alone.
@@ -123,7 +123,7 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 			{Property: "concurrent use", Detail: "after a Destroy racing concurrent operations returned nil, Size is"},
 		}, cfg: fakeConfig(faults{racingDestroyKeepsWorking: true})},
 		{name: "Size racing Destroy is neither live nor destroyed", property: "concurrent use", detail: "neither the live size", cfg: fakeConfig(faults{sizeRacesDestroy: true})},
-		{name: "Freeze racing Destroy fails", property: "concurrent use", detail: "concurrent operation returned fake: factory failure", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
+		{name: "Freeze racing Destroy fails", property: "concurrent use", detail: "concurrent operation returned fake: planted failure", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
 		{name: "handle of another backend", property: "handle lifecycle", detail: "not the backend under test", cfg: fakeConfig(faults{foreignBackend: true})},
 		{name: "byte access lies", property: "ByteAccess", detail: "WithBytes view does not hold the imported material", also: []PropertyError{
 			{Property: "ByteAccess", Detail: "EqualTo(altered material)"},
@@ -220,7 +220,7 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		}, cfg: fakeConfig(faults{neverAlive: true})},
 		{name: "Size is always 0", property: "handle lifecycle", detail: "new handle size is 0", cfg: fakeConfig(faults{sizeZero: true})},
 		{name: "Destroy is always refused", property: "handle lifecycle", detail: "on each of", cfg: fakeConfig(faults{destroyAlwaysRefused: true})},
-		{name: "Destroy fails and leaves live", property: "handle lifecycle", detail: "returned fake: factory failure and left the handle alive", cfg: fakeConfig(faults{destroyFails: true})},
+		{name: "Destroy fails and leaves live", property: "handle lifecycle", detail: "returned fake: planted failure and left the handle alive", cfg: fakeConfig(faults{destroyFails: true})},
 		{name: "Derive returns nil and nil", property: "Deriver", detail: "Derive returned a nil handle and a nil error", cfg: fakeConfig(faults{deriveNil: true})},
 		{name: "Open ignores dst", property: "AEAD", detail: "Open round trip appended to dst", cfg: fakeConfig(faults{aeadOpenIgnoresDst: true})},
 		{name: "Attest refuses the longest nonce", property: "Attester", detail: "Attest refused a 64-byte nonce", cfg: fakeConfig(faults{attestRefusesMax: true})},
@@ -228,13 +228,13 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		{name: "Sweep alters borrowed material", property: "Sweeper", detail: "the material changed while the borrow was open", cfg: fakeConfig(faults{sweepAltersHeld: true})},
 		{name: "Probe fails under a nil context", property: "Prober", detail: "Probe(nil) =", cfg: fakeConfig(faults{probeNilFails: true})},
 		{name: "Probe fails under concurrent use", property: "Prober", detail: "a concurrent Probe", cfg: fakeConfig(faults{probeConcurrentFails: true})},
-		{name: "Config.New fails", property: "backend identity", detail: "Config.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "Config.New fails", property: "backend identity", detail: "Config.New: fake: planted failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return nil, errFake }
 		})},
 		{name: "Config.New returns a typed nil", property: "backend identity", detail: "Config.New returned a nil backend", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return (*fakeBackend)(nil), nil }
 		})},
-		{name: "case New fails", property: "handle lifecycle", detail: "signer.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "case New fails", property: "handle lifecycle", detail: "signer.New: fake: planted failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[2].New = func(context.Context, enclave.Backend) (enclave.Handle, error) { return nil, errFake }
 		})},
 		{name: "case New returns a typed nil", property: "handle lifecycle", detail: "signer.New returned a nil handle", cfg: edit(fakeConfig(faults{}), func(c *Config) {
