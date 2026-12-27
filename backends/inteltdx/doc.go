@@ -13,7 +13,8 @@
 // has the DEBUG bit clear. A CPUID flag is never taken as proof. On a host, a
 // plain VM, an AMD guest, for a report that is not a TDX report, in a TD
 // launched with DEBUG set, or off Linux, New returns an error matching
-// [ErrTDXGuestUnavailable].
+// [ErrTDXGuestUnavailable]. So it does for a process that may not open the
+// device, which is open to root only by default.
 //
 // Attestation and key protection are not in this module: the TDREPORT is read
 // only for its report type and attributes, its MAC is not checked, and it is not returned.
