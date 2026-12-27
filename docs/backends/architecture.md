@@ -1256,8 +1256,13 @@ func (b *Backend) ConfinesProcess() bool { return true }
 // inside the TD. A locked-memory handle has ByteAccess, which meets every
 // purpose's contract, so any valid spec is accepted; an AES-256-GCM key
 // that is not 32 bytes is refused, as every Importer refuses a length the
-// algorithm does not take.
+// algorithm does not take. Memory this process cannot write, such as a frozen
+// enclave's view, is refused first: wiping it would fault. readOnly probes it
+// as the one in backends/armtrustzone does.
 func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
+	if readOnly(material) {
+		return nil, enclave.ErrSourceReadOnly
+	}
 	spec, err := enclave.NewImportSpec(opts...)
 	if err != nil {
 		enclave.Wipe(material)
