@@ -1,4 +1,4 @@
-// Package guestcfg is the contract between the SEV-SNP kit's host side and
+// Package guestcfg is the contract between the AMD SEV kit's host side and
 // its guest: the kernel command line parameters the host sets, and the console
 // lines the guest prints.
 package guestcfg
@@ -14,12 +14,14 @@ import (
 
 // The console lines.
 const (
-	// ExitMarker precedes the in-guest tests' exit status, the init's last
-	// line before it powers the guest off.
+	// ExitMarker precedes the status the init reports in its last line before
+	// it powers the guest off: the in-guest tests' exit status, or 2 when the
+	// init fails before they run.
 	ExitMarker = "amdsev-guest: exit "
 	// NeedleMarker precedes the hex needle a guest holds in an enclave.
 	NeedleMarker = "amdsev-needle: "
-	// ReleasedLine follows the hold, once the needle's enclave is destroyed.
+	// ReleasedLine follows the hold. The guest prints it before it destroys
+	// the needle's enclave.
 	ReleasedLine = "amdsev-needle: released"
 )
 
@@ -69,7 +71,9 @@ func ValidMode(m string) bool {
 	return m == ModePlain || slices.Contains(SEVModes(), m)
 }
 
-// Parse reads a kernel command line (the contents of /proc/cmdline).
+// Parse reads a kernel command line (the contents of /proc/cmdline). A
+// malformed amdsev.hold is an error of its own, returned before ErrNotKitGuest
+// even when amdsev.mode is missing.
 func Parse(cmdline string) (Config, error) {
 	var c Config
 	for _, f := range strings.Fields(cmdline) {
