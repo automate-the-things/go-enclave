@@ -161,8 +161,9 @@ func (b *Backend) Probe(ctx context.Context) error {
 // chunks of at most 4096 bytes. Each is written straight into the handle, or,
 // when the driver cannot register the handle's pages, through driver shared
 // memory that is cleared after each chunk. n below 1 is a [SizeError], refused
-// before the TA is called. On any failure, including a canceled ctx, no handle
-// is returned and the bytes already written are wiped.
+// before the TA is called. When Random returns an error, it returns no handle
+// and the bytes already written are wiped. A ctx canceled during the last
+// chunk can still give a handle, when the TA finishes that chunk anyway.
 func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 	if n < 1 {
 		return nil, &SizeError{N: n}

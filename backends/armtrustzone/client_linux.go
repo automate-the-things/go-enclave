@@ -56,10 +56,11 @@ func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error
 }
 
 // openVaultClientOn opens a session on the vault trusted application with
-// GROUP login as gid, which the caller must belong to. The vault refuses
-// PUBLIC and USER login, and the kernel's TEE core refuses the three
-// application logins, so GROUP is the one login both accept: the vault sees
-// every process of the group as one client.
+// GROUP login as gid, the configured vault group, which the caller must
+// belong to: nothing defaults it. The vault refuses PUBLIC and USER login,
+// and the kernel's TEE core refuses the three application logins, so GROUP is
+// the one login both accept: the vault sees every process of the group as one
+// client.
 func openVaultClientOn(drv teeDriver, endpoint string, gid uint32) (*client, error) {
 	uuid, err := parseUUID(vaultUUID)
 	if err != nil {
@@ -178,31 +179,19 @@ func (c *client) fillThroughDriverShm(ctx context.Context, dst []byte, plan []ch
 	for _, ch := range plan {
 		size = max(size, ch.n)
 	}
-	alloc := teeShmAllocData{Size: uint64(size)}
-	shmFD, err := c.drv.ioctl(c.fd, teeIOCShmAlloc, unsafe.Pointer(&alloc)) //nolint:gosec // the TEE ioctl ABI passes the struct's address to the kernel
-	if err != nil {
-		return c.deviceError("shm-alloc", err)
-	}
-	defer func() { _ = c.drv.close(shmFD) }()
-	shm, err := c.drv.mmap(shmFD, size)
-	if err != nil {
-		return &DeviceError{Endpoint: c.endpoint, Op: "mmap", Cause: os.NewSyscallError("mmap", err)}
-	}
-	defer func() {
-		clear(shm)
-		_ = c.drv.munmap(shm)
-	}()
-	for _, ch := range plan {
-		err := c.getRandom(ctx, alloc.ID, 0, ch.n)
-		if err == nil {
-			copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+	return c.withDriverShm(size, func(id int32, shm []byte) error {
+		for _, ch := range plan {
+			err := c.getRandom(ctx, id, 0, ch.n)
+			if err == nil {
+				copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+			}
+			clear(shm[:ch.n])
+			if err != nil {
+				return err
+			}
 		}
-		clear(shm[:ch.n])
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // getRandom invokes TFW_TA_CMD_GET_RANDOM for n bytes at off in the shared
@@ -370,12 +359,12 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 }
 
 // vaultWipe has the vault wipe and forget the item it holds under name.
-// A destroy outlives the caller's context: the wipe runs even when ctx is
-// already done, so no item is left behind. After c.wipeTimeout
-// (vaultWipeTimeout when unset) it gives up with context.DeadlineExceeded
-// while waiting for the session, or when the trusted application answers that
-// it was canceled or the ioctl fails; otherwise it waits for the answer and
-// returns the command's own result.
+// The wipe is attempted independently of the caller's context, even when ctx
+// is already done. An error means the item may still be in the vault. After
+// c.wipeTimeout (vaultWipeTimeout when unset) it gives up with
+// context.DeadlineExceeded while waiting for the session, or when the trusted
+// application answers that it was canceled or the ioctl fails; otherwise it
+// waits for the answer and returns the command's own result.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	return c.vaultWipeWith(ctx, name, true)
 }
