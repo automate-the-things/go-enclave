@@ -1,6 +1,6 @@
 # Locked-memory enclaves — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -22,12 +22,13 @@ All in package `enclave` (import path `github.com/jeremyhahn/go-enclave`).
 | `CoreDumpsDisabled() error` | What the last `HardenProcess` did to `RLIMIT_CORE`: `nil` when lowered to zero (soft and hard), else a `*CoreDumpLimitError`; `ErrCoreDumpLimitNotApplied` before one has run (on Windows, always `ErrCoreDumpLimitUnsupported`). |
 | `HardenProcess() (ProcessHardening, error)` | Opt-in, never called by the package. Lowers `RLIMIT_CORE` to 0/0 where it exists (all but Windows) and, on Linux, sets `prctl(PR_SET_DUMPABLE, 0)`; each read back. Windows: `ErrProcessHardeningUnsupported`. |
 | `ProcessHardening{NotDumpable, CoreDumpsDisabled bool}` | What `HardenProcess` verified in effect. |
-| `ProcessHardeningError{Cause error}` | A refused or ineffective hardening step, the first that failed. Matches `ErrProcessHardeningFailed`; `Unwrap` reaches the `prctl` error or a `*CoreDumpLimitError`. |
-| `CoreDumpLimitError{Cause error}` | A refused `setrlimit`, or a read-back that is not 0/0. Matches `ErrCoreDumpLimitFailed`. |
+| `ProcessHardeningError{Cause error}` | A refused or ineffective hardening step, the first that failed. Matches `ErrProcessHardeningFailed`; `Unwrap` reaches the `prctl` error, the `PR_GET_DUMPABLE` read-back that disagreed, or a `*CoreDumpLimitError`. |
+| `CoreDumpLimitError{Cause error}` | A refused `setrlimit` or `getrlimit`, or a read-back that is not 0/0. Matches `ErrCoreDumpLimitFailed`. |
 | `Wipe(b []byte)` | Best-effort zeroing of an ordinary heap slice. |
 | `KeyScheduleErasure() bool` | Whether AES key schedules and HKDF temporaries are erased after use: true only in a `GOEXPERIMENT=runtimesecret` build on linux/amd64 or linux/arm64 (not Android) ([sealing](../sealing/engineering.md#erasure-under-runtimesecret)). |
 | `LockedMemoryError{Cause error}` | Matches `ErrLockedMemoryUnavailable`; `Unwrap` reaches the syscall error. |
 | `UnwipedReleaseError{Cause error}` | Matches `ErrReleasedWithoutWipe`; `Unwrap` reaches the `mprotect` refusal. |
+| `CleanupError{Failure error, Causes []error}` | A failure and the cleanup failures that followed it. Matches `ErrCleanupFailed`, and through `Unwrap` the failure and every cause. |
 
 Callers hold the `ByteAccess` and reach `Freezer` with `As`; the type behind it,
 `lockedRegion`, is internal. Every copy of the interface is the same enclave, so
@@ -68,9 +69,11 @@ replacements are in [Upgrading](../README.md#upgrading).
    why the unlock must not be).
 7. **"Wiped but held" reads as destroyed.** Once the wipe has run, every
    accessor (`WithBytes`, `EqualTo`, `Size`, `IsAlive`, `String`, `Freeze`) reports the enclave destroyed even if its
-   pages are still held; `Destroy` retries the release. Such a mapping holds
-   zeroes and its guard pages are already read-write, so reading it would hand
-   back an unguarded all-zero "key".
+   pages are still held; `Destroy` retries the release. Such a mapping's data
+   is zeroes, and unless the `mprotect` was refused its guard pages are already
+   read-write, so reading it would hand back an all-zero "key". A frozen
+   enclave whose `mprotect` and `munmap` are both refused has not been wiped:
+   it stays alive and readable, its guards in place, until a retry succeeds.
 8. **A construction racing `WipeAll` can return an already-destroyed enclave**
    (swept between publication and return). It behaves as destroyed; callers
    that construct during shutdown must check.
@@ -82,22 +85,23 @@ replacements are in [Upgrading](../README.md#upgrading).
 | `ErrEmptyEnclave` | `NewMemory`, `NewMemoryCopy` | Zero-length material; nothing mapped. |
 | `ErrSourceReadOnly` | `NewMemory` | `data` is memory this process cannot write, such as a frozen enclave's view inside its `WithBytes`. Checked first; `data` is left as it was and nothing is mapped. Use `NewMemoryCopy`. |
 | `ErrInvalidSize` | `NewMemorySized` | `n <= 0` or too large to map (data + two guard pages overflow `int`); decided before `mmap`. |
-| `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`, or a constructor could not read the random canary. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again) **only if the error does not also match `ErrReleasedWithoutWipe`** — see below. |
+| `ErrLockedMemoryUnavailable` (`*LockedMemoryError`) | constructors, `Freeze`, `Destroy` | Kernel refused `mmap`/`mlock`/`madvise`/`mprotect`/`munlock`/`munmap`. A failed read of the random canary would match it too, but `crypto/rand.Read` ends the program instead of returning an error. From `Destroy` it means the release was refused and the pages are held (retry by calling `Destroy` again); it never matches together with `ErrReleasedWithoutWipe` — see below. |
 | `ErrEnclaveDestroyed` | `WithBytes`, `EqualTo`, `Freeze` | Material gone (destroyed, swept, or wiped-but-held). |
 | `ErrNilFunc` | `WithBytes` | `fn` is nil on a live enclave; nothing is called. A destroyed, swept or wiped-but-held enclave returns `ErrEnclaveDestroyed` instead (checked first). |
 | `ErrReleasedWithoutWipe` (`*UnwipedReleaseError`) | `Destroy`; `WipeAll` counts it in a `*SweepError` with `Unwiped > 0` | `mprotect` denied on a frozen enclave, pages handed back with a bare `munmap` and **released**. They were locked for their whole life (never swapped) and the kernel zeroes anonymous pages before reuse, but the in-process wipe did not run. |
+| `ErrCleanupFailed` (`*CleanupError`) | constructors, `Destroy` | A second failure accompanied the first: a refused rollback, both `mprotect` and `munmap` refused, or a refused release of a corrupted enclave. The error also matches each failure it carries. |
 | `ErrEnclaveCorrupted` | `Destroy`; also counted by the next `WipeAll` | Canary or guard mismatch. See below. |
 | `ErrCoreDumpLimitUnsupported` | `CoreDumpsDisabled` | Windows: no process-wide core-dump limit exists. |
 | `ErrCoreDumpLimitNotApplied` | `CoreDumpsDisabled` | `HardenProcess` has not run (not Windows); importing the package leaves `RLIMIT_CORE` alone. |
-| `ErrCoreDumpLimitFailed` (`*CoreDumpLimitError`) | `CoreDumpsDisabled`; `HardenProcess` (as its `Cause`) | `setrlimit(RLIMIT_CORE)` refused, or the read-back is not 0/0. |
+| `ErrCoreDumpLimitFailed` (`*CoreDumpLimitError`) | `CoreDumpsDisabled`; `HardenProcess` (as its `Cause`) | `setrlimit(RLIMIT_CORE)` or its `getrlimit` read-back refused, or the read-back is not 0/0. `HardenProcess` reports only the first step that failed, so when `PR_SET_DUMPABLE` failed too, only `CoreDumpsDisabled` reports this one. |
 | `ErrProcessHardeningUnsupported` | `HardenProcess` | Windows: neither step exists, nothing applied. |
 | `ErrProcessHardeningFailed` (`*ProcessHardeningError`) | `HardenProcess` | `PR_SET_DUMPABLE` or the `RLIMIT_CORE` step refused, or its read-back disagrees; the steps that took are still reported. |
 
 Every sentinel and error type is declared in [errors.go](../../errors.go).
-`LockedMemoryError`, `UnwipedReleaseError`, `ProcessHardeningError` and the
-other cause-carrying types share one shape: a single `Cause error` field, a
-message of the sentinel's text followed by `": "` and the cause, `Is` matching
-that sentinel only, and `Unwrap` returning `Cause`. Where a failure and an
+`LockedMemoryError`, `UnwipedReleaseError`, `ProcessHardeningError` and
+`CoreDumpLimitError` share one shape: a single `Cause error` field, a
+message of the sentinel's text followed, when there is a cause, by `": "` and
+the cause, `Is` matching that sentinel only, and `Unwrap` returning `Cause`. Where a failure and an
 independent cleanup failure happen together (a refused rollback, a refused
 unlock), the error is a `*CleanupError` carrying the failure and each refusal,
 so it matches all of them and `ErrCleanupFailed`. The package builds no
@@ -132,8 +136,9 @@ region writable, so the rollback's release wipes the data before its own
 is refused too, the munmap releases already-wiped pages and the rollback adds
 nothing; if the munmap is refused as well, the rollback's pages-held error is
 carried with the freeze failure in a `*CleanupError`. Only a release of a
-frozen enclave reaches the unwiped path, by `Destroy` or by `WipeAll`. Testing `ErrReleasedWithoutWipe`
-first classifies every case correctly:
+frozen enclave reaches the unwiped path, by `Destroy` or by `WipeAll`. The first two
+cases below never both match; corruption is tested apart because it can
+accompany a refusal:
 
 ```go
 err := e.Destroy()
@@ -143,6 +148,9 @@ case errors.Is(err, enclave.ErrReleasedWithoutWipe):
 	// Released; the wipe was skipped because mprotect is denied.
 case errors.Is(err, enclave.ErrLockedMemoryUnavailable):
 	// Refused; pages still held. Destroy again later retries.
+}
+if errors.Is(err, enclave.ErrEnclaveCorrupted) {
+	// Overwritten: the canary or a guard page did not verify.
 }
 ```
 
@@ -228,7 +236,7 @@ then a `getrlimit` read-back that fails with `errCoreLimitNotCleared` unless
 the limit is 0/0. So
 `mapping.go` owns every step's order and failure policy and the release path
 has a single unmap. `VirtualUnlock` refuses pages that are not locked (unlike
-`munlock`), so release unlocks at most once per mapping. An unsupported GOOS
+`munlock`), so release never repeats a successful unlock; a refused one is retried. An unsupported GOOS
 (js, wasip1, plan9) fails to compile with an error naming the reason.
 
 **One implementation per concern per GOOS.** The platform layer is five
@@ -293,18 +301,20 @@ None. Enclaves live and die with the process.
   seam emulates Windows' refusal to unlock unlocked pages, so retries are
   proven never to unlock twice. Linux-only tests lower `RLIMIT_MEMLOCK` in a
   subprocess, and FAIL — never skip — where the environment refuses the
-  change; the suite states its requirement (soft limit at least 2 MiB, hard
+  change. The exception is the budget-against-limit tests: where `CAP_IPC_LOCK`
+  is held and cannot be dropped, they assert instead that the unenforced limit
+  refuses nothing. The suite states its requirement (soft limit at least 2 MiB, hard
   limit at least 2 MiB when `CAP_IPC_LOCK` exempts the soft one) and checks it
-  once at startup. Those subprocesses drop `CAP_IPC_LOCK` on a pinned thread
-  (capabilities are per thread) and need `getrlimit`, `setrlimit` and `capset`
-  unfiltered.
+  once at startup. Those subprocesses drop `CAP_IPC_LOCK`, when they hold it, on
+  a pinned thread (capabilities are per thread) and need `getrlimit`,
+  `setrlimit` and `capset` unfiltered.
 - **Dump and fork exclusion** are checked against the kernel: `madvise`
-  refuses an unaligned address, so tests prove `excludeFromCoreDump` and
-  `excludeFromFork` report a refusal as an `*os.SyscallError`, and a fresh
-  mapping's `/proc/self/smaps` `VmFlags` must show `dc` on every page and `dd`
-  on the data region (`lo` = `VM_LOCKED`, `dd` = `VM_DONTDUMP`, `dc` =
-  `VM_DONTCOPY`). The integration suite checks `dc` on every enclave and
-  its guards, and refuses each `madvise` (and `HardenProcess`'s `prctl`) with a
+  refuses an unaligned address, so unit tests prove `excludeFromCoreDump` and
+  `excludeFromFork` report a refusal as an `*os.SyscallError`. The integration
+  suite reads `VmFlags` in `/proc/self/smaps` for an enclave from every
+  `NewMemory*` and `Allocator` constructor and from `Open` and `OpenIn`: `lo`, `dd` and `dc` on the inner region and `dc` on both guards
+  (`lo` = `VM_LOCKED`, `dd` = `VM_DONTDUMP`, `dc` = `VM_DONTCOPY`). It also
+  refuses each `madvise` (and `HardenProcess`'s `prctl`) with a
   seccomp `SECCOMP_RET_ERRNO` filter to prove construction fails closed. The
   kernel may merge adjacent `PROT_NONE` guard VMAs, so a guard VMA can exceed
   one page.
