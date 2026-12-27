@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# apk-index-sum.sh [Dockerfile] prints one sha256 over the name, apk repositories and index checksums of every base image, or none when no base image has apk; exits 1 when the Dockerfile is missing or names no base image it can resolve, or an index cannot be read. APK_BASE_IMAGES, a space-separated list, replaces the Dockerfile's base images.
+# apk-index-sum.sh [Dockerfile] prints one sha256 over the name, apk repositories and index checksums of every base image, or none when no base image has apk; exits 1 when the Dockerfile is missing, any FROM line names no image or uses a variable with no default, no base image is found, or an index cannot be read. APK_BASE_IMAGES, a space-separated list, replaces the Dockerfile's base images; the Dockerfile is then not read, and its errors do not apply.
 set -euo pipefail
 
 dockerfile=${1:-${APK_DOCKERFILE:-build/docker/devcontainer/Dockerfile}}
