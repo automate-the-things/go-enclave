@@ -6,7 +6,9 @@ It is its own module and requires a released go-enclave root.
 The platform encrypts guest memory against the host, so the whole process
 lies inside the trust boundary. The backend's handles are the root package's
 locked-memory enclaves; it adds `enclave.Confiner`, whose `ConfinesProcess`
-reports true.
+reports true. A `Sealer` built on it with `enclave.WithBackend` therefore
+passes `enclave.WithRequireKeyScheduleErasure` on a build that does not erase
+AES key schedules.
 
 ## Install
 
@@ -18,8 +20,8 @@ go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha
 
 ## Device
 
-Inside an SEV-SNP guest the kernel provides `/dev/sev-guest`, root-only by
-default. Check that it exists and that the process can open it:
+Inside an SEV-SNP guest a kernel with the `CONFIG_SEV_GUEST` driver provides
+`/dev/sev-guest`, root-only by default. Check that it exists and that the process can open it:
 
 ```sh
 ls -l /dev/sev-guest
@@ -27,13 +29,16 @@ ls -l /dev/sev-guest
 
 ## First run
 
-The program needs an SEV-SNP guest and permission to open `/dev/sev-guest`, so
-run it as root unless you changed the device's mode. It registers the backend
-and prints its name.
+The program needs an SEV-SNP guest and permission to open `/dev/sev-guest`, or
+else to create an entry under `/sys/kernel/config/tsm/report`, so run it as
+root unless you changed the device's mode. It registers the backend and prints
+`registered: sev-snp`.
 
 The program itself locks no memory. Handles made through the backend do: they
 count against the allocator's budget, 1 MiB here, and against the soft
-`RLIMIT_MEMLOCK` (`ulimit -S -l`).
+`RLIMIT_MEMLOCK` (`ulimit -S -l`), which the kernel does not enforce on a
+process that holds `CAP_IPC_LOCK` in the initial user namespace, as root
+normally does.
 
 Save this as `main.go` in the module where you ran the install step (start one
 with `go mod init example.com/app` before it):
@@ -110,10 +115,16 @@ attestation is not in this module.
 A CPUID or `/proc/cpuinfo` flag is never taken as proof. On a host, a plain
 VM, or an SEV or SEV-ES guest without SNP, `New` returns a `*GuestError`
 matching `ErrSNPGuestUnavailable`; `Op` names the failed step and `Next`
-carries the configfs-tsm step's error. The device is root-only by default.
+carries the configfs-tsm step's error. Off Linux `Op` is `platform` and `Next`
+is nil. A nil allocator returns `enclave.ErrAllocatorNotConstructed` before
+any step runs.
 
 The backend is not an `enclave.Prober`: `Detect` never selects it, and
 `main` registers it. Attestation and key protection are not in this module.
+
+The design is [docs/backends/architecture.md](../../docs/backends/architecture.md#amd-sev-snp);
+every error and when it is returned is in
+[docs/backends/engineering.md](../../docs/backends/engineering.md#amd-sev-snp-errors).
 
 ## Tests
 
@@ -125,12 +136,15 @@ repository root, they run with the other backend modules' unit tests:
 make test-backend-modules
 ```
 
-The hardware suite boots a fresh guest per mode and a plain KVM control. It
-runs as root, or with sudo, on an AMD EPYC host. The default,
-`AMDSEV_GUESTS='sev sev-es'`, boots no SNP guest; on an SEV-SNP host name it:
+The hardware suite boots a fresh guest per mode and a plain KVM control on an
+AMD EPYC host. Run it as root, or as a user whose `sudo -n` needs no password:
+only its host tests, which boot the guests and scan their memory, run as root.
+It needs `go` on `PATH`, and on the first run it downloads its pinned inputs and
+builds the pinned QEMU, naming any build tool the host lacks. The default, `AMDSEV_GUESTS='sev sev-es'`, boots no SNP guest; on an SEV-SNP host
+name it:
 
 ```sh
-sudo make integration-test-amd-sev AMDSEV_GUESTS=snp
+make integration-test-amd-sev AMDSEV_GUESTS=snp
 ```
 
 A listed mode the host cannot run fails the run.
