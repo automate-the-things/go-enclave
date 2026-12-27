@@ -20,7 +20,9 @@ import (
 	"github.com/jeremyhahn/go-enclave/test/internal/devcontainer"
 )
 
-// TestMemoryEnclave_ImportChangesNoProcessState pins that linking go-enclave changes no process state until it is called.
+// TestMemoryEnclave_ImportChangesNoProcessState pins that linking go-enclave, before any call to it,
+// leaves the process dumpable, locks no memory, keeps the container's
+// RLIMIT_MEMLOCK and maps no secretmem.
 func TestMemoryEnclave_ImportChangesNoProcessState(t *testing.T) {
 	want, err := devcontainer.EnvInt64(devcontainer.EnvMemlockBytes)
 	if err != nil {
