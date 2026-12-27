@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -374,7 +374,8 @@ The steps, in order:
    ([below](#what-release-bump-modulessh-does)). The maintainer commits the
    change; its pull request merges into `main`.
 5. On that merge commit, `make release-tag-modules VERSION=vX.Y.Z-alpha` tags
-   every backend module ([below](#what-release-tag-modulessh-refuses)).
+   every backend module and pushes the tags at most three at a time
+   ([below](#what-release-tag-modulessh-refuses)).
 6. Each nested tag starts its own `release.yml` run, whose only job,
    `module-consumer`, runs `make consumer-check MODULE=backends/<module>
    TAG=vX.Y.Z-alpha`; a failing check fails that module's release. `TAG` is
@@ -416,17 +417,29 @@ Before it tags, it refuses:
   found there;
 - a `backends/<module>/go.mod` that does not require the root module at
   `VERSION`;
-- a `backends/<module>/VERSION` tag that exists locally or on `dev`;
+- a `backends/<module>/VERSION` tag on `dev` that does not peel to the commit
+  being tagged, or a set of them that is already complete;
+- a `backends/<module>/VERSION` tag that exists locally, unless `dev` has the
+  same tag object;
 - a HEAD the forge does not name as the merge commit of a merged pull request
   into `main`, or a `CI Gate` check run on that pull request's head that is
   not `success` (`release-ci-gate.sh main <sha>`);
 - a `dev` whose `refs/heads/release-lock` cannot be read or does not read as
   an object name.
 
-Then it creates every tag, signed and annotated, and pushes them with the
-move of `dev`'s release lock to the tagged commit in one atomic push, leased
-on the lock it read ([release order](#release-order-the-release-lock)). When
-`dev` refuses that push, it deletes the local tags; nothing was written.
+Then it creates every tag `dev` lacks, signed and annotated, and pushes them in
+groups of at most three: GitHub creates no event for tags when a push carries
+more than three, so `release.yml` would start for none of them. Each push is
+atomic and carries `dev`'s release lock at the tagged commit
+([release order](#release-order-the-release-lock)). The first push is leased on
+the lock the script read, each later one on the tagged commit.
+
+When `dev` refuses the first push, the script deletes the local tags it made;
+nothing was written. When `dev` refuses a later push, the earlier groups stay
+on `dev`: the script fails, names the tags that are pushed and those that are
+not, and deletes only the local tags that are not pushed. A rerun while `main`
+is still at that commit accepts the tags already on `dev` and pushes only the
+missing ones.
 
 ## Gates
 
