@@ -42,10 +42,10 @@
 // boundary is that service account: every process in the group can list and
 // fetch its items. Application-bound login is the end state once the Linux
 // TEE core supports it; it refuses those logins today. A full store is
-// [ErrVaultFull], an item outside 1 to 4096 bytes [ErrVaultItemSize] and an
-// item the vault does not hold [ErrVaultItemUnknown]. [Backend.Sweep] waits
-// for no call in flight; [Backend.Close] waits out a read in flight and wipes
-// the live items.
+// [ErrVaultFull] and an item the vault does not hold [ErrVaultItemUnknown].
+// With PurposeMaterial, an item over 4096 bytes is [ErrVaultItemSize] and an
+// empty one [enclave.ErrEmptyEnclave]. [Backend.Sweep] waits for no call in
+// flight; [Backend.Close] waits out a read in flight and wipes the live items.
 //
 // The design is docs/backends/architecture.md, section arm-trustzone.
 package armtrustzone

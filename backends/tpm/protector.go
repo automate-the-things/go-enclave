@@ -228,11 +228,14 @@ func (p *KeyProtector) Unprotect(ctx context.Context, blob, key []byte) error {
 func (p *KeyProtector) Health() error { return nil }
 
 // Close waits up to 2 seconds for the call in progress, if any, then
-// interrupts it, and closes the device. An interrupted call returns an error
-// matching [ErrDeviceUnavailable], usually a [CommandError] that wraps the
-// [DeviceError], as soon as its exchange with a simulator socket or a pollable
-// device ends; on a device without deadlines, it ends when the kernel's TPM
-// command timeout does, and its recovery then takes at most 5 seconds more.
+// interrupts it, and closes the device. The transport failure of an
+// interrupted exchange matches [ErrDeviceUnavailable], usually as a
+// [CommandError] that wraps the [DeviceError]. The call returns it unless the
+// call's context has ended, whose error comes first, or its cleanup or
+// recovery fails, whose error comes next. An exchange with a simulator socket
+// or a pollable device ends at once; on a device without deadlines, it ends
+// when the TPM answers or the kernel's TPM command timeout does. The call
+// returns after the recovery that can follow, which takes at most 5 seconds.
 // Without a resource manager, Close then finishes, within 5 seconds, the
 // reclaim of handles an interrupted call left and the flush of handles the TPM
 // refused to flush, and returns its failure joined with the close's. A call
