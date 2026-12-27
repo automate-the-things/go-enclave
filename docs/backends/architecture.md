@@ -5,8 +5,11 @@
 
 ## Problem
 
-go-enclave will hold material in hardware enclaves: TEEs (Intel SGX), secure
-elements and TPMs. A confidential
+go-enclave holds bytes in protected memory, and hardware offers that in
+several forms ([scope](../SPEC.md#scope)). A TEE such as OP-TEE on Arm
+TrustZone, or Intel SGX, has memory the normal world cannot read. A secure
+element or a TPM holds keys that never leave it: the seam fits one, but this
+repository plans no such backend, because keys belong to go-xkms. A confidential
 VM (AMD SEV-SNP, Intel TDX) protects every page of the guest alike: its
 backends hold no material of their own and add the `Confiner` claim
 ([confidential-VM guest backends](#confidential-vm-guest-backends)), and its
@@ -156,9 +159,14 @@ its `ByteAccess`.
     shipped backends that implement `Confiner` are `backends/amdsev` and
     `backends/inteltdx`.
 
-[^tpm]: no TPM backend ships. The column says what one would provide. The
-    TPM support in this repository is a `KeyProtector` provider, the nested
-    module `backends/tpm` ([TPM provider](../sealing/architecture.md#tpm-provider)).
+[^tpm]: no secure-element or TPM backend ships, and none is planned here. The
+    column says what one would provide. The TPM support in this repository is a
+    `KeyProtector` provider, the nested module `backends/tpm`
+    ([TPM provider](../sealing/architecture.md#tpm-provider)).
+
+No backend in this repository provides `AEAD`, `crypto.Signer`,
+`crypto.Decrypter`, `Deriver` or `Attester`: they are declared for a backend
+outside it.
 
 Four backends ship beside the locked-memory default:
 
@@ -170,8 +178,8 @@ Four backends ship beside the locked-memory default:
   `backends/armtrustzone`) reaches a trusted application in OP-TEE. Its
   `Prober` ranks 2. Its handles are `ByteAccess` memory enclaves filled with
   random bytes from the secure world by its native `Random`. Its `*Backend`
-  is no `Importer`, so `OpenIn` and `WithBackend` refuse it with a
-  `*CapabilityError`. With a vault group, its `*VaultBackend` is an
+  is no `Importer`, so `OpenIn`, and `NewSealer` for a `ModeRootKey` sealer
+  given it by `WithBackend`, refuse it with a `*CapabilityError`. With a vault group, its `*VaultBackend` is an
   `Importer` too. Its key sealing is a separate `KeyProtector`.
 - The [amd-sev-snp backend](#amd-sev-snp) (the nested module
   `backends/amdsev`, named `"sev-snp"`) and the
@@ -206,6 +214,9 @@ the report-data size of TDX and SEV-SNP; a backend that cannot bind every byte
 refuses rather than truncating. Verification belongs to the format's verifier,
 outside this module, which never parses evidence. `Attester` does not embed
 `Backend`, so a value outside any backend can implement it too.
+
+**Planned:** `Attester` and `Evidence` are to be removed, and attestation moves
+to go-xkms ([removal](../SPEC.md#key-operation-api-removal)).
 
 ### A missing capability
 
