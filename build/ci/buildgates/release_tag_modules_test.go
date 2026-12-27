@@ -3,6 +3,7 @@ package buildgates
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -17,13 +18,18 @@ const (
 
 var tagModulesModules = []string{"backends/alpha", "backends/beta"}
 
+// tagModulesMore is the modules a test adds to tagModulesModules to have more
+// than one push carries, in the order the script tags them.
+var tagModulesMore = []string{"backends/gamma", "backends/kappa", "backends/omega", "backends/sigma", "backends/zeta"}
+
 // newTagModulesRepo is a releaseRepo after the root's release: the root tag
 // tagModulesVersion is on dev, and main's HEAD is the merged pull request
 // that bumped every backend module's go.mod to require the root at it. The
 // forge names that pull request, from a branch that is not a release
 // branch, with a green CI Gate on its head. Tags are signed with a stand-in
-// ssh-keygen (signaturesFakeKeygen), so git verify-tag checks them.
-func newTagModulesRepo(t *testing.T) *releaseRepo {
+// ssh-keygen (signaturesFakeKeygen), so git verify-tag checks them. more names
+// the modules the repository holds beside tagModulesModules.
+func newTagModulesRepo(t *testing.T, more ...string) *releaseRepo {
 	t.Helper()
 	r := newReleaseRepo(t)
 	keys := t.TempDir()
@@ -54,6 +60,9 @@ func newTagModulesRepo(t *testing.T) *releaseRepo {
 			"\tgolang.org/x/sys v0.30.0 // indirect\n\t" + tagModulesRoot + " " + tagModulesVersion + " // the root\n)\n",
 		"backends/docs/README.md": "not a module\n",
 	})
+	for _, m := range more {
+		r.write(map[string]string{m + "/go.mod": "module " + tagModulesRoot + "/" + m + "\n\ngo 1.24\n\nrequire " + tagModulesRoot + " " + tagModulesVersion + "\n"})
+	}
 	r.landOnMain("chore(deps): require the root at " + tagModulesVersion + " (#9)")
 	return r
 }
@@ -100,6 +109,53 @@ func (r *releaseRepo) tagModules(version string) (string, bool) {
 func (r *releaseRepo) moduleTags(dir string) string {
 	r.t.Helper()
 	return r.git(dir, "tag", "-l", "backends/*")
+}
+
+// moduleTagNames is the release tag of each module, one per line, as
+// moduleTags lists them.
+func moduleTagNames(modules []string) string {
+	tags := make([]string, 0, len(modules))
+	for _, m := range modules {
+		tags = append(tags, m+"/"+tagModulesVersion)
+	}
+	return strings.Join(tags, "\n")
+}
+
+// devHook installs script as a hook of dev.
+func (r *releaseRepo) devHook(name, script string) {
+	r.t.Helper()
+	hooks := filepath.Join(r.bare, "hooks")
+	if err := os.MkdirAll(hooks, 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	writeExecutable(r.t, filepath.Join(hooks, name), []byte("#!/bin/sh\nset -e\n"+script))
+}
+
+// countPushes makes dev record how many tags each push carries, and refuse
+// the push number refuse, counted from 1; 0 refuses none. The returned
+// function reads the counts, one per push.
+func (r *releaseRepo) countPushes(refuse int) func() string {
+	r.t.Helper()
+	log := filepath.Join(r.t.TempDir(), "pushes")
+	r.devHook("pre-receive", "n=0\nwhile read -r _ _ ref; do\n\tcase $ref in refs/tags/*) n=$((n + 1)) ;; esac\ndone\n"+
+		"echo \"$n\" >>'"+log+"'\n[ \"$(wc -l <'"+log+"')\" -ne "+strconv.Itoa(refuse)+" ]\n")
+	return func() string {
+		r.t.Helper()
+		body, err := os.ReadFile(log)
+		if err != nil {
+			r.t.Fatalf("dev recorded no push: %v", err)
+		}
+		return strings.Join(strings.Fields(string(body)), " ")
+	}
+}
+
+// wantModuleTags fails unless dir holds the release tags of modules and no
+// other backend tag.
+func (r *releaseRepo) wantModuleTags(dir string, modules []string, out string) {
+	r.t.Helper()
+	if got, want := r.moduleTags(dir), moduleTagNames(modules); got != want {
+		r.t.Fatalf("%s holds backend tags %q, want %q:\n%s", dir, got, want, out)
+	}
 }
 
 func TestScriptsReleaseTagModules_TagsEveryBackendModule(t *testing.T) {
@@ -166,8 +222,24 @@ func TestScriptsReleaseTagModules_RefusesBeforeItTags(t *testing.T) {
 			r.git(r.dir, "tag", "backends/beta/"+tagModulesVersion)
 		}, "tag backends/beta/" + tagModulesVersion + " already exists locally"},
 		{"a module tag exists on dev", tagModulesVersion, func(r *releaseRepo) {
-			r.git(r.bare, "tag", "backends/alpha/"+tagModulesVersion, "main")
+			r.git(r.bare, "tag", "backends/alpha/"+tagModulesVersion, "main^")
 		}, "already exists on dev: backends/alpha/" + tagModulesVersion},
+		{"an annotated module tag exists on dev on another commit", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "-m", "x", "backends/beta/"+tagModulesVersion, "main^")
+		}, "already exists on dev: backends/beta/" + tagModulesVersion},
+		{"every module tag exists on dev", tagModulesVersion, func(r *releaseRepo) {
+			for _, m := range tagModulesModules {
+				r.git(r.bare, "tag", "-m", "x", m+"/"+tagModulesVersion, "main")
+			}
+		}, "every module tag already exists on dev"},
+		{"a local module tag is not dev's", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "-m", "dev's", "backends/alpha/"+tagModulesVersion, "main")
+			r.git(r.dir, "tag", "backends/alpha/"+tagModulesVersion)
+		}, "tag backends/alpha/" + tagModulesVersion + " exists locally and is not dev's"},
+		{"a module tag exists only locally beside one on dev", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "-m", "x", "backends/alpha/"+tagModulesVersion, "main")
+			r.git(r.dir, "tag", "backends/beta/"+tagModulesVersion)
+		}, "tag backends/beta/" + tagModulesVersion + " already exists locally"},
 		{"no merged pull request names HEAD", tagModulesVersion, func(r *releaseRepo) {
 			r.forge.setPulls(r.git(r.dir, "rev-parse", "HEAD"))
 		}, "no pull request into main was merged as"},
@@ -220,6 +292,133 @@ func TestScriptsReleaseTagModules_LeavesNoTagWhenThePushIsRefused(t *testing.T) 
 			t.Fatalf("a refused push left tags %q in %s:\n%s", got, dir, out)
 		}
 	}
+	if got := r.git(r.bare, "rev-parse", releaseLock); got != other {
+		t.Fatalf("dev's release lock is %s, want the other release's %s", got, other)
+	}
+}
+
+// GitHub starts no workflow for the tags of a push that carries more than
+// three, so the script never makes one.
+func TestScriptsReleaseTagModules_PushesAtMostThreeTagsAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		more       []string
+	}{
+		{"three modules", "3", tagModulesMore[:1]},
+		{"four modules", "3 1", tagModulesMore[:2]},
+		{"seven modules", "3 3 1", tagModulesMore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTagModulesRepo(t, tc.more...)
+			modules := append(append([]string{}, tagModulesModules...), tc.more...)
+			head := r.git(r.dir, "rev-parse", "HEAD")
+			pushes := r.countPushes(0)
+			out, ok := r.tagModules(tagModulesVersion)
+			if !ok {
+				t.Fatalf("release-tag-modules refused:\n%s", out)
+			}
+			if got := pushes(); got != tc.want {
+				t.Fatalf("the pushes carried %q tags, want %q:\n%s", got, tc.want, out)
+			}
+			r.wantModuleTags(r.dir, modules, out)
+			r.wantModuleTags(r.bare, modules, out)
+			for _, m := range modules {
+				tag := m + "/" + tagModulesVersion
+				r.git(r.bare, "verify-tag", tag)
+				if got := r.git(r.bare, "rev-parse", tag+"^{commit}"); got != head {
+					t.Fatalf("%s on dev tags %s, want main's HEAD %s", tag, got, head)
+				}
+			}
+			if got := r.git(r.bare, "rev-parse", releaseLock); got != head {
+				t.Fatalf("dev's release lock is %s, want the tagged commit %s", got, head)
+			}
+		})
+	}
+}
+
+func TestScriptsReleaseTagModules_ARerunCompletesARefusedLaterPush(t *testing.T) {
+	modules := append(append([]string{}, tagModulesModules...), tagModulesMore...)
+	for _, tc := range []struct {
+		name string
+		// keepLocal is whether the rerun has the tags the first run pushed.
+		keepLocal bool
+	}{
+		{"in the same clone", true},
+		{"without the pushed tags", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTagModulesRepo(t, tagModulesMore...)
+			head := r.git(r.dir, "rev-parse", "HEAD")
+			r.countPushes(2)
+			out, ok := r.tagModules(tagModulesVersion)
+			if ok {
+				t.Fatalf("release-tag-modules passed after dev refused the second push:\n%s", out)
+			}
+			for _, want := range []string{
+				"pushed: " + strings.ReplaceAll(moduleTagNames(modules[:3]), "\n", " ") + ";",
+				"not pushed: " + strings.ReplaceAll(moduleTagNames(modules[3:]), "\n", " ") + ";",
+			} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("the refusal does not say %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "nothing was written") {
+				t.Fatalf("the refusal says nothing was written, but the first push was:\n%s", out)
+			}
+			r.wantModuleTags(r.dir, modules[:3], out)
+			r.wantModuleTags(r.bare, modules[:3], out)
+			if got := r.git(r.bare, "rev-parse", releaseLock); got != head {
+				t.Fatalf("dev's release lock is %s, want the tagged commit %s", got, head)
+			}
+
+			first := r.git(r.bare, "for-each-ref", "refs/tags/backends/")
+			wantLocal := modules
+			if !tc.keepLocal {
+				for _, m := range modules[:3] {
+					r.git(r.dir, "tag", "-d", m+"/"+tagModulesVersion)
+				}
+				wantLocal = modules[3:]
+			}
+			pushes := r.countPushes(0)
+			if out, ok = r.tagModules(tagModulesVersion); !ok {
+				t.Fatalf("the rerun refused:\n%s", out)
+			}
+			if got := pushes(); got != "3 1" {
+				t.Fatalf("the rerun's pushes carried %q tags, want the four missing ones as \"3 1\":\n%s", got, out)
+			}
+			r.wantModuleTags(r.dir, wantLocal, out)
+			r.wantModuleTags(r.bare, modules, out)
+			if got := r.git(r.bare, "for-each-ref", "refs/tags/backends/"); !strings.HasPrefix(got, first) {
+				t.Fatalf("the rerun changed the tags dev had:\n%s\nwere:\n%s", got, first)
+			}
+
+			before := r.state()
+			out, ok = r.tagModules(tagModulesVersion)
+			if ok || !strings.Contains(out, "every module tag already exists on dev") {
+				t.Fatalf("a run on a complete set passed, or does not say the set is complete:\n%s", out)
+			}
+			if after := r.state(); after != before {
+				t.Fatalf("a refused run changed the repository or dev:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestScriptsReleaseTagModules_RefusesALockMovedBetweenPushes(t *testing.T) {
+	r := newTagModulesRepo(t, tagModulesMore[:2]...)
+	modules := append(append([]string{}, tagModulesModules...), tagModulesMore[:2]...)
+	// Another release moves the lock once the first push has landed.
+	other := r.git(r.bare, "rev-parse", "main^")
+	r.devHook("post-receive", "git update-ref "+releaseLock+" "+other+"\n")
+	out, ok := r.tagModules(tagModulesVersion)
+	if ok {
+		t.Fatalf("release-tag-modules passed after dev's release lock moved between two pushes:\n%s", out)
+	}
+	if want := "not pushed: " + moduleTagNames(modules[3:]) + ";"; !strings.Contains(out, want) {
+		t.Fatalf("the refusal does not say %q:\n%s", want, out)
+	}
+	r.wantModuleTags(r.dir, modules[:3], out)
+	r.wantModuleTags(r.bare, modules[:3], out)
 	if got := r.git(r.bare, "rev-parse", releaseLock); got != other {
 		t.Fatalf("dev's release lock is %s, want the other release's %s", got, other)
 	}
