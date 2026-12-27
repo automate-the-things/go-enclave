@@ -16,7 +16,8 @@ mkdir -p "$D/bin" "$D/state" "$D/fix" "$D/src/sub" "$D/src/m/a" "$D/src/m/b"
 printf 'ex.com/r .\nex.com/r/sub sub\n' > "$D/src/.pkgs"
 printf 'ex.com/a .\n' > "$D/src/m/a/.pkgs"
 printf 'ex.com/b .\n' > "$D/src/m/b/.pkgs"
-# Each package's tests, as `go test -list` prints them; ex.com/r/sub has no fuzz target.
+# The names the stub prints for `go test -list`, whatever the pattern;
+# ex.com/r/sub has no fuzz target.
 printf 'FuzzRoot\nTestRoot\n' > "$D/fix/ex.com_r"
 printf 'TestSub\n' > "$D/fix/ex.com_r_sub"
 printf 'FuzzA1\nFuzzA2\nExampleA\n' > "$D/fix/ex.com_a"
