@@ -2980,3 +2980,154 @@ func TestScriptsReleaseWorkflow_GatesTheTagOnTheErasingBuild(t *testing.T) {
 		t.Fatal("no release.yml job runs `make test-runtimesecret`")
 	}
 }
+
+const (
+	releaseWorkflowFile = ".github/workflows/release.yml"
+	releaseGateStepIf   = "${{ !" + cancelFunc + " && env.TOOLCHAIN_IMAGE != '' }}"
+)
+
+// releaseGateTargets are the make targets the gate job runs before a release.
+var releaseGateTargets = []string{"ci-lint", "ci-build", "ci-security", "trivy", "ci-test", "test-fips"}
+
+// releaseGateRun matches a run that is one make command in the toolchain image
+// with targets alone. Any other shell text, a make flag or a comment can hide a
+// failure or a target that does not run.
+var releaseGateRun = regexp.MustCompile(`^scripts/in-toolchain-image\.sh "\$TOOLCHAIN_IMAGE" make( [a-z0-9][a-z0-9-]*)+$`)
+
+// continuesOnError reports whether a job or step sets continue-on-error to
+// anything but a literal false.
+func continuesOnError(node map[string]any) bool {
+	v, set := node["continue-on-error"]
+	return set && v != false
+}
+
+// releaseGateViolations returns how a release workflow can publish without a
+// pass of every target in releaseGateTargets: the gate job does not run one,
+// a step that runs one can be skipped or can fail unseen, or publish does not
+// wait for the gate job.
+func releaseGateViolations(src []byte) ([]string, error) {
+	jobs, err := workflowJobs(src)
+	if err != nil {
+		return nil, err
+	}
+	var deps struct {
+		Jobs map[string]struct {
+			Needs jobNeeds `yaml:"needs"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(src, &deps); err != nil {
+		return nil, err
+	}
+
+	var bad []string
+	gate := jobs["gate"]
+	if continuesOnError(gate) {
+		bad = append(bad, fmt.Sprintf("job gate: continue-on-error is %v, so a failure of %s does not fail the job", gate["continue-on-error"], strings.Join(releaseGateTargets, ", ")))
+	}
+	for _, target := range releaseGateTargets {
+		found := false
+		for i, step := range jobSteps(gate) {
+			run, _ := step["run"].(string)
+			if !runsMakeTarget(run, target) {
+				continue
+			}
+			found = true
+			where := fmt.Sprintf("job gate step %d (%v), which runs %s", i+1, step["name"], target)
+			if !releaseGateRun.MatchString(strings.TrimSpace(run)) {
+				bad = append(bad, fmt.Sprintf("%s: run is %q, want one plain make command, so that nothing hides a failure", where, run))
+			}
+			if continuesOnError(step) {
+				bad = append(bad, fmt.Sprintf("%s: continue-on-error is %v, so a failure does not fail the job", where, step["continue-on-error"]))
+			}
+			if step["if"] != releaseGateStepIf {
+				bad = append(bad, fmt.Sprintf("%s: if is %v, want %s", where, step["if"], releaseGateStepIf))
+			}
+		}
+		if !found {
+			bad = append(bad, fmt.Sprintf("job gate: no step runs make %s", target))
+		}
+	}
+
+	// The jobs publish waits for, directly or through another job.
+	waits := slices.Clone(deps.Jobs["publish"].Needs)
+	for i := 0; i < len(waits); i++ {
+		for _, n := range deps.Jobs[waits[i]].Needs {
+			if !slices.Contains(waits, n) {
+				waits = append(waits, n)
+			}
+		}
+	}
+	if !slices.Contains(waits, "gate") {
+		bad = append(bad, fmt.Sprintf("job publish: waits for %v, want gate among them", waits))
+	}
+	return bad, nil
+}
+
+// TestScriptsReleaseWorkflow_GateRunsEveryCheck requires release.yml to pass
+// every target in releaseGateTargets before it publishes.
+func TestScriptsReleaseWorkflow_GateRunsEveryCheck(t *testing.T) {
+	bad, err := releaseGateViolations([]byte(readFile(t, filepath.Join(repoRoot(t), releaseWorkflowFile))))
+	if err != nil {
+		t.Fatalf("parse %s: %v", releaseWorkflowFile, err)
+	}
+	for _, b := range bad {
+		t.Errorf("%s: %s", releaseWorkflowFile, b)
+	}
+}
+
+// TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse edits
+// the real workflow one place at a time. Each edit is refused with a message
+// that holds every string in want; an edit with no want is accepted.
+func TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse(t *testing.T) {
+	wf := readFile(t, filepath.Join(repoRoot(t), releaseWorkflowFile))
+	const (
+		image    = `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make`
+		lintRun  = image + " ci-lint\n"
+		buildIf  = "- name: make ci-build\n        if: " + releaseGateStepIf + "\n"
+		gateHead = "  gate:\n"
+		needs    = "needs: [verify, gate, integration, consumer]"
+	)
+	for _, tc := range []struct {
+		name, old, new string
+		want           []string
+	}{
+		{"ci-lint deleted", lintRun, image + "\n", []string{"no step runs make ci-lint"}},
+		{"ci-build deleted", image + " ci-build\n", image + "\n", []string{"no step runs make ci-build"}},
+		{"ci-security deleted", image + " ci-security trivy\n", image + " trivy\n", []string{"no step runs make ci-security"}},
+		{"trivy deleted", image + " ci-security trivy\n", image + " ci-security\n", []string{"no step runs make trivy"}},
+		{"ci-test deleted", image + " ci-test test-fips\n", image + " test-fips\n", []string{"no step runs make ci-test"}},
+		{"test-fips deleted", image + " ci-test test-fips\n", image + " ci-test\n", []string{"no step runs make test-fips"}},
+		{"test-fips in a longer word", image + " ci-test test-fips\n", image + " ci-test test-fips-build\n", []string{"no step runs make test-fips"}},
+		{"target in a comment", lintRun, image + " help # ci-lint\n", []string{"runs ci-lint", "one plain make command"}},
+		{"failure hidden", lintRun, image + " ci-lint || true\n", []string{"runs ci-lint", "|| true"}},
+		{"failure hidden on another line", "run: " + lintRun, "run: |\n          set +e\n          " + image + " ci-lint\n          true\n", []string{"runs ci-lint", "one plain make command"}},
+		{"step continues on error", buildIf, buildIf + "        continue-on-error: true\n", []string{"runs ci-build", "continue-on-error is true"}},
+		{"step continues on an expression", buildIf, buildIf + "        continue-on-error: ${{ false }}\n", []string{"runs ci-build", "continue-on-error is ${{ false }}"}},
+		{"step does not continue on error", buildIf, buildIf + "        continue-on-error: false\n", nil},
+		{"job continues on error", gateHead, gateHead + "    continue-on-error: true\n", append([]string{"job gate: continue-on-error is true"}, releaseGateTargets...)},
+		{"step switched off", buildIf, "- name: make ci-build\n        if: false\n", []string{"make ci-build", "runs ci-build", "if is false"}},
+		{"publish does not wait for gate", needs, "needs: [verify, consumer]", []string{"job publish", "want gate"}},
+		{"publish waits for gate through integration", needs, "needs: [verify, integration, consumer]", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if n := strings.Count(wf, tc.old); n != 1 || tc.old == tc.new {
+				t.Fatalf("%s holds %q %d times, want once and an edit that changes it; update this case", releaseWorkflowFile, tc.old, n)
+			}
+			bad, err := releaseGateViolations([]byte(strings.Replace(wf, tc.old, tc.new, 1)))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(tc.want) == 0 {
+				if len(bad) > 0 {
+					t.Errorf("refused: %v", bad)
+				}
+				return
+			}
+			if !slices.ContainsFunc(bad, func(b string) bool {
+				return !slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(b, w) })
+			}) {
+				t.Errorf("violations %v, want one that holds all of %q", bad, tc.want)
+			}
+		})
+	}
+}
