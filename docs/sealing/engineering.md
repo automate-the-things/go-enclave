@@ -1,6 +1,6 @@
 # Sealing and the provider seam — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -276,7 +276,9 @@ it. Contract v1 gains no byte.
    the plaintext. `Open` allocates the destination first,
    with capacity exactly the plaintext length, and decrypts in place; a length
    mismatch is refused **before** decrypting. `ErrPlaintextEscaped` guards the
-   (unreachable) case of the AEAD reallocating. **A refused open wipes the
+   case of the AEAD reallocating: unreachable in software, and reachable when a
+   `WithBackend` device key returns a recovered key outside the buffer it was
+   given. **A refused open wipes the
    destination** once the AEAD, in software or in a device, has opened into
    it, and leaves it untouched if refused before: a device key's length
    cannot be checked first, its `Overhead` being only an upper bound.
@@ -297,7 +299,10 @@ it. Contract v1 gains no byte.
    seal calls `UnsealRoot` again; a call that returns `nil` succeeded even if the
    caller's context ended meanwhile — its root is retained and published, and
    only the abandoned caller is told of its context. A successful unseal
-   followed by a failed KEK mint keeps the root and retries only the mint.
+   followed by a failed KEK mint keeps the root and retries only the mint. A
+   failed derivation of the wrapping key keeps nothing: the root is destroyed,
+   and the sealer reports `ErrSealerWiped` from then on, that first time as a
+   `*SealerWipedError` carrying the failure.
 4. **A sweep overlapping a successful unseal leaves the sealer wiped.** The
    sweep generation is read before the unseal and, once a root has been
    obtained and retained, compared before the mint, after a failed mint, and at
@@ -335,7 +340,7 @@ it. Contract v1 gains no byte.
    crypto-period `WithKEKRotationLimit` set — then a new generation is minted
    under the wrapping key (no provider call); at most 2^31 generations, then
    seals fail with `ErrSealerExhausted`. The retired KEK's
-   enclave is destroyed; its root-wrapped blob is kept while a live value
+   enclave is destroyed; its blob, wrapped under the wrapping key, is kept while a live value
    sealed under that generation references it, so those values still open
    (one transient locked page per retired-generation open), and is wiped and
    deleted when the last such value is destroyed (`dropIfUnusedLocked`). A retired
@@ -351,7 +356,10 @@ it. Contract v1 gains no byte.
    before the process sealer is looked up, so it never installs the default.
    In `ModeRootKey`, `Open` makes no provider call and checks `ctx` on entry only.
 9. **Destroy fails closed.** `Sealer.Destroy` takes the hierarchy's write
-   lock, so it waits for in-process seals and opens, but not for a provider: an
+   lock, so it waits for a data-key wrap or unwrap in progress, but not for the
+   rest of a seal or open, nor for a provider. A seal or open checks the sealer
+   again after it has encrypted or decrypted the value, and reports
+   `ErrSealerDestroyed` if `Destroy` ran meanwhile. An
    initialization blocked in `UnsealRoot` sees the destroyed state when it
    returns, publishes nothing and releases the root it produced. An `OpenIn`
    into a backend other than locked memory checks the sealer again after its
@@ -383,7 +391,7 @@ it. Contract v1 gains no byte.
 
 | Error | From | Meaning |
 |---|---|---|
-| `ErrSealFailed` (`*SealError`) | seal paths | AEAD, CSPRNG or provider failure (the `Cause`), or the context ended (`Cause` matches `ctx.Err()`). |
+| `ErrSealFailed` (`*SealError`) | seal paths | AEAD, CSPRNG, provider or `WithBackend` device-key failure (the `Cause`), or the context ended (`Cause` matches `ctx.Err()`). |
 | `ErrOpenFailed` (`*OpenError`) | `Open`, `OpenIn` | The context ended, or a `ModePerOperation` provider, a `WithBackend` device key or `OpenIn`'s destination backend failed with its own error (the `Cause`, reachable). It says nothing about the value, which is intact, and nothing about whether the provider's failure is transient. It can **also match** a verdict the provider returned as the context ended — `ErrSealedAuthentication`, `ErrSealerWiped`, `ErrEnclaveDestroyed` — so test those first, then inspect the provider's cause before retrying (see [Classifying an open failure](#classifying-an-open-failure)). |
 | `ErrSealedAuthentication` | open paths, providers | Tampered, truncated, forged, re-paired or foreign. Deliberately indistinguishable between causes. |
 | `ErrSealerWiped` (bare, or `*SealerWipedError` carrying the failure that met the sweep) | all sealing paths, `Openable` | **This sealer could not serve this operation because an enclave it was using is gone** — not, on its own, proof that the sealer is dead. See [Where `ErrSealerWiped` comes from](#where-errsealerwiped-comes-from). |
@@ -399,7 +407,7 @@ it. Contract v1 gains no byte.
 | `ErrInvalidImport` | seal paths with `WithBackend`; `OpenIn` | The backend's `Import` broke its contract. Returned as is, not wrapped as a seal or open failure. |
 | `ErrSealerExhausted` | `Seal` (`ModeRootKey`), as the `Cause` of a `*SealError` | A rotation would need a KEK generation past 2^31, the bound on the sealer's own wrapping key. Nothing is minted; existing values keep opening; new seals need a new `Sealer`. |
 | `ErrInvalidSealerOption` | `NewSealer` | A `SealerOption` in the list was nil, or `WithKEKDerivation` was given for `ModePerOperation`, which derives no KEK. |
-| `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend without the capability the call needs (`CapabilityImport`, or `CapabilityBytes` for `SealFrom`). See [Exported surface](#exported-surface). |
+| `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom`, seal paths with `WithBackend` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend or handle without the capability the call needs: `CapabilityImport` for `NewSealer` and `OpenIn`; `CapabilityBytes` for a `SealFrom` source, or when the handle `OpenIn` imported has no `ByteAccess`; `CapabilityAEAD` when a key a seal imported has neither `AEAD` nor `ByteAccess`. See [Exported surface](#exported-surface). |
 | `ErrSealSourceReadOnly` | `Seal`, `NewSealed` | The data is a view this process cannot write (such as a frozen memory enclave's bytes inside its `WithBytes`); `Seal` wipes its input, so it is refused before any key is touched and the data is left as it was. Use `SealFrom`. |
 | `ErrKeyScheduleExposed` (`*KeyScheduleExposedError`) | `NewSealer` with `WithRequireKeyScheduleErasure` | A key class would leave its AES key schedule on the heap unerased. `Name` is the first one found: `wrapping-key` or `dek` ([which](../backends/architecture.md#key-schedule-exposure)). |
 | `ErrInvalidRotationLimit` | `NewSealer` | `WithKEKRotationLimit` of zero, above 2^31, or given for `ModePerOperation`. |
@@ -409,7 +417,7 @@ it. Contract v1 gains no byte.
 | `ErrUnknownSealedVersion` | `Open`, `OpenIn` | The envelope's version is neither contract v1, 2 nor 3 ([Envelope version](#envelope-version)). Refused before any allocation or key. |
 | `ErrUnsupportedAlgorithm` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | An AEAD or KEK derivation identifier outside the allowed set, in an option or an envelope header ([Sealing parameters](#sealing-parameters)). An open refuses it before any allocation or key. |
 | `ErrAlgorithmUnavailable` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | The reserved identifier for ChaCha20-Poly1305, which go-enclave does not provide. An open refuses it before any allocation or key. |
-| `ErrPlaintextEscaped` | open | Defensive; unreachable while destination capacity is exact. |
+| `ErrPlaintextEscaped` | open | Defensive. Unreachable in software while destination capacity is exact; a `WithBackend` device key that returns the recovered key outside the destination causes it. |
 | `ErrCleanupFailed` (`*CleanupError`) | `OpenIn` into an `Importer`, seals and `Destroy` of a `WithBackend` sealer | A handle the operation no longer needed refused its `Destroy` and still holds its material; the sealer keeps it for `Sealer.Destroy` to retry ([invariant 13](#invariants)). `Failure` is the operation's own error, reachable with `errors.Is`, or nil when only the cleanup failed; `Causes` holds what each refused `Destroy` or release returned. It is also how any failure that came with a failed cleanup is reported. |
 
 ### Context error shapes
@@ -451,9 +459,10 @@ whatever the provider means by it:
 
 1. **The hierarchy is dead** (`ModeRootKey`): the root or the current KEK was
    destroyed by a sweep, or a sweep overlapped initialization and the retained
-   root was discarded. Every later seal and open that reaches the hierarchy
+   root was discarded, or deriving the wrapping key from the unsealed root
+   failed ([invariant 3](#invariants)). Every later seal and open that reaches the hierarchy
    fails the same way.
-2. **`SoftwareProvider`'s root is dead** (a sweep destroyed it). Permanent for
+2. **`SoftwareProvider`'s root or Protect key is dead** (a sweep destroyed it). Permanent for
    the PROVIDER: it refuses every later `Protect`, `Unprotect` and
    `UnsealRoot` rather than minting a new root. That makes it permanent for a
    `ModePerOperation` sealer using the provider, and for a `ModeRootKey`
@@ -559,8 +568,12 @@ Measured on go1.27 linux/amd64: the `aes.NewCipher` block is 488 bytes (the
 byte-exact on the hardware path, as eight big-endian `uint32` words on the
 generic path (`GODEBUG=cpu.aes=off`). Size and offset follow the block layout
 and nothing depends on them; the key's presence is what matters.
-`withAEAD` ([aead.go](../../aead.go)) is the only place a key leaves locked
-memory. `TestSealed_KeyScheduleReachesTheHeapAsDocumented` fails if the
+`withAEAD` ([aead.go](../../aead.go)) is the only place this package builds an
+AES key schedule; the two HKDF derivations in the table are the other places
+it hands key bytes to the standard library. With `WithBackend`, a KEK or
+wrapping key whose handle has `AEAD` builds no schedule here, but opening a
+value under a retired generation unwraps that KEK into a locked page of this
+process, and its schedule reaches the heap. `TestSealed_KeyScheduleReachesTheHeapAsDocumented` fails if the
 key stops appearing in the schedule in either form, or `NewCipher` stops
 allocating; either means this section must be re-measured. Core-dump
 suppression does not close the window everywhere: `RLIMIT_CORE` may be
@@ -582,7 +595,7 @@ window that closes at the next collection instead of at heap reuse.
 relies on erasure should check it at startup.
 
 Everywhere else (`KeyScheduleErasure() == false`) the exposure is exactly as
-described above. `make test-runtimesecret` proves the claim by sweeping the
+described above. `make test-runtimesecret` proves the claim for `withAEAD` by sweeping the
 process's memory for a key after GC: a control run outside `secret.Do` must
 find the schedule (so the sweep can see what it claims is erased), and the
 same operations through `withAEAD` must leave nothing.
@@ -662,7 +675,9 @@ Each command runs from a clone of the repository.
   [`testdata/contract-v1`](../../testdata/contract-v1/) pin [blob contract
   v1](#blob-contract-v1): `contract_v1_test.go` rebuilds every byte with a
   standard-library reference encoder written from this document and opens
-  every vector, and every refusal, through the package's own paths. The
+  every vector, and every refusal, through the package's own paths. FIPS
+  strict mode refuses a GCM with a caller's nonce, so there the reference
+  opens the vectors instead of rebuilding them. The
   vectors cover envelope versions 0, 2 and 3, version 3 under each KEK
   derivation.
 - Linux tests sweep the process's memory with `memscan.Find` for complete
@@ -670,8 +685,9 @@ Each command runs from a clone of the repository.
   executions left plaintext only in locked pages. The sweep reads every
   readable anonymous mapping, named or not, every writable mapping, and
   memfd, `/dev/shm`, SysV and unlinked mappings whatever their write
-  permission; it leaves out only mappings without read permission and
-  read-only views of files on disk. A mapping it cannot read fails the whole
+  permission; it leaves out only mappings without read permission,
+  read-only views of files on disk and the locked mapping that holds the
+  needle itself. A mapping it cannot read fails the whole
   sweep: it relists the mappings and retries, three listings in all, and the
   test fails if the error remains. It steps over only pages
   `/proc/self/pagemap` marks as guard regions, and never reads `[vvar]`,
@@ -717,7 +733,9 @@ Each command runs from a clone of the repository.
   a throwaway swtpm on 127.0.0.1 (`SWTPM_PORT`, default 2321, and
   `SWTPM_CTRL_PORT`, default 2322), runs the module's swtpm-tagged tests under
   `-race` against it, and stops it on exit. Without `swtpm` on `PATH` the
-  target fails; it does not skip. CI runs it on the full tier.
+  target fails; it does not skip. CI runs it on the full tier; a pull request
+  on that tier runs it only when it changes `backends/tpm/`,
+  `scripts/swtpm-fixture.sh` or `.github/workflows/ci.yml`.
 - `make test-fips` runs the suite in FIPS strict mode, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest` (see [FIPS 140-3](#fips-140-3)).
 
 ## TPM provider (`backends/tpm`)
@@ -738,7 +756,9 @@ too-small `RLIMIT_MEMLOCK`) returns an error matching `ErrLockedMemory`. The
 retries of [TPM error mapping](#tpm-error-mapping) default to 5 attempts with a
 20 ms back-off that doubles after each attempt; `WithRetry` sets both. A call
 waiting for the provider when `Close` starts, and a call after `Close`, returns
-`ErrClosed` without reaching the device.
+`ErrClosed` without reaching the device. The checks a call makes before it
+takes the provider (an ended context, a key size, a malformed blob) come first
+and return their own error.
 
 ### TPM Protect
 
@@ -759,10 +779,11 @@ waiting for the provider when `Close` starts, and a call after `Close`, returns
    `inSensitive.data` = the transient. `sensitiveDataOrigin`, `sign` and
    `decrypt` stay clear: the TPM refuses a sealed data object whose
    `sensitiveDataOrigin` is set while the caller supplies the data.
-5. Flush the session and the parent on every path, and wipe the transient.
-   Return the blob only as the last step: a context that ended or a flush
-   that failed returns `ctx.Err()` or the provider's own error, and the blob
-   is discarded.
+5. Flush the session and the parent on every path, or reclaim them when the
+   stream is out of step ([TPM concurrency](#tpm-concurrency)), and wipe the
+   transient. Return the blob only as the last step: a context that ended
+   returns an error matching `ctx.Err()`, a failed flush, reclaim or command
+   returns the provider's own error, and the blob is discarded.
 
 ### TPM blob layout
 
@@ -807,8 +828,8 @@ does not tell the authValue's.
 1. Refuse an ended context with `ctx.Err()`, before device work.
 2. Parse the blob without the device: refuse, with an error matching
    `enclave.ErrSealedAuthentication`, a version other than 1, a size field
-   that runs past the end or leaves bytes after the private area, a
-   `TPMT_PUBLIC` that does not unmarshal, and a public area that differs from
+   that runs past the end or leaves bytes after the private area, a private
+   area over 254 bytes, a `TPMT_PUBLIC` that does not unmarshal, and a public area that differs from
    the provider's sealed-object template in anything but `unique` (type,
    nameAlg, attributes, an empty `authPolicy`, the `TPM_ALG_NULL` scheme, a
    32-byte `unique`). Refuse a `key` that is empty or longer than 128 bytes the
@@ -819,11 +840,13 @@ does not tell the authValue's.
    `TPM2_Unseal` the loaded object under the session. The unsealed data is
    received into a locked transient and stays there; `key` is not touched.
 5. Flush the object, the session and the parent. Every handle the call holds
-   is flushed on every path, after a failure or a cancellation too, and each
-   flush's result is kept.
+   is flushed on every path, after a failure or a cancellation too, unless the
+   stream is out of step: the provider then reclaims instead
+   ([TPM concurrency](#tpm-concurrency)). A flush that fails does not stop the
+   others; the first failure is the one returned.
 6. Decide the result, in this order: a context that has ended returns an
-   error matching `ctx.Err()`; a failed flush returns the provider's own
-   error, even when a command failed too; a failed command returns its error,
+   error matching `ctx.Err()`; a failed flush or reclaim returns the
+   provider's own error, even when a command failed too; a failed command returns its error,
    which matches `enclave.ErrSealedAuthentication` when the TPM refused the
    blob; an unsealed length other than `len(key)` returns an error matching
    `enclave.ErrSealedAuthentication`. On any of these, wipe the transient and
@@ -861,7 +884,7 @@ where the table names a parameter.
 | any command | `TPM_RC_RETRY`, `TPM_RC_YIELDED`, `TPM_RC_TESTING` | retried with back-off; once the retries are spent, the provider's own error |
 | any command | `TPM_RC_LOCKOUT` | the provider's own error |
 | `TPM2_CreatePrimary`, `TPM2_StartAuthSession`, `TPM2_Create`, `TPM2_FlushContext` | any error code | the provider's own error |
-| transport | open, read or write failure on `/dev/tpmrm0` | the provider's own error |
+| transport | open, read or write failure on the device or socket | the provider's own error |
 | any command | every other response code | the provider's own error |
 
 Every format-one code on `TPM2_Load`'s parameters 1 and 2 maps to
@@ -876,7 +899,9 @@ response code. A failed command is a `*CommandError` matching
 `ErrCommandFailed`; a transport failure is a `*DeviceError` matching
 `ErrDeviceUnavailable`. A transport failure during a command is wrapped in a
 `*CommandError` and matches both sentinels, so test `ErrDeviceUnavailable`
-first. A key `Protect` cannot seal is a `*KeySizeError`
+first. A command whose locked buffer the kernel refuses is a `*CommandError`
+matching both `ErrCommandFailed` and `ErrLockedMemory`; a call whose own
+transient is refused matches `ErrLockedMemory` alone. A key `Protect` cannot seal is a `*KeySizeError`
 matching `ErrKeySize`, and `Open` on another system is a `*PlatformError`
 matching `ErrUnsupportedPlatform`. A cleared TPM reports
 `ErrSealedAuthentication` for every earlier blob
@@ -891,7 +916,7 @@ How the TPM provider meets each item of the
 | --- | --- |
 | 1. Authenticated | The private area's integrity HMAC under the label-bound parent's seed; the template check, the blob framing and the length check refuse the rest, all as `ErrSealedAuthentication` ([TPM error mapping](#tpm-error-mapping)). |
 | 2. Recover into the caller's buffer | Unseal lands in a locked transient, checked against `len(key)`, then copied into `key`. |
-| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with `ErrLockedMemory` wrapping the refusal, and the command that needs the buffer is not sent; a parent or session already made is flushed; the TPM keeps no object after the flush. |
+| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with an error matching both `ErrLockedMemory` and the kernel's error, and the command that needs the buffer is not sent; a parent or session already made is flushed; the TPM keeps no object once the flush succeeds ([TPM transports](#tpm-transports) covers a flush it refuses). |
 | 4. Blob is opaque | Non-empty by construction; the provider parses a copy-free view of the blob and never writes it or keeps it. |
 | 5. Honor the context | Refused at entry before device work and while waiting for the mutex; a context ending mid-command interrupts the exchange on a simulator socket or a pollable device (on a device without deadlines, the command in flight completes first), and the call returns `ctx.Err()` after the flushes or the abandonment of its handles, and the wipes, with `key` unwritten: `Unprotect` writes `key` only as its last step, after cleanup succeeded ([TPM Unprotect](#tpm-unprotect), [TPM concurrency](#tpm-concurrency)). |
 | 6. Infrastructure failures | Every result outside the authentication rows of [TPM error mapping](#tpm-error-mapping) is the provider's own error. |
@@ -926,7 +951,10 @@ underlying API allows" covers. When the context has ended:
    interrupted command's response may still arrive, and the command may still
    create a handle), so the provider reclaims instead of flushing, within the
    same 5-second bound ([TPM transports](#tpm-transports)). A failed read or
-   write of the stream does the same, with the context live;
+   write of the stream does the same, with the context live. The bound covers
+   the commands and a socket's dial; closing the old stream and opening a
+   device file take no deadline, and on a device file without deadlines a
+   command in flight still runs to completion;
 3. the provider wipes every transient that holds key material: `Protect`'s
    copy of `key`, `Unprotect`'s unsealed transient, and the parameter, command
    and response buffers it marshals `TPM2_Create` and `TPM2_Unseal` in;
@@ -959,7 +987,8 @@ itself; the resource manager keeps their handles apart.
 
 The reclaim depends on the transport:
 
-- **`/dev/tpmrm0`**, or a link to it: the kernel's resource manager flushes
+- **`/dev/tpmrm0`**, or any device whose name, with links resolved, starts with
+  `tpmrm`: the kernel's resource manager flushes
   every handle a closed stream held. After an interrupt or a failed read or
   write the provider closes the stream and opens a fresh one, and lists no
   handles.
@@ -1021,9 +1050,12 @@ The interrupted call returns an error matching `ctx.Err()` either way.
   test.
 - **Residue, unit test, Linux** (`residue_linux_test.go`): a fake TPM checks
   the session HMACs, decrypts `TPM2_Create`'s `inSensitive` and encrypts
-  `TPM2_Unseal`'s response; after each call the test sweeps this process's
-  anonymous and writable mappings through `/proc/self/mem` for the key, which
-  may remain only in the fake's own locked buffer. It runs with no skip.
+  `TPM2_Unseal`'s response. The tests drive the provider's `create` and
+  `unseal` device calls over an unsalted session, not `Protect` and
+  `Unprotect`; after each call they sweep this process's
+  anonymous and writable mappings under 1 GiB through `/proc/self/mem` for the
+  key, which may remain only in the fake's own locked buffer. They run with no
+  skip.
 - **Conformance against a software TPM** (`conformance_swtpm_test.go`, the
   `swtpm` tag): `TestProviderConformance_OnSWTPM` runs
   `providertest.TestProvider` with `Modes` = `ModePerOperation`, its residue

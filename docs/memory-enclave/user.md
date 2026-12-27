@@ -1,6 +1,6 @@
 # Locked-memory enclaves — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
@@ -13,10 +13,12 @@
   One enclave needs at least one page (4 KiB on most hosts, so at least
   `4`); a sealer needs several. Raise it with `LimitMEMLOCK=` in a systemd unit,
   `--ulimit memlock=<soft>:<hard>` for a container, or `CAP_IPC_LOCK` on
-  Linux.
+  Linux. Windows has no such limit: `VirtualLock` fails once the process's
+  minimum working-set size is reached.
 - `CAP_IPC_LOCK` lifts the limit only in the initial user namespace. In a
-  rootless container, or where `/proc/self/uid_map` cannot be read, a finite
-  soft limit still binds: raise the limit itself.
+  rootless container a finite soft limit still binds: raise the limit itself.
+  Where `/proc/self/uid_map` cannot be read, the budget checks assume that it
+  binds.
 - `mlock` keeps pages out of swap, not out of a hibernation image or a VM
   snapshot: disable hibernation and restrict snapshots on hosts that hold
   keys.
@@ -99,6 +101,9 @@ err = e.WithBytes(func(key []byte) error {
 `e` is a `ByteAccess`, the type you hold and pass around; optional behaviour
 such as `Freeze` is reached with `enclave.As` (below).
 
+`tls.X509KeyPair` decodes the key into ordinary heap memory, so `cert` holds a
+copy this package does not protect.
+
 If you must keep your buffer (you do not own it), use
 `NewMemoryCopy(src)` and wipe `src` yourself as soon as you can — the
 heap copy is outside every protection this package gives.
@@ -175,9 +180,11 @@ if err := e.Destroy(); err != nil {
 Runnable form: `ExampleHandle_destroy` in [`example_test.go`](../../example_test.go).
 
 `Destroy` returns an error matching `ErrEnclaveCorrupted` if the guard canary
-was overwritten, after wiping the material and releasing the pages. Treat it as
-a security incident: something wrote into memory it did not own, and every
-other key in the process is in its reach. A `defer e.Destroy()` that discards
+or a guard page was overwritten, after wiping the material and releasing the
+pages. If the kernel also refuses the release, the error matches
+`ErrLockedMemoryUnavailable` too, and calling `Destroy` again retries it. Treat
+corruption as a security incident: something wrote into memory it did not own,
+and every other key in the process is in its reach. A `defer e.Destroy()` that discards
 the error does not lose it: the next `WipeAll` reports it in its `SweepError`.
 A size that is a whole number of pages leaves no room for a canary; an
 underflow there faults on the guard page instead.
@@ -186,7 +193,9 @@ underflow there faults on the guard page instead.
 
 On Linux, enclave pages are excluded from `fork(2)` children
 (`MADV_DONTFORK`): a forked child has no mapping there, so touching an enclave
-in the child faults rather than reading the material.
+in the child faults rather than reading the material. The package applies no
+fork exclusion on any other platform: a forked child there has a copy of the
+enclave's pages.
 
 ## Harden the process (opt-in)
 
@@ -219,6 +228,10 @@ It does two things, and reports each one that took:
   `environ` loses access. The flag carries into `fork` children and is reset by
   `execve`.
 
+Every step is attempted even if another fails. A step the kernel refuses, or that
+does not read back in effect, gives an error matching
+`ErrProcessHardeningFailed`, and the report still names each step that took.
+
 On Windows it returns `ErrProcessHardeningUnsupported`; govern crash dumps with
 host policy. `CoreDumpsDisabled` reports what the last `HardenProcess` did to
 the core limit:
@@ -229,15 +242,18 @@ if err := enclave.CoreDumpsDisabled(); err != nil {
 }
 ```
 
-Before `HardenProcess` it returns `ErrCoreDumpLimitNotApplied`; on Windows,
-always `ErrCoreDumpLimitUnsupported`.
+It returns nil once the limit is zero and an error matching
+`ErrCoreDumpLimitFailed` when lowering it failed. Before `HardenProcess` it
+returns `ErrCoreDumpLimitNotApplied`; on Windows, always
+`ErrCoreDumpLimitUnsupported`.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `ErrLockedMemoryUnavailable` from a constructor | `RLIMIT_MEMLOCK` reached (or no privilege on AIX/Solaris/illumos), or a sandbox denies `mlock`/`madvise` | Raise the limit; destroy enclaves you no longer need; budget them ([locked-memory-budget](../locked-memory-budget/user.md)). |
+| `ErrLockedMemoryUnavailable` from a constructor | `RLIMIT_MEMLOCK` reached (or the minimum working-set size on Windows, or no privilege on AIX/Solaris/illumos), or a sandbox denies `mlock`/`madvise` | Raise the limit; destroy enclaves you no longer need; budget them ([locked-memory-budget](../locked-memory-budget/user.md)). |
 | `ErrSourceReadOnly` from `NewMemory` | `data` is memory the process cannot write, such as a frozen enclave's view inside `WithBytes`; it was left as it was | Use `NewMemoryCopy`. |
+| `ErrEmptyEnclave` from `NewMemory` or `NewMemoryCopy` | The slice is empty | Check that the material was read before you store it. |
 | `ErrInvalidSize` | `NewMemorySized(n)` with `n <= 0` or absurdly large | Fix the size computation. |
 | `ErrEnclaveDestroyed` on an enclave you did not destroy | A shutdown `WipeAll` ran, or the constructor raced one | Stop workers before the shutdown sweep. |
 | `ErrReleasedWithoutWipe` from `Destroy` | `mprotect` denied by seccomp or a sandbox, on a frozen enclave | Allow `mprotect` on the process's own memory. The pages were released (never swapped; zeroed by the kernel before reuse), but the in-process wipe was skipped. It does not match `ErrLockedMemoryUnavailable`, which means the pages are still held. |

@@ -3,7 +3,8 @@
 The go-enclave TPM 2.0 `KeyProtector` provider, module
 `github.com/jeremyhahn/go-enclave/backends/tpm`. It is its own module and
 requires a released go-enclave root, so the root module gains no dependency on
-`github.com/google/go-tpm`.
+`github.com/google/go-tpm`. On platforms other than Linux it compiles, and
+`Open` returns a `*PlatformError`.
 
 A `Sealer` built with it seals each data-encryption key into a TPM sealed-data
 object under a transient ECC P-256 storage primary. The provider serves
@@ -109,8 +110,9 @@ Without the device it exits 1 with an error matching
 tpm: the TPM device is unavailable: open "/dev/tpmrm0": open /dev/tpmrm0: no such file or directory
 ```
 
-The TPM keeps no object and no persistent handle: every call derives the
-parent from the owner hierarchy's seed and flushes it before it returns.
+The provider makes no persistent object: every call derives the parent from the
+owner hierarchy's seed and flushes it before it returns. A call whose flush the
+TPM refuses fails, and the next call or `Close` releases what it left.
 Clearing the TPM changes the seed, and every blob sealed before then is
 refused with an error matching `enclave.ErrSealedAuthentication`.
 

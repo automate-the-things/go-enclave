@@ -1,6 +1,6 @@
 # Backend detection — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -58,10 +58,11 @@ flowchart LR
   backend's own error, which `Detect` wraps in a `*ProbeError` with the
   backend's name. Only the backend knows its device, so the check is its own
   code.
-- **`Detect` probes every registered backend**, in name order, and returns the
+- **`Detect` probes every registered `Prober`**, in name order, and returns the
   highest-ranked one that probed usable, with one `ProbeResult` per backend.
   It always returns a backend: locked memory is registered from the start and
-  always usable.
+  its probe always succeeds. A host that refuses the lock is reported by the
+  constructor that asks for it.
 - **Ties are deterministic.** A backend replaces the current selection only
   when it ranks strictly higher. The selection starts at locked memory, and
   backends are visited in byte order of name. So a tie goes to locked memory
@@ -93,8 +94,8 @@ backend breaks; the change is additive.
   process state, and hidden registration is what [backends](../backends/architecture.md#rejected-alternatives)
   already rejects.
 - **Stop at the first usable backend in rank order.** It saves probes, but
-  the results would no longer say why every higher-ranked backend was passed
-  over, and that observability is a requirement. Probing is a startup cost
+  the results would no longer say whether each lower-ranked backend is
+  usable, or why not, and that observability is a requirement. Probing is a startup cost
   paid once.
 - **Return an error when nothing but locked memory is usable.** Locked memory
   is the correct floor, attested through the host's platform (see the scope
@@ -127,7 +128,7 @@ as the backend wrote them, and the backend name in a `ProbeError` is quoted.
 - The root module ships two backends: locked memory (rank 0) and
   [linux-secretmem](../linux-secretmem/architecture.md) (rank 1), which `main`
   registers itself. Of the backend modules, the arm-trustzone module's
-  connected `*Backend` is a `Prober` of rank 2
+  connected `*Backend`, and the `*VaultBackend` that embeds it, is a `Prober` of rank 2
   ([design](../backends/architecture.md#arm-trustzone)). The `amdsev` and
   `inteltdx` backends are not Probers, so `Detect` never selects them. With
   no hardware backend registered, detection

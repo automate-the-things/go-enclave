@@ -22,14 +22,22 @@ The [specification](docs/SPEC.md#features) lists every feature and its status.
 
 - **Memory enclaves.** Each enclave is `mlock`ed, fenced by inaccessible guard
   pages, checked by a random canary, kept out of core dumps where the kernel
-  allows it, and wiped on `Destroy`. `Freeze` makes an enclave read-only.
-  Every mapping failure is a typed error that touches no other enclave.
-- **Admission control.** An `Allocator` admits each enclave against a budget
-  of page-rounded locked bytes before it allocates, so one caller cannot
-  exhaust the process's `RLIMIT_MEMLOCK`. The binary installs one process
-  allocator and libraries draw on it.
-- **Sealing.** `Sealed` holds an AES-256-GCM envelope and opens it only into a
-  fresh, frozen memory enclave. A `Sealer` seals under a key provider, in
+  allows it, and wiped on `Destroy`, which returns `ErrReleasedWithoutWipe`
+  when the kernel refuses the access the wipe needs. `Freeze` makes an enclave
+  read-only. Every mapping failure is a typed error that touches no other
+  enclave.
+- **Process hardening.** `HardenProcess`, which only `main` calls, lowers the
+  core-dump limit to zero and, on Linux, marks the process non-dumpable.
+  Windows has neither step and returns `ErrProcessHardeningUnsupported`.
+- **Admission control.** An `Allocator` admits each enclave made through it
+  against a budget of page-rounded locked bytes before it allocates, so a
+  budget below `RLIMIT_MEMLOCK` keeps those callers from exhausting it. The
+  binary installs one process allocator with `SetAllocator` and libraries draw
+  on it with `ProcessAllocator`. `NewMemory`, `NewMemoryCopy`,
+  `NewMemorySized` and `Sealed.Open` allocate outside any budget.
+- **Sealing.** `Sealed` holds an AES-256-GCM envelope. `Open` decrypts it into
+  a fresh, frozen memory enclave, and `OpenIn` into a backend the caller names.
+  A `Sealer` seals under a key provider, in
   `ModeRootKey` or `ModePerOperation`. Providers ship for software
   (`NewSoftwareProvider`), TPM 2.0 ([`backends/tpm`](backends/tpm)) and
   OP-TEE on Arm TrustZone ([`backends/armtrustzone`](backends/armtrustzone)).
@@ -54,9 +62,11 @@ The [specification](docs/SPEC.md#features) lists every feature and its status.
   remain.
 - **Confiners.** The `backends/amdsev` and `backends/inteltdx` backends
   (`New`) claim `Confiner` for a process inside an AMD SEV-SNP guest or an
-  Intel TDX trust domain, and refuse with a typed error elsewhere.
-- **Shutdown sweep.** `WipeAll(ctx)` wipes every live enclave at exit, within
-  the caller's deadline.
+  Intel TDX trust domain, and refuse with a typed error elsewhere and in a
+  guest that allows debugging.
+- **Shutdown sweep.** `WipeAll(ctx)`, called at exit, wipes every live enclave
+  that nothing is borrowing. It waits for a borrowed one until `ctx` ends, then
+  leaves it in place and counts it in the result.
 - **Conformance suites.** `providertest.TestProvider` checks a key provider
   and `backendtest.TestBackend` checks a backend, each against the contract
   the package relies on.
@@ -266,22 +276,24 @@ defer func() {
 
 Linux (including Android), the BSDs, darwin, iOS, illumos, Solaris, AIX and
 Windows compile. Any other GOOS (js, wasip1, plan9) fails to compile. Only
-Linux runs the tests; the BSDs and Windows are build-only
-([test status](docs/memory-enclave/engineering.md#test-status)). The per-OS
+Linux runs the tests; every other platform is build-only
+([test status](docs/memory-enclave/engineering.md#test-status)). On AIX,
+Solaris and illumos `mlock` needs a privilege an ordinary process lacks. The per-OS
 lock primitive, core-dump exclusion and `CoreDumpsDisabled()` result are in the
 [platform contract](docs/memory-enclave/engineering.md#platform-contract).
 
 The linux-secretmem backend needs Linux on 386, amd64, arm64, loong64, riscv64
 or s390x, and a kernel that allows `memfd_secret`. The arm-trustzone backend
-needs Linux with the TEE subsystem (`/dev/tee0`).
+needs Linux with the TEE subsystem (`/dev/tee0`). The TPM, AMD SEV-SNP and
+Intel TDX modules compile elsewhere and work only on Linux.
 
 ## Documentation
 
-The [documentation index](docs/README.md) lists every feature, the
-[specification](docs/SPEC.md) gives each feature's status, and the
+The [documentation index](docs/README.md) links the feature pages, the
+[specification](docs/SPEC.md) lists every feature and its status, and the
 [roadmap](ROADMAP.md) says what is done and what comes next. Each feature folder
 under `docs/` holds `user.md`, `architecture.md`, `engineering.md` and
-`api.md`.
+`api.md`; `docs/build-and-release/` holds `engineering.md` alone.
 [`docs/reference/`](docs/reference/README.md) holds the text of each standard
 the code implements, and `docs/plans/` the plans for planned work. Breaking changes
 between releases are in [Upgrading](docs/README.md#upgrading). The API
@@ -290,8 +302,8 @@ reference is on [pkg.go.dev](https://pkg.go.dev/github.com/jeremyhahn/go-enclave
 ## Development
 
 ```sh
-make build                       # compile every package
-make test                        # unit tests with the race detector
+make build                       # compile every package of the root module
+make test                        # unit tests of every module, with the race detector
 make docker-run CMD='make test'  # the same tests in the pinned toolchain image (needs Docker)
 ```
 
