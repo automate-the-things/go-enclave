@@ -14,9 +14,9 @@
 // is running in build/docker/devcontainer as a non-root user with no
 // capabilities, no-new-privileges and the RLIMIT_MEMLOCK and FIPS mode the
 // environment declares. It does not check compose.yaml's other settings, such
-// as the read-only root, the absent network and the core limit. A suite that passes only on a workstation is measuring
-// the workstation, and one that passes under CAP_IPC_LOCK is measuring a
-// ceiling that does not bind.
+// as the read-only root, the absent network and the core limit. A suite that
+// passes only on a workstation is measuring the workstation, and one that
+// passes under CAP_IPC_LOCK is measuring a ceiling that does not bind.
 package devcontainer
 
 import (
@@ -62,8 +62,8 @@ const capIPCLock = 14
 
 // Problems verifies the user, capabilities, no-new-privileges and
 // RLIMIT_MEMLOCK from the kernel and the FIPS mode from the Go runtime. Of the
-// core limit it checks only that EnvCoreBytes is set. Each line it returns is a reason the suite's results would not
-// mean what they claim.
+// core limit it checks only that EnvCoreBytes is set. Each line it returns is
+// a reason the suite's results would not mean what they claim.
 func Problems() []string {
 	in := inputs{
 		getenv:       os.Getenv,
