@@ -88,8 +88,8 @@ func TestDeriveWrappingKey_MatchesHKDF(t *testing.T) {
 	}
 }
 
-// TestDeriveWrappingKeyWith_MatchesHKDF is a known-answer test of the KEK
-// derivation choice: each identifier derives HKDF under its own hash, and the
+// TestDeriveWrappingKeyWith_MatchesHKDF checks the KEK derivation choice
+// against crypto/hkdf: each identifier derives HKDF under its own hash, and the
 // three derive different wrapping keys from the same root and salt.
 func TestDeriveWrappingKeyWith_MatchesHKDF(t *testing.T) {
 	root := bytes.Repeat([]byte{0x42}, RootKeyBytes)
@@ -433,7 +433,8 @@ func TestSealer_ConcurrentSealsAcrossRotation(t *testing.T) {
 // TestSealer_ProviderRootReachesTheHierarchy pins that the hierarchy runs on
 // the injected provider's root: a KEK blob from a sealer over a deterministic
 // RootUnsealer unwraps under the wrapping key derived from that root, not
-// under any other root, and not with its generation frame rewritten.
+// under that root or another one used directly, and not with its generation
+// frame rewritten.
 func TestSealer_ProviderRootReachesTheHierarchy(t *testing.T) {
 	salts := recordWrapSalts(t)
 	s, err := newEnvelopeSealer(WithRootUnsealer(&fixedRootUnsealer{fill: 0x5A}))
@@ -498,7 +499,7 @@ func TestSealer_ProviderRootReachesTheHierarchy(t *testing.T) {
 			"the hierarchy is not keyed by the injected provider's root", err)
 	}
 
-	// A different root does not — so the success above was the root's doing.
+	// A different root, used directly, does not unwrap it either.
 	otherRoot := buildRoot(0x00)
 	defer otherRoot.Destroy()
 	if err := unwrapInto(otherRoot, kekBlob[:blobHeaderLen]); !errors.Is(err, ErrSealedAuthentication) {
@@ -565,7 +566,7 @@ func TestSealer_RootUnsealFailureSurfacesAndRetries(t *testing.T) {
 
 // TestSealer_PerCallLossDuringRotationIsNotAWipe pins that a seal whose own
 // DEK is lost mid-wrap reports ErrEnclaveDestroyed, never ErrSealerWiped,
-// however rotation interleaves. It cannot pin that protectRootKeyInner
+// however rotation interleaves. It cannot pin that protectRootKey
 // translates before releasing s.mu; no seam holds that window open.
 func TestSealer_PerCallLossDuringRotationIsNotAWipe(t *testing.T) {
 	ctx := t.Context()
@@ -1044,9 +1045,9 @@ func TestSealer_RotatesAtTheConfiguredLimit(t *testing.T) {
 }
 
 // TestSealer_ConcurrentSealsRotateWithoutLosingAValue drives rotation from
-// many goroutines at the smallest crypto-periods, where nearly every seal
-// crosses a limit: every value must open to its own material, and no
-// generation may wrap more than the limit allows.
+// many goroutines at crypto-periods of one and three wraps, so that rotations
+// are frequent: every value must open to its own material, and no generation
+// may wrap more than the limit allows.
 func TestSealer_ConcurrentSealsRotateWithoutLosingAValue(t *testing.T) {
 	for _, limit := range []uint64{1, 3} {
 		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
@@ -1189,8 +1190,8 @@ func TestSealer_RefusesAGenerationPastTheRootCeiling(t *testing.T) {
 	s.kekBlobs[s.kekGen] = s.kekBlobs[1]
 	s.mu.Unlock()
 
-	// One more generation is allowed: the seal spends generation
-	// maxKEKGenerations-1's budget and rotates to the last one.
+	// One more generation is allowed: the seal finds the budget of generation
+	// maxKEKGenerations-1 spent and rotates to the last one.
 	last, err := s.sealData(ctx, []byte("sealed under the last generation"))
 	if err != nil {
 		t.Fatalf("Seal into the last generation: %v", err)
@@ -1614,9 +1615,9 @@ func TestSealer_InitAfterASweepOfThePublishedHierarchyIsWiped(t *testing.T) {
 }
 
 // TestSealer_SweepOverlapIsCheckedBeforeTheMint pins that a sweep completing
-// while UnsealRoot holds the root's borrow is caught before the mint, not
-// only at publication, which a failed mint never reaches: the root is
-// destroyed and the sealer is wiped despite continued allocation failures.
+// while UnsealRoot holds the root's borrow is caught without reaching
+// publication, which a failed mint never does: the root is destroyed and the
+// sealer is wiped despite continued allocation failures.
 func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 	u := &gatedRootUnsealer{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	s, err := newEnvelopeSealer(WithRootUnsealer(u))
