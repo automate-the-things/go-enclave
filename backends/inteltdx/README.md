@@ -22,7 +22,8 @@ go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha
 ## Device
 
 Inside a TD a kernel with the `CONFIG_TDX_GUEST_DRIVER` driver provides
-`/dev/tdx_guest`, root-only by default. Check that it exists and that the process can open it read-write:
+`/dev/tdx_guest`, root-only by default. Check that it exists and that the
+process can open it read-write:
 
 ```sh
 ls -l /dev/tdx_guest

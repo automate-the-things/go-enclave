@@ -21,7 +21,8 @@ go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha
 ## Device
 
 Inside an SEV-SNP guest a kernel with the `CONFIG_SEV_GUEST` driver provides
-`/dev/sev-guest`, root-only by default. Check that it exists and that the process can open it:
+`/dev/sev-guest`, root-only by default. Check that it exists and that the
+process can open it:
 
 ```sh
 ls -l /dev/sev-guest
@@ -140,8 +141,8 @@ The hardware suite boots a fresh guest per mode and a plain KVM control on an
 AMD EPYC host. Run it as root, or as a user whose `sudo -n` needs no password:
 only its host tests, which boot the guests and scan their memory, run as root.
 It needs `go` on `PATH`, and on the first run it downloads its pinned inputs and
-builds the pinned QEMU, naming any build tool the host lacks. The default, `AMDSEV_GUESTS='sev sev-es'`, boots no SNP guest; on an SEV-SNP host
-name it:
+builds the pinned QEMU, naming any build tool the host lacks. The default,
+`AMDSEV_GUESTS='sev sev-es'`, boots no SNP guest; on an SEV-SNP host name it:
 
 ```sh
 make integration-test-amd-sev AMDSEV_GUESTS=snp
