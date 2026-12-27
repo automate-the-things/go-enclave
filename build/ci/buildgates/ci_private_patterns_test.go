@@ -12,7 +12,7 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// ci.yml's private-pattern gate searches the tracked tree with RELEASABILITY_PATTERNS and prints only path and line.
+// ci.yml's private-pattern gate searches the tracked tree with RELEASABILITY_PATTERNS and prints only the path and line of a match.
 const (
 	ciTemplateHeader     = "# ci-template: v1.86.3 — canonical CI for all first-party Go repos."
 	privatePatternStep   = "Releasability (private patterns)"
