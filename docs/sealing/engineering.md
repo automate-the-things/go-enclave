@@ -276,7 +276,9 @@ it. Contract v1 gains no byte.
    the plaintext. `Open` allocates the destination first,
    with capacity exactly the plaintext length, and decrypts in place; a length
    mismatch is refused **before** decrypting. `ErrPlaintextEscaped` guards the
-   (unreachable) case of the AEAD reallocating. **A refused open wipes the
+   case of the AEAD reallocating: unreachable in software, and reachable when a
+   `WithBackend` device key returns a recovered key outside the buffer it was
+   given. **A refused open wipes the
    destination** once the AEAD, in software or in a device, has opened into
    it, and leaves it untouched if refused before: a device key's length
    cannot be checked first, its `Overhead` being only an upper bound.
@@ -297,7 +299,10 @@ it. Contract v1 gains no byte.
    seal calls `UnsealRoot` again; a call that returns `nil` succeeded even if the
    caller's context ended meanwhile — its root is retained and published, and
    only the abandoned caller is told of its context. A successful unseal
-   followed by a failed KEK mint keeps the root and retries only the mint.
+   followed by a failed KEK mint keeps the root and retries only the mint. A
+   failed derivation of the wrapping key keeps nothing: the root is destroyed,
+   and the sealer reports `ErrSealerWiped` from then on, that first time as a
+   `*SealerWipedError` carrying the failure.
 4. **A sweep overlapping a successful unseal leaves the sealer wiped.** The
    sweep generation is read before the unseal and, once a root has been
    obtained and retained, compared before the mint, after a failed mint, and at
@@ -335,7 +340,7 @@ it. Contract v1 gains no byte.
    crypto-period `WithKEKRotationLimit` set — then a new generation is minted
    under the wrapping key (no provider call); at most 2^31 generations, then
    seals fail with `ErrSealerExhausted`. The retired KEK's
-   enclave is destroyed; its root-wrapped blob is kept while a live value
+   enclave is destroyed; its blob, wrapped under the wrapping key, is kept while a live value
    sealed under that generation references it, so those values still open
    (one transient locked page per retired-generation open), and is wiped and
    deleted when the last such value is destroyed (`dropIfUnusedLocked`). A retired
@@ -351,7 +356,10 @@ it. Contract v1 gains no byte.
    before the process sealer is looked up, so it never installs the default.
    In `ModeRootKey`, `Open` makes no provider call and checks `ctx` on entry only.
 9. **Destroy fails closed.** `Sealer.Destroy` takes the hierarchy's write
-   lock, so it waits for in-process seals and opens, but not for a provider: an
+   lock, so it waits for a data-key wrap or unwrap in progress, but not for the
+   rest of a seal or open, nor for a provider. A seal or open checks the sealer
+   again after it has encrypted or decrypted the value, and reports
+   `ErrSealerDestroyed` if `Destroy` ran meanwhile. An
    initialization blocked in `UnsealRoot` sees the destroyed state when it
    returns, publishes nothing and releases the root it produced. An `OpenIn`
    into a backend other than locked memory checks the sealer again after its
@@ -383,7 +391,7 @@ it. Contract v1 gains no byte.
 
 | Error | From | Meaning |
 |---|---|---|
-| `ErrSealFailed` (`*SealError`) | seal paths | AEAD, CSPRNG or provider failure (the `Cause`), or the context ended (`Cause` matches `ctx.Err()`). |
+| `ErrSealFailed` (`*SealError`) | seal paths | AEAD, CSPRNG, provider or `WithBackend` device-key failure (the `Cause`), or the context ended (`Cause` matches `ctx.Err()`). |
 | `ErrOpenFailed` (`*OpenError`) | `Open`, `OpenIn` | The context ended, or a `ModePerOperation` provider, a `WithBackend` device key or `OpenIn`'s destination backend failed with its own error (the `Cause`, reachable). It says nothing about the value, which is intact, and nothing about whether the provider's failure is transient. It can **also match** a verdict the provider returned as the context ended — `ErrSealedAuthentication`, `ErrSealerWiped`, `ErrEnclaveDestroyed` — so test those first, then inspect the provider's cause before retrying (see [Classifying an open failure](#classifying-an-open-failure)). |
 | `ErrSealedAuthentication` | open paths, providers | Tampered, truncated, forged, re-paired or foreign. Deliberately indistinguishable between causes. |
 | `ErrSealerWiped` (bare, or `*SealerWipedError` carrying the failure that met the sweep) | all sealing paths, `Openable` | **This sealer could not serve this operation because an enclave it was using is gone** — not, on its own, proof that the sealer is dead. See [Where `ErrSealerWiped` comes from](#where-errsealerwiped-comes-from). |
@@ -399,7 +407,7 @@ it. Contract v1 gains no byte.
 | `ErrInvalidImport` | seal paths with `WithBackend`; `OpenIn` | The backend's `Import` broke its contract. Returned as is, not wrapped as a seal or open failure. |
 | `ErrSealerExhausted` | `Seal` (`ModeRootKey`), as the `Cause` of a `*SealError` | A rotation would need a KEK generation past 2^31, the bound on the sealer's own wrapping key. Nothing is minted; existing values keep opening; new seals need a new `Sealer`. |
 | `ErrInvalidSealerOption` | `NewSealer` | A `SealerOption` in the list was nil, or `WithKEKDerivation` was given for `ModePerOperation`, which derives no KEK. |
-| `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend without the capability the call needs (`CapabilityImport`, or `CapabilityBytes` for `SealFrom`). See [Exported surface](#exported-surface). |
+| `ErrInvalidBackend`, `ErrNilAllocator`, `*CapabilityError` | `NewSealer` (`WithBackend`), `OpenIn`, `SealFrom`, seal paths with `WithBackend` | A nil or typed-nil backend; a typed-nil allocator in `OpenIn`; a backend or handle without the capability the call needs: `CapabilityImport` for `NewSealer` and `OpenIn`; `CapabilityBytes` for a `SealFrom` source, or when the handle `OpenIn` imported has no `ByteAccess`; `CapabilityAEAD` when a key a seal imported has neither `AEAD` nor `ByteAccess`. See [Exported surface](#exported-surface). |
 | `ErrSealSourceReadOnly` | `Seal`, `NewSealed` | The data is a view this process cannot write (such as a frozen memory enclave's bytes inside its `WithBytes`); `Seal` wipes its input, so it is refused before any key is touched and the data is left as it was. Use `SealFrom`. |
 | `ErrKeyScheduleExposed` (`*KeyScheduleExposedError`) | `NewSealer` with `WithRequireKeyScheduleErasure` | A key class would leave its AES key schedule on the heap unerased. `Name` is the first one found: `wrapping-key` or `dek` ([which](../backends/architecture.md#key-schedule-exposure)). |
 | `ErrInvalidRotationLimit` | `NewSealer` | `WithKEKRotationLimit` of zero, above 2^31, or given for `ModePerOperation`. |
@@ -409,7 +417,7 @@ it. Contract v1 gains no byte.
 | `ErrUnknownSealedVersion` | `Open`, `OpenIn` | The envelope's version is neither contract v1, 2 nor 3 ([Envelope version](#envelope-version)). Refused before any allocation or key. |
 | `ErrUnsupportedAlgorithm` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | An AEAD or KEK derivation identifier outside the allowed set, in an option or an envelope header ([Sealing parameters](#sealing-parameters)). An open refuses it before any allocation or key. |
 | `ErrAlgorithmUnavailable` (`*AlgorithmError`) | `NewSealer`, `Open`, `OpenIn` | The reserved identifier for ChaCha20-Poly1305, which go-enclave does not provide. An open refuses it before any allocation or key. |
-| `ErrPlaintextEscaped` | open | Defensive; unreachable while destination capacity is exact. |
+| `ErrPlaintextEscaped` | open | Defensive. Unreachable in software while destination capacity is exact; a `WithBackend` device key that returns the recovered key outside the destination causes it. |
 | `ErrCleanupFailed` (`*CleanupError`) | `OpenIn` into an `Importer`, seals and `Destroy` of a `WithBackend` sealer | A handle the operation no longer needed refused its `Destroy` and still holds its material; the sealer keeps it for `Sealer.Destroy` to retry ([invariant 13](#invariants)). `Failure` is the operation's own error, reachable with `errors.Is`, or nil when only the cleanup failed; `Causes` holds what each refused `Destroy` or release returned. It is also how any failure that came with a failed cleanup is reported. |
 
 ### Context error shapes
@@ -451,9 +459,10 @@ whatever the provider means by it:
 
 1. **The hierarchy is dead** (`ModeRootKey`): the root or the current KEK was
    destroyed by a sweep, or a sweep overlapped initialization and the retained
-   root was discarded. Every later seal and open that reaches the hierarchy
+   root was discarded, or deriving the wrapping key from the unsealed root
+   failed ([invariant 3](#invariants)). Every later seal and open that reaches the hierarchy
    fails the same way.
-2. **`SoftwareProvider`'s root is dead** (a sweep destroyed it). Permanent for
+2. **`SoftwareProvider`'s root or Protect key is dead** (a sweep destroyed it). Permanent for
    the PROVIDER: it refuses every later `Protect`, `Unprotect` and
    `UnsealRoot` rather than minting a new root. That makes it permanent for a
    `ModePerOperation` sealer using the provider, and for a `ModeRootKey`
@@ -559,8 +568,12 @@ Measured on go1.27 linux/amd64: the `aes.NewCipher` block is 488 bytes (the
 byte-exact on the hardware path, as eight big-endian `uint32` words on the
 generic path (`GODEBUG=cpu.aes=off`). Size and offset follow the block layout
 and nothing depends on them; the key's presence is what matters.
-`withAEAD` ([aead.go](../../aead.go)) is the only place a key leaves locked
-memory. `TestSealed_KeyScheduleReachesTheHeapAsDocumented` fails if the
+`withAEAD` ([aead.go](../../aead.go)) is the only place this package builds an
+AES key schedule; the two HKDF derivations in the table are the other places
+it hands key bytes to the standard library. With `WithBackend`, a KEK or
+wrapping key whose handle has `AEAD` builds no schedule here, but opening a
+value under a retired generation unwraps that KEK into a locked page of this
+process, and its schedule reaches the heap. `TestSealed_KeyScheduleReachesTheHeapAsDocumented` fails if the
 key stops appearing in the schedule in either form, or `NewCipher` stops
 allocating; either means this section must be re-measured. Core-dump
 suppression does not close the window everywhere: `RLIMIT_CORE` may be
