@@ -1,5 +1,5 @@
 #!/bin/sh
-# features.sh <base> <tip> | list | field <feature> <field>: the features a change touches, from scripts/features.map.
+# features.sh <base> <tip> | list | field <feature> <field>: the features a change touches, every feature, or one field of a feature, from scripts/features.map.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -7,8 +7,10 @@ set -eu
 map=${FEATURES_MAP:-$here/features.map}
 [ -f "$map" ] || die "$map not found"
 
-# The map's lines: comments and blank lines dropped, and every line checked, so
-# nothing downstream parses a malformed one.
+# The map's lines: comments and blank lines dropped. A line with too few fields,
+# a test prefix not of the form Test<Name>_ or a glob with a character other
+# than letters, digits, _ . / * and - fails the script; the first three fields
+# are not checked.
 map_lines() {
   awk '
     /^[ \t]*(#|$)/ { next }
