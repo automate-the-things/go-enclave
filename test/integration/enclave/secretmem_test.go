@@ -119,8 +119,8 @@ func TestLinuxSecretmem_OpenInDecryptsIntoSecretmem(t *testing.T) {
 	}
 	imp := b.(enclave.Importer)
 
-	// The material is imported into secretmem and sealed from that handle,
-	// so it reaches the sealed value without a heap copy.
+	// The material is imported into secretmem from a heap clone, which the
+	// import wipes, and sealed from that handle with no further heap copy.
 	want := []byte("opened into memfd_secret pages")
 	src, err := imp.Import(t.Context(), bytes.Clone(want), enclave.WithPurpose(enclave.PurposeMaterial))
 	if err != nil {

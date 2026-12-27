@@ -1124,7 +1124,7 @@ func (d *reportingDevice) Health() error {
 
 // TestSealing_SealerReportsItsConfiguration covers what a sealer and a sealed value
 // tell an operator: the mode it was built in, a provider health report it
-// believes, and a String that never prints the envelope.
+// believes, and a String that is not empty.
 func TestSealing_SealerReportsItsConfiguration(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		ctx := context.Background()
@@ -1167,10 +1167,11 @@ func TestSealing_SealerReportsItsConfiguration(t *testing.T) {
 	})
 }
 
-// TestSealing_SealerRefusesInvalidArgumentsBeforeAnyLockedMemory drives every
-// argument check a consumer of the sealing API can trip, against real locked
-// memory: each is refused with its documented sentinel, wipes the caller's
-// slice where the contract says so, and locks nothing.
+// TestSealing_SealerRefusesInvalidArgumentsBeforeAnyLockedMemory drives
+// NewSealed and Seal with empty data and an ended context, and NewSealer with
+// bad rotation limits and nil providers, against real locked memory: each is
+// refused with its documented sentinel, wipes the caller's slice where the
+// contract says so, and locks nothing.
 func TestSealing_SealerRefusesInvalidArgumentsBeforeAnyLockedMemory(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		ctx := context.Background()
