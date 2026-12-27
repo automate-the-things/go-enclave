@@ -26,7 +26,7 @@ func TestLinuxSecretmem_StubRefusesConstruction(t *testing.T) {
 }
 
 // The stub's pages refuse too, so an OpenIn into a backend built past the
-// constructor fails typed, refunds its reservation and imports nothing.
+// constructor fails typed, refunds its reservation and leaves the value alive.
 func TestLinuxSecretmem_StubOpenInRefuses(t *testing.T) {
 	freshProcessSealer(t)
 	a, err := NewAllocator(1 << 20)
