@@ -427,6 +427,8 @@ echo 'package b' > "$V/backends/b/b.go"
 mkdir -p "$V/backends/amdsev/integration/kittest"
 echo 'module example.com/a' > "$V/backends/amdsev/go.mod"
 echo 'package kittest' > "$V/backends/amdsev/integration/kittest/k.go"
+mkdir -p "$V/changelog.d"
+echo '### Fixed' > "$V/changelog.d/old.md"
 git -C "$V" add -A
 git -C "$V" commit -q -m base
 vbase=$(git -C "$V" rev-parse HEAD)
@@ -453,7 +455,38 @@ what="verify-pr: a Go change runs fmt, the diff lint, changelog-check and the pa
 check all 'rc_is 0' 'called "make vr : --no-print-directory -s fmt-check"' 'called "$lint_diff"' \
   'called "make vr : --no-print-directory -s changelog-check"' '! called "$wf_make"' 'called "$gotest_old"' \
   'says "workflows: skipped"' 'says "coverage: skipped (no new package since main)"' 'says "tests: ran go test -race on: old"' \
-  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 7 ]'
+  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 8 ]'
+
+for f in old/old.go backends/b/b.go; do
+  topic "$f"
+  vrun
+  what="verify-pr: a change to $f with no changelog fragment is noted, not failed"
+  check all 'rc_is 0' 'says "changelog: NOTE no changelog.d/ fragment for $f - add one"'
+done
+
+topic old/old.go changelog.d/sealing.md
+vrun
+what="verify-pr: a shipped Go change with a changelog fragment gets no note"
+check all 'rc_is 0' 'says "changelog: the diff edits a fragment"' '! says "changelog: NOTE"'
+
+topic old/old_test.go build/ci/buildgates/gates.go backends/amdsev/integration/kittest/k.go docs/x.md
+vrun
+what="verify-pr: tests, build gates, the hardware suite and docs need no changelog fragment"
+check all 'rc_is 0' 'says "changelog: skipped (no shipped Go code changed)"'
+
+topic docs/x.md
+echo '// note' >> "$V/old/old.go"
+git -C "$V" commit -q -a -m comment
+vrun
+what="verify-pr: a comment-only Go change needs no changelog fragment"
+check all 'rc_is 0' 'says "changelog: skipped (no shipped Go code changed)"'
+
+topic old/old.go
+git -C "$V" rm -q changelog.d/old.md
+git -C "$V" commit -q -m "delete the fragment"
+vrun
+what="verify-pr: a deleted changelog fragment does not count as one"
+check all 'rc_is 0' 'says "changelog: NOTE no changelog.d/ fragment for old/old.go - add one"'
 
 for f in .github/workflows/x.yml testdata/x-tests.py; do
   topic "$f"
@@ -719,7 +752,7 @@ vrun VERIFY_BASE=nosuch
 what="verify-pr: a VERIFY_BASE that names no commit falls back to origin/main, then to a full lint without tests"
 check all 'rc_is 0' 'says "neither nosuch nor origin/main names a commit; linting everything"' \
   'called "golangci-lint vr : run ./..."' 'called "$wf_make"' 'says "coverage: skipped (no base"' \
-  'says "tests: skipped (no base"' '! grep -q "test -race" "$D/calls"'
+  'says "changelog: skipped (no base)"' 'says "tests: skipped (no base"' '! grep -q "test -race" "$D/calls"'
 
 git -C "$V" update-ref refs/remotes/origin/main main
 vrun VERIFY_BASE=nosuch

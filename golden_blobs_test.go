@@ -54,10 +54,11 @@ func openGoldenVector(t *testing.T, v contractVector) error {
 	t.Helper()
 	ctx := t.Context()
 	switch v.EnvelopeVersion {
-	case sealedVersionV1, sealedVersionV2:
+	case sealedVersionV1, sealedVersionV2, sealedVersionV3:
 	default:
 		return fmt.Errorf("envelope version %d is not one of blob contract v%d", v.EnvelopeVersion, blobContractVersion)
 	}
+	params := vectorParameters(v)
 	dek, err := newMemorySized(refKeyLen)
 	if err != nil {
 		return err
@@ -66,8 +67,8 @@ func openGoldenVector(t *testing.T, v contractVector) error {
 
 	if v.KEK != nil {
 		wrapping := bytes.Clone(v.RootKey)
-		if err := deriveWrappingKey(wrapping, bytes.Clone(v.WrappingSalt)); err != nil {
-			return fmt.Errorf("deriveWrappingKey: %w", err)
+		if err := deriveWrappingKeyWith(params.KEKDerivation, wrapping, bytes.Clone(v.WrappingSalt)); err != nil {
+			return fmt.Errorf("deriveWrappingKeyWith: %w", err)
 		}
 		root, err := newMemory(wrapping)
 		if err != nil {
@@ -81,7 +82,7 @@ func openGoldenVector(t *testing.T, v contractVector) error {
 		defer func() { _ = kek.Destroy() }()
 		gen := v.KEKGeneration
 		s := &sealerState{
-			mode: ModeRootKey, root: root, kek: kek, kekGen: gen,
+			mode: ModeRootKey, params: params, root: root, kek: kek, kekGen: gen,
 			kekBlobs: map[uint32][]byte{gen: bytes.Clone(v.KEKBlob)},
 			kekRefs:  map[uint32]*atomic.Int64{gen: new(atomic.Int64)},
 		}
@@ -116,7 +117,7 @@ func openGoldenVector(t *testing.T, v contractVector) error {
 	}
 	sv := &sealedValue{sealedState: &sealedState{
 		sealer: e, sealed: bytes.Clone(v.Sealed), blob: bytes.Clone(v.Blob),
-		size: len(v.Plaintext), version: v.EnvelopeVersion, sealedAtGen: sweepGeneration(),
+		size: len(v.Plaintext), version: v.EnvelopeVersion, params: params, sealedAtGen: sweepGeneration(),
 	}}
 	opened, err := sv.Open(ctx)
 	if err != nil {
@@ -131,9 +132,9 @@ func openGoldenVector(t *testing.T, v contractVector) error {
 
 // openGoldenSealed opens the sealed value under dek and compares it.
 func openGoldenSealed(v contractVector, dek *lockedRegion) error {
-	aad, err := sealedAAD(v.EnvelopeVersion, v.Blob)
+	aad, err := envelopeAAD(v.EnvelopeVersion, vectorParameters(v), v.Blob)
 	if err != nil {
-		return fmt.Errorf("sealedAAD: %w", err)
+		return fmt.Errorf("envelopeAAD: %w", err)
 	}
 	out := make([]byte, len(v.Plaintext))
 	defer clear(out)
@@ -212,6 +213,42 @@ func TestGoldenBlobs_TamperedBlob(t *testing.T) {
 			t.Errorf("%s: an envelope version outside the contract opened", name)
 		}
 		break
+	}
+}
+
+// TestGoldenBlobs_OpensVersion3Vectors shows the golden reader opens the
+// version 3 vectors of testdata/contract-v1, so a release that ships them can
+// be recorded.
+func TestGoldenBlobs_OpensVersion3Vectors(t *testing.T) {
+	vectors, _ := loadContractVectors(t)
+	want := map[string]bool{
+		"software-provider-envelope-v3":    true,
+		"root-key-envelope-v3-hkdf-sha256": true,
+		"root-key-envelope-v3-hkdf-sha384": true,
+		"root-key-envelope-v3-hkdf-sha512": true,
+	}
+	for name := range want {
+		if v, ok := vectors[name]; !ok || v.EnvelopeVersion != sealedVersionV3 {
+			t.Errorf("%s holds no version 3 vector %q", contractV1Dir, name)
+		}
+	}
+	for name, v := range vectors {
+		if v.EnvelopeVersion != sealedVersionV3 {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			if !want[name] {
+				t.Error("a version 3 vector this test does not name")
+			}
+			if err := openGoldenVector(t, v); err != nil {
+				t.Fatalf("the current code does not open it: %v", err)
+			}
+			v.Sealed = bytes.Clone(v.Sealed)
+			v.Sealed[len(v.Sealed)-1] ^= 1
+			if err := openGoldenVector(t, v); err == nil {
+				t.Error("a tampered sealed value opened")
+			}
+		})
 	}
 }
 

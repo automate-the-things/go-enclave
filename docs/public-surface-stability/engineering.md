@@ -1,6 +1,6 @@
 # Public surface stability — engineering
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported-API diff
@@ -52,6 +52,8 @@ current code: the root-key path (`unprotectRootKey`, then the sealed value)
 and the software-provider path (`Unprotect`, then a `Sealed`'s `Open`), and
 compares the plaintext. A blob it cannot open fails the test whatever
 `SURFACE_FREEZE` says: the freeze setting governs only the exported-API diff.
+The reader also opens envelope version 3 vectors; a release directory holding
+them is added after the first release that ships them.
 
 To add the blobs of a new release:
 
