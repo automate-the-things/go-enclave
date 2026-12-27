@@ -48,9 +48,20 @@ func openSWTPM(t *testing.T) *KeyProtector {
 // seals the key under the standard storage template (no label) on the same
 // TPM, so the suite measures the label binding.
 func TestProviderConformance_OnSWTPM(t *testing.T) {
-	p := openSWTPM(t)
+	// The previous provider is closed before the next is opened: the fixture
+	// is one TPM behind one command socket, and the suite has finished with a
+	// provider when it asks for another.
+	var last *KeyProtector
 	cfg := providertest.Config{
-		New:   func() (any, error) { return p, nil },
+		New: func() (any, error) {
+			if last != nil {
+				if err := last.Close(); err != nil {
+					return nil, err
+				}
+			}
+			last = openSWTPM(t)
+			return last, nil
+		},
 		Modes: []enclave.Mode{enclave.ModePerOperation},
 		Forge: func(kp enclave.KeyProtector, key []byte) ([]byte, error) {
 			return kp.(*KeyProtector).protect(context.Background(), key, storageTemplate(make([]byte, 32)))
