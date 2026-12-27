@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -481,7 +481,10 @@ tests included, with the licence `licensecheck` detects in the module's
 files, and test-only modules marked with component scope `optional`. It
 reads the module cache, so it runs offline wherever the cache holds every
 module's dependencies, as the toolchain image's does. The format is the
-copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx).
+copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx). The module
+`build/ci/buildgates` ships nothing, so its SBOM is attached to no release;
+`make sbom` still writes it because `make licence-check` reads it, with the
+scope `build-test`.
 
 `cyclonedx-gomod` has no option for the module's own version: it reads the
 tags of the git repository around the module, and records a pseudo-version of

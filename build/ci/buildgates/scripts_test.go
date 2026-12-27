@@ -2248,8 +2248,12 @@ func requireNoMarkers(t *testing.T, marker, context, out string) {
 // TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish reads release.yml: the
 // gate job builds the SBOM bundle for the tag in the toolchain image and
 // uploads it, the publish job downloads it and checks its sums, and no job
-// attaches a file to the release. The two scripts also run here, against a
-// stand-in image runner and against a good and a tampered bundle.
+// attaches a file to the release. The SBOM of build/ci/buildgates has a rule of
+// its own, because that module ships nothing: a step that creates a release or
+// uploads to one names neither build-ci-buildgates.cdx.json nor a pattern that
+// matches it, whatever other SBOM a release attaches. The two scripts also run
+// here, against a stand-in image runner and against a good and a tampered
+// bundle.
 func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 	wf := loadReleaseWorkflow(t)
 	find := func(job, what string, match func(releaseStep) bool) (int, releaseStep) {
@@ -2363,8 +2367,25 @@ func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 		}
 	}
 
+	const unpublished = "build-ci-buildgates.cdx.json"
+	shellWord := regexp.MustCompile(`[^\s"'(){}|;&<>=,]+`)
 	for name, job := range wf.Jobs {
 		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release create") || strings.Contains(step.Run, "gh release upload") {
+				text := step.Run
+				for _, value := range step.Env {
+					text += "\n" + value
+				}
+				if strings.Contains(text, strings.TrimSuffix(unpublished, ".cdx.json")) {
+					t.Errorf("%s step %d publishes a release and names %s, which no release attaches", name, i, unpublished)
+				}
+				for _, word := range shellWord.FindAllString(text, -1) {
+					pattern := word[strings.LastIndex(word, "/")+1:]
+					if matched, err := filepath.Match(pattern, unpublished); err == nil && matched && pattern != unpublished {
+						t.Errorf("%s step %d publishes a release and holds the pattern %s, which matches %s, which no release attaches", name, i, word, unpublished)
+					}
+				}
+			}
 			if strings.Contains(step.Run, "gh release upload") {
 				t.Errorf("%s step %d runs gh release upload", name, i)
 			}
