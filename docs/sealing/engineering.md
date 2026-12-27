@@ -751,7 +751,9 @@ too-small `RLIMIT_MEMLOCK`) returns an error matching `ErrLockedMemory`. The
 retries of [TPM error mapping](#tpm-error-mapping) default to 5 attempts with a
 20 ms back-off that doubles after each attempt; `WithRetry` sets both. A call
 waiting for the provider when `Close` starts, and a call after `Close`, returns
-`ErrClosed` without reaching the device.
+`ErrClosed` without reaching the device. The checks a call makes before it
+takes the provider (an ended context, a key size, a malformed blob) come first
+and return their own error.
 
 ### TPM Protect
 
@@ -772,10 +774,11 @@ waiting for the provider when `Close` starts, and a call after `Close`, returns
    `inSensitive.data` = the transient. `sensitiveDataOrigin`, `sign` and
    `decrypt` stay clear: the TPM refuses a sealed data object whose
    `sensitiveDataOrigin` is set while the caller supplies the data.
-5. Flush the session and the parent on every path, and wipe the transient.
-   Return the blob only as the last step: a context that ended or a flush
-   that failed returns `ctx.Err()` or the provider's own error, and the blob
-   is discarded.
+5. Flush the session and the parent on every path, or reclaim them when the
+   stream is out of step ([TPM concurrency](#tpm-concurrency)), and wipe the
+   transient. Return the blob only as the last step: a context that ended
+   returns an error matching `ctx.Err()`, a failed flush, reclaim or command
+   returns the provider's own error, and the blob is discarded.
 
 ### TPM blob layout
 
@@ -820,8 +823,8 @@ does not tell the authValue's.
 1. Refuse an ended context with `ctx.Err()`, before device work.
 2. Parse the blob without the device: refuse, with an error matching
    `enclave.ErrSealedAuthentication`, a version other than 1, a size field
-   that runs past the end or leaves bytes after the private area, a
-   `TPMT_PUBLIC` that does not unmarshal, and a public area that differs from
+   that runs past the end or leaves bytes after the private area, a private
+   area over 254 bytes, a `TPMT_PUBLIC` that does not unmarshal, and a public area that differs from
    the provider's sealed-object template in anything but `unique` (type,
    nameAlg, attributes, an empty `authPolicy`, the `TPM_ALG_NULL` scheme, a
    32-byte `unique`). Refuse a `key` that is empty or longer than 128 bytes the
@@ -832,11 +835,13 @@ does not tell the authValue's.
    `TPM2_Unseal` the loaded object under the session. The unsealed data is
    received into a locked transient and stays there; `key` is not touched.
 5. Flush the object, the session and the parent. Every handle the call holds
-   is flushed on every path, after a failure or a cancellation too, and each
-   flush's result is kept.
+   is flushed on every path, after a failure or a cancellation too, unless the
+   stream is out of step: the provider then reclaims instead
+   ([TPM concurrency](#tpm-concurrency)). A flush that fails does not stop the
+   others; the first failure is the one returned.
 6. Decide the result, in this order: a context that has ended returns an
-   error matching `ctx.Err()`; a failed flush returns the provider's own
-   error, even when a command failed too; a failed command returns its error,
+   error matching `ctx.Err()`; a failed flush or reclaim returns the
+   provider's own error, even when a command failed too; a failed command returns its error,
    which matches `enclave.ErrSealedAuthentication` when the TPM refused the
    blob; an unsealed length other than `len(key)` returns an error matching
    `enclave.ErrSealedAuthentication`. On any of these, wipe the transient and
@@ -874,7 +879,7 @@ where the table names a parameter.
 | any command | `TPM_RC_RETRY`, `TPM_RC_YIELDED`, `TPM_RC_TESTING` | retried with back-off; once the retries are spent, the provider's own error |
 | any command | `TPM_RC_LOCKOUT` | the provider's own error |
 | `TPM2_CreatePrimary`, `TPM2_StartAuthSession`, `TPM2_Create`, `TPM2_FlushContext` | any error code | the provider's own error |
-| transport | open, read or write failure on `/dev/tpmrm0` | the provider's own error |
+| transport | open, read or write failure on the device or socket | the provider's own error |
 | any command | every other response code | the provider's own error |
 
 Every format-one code on `TPM2_Load`'s parameters 1 and 2 maps to
@@ -889,7 +894,9 @@ response code. A failed command is a `*CommandError` matching
 `ErrCommandFailed`; a transport failure is a `*DeviceError` matching
 `ErrDeviceUnavailable`. A transport failure during a command is wrapped in a
 `*CommandError` and matches both sentinels, so test `ErrDeviceUnavailable`
-first. A key `Protect` cannot seal is a `*KeySizeError`
+first. A command whose locked buffer the kernel refuses is a `*CommandError`
+matching both `ErrCommandFailed` and `ErrLockedMemory`; a call whose own
+transient is refused matches `ErrLockedMemory` alone. A key `Protect` cannot seal is a `*KeySizeError`
 matching `ErrKeySize`, and `Open` on another system is a `*PlatformError`
 matching `ErrUnsupportedPlatform`. A cleared TPM reports
 `ErrSealedAuthentication` for every earlier blob
@@ -904,7 +911,7 @@ How the TPM provider meets each item of the
 | --- | --- |
 | 1. Authenticated | The private area's integrity HMAC under the label-bound parent's seed; the template check, the blob framing and the length check refuse the rest, all as `ErrSealedAuthentication` ([TPM error mapping](#tpm-error-mapping)). |
 | 2. Recover into the caller's buffer | Unseal lands in a locked transient, checked against `len(key)`, then copied into `key`. |
-| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with `ErrLockedMemory` wrapping the refusal, and the command that needs the buffer is not sent; a parent or session already made is flushed; the TPM keeps no object after the flush. |
+| 3. Retain nothing | The provider marshals `TPM2_Create` and `TPM2_Unseal` itself ([TPM key residue](architecture.md#tpm-key-residue)), so the key is in clear only in locked buffers it owns (`Protect`'s transient, the parameter and command buffers, the transport's response buffer), each wiped before the call returns, on every path, cancellation included. On Linux each buffer has its own anonymous pages, locked and excluded from core dumps and forked children (`MADV_DONTDUMP`, `MADV_DONTFORK`); an allocation whose lock or exclusion the kernel refuses fails with an error matching both `ErrLockedMemory` and the kernel's error, and the command that needs the buffer is not sent; a parent or session already made is flushed; the TPM keeps no object once the flush succeeds ([TPM transports](#tpm-transports) covers a flush it refuses). |
 | 4. Blob is opaque | Non-empty by construction; the provider parses a copy-free view of the blob and never writes it or keeps it. |
 | 5. Honor the context | Refused at entry before device work and while waiting for the mutex; a context ending mid-command interrupts the exchange on a simulator socket or a pollable device (on a device without deadlines, the command in flight completes first), and the call returns `ctx.Err()` after the flushes or the abandonment of its handles, and the wipes, with `key` unwritten: `Unprotect` writes `key` only as its last step, after cleanup succeeded ([TPM Unprotect](#tpm-unprotect), [TPM concurrency](#tpm-concurrency)). |
 | 6. Infrastructure failures | Every result outside the authentication rows of [TPM error mapping](#tpm-error-mapping) is the provider's own error. |
@@ -939,7 +946,10 @@ underlying API allows" covers. When the context has ended:
    interrupted command's response may still arrive, and the command may still
    create a handle), so the provider reclaims instead of flushing, within the
    same 5-second bound ([TPM transports](#tpm-transports)). A failed read or
-   write of the stream does the same, with the context live;
+   write of the stream does the same, with the context live. The bound covers
+   the commands and a socket's dial; closing the old stream and opening a
+   device file take no deadline, and on a device file without deadlines a
+   command in flight still runs to completion;
 3. the provider wipes every transient that holds key material: `Protect`'s
    copy of `key`, `Unprotect`'s unsealed transient, and the parameter, command
    and response buffers it marshals `TPM2_Create` and `TPM2_Unseal` in;
@@ -972,7 +982,8 @@ itself; the resource manager keeps their handles apart.
 
 The reclaim depends on the transport:
 
-- **`/dev/tpmrm0`**, or a link to it: the kernel's resource manager flushes
+- **`/dev/tpmrm0`**, or any device whose name, with links resolved, starts with
+  `tpmrm`: the kernel's resource manager flushes
   every handle a closed stream held. After an interrupt or a failed read or
   write the provider closes the stream and opens a fresh one, and lists no
   handles.
@@ -1034,9 +1045,12 @@ The interrupted call returns an error matching `ctx.Err()` either way.
   test.
 - **Residue, unit test, Linux** (`residue_linux_test.go`): a fake TPM checks
   the session HMACs, decrypts `TPM2_Create`'s `inSensitive` and encrypts
-  `TPM2_Unseal`'s response; after each call the test sweeps this process's
-  anonymous and writable mappings through `/proc/self/mem` for the key, which
-  may remain only in the fake's own locked buffer. It runs with no skip.
+  `TPM2_Unseal`'s response. The tests drive the provider's `create` and
+  `unseal` device calls over an unsalted session, not `Protect` and
+  `Unprotect`; after each call they sweep this process's
+  anonymous and writable mappings under 1 GiB through `/proc/self/mem` for the
+  key, which may remain only in the fake's own locked buffer. They run with no
+  skip.
 - **Conformance against a software TPM** (`conformance_swtpm_test.go`, the
   `swtpm` tag): `TestProviderConformance_OnSWTPM` runs
   `providertest.TestProvider` with `Modes` = `ModePerOperation`, its residue
