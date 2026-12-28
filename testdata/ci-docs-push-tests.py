@@ -5,8 +5,8 @@ everything.
   D  the diff step of ci.yml, under bash in real git repositories
   G  the CI Gate step on such a push, and without one
   I  the job and step conditions of ci.yml
-  P  the push filters of signatures, codeql and toolchain-image, and the
-     pattern in release-on-push.yml, against DOCS_ONLY_PATTERN
+  P  the pinned pattern, and no path filter on the push of signatures,
+     codeql and toolchain-image
 
   python3 -I testdata/ci-docs-push-tests.py
 """
@@ -214,10 +214,10 @@ for name in ("SPEC and ROADMAP agree (roadmap.md §2a)", "Releasability (private
 # ---- P: one rule everywhere ----------------------------------------------------
 check(PATTERN == r"(\.md$|^docs/)", f"P1 the pinned pattern: {PATTERN}")
 for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
-    on = read(name).split("\non:\n")[1].split("\nconcurrency:")[0]
-    check(re.findall(r"paths-ignore: (.*)", on) == ["['**.md', 'docs/**']"], f"P2 {name} ignores the same paths, once")
-    push = re.search(r"^  push:\n((?:    .*\n)+)", on, re.M).group(1)
-    check("paths-ignore" in push and "branches: [main]" in push, f"P2 {name}: on its push only")
+    # CUSTOMIZE (go-enclave): GitHub matches a path filter against at most 300
+    # changed files, so a filter could skip a push that has code in it.
+    push = re.search(r"^  push:\n((?:    .*\n)+)", read(name).split("\non:\n")[1], re.M).group(1)
+    check("branches: [main]" in push and not re.search(r"^ *[^#\n]*\bpaths", push, re.M), f"P2 {name}: its push to main has no path filter")
 # CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh.
 check(f"\n          DOCS_ONLY_PATTERN='{PATTERN}'\n" in read("release-on-push.yml"), "P3 release-on-push.yml has the same pattern")
 

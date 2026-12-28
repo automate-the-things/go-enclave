@@ -698,8 +698,10 @@ A push to `main` whose whole diff from the previous `main` commit is
 documentation (the same pattern) runs only the docs checks: Preflight, and in
 Lint the SPEC and ROADMAP agreement and the releasability patterns. No image is
 built, every build, test, FIPS, TPM, OP-TEE and integration job skips, and CI
-Gate accepts those skips; `signatures.yml`, `codeql.yml` and
-`toolchain-image.yml` do not start. A previous commit that is missing or cannot
+Gate accepts those skips. `signatures.yml`, `codeql.yml` and
+`toolchain-image.yml` have no path filter and run on every push to `main`: GitHub
+matches a path filter against at most 300 changed files, so a large push with
+code could match one. A previous commit that is missing or cannot
 be fetched, or an empty diff, runs everything.
 
 **Runners.** Preflight picks the runner of every later job. On github.com the
@@ -825,15 +827,15 @@ pull request, and a run the schedule guard refused.
 | Workflow | Trigger | Runs |
 |---|---|---|
 | `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` or `ci/deps-bump` | The three tiers and the CI Gate; the one CI schedule |
-| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main` that is not documentation only, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
+| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that changes code. On github.com it needs no label: a label can ask for a round earlier or choose the model. On another forge the pull request must carry `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
-| `codeql.yml` | push to `main` that is not documentation only, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
+| `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
 | `code-review-claude.yml` | `workflow_dispatch` with a pull request number and its head commit | Claude reviews the pull request's head when the review route chooses Claude, or when Codex could not review it. The handbook's code-review-claude template |
 | `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
 | `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push whose head commit is not documentation only, then `release.yml` on it |
-| `toolchain-image.yml` | push to `main` that is not documentation only, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
+| `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. A fork's pull request never runs it |
