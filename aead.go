@@ -195,7 +195,7 @@ func sealWithKey(ke ByteAccess, plaintext, aad []byte) ([]byte, error) {
 	if err := withAEAD(ke, func(gcm cipher.AEAD) error {
 		// A nil nonce is legal only for an AEAD with NonceSize 0; cipher.NewGCM
 		// panics on it, so a change of AEAD fails loudly.
-		// TestSealed_SealIsNonDeterministic catches an explicit fixed nonce.
+		// TestSealWithKey_FreshNoncePerSeal catches an explicit fixed nonce.
 		/* #nosec G407 -- nil is required by NewGCMWithRandomNonce, which generates the nonce itself; see above */
 		sealed = gcm.Seal(nil, nil, plaintext, aad)
 		return nil
