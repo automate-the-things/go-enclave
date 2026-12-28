@@ -27,8 +27,9 @@ var tagModulesMore = []string{"backends/gamma", "backends/kappa", "backends/omeg
 // that bumped every backend module's go.mod to require the root at it. The
 // forge names that pull request, from a branch that is not a release
 // branch, with a green CI Gate on its head. Tags are signed with a stand-in
-// ssh-keygen (signaturesFakeKeygen), so git verify-tag checks them. more names
-// the modules the repository holds beside tagModulesModules.
+// ssh-keygen (signaturesFakeKeygen), so git verify-tag checks them; main
+// registers the signing key KEYT in signaturesRegistry. more names the modules
+// the repository holds beside tagModulesModules.
 func newTagModulesRepo(t *testing.T, more ...string) *releaseRepo {
 	t.Helper()
 	r := newReleaseRepo(t)
@@ -59,6 +60,7 @@ func newTagModulesRepo(t *testing.T, more ...string) *releaseRepo {
 		"backends/beta/go.mod": "module " + tagModulesRoot + "/backends/beta\n\ngo 1.24\n\nrequire (\n" +
 			"\tgolang.org/x/sys v0.30.0 // indirect\n\t" + tagModulesRoot + " " + tagModulesVersion + " // the root\n)\n",
 		"backends/docs/README.md": "not a module\n",
+		signaturesRegistry:        "t@example.com ssh-ed25519 KEYT\n",
 	})
 	for _, m := range more {
 		r.write(map[string]string{m + "/go.mod": "module " + tagModulesRoot + "/" + m + "\n\ngo 1.24\n\nrequire " + tagModulesRoot + " " + tagModulesVersion + "\n"})
@@ -110,6 +112,50 @@ func (r *releaseRepo) moduleTags(dir string) string {
 	r.t.Helper()
 	return r.git(dir, "tag", "-l", "backends/*")
 }
+
+// setConfig sets a git configuration value for every git the test and the
+// script run, after those already set.
+func (r *releaseRepo) setConfig(key, value string) {
+	r.t.Helper()
+	n, err := strconv.Atoi(r.env["GIT_CONFIG_COUNT"])
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.env["GIT_CONFIG_KEY_"+strconv.Itoa(n)] = key
+	r.env["GIT_CONFIG_VALUE_"+strconv.Itoa(n)] = value
+	r.env["GIT_CONFIG_COUNT"] = strconv.Itoa(n + 1)
+}
+
+// signOnDev puts module's release tag on dev at main's HEAD, annotated and
+// signed with the stand-in key id.
+func (r *releaseRepo) signOnDev(module, id string) {
+	r.t.Helper()
+	key := filepath.Join(r.t.TempDir(), "key")
+	if err := os.WriteFile(key, []byte(id), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git(r.bare, "-c", "user.signingkey="+key, "tag", "-s", "-m", "x", module+"/"+tagModulesVersion, "main")
+}
+
+// beforeTagFetch makes the script's AGENT_GIT run script before it fetches a
+// tag; a script that fails makes that fetch fail.
+func (r *releaseRepo) beforeTagFetch(script string) {
+	r.t.Helper()
+	wrapper := filepath.Join(r.t.TempDir(), "agent-git")
+	writeExecutable(r.t, wrapper, []byte("#!/bin/sh\nset -e\ncase \"$*\" in *\" fetch \"*refs/tags/*)\n"+script+"\n;; esac\nexec '"+r.env["AGENT_GIT"]+"' \"$@\"\n"))
+	r.env["AGENT_GIT"] = wrapper
+}
+
+// tagModulesFakeGPG stands in for a gpg whose keyring trusts every signature.
+const tagModulesFakeGPG = `#!/bin/sh
+case "$*" in
+  *--verify*) printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF t\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n' ;;
+  *)
+    cat >/dev/null
+    printf '[GNUPG:] SIG_CREATED \n' >&2
+    printf -- '-----BEGIN PGP SIGNATURE-----\n\nx\n-----END PGP SIGNATURE-----\n' ;;
+esac
+`
 
 // moduleTagNames is the release tag of each module, one per line, as
 // moduleTags lists them.
@@ -229,17 +275,50 @@ func TestScriptsReleaseTagModules_RefusesBeforeItTags(t *testing.T) {
 		}, "already exists on dev: backends/beta/" + tagModulesVersion},
 		{"every module tag exists on dev", tagModulesVersion, func(r *releaseRepo) {
 			for _, m := range tagModulesModules {
-				r.git(r.bare, "tag", "-m", "x", m+"/"+tagModulesVersion, "main")
+				r.signOnDev(m, "KEYT")
 			}
 		}, "every module tag already exists on dev"},
 		{"a local module tag is not dev's", tagModulesVersion, func(r *releaseRepo) {
-			r.git(r.bare, "tag", "-m", "dev's", "backends/alpha/"+tagModulesVersion, "main")
+			r.signOnDev("backends/alpha", "KEYT")
 			r.git(r.dir, "tag", "backends/alpha/"+tagModulesVersion)
 		}, "tag backends/alpha/" + tagModulesVersion + " exists locally and is not dev's"},
 		{"a module tag exists only locally beside one on dev", tagModulesVersion, func(r *releaseRepo) {
-			r.git(r.bare, "tag", "-m", "x", "backends/alpha/"+tagModulesVersion, "main")
+			r.signOnDev("backends/alpha", "KEYT")
 			r.git(r.dir, "tag", "backends/beta/"+tagModulesVersion)
 		}, "tag backends/beta/" + tagModulesVersion + " already exists locally"},
+		{"a lightweight module tag is on dev at HEAD", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "backends/alpha/"+tagModulesVersion, "main")
+		}, "tag backends/alpha/" + tagModulesVersion + " on dev is lightweight"},
+		{"an unsigned module tag is on dev at HEAD", tagModulesVersion, func(r *releaseRepo) {
+			r.git(r.bare, "tag", "-m", "x", "backends/beta/"+tagModulesVersion, "main")
+		}, "tag backends/beta/" + tagModulesVersion + " on dev has no valid signature"},
+		{"a module tag on dev is signed by a key main does not register", tagModulesVersion, func(r *releaseRepo) {
+			// The maintainer's own git configuration trusts the key; main's
+			// registry does not name it.
+			signers := filepath.Join(r.t.TempDir(), "signers")
+			if err := os.WriteFile(signers, []byte("t@example.com ssh-ed25519 KEYU\n"), 0o600); err != nil {
+				r.t.Fatal(err)
+			}
+			r.setConfig("gpg.ssh.allowedSignersFile", signers)
+			r.signOnDev("backends/alpha", "KEYU")
+			r.git(r.bare, "verify-tag", "backends/alpha/"+tagModulesVersion)
+		}, "tag backends/alpha/" + tagModulesVersion + " on dev has no valid signature"},
+		{"a module tag on dev is signed with a key of the local gpg keyring", tagModulesVersion, func(r *releaseRepo) {
+			gpg := filepath.Join(r.t.TempDir(), "gpg")
+			writeExecutable(r.t, gpg, []byte(tagModulesFakeGPG))
+			r.setConfig("gpg.program", gpg)
+			tag := "backends/alpha/" + tagModulesVersion
+			r.git(r.bare, "-c", "gpg.format=openpgp", "tag", "-s", "-m", "x", tag, "main")
+			r.git(r.bare, "verify-tag", tag)
+		}, "tag backends/alpha/" + tagModulesVersion + " on dev has no valid signature"},
+		{"a module tag cannot be fetched from dev", tagModulesVersion, func(r *releaseRepo) {
+			r.signOnDev("backends/alpha", "KEYT")
+			r.beforeTagFetch("exit 1")
+		}, "could not fetch tag backends/alpha/" + tagModulesVersion + " from dev"},
+		{"a module tag moves on dev after it is listed", tagModulesVersion, func(r *releaseRepo) {
+			r.signOnDev("backends/alpha", "KEYT")
+			r.beforeTagFetch("git --git-dir='" + r.bare + "' tag -f -m moved backends/alpha/" + tagModulesVersion + " main >/dev/null")
+		}, "tag backends/alpha/" + tagModulesVersion + " on dev changed"},
 		{"no merged pull request names HEAD", tagModulesVersion, func(r *releaseRepo) {
 			r.forge.setPulls(r.git(r.dir, "rev-parse", "HEAD"))
 		}, "no pull request into main was merged as"},
@@ -401,6 +480,22 @@ func TestScriptsReleaseTagModules_ARerunCompletesARefusedLaterPush(t *testing.T)
 				t.Fatalf("a refused run changed the repository or dev:\n%s", out)
 			}
 		})
+	}
+}
+
+func TestScriptsReleaseTagModules_ARerunAcceptsATagARegisteredKeySigned(t *testing.T) {
+	r := newTagModulesRepo(t)
+	r.signOnDev("backends/alpha", "KEYT")
+	before := r.git(r.bare, "rev-parse", "refs/tags/backends/alpha/"+tagModulesVersion)
+	out, ok := r.tagModules(tagModulesVersion)
+	if !ok {
+		t.Fatalf("release-tag-modules refused:\n%s", out)
+	}
+	r.wantModuleTags(r.dir, []string{"backends/beta"}, out)
+	r.wantModuleTags(r.bare, tagModulesModules, out)
+	r.git(r.bare, "verify-tag", "backends/beta/"+tagModulesVersion)
+	if got := r.git(r.bare, "rev-parse", "refs/tags/backends/alpha/"+tagModulesVersion); got != before {
+		t.Fatalf("the rerun moved alpha's tag on dev from %s to %s", before, got)
 	}
 }
 
