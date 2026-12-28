@@ -59,7 +59,7 @@ ci_gate() {
   [ "$state" = success ] || die "CI Gate is not success on $2 $1 (check run '${state:-unreadable}'); a release is tagged only when its pull request's CI Gate passed"
 }
 
-# The release pull request's CI Gate is read, not main's.
+# CI Gate is read on the merged pull request's head, not on its merge commit on main.
 code=$(get "commits/$sha/pulls" "$work/pulls") || code=000
 [ "$code" = 200 ] || die "could not read the forge's pull requests for $sha (HTTP $code); refusing to release on an unanswered check"
 pr=$(jq -r --arg sha "$sha" --arg branch "$branch" '

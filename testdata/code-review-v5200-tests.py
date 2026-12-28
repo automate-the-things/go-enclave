@@ -715,7 +715,7 @@ def claude_step(rt, lag_rt=None):
         so.bind(sp)
         lag = os.path.join(d, "lag.json")
         json.dump(lag_rt or {}, open(lag, "w"))
-        script = ('sleep() { if [ "$1" = 15 ] && [ -s "$LAG" ] && [ "$(cat "$LAG")" != "{}" ]; then cp "$LAG" "$ROUTES"; fi; }\n' + CLAUDE_STEP)
+        script = ('sleep() { if [ "$1" = 15 ] && [ -s "$LAG" ] && [ "$(cat "$LAG")" != "{}" ]; then cp "$LAG" "$ROUTES.next" && mv "$ROUTES.next" "$ROUTES"; fi; }\n' + CLAUDE_STEP)
         global CURL
         keep, CURL = CURL, CURL_EX
         try:
@@ -1038,8 +1038,9 @@ check("E the gate's step is unchanged: a skipped review job still reads the stan
       _rr is not None and re.findall(r"^            ([a-z|]+)\)", _rr.group(1), re.M) == ["failure", "cancelled"], _rr and _rr.group(1))
 
 # ---- W: wiring and documentation ----------------------------------------------------------
-check("W code-review.yml is v5.21.0", WF.startswith("# code-review-template: v5.21.0 "), WF[:40])
-check("W code-review-claude.yml is v1.3.6", CLL.startswith("# code-review-claude-template: v1.3.6 "), CLL[:40])
+check("W code-review.yml is v5.21.0 or later", re.match(r"# code-review-template: v5\.(21\.[0-9]+|(2[2-9]|[3-9][0-9])\.[0-9]+) ", WF) is not None, WF[:40])
+CV = r"v1\.(3\.([6-9]|[1-9][0-9])|([4-9]|[1-9][0-9])\.[0-9]+)"  # v1.3.6 or later
+check("W code-review-claude.yml is v1.3.6 or later", re.match(r"# code-review-claude-template: " + CV + " ", CLL) is not None, CLL[:40])
 check("W the route step runs first and the probe is skipped on the route to Claude",
       RUNNER.index("id: route") < RUNNER.index("id: probe") and "        if: steps.route.outputs.reviewer != 'claude'\n" in RUNNER)
 check("W route is claude when chosen or when the runner is absent",
@@ -1056,16 +1057,23 @@ check("W the GPU review stays advisory: its job needs the route, and nothing rea
 check("W the runner job's one write scope is pull-requests: write, for the route step's notice (v5.20.2)",
       RUNNER.split("outputs:", 1)[0].count(": write") == 1 and "issues: write" not in RUNNER)
 size = len(WF.encode())
-# go-enclave: its local lines (the cancelled-run guards, protected labels) are about 2,000 bytes over the template's.
-check(f"W the workflow leaves room for a repository's local lines: {size} bytes, at most 455,000 (480,000 is GitHub's ceiling here)",
-      size <= 455_000)
-check("W the changelog beside the workflow has the v5.21.0 entry first, then v5.20.8, v5.20.7, v5.20.6, v5.20.5, v5.20.4, v5.20.3, v5.20.2, v5.20.1 and v5.20.0",
-      CHANGELOG.split("```text\n", 1)[-1].startswith("# v5.21.0 ") and "\n# v5.20.8 " in CHANGELOG and "\n# v5.20.7 " in CHANGELOG and "\n# v5.20.6 " in CHANGELOG and "\n# v5.20.5 " in CHANGELOG and "\n# v5.20.4 " in CHANGELOG and "\n# v5.20.3 " in CHANGELOG and "\n# v5.20.2 " in CHANGELOG and "\n# v5.20.1 " in CHANGELOG and "\n# v5.20.0 " in CHANGELOG)
+# The handbook's template is held to 450,000 bytes so that a repository's local
+# lines fit under the 480,000-byte ceiling (workflow-size-tests.py). A
+# repository's copy already carries those lines, so it is held to the ceiling.
+if HANDBOOK:
+    check(f"W the template leaves room for a repository's local lines: {size} bytes, at most 450,000 (480,000 is the ceiling)",
+          size <= 450_000)
+else:
+    check(f"W the repository's copy, with its local lines, is under the ceiling: {size} bytes, at most 480,000",
+          size <= 480_000)
+check("W the changelog beside the workflow has the v5.21.0 entry, after any later ones, then v5.20.8, v5.20.7, v5.20.6, v5.20.5, v5.20.4, v5.20.3, v5.20.2, v5.20.1 and v5.20.0",
+      re.match(r"# v5\.(21\.[0-9]+|(2[2-9]|[3-9][0-9])\.[0-9]+) ", CHANGELOG.split("```text\n", 1)[-1]) is not None and "\n# v5.21.0 " in "\n" + CHANGELOG.split("```text\n", 1)[-1]
+      and "\n# v5.20.8 " in CHANGELOG and CHANGELOG.index("# v5.21.0 ") < CHANGELOG.index("\n# v5.20.8 ") and "\n# v5.20.7 " in CHANGELOG and "\n# v5.20.6 " in CHANGELOG and "\n# v5.20.5 " in CHANGELOG and "\n# v5.20.4 " in CHANGELOG and "\n# v5.20.3 " in CHANGELOG and "\n# v5.20.2 " in CHANGELOG and "\n# v5.20.1 " in CHANGELOG and "\n# v5.20.0 " in CHANGELOG)
 if HANDBOOK:
     root = HERE.parents[3]
     rd = (HERE.parent / "README.md").read_text()
-    check("W the README rows are v5.21.0 and v1.3.6 and it has the routing section",
-          "| `code-review.yml` | v5.21.0 |" in rd and "| `code-review-claude.yml` | v1.3.6 |" in rd
+    check("W the README rows are v5.21.0 or later and v1.3.6 or later and it has the routing section",
+          re.search(r"\| `code-review\.yml` \| v5\.(21\.[0-9]+|(2[2-9]|[3-9][0-9])\.[0-9]+) \|", rd) is not None and re.search(r"\| `code-review-claude\.yml` \| " + CV + r" \|", rd) is not None
           and "\n## Review routing\n" in rd and "CHANGELOG-code-review.md" in rd, "")
     check("V N6 the README's executor section requires runs of code-review-claude.yml on the default branch only",
           "(N6) the executor accepts a request only when its `run_id` is a run of" in rd)

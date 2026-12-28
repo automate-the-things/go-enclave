@@ -20,8 +20,8 @@ const (
 )
 
 // keyProtectorLabel is the associated data on every SEAL and UNSEAL, so a
-// blob the trusted application sealed for another client never opens as a
-// go-enclave key.
+// blob the trusted application sealed under other associated data does not
+// open as a go-enclave key.
 const keyProtectorLabel = "go-enclave v1 TrustZone KeyProtector"
 
 // sealOverhead is how much larger than the key SEAL's first output buffer
@@ -50,8 +50,9 @@ var (
 // "go-enclave v1 TrustZone KeyProtector". A blob is opaque to this package.
 //
 // Calls are safe for concurrent use; the backend's session lock serializes
-// them at the TA. A KeyProtector is usable while its [Backend] is open, and
-// its calls fail with [ErrBackendClosed] after the Backend's Close.
+// them at the TA. A KeyProtector is usable while its [Backend] is open; after
+// the Backend's Close, a Protect or Unprotect that would reach the TA fails
+// with [ErrBackendClosed].
 type KeyProtector struct {
 	b *Backend
 }

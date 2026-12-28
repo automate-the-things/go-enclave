@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-version-check.sh [--merged <commit>] <vX.Y.Z[-pre]> [<X.Y.Z[-pre]>]: refuse a version not strictly greater, by SemVer precedence, than VERSION and every v* tag.
+# release-version-check.sh [--merged <commit>] <vX.Y.Z[-pre]> [<X.Y.Z[-pre]>]: refuse a version not strictly greater, by SemVer precedence, than the current version (the second argument, else the VERSION file) and every v* tag (with --merged, only those merged into <commit>).
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

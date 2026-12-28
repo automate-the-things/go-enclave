@@ -7,8 +7,8 @@ import (
 )
 
 // The error contract table for every exported error type and sentinel is
-// TestErrorContract in errors_contract_test.go; this file holds the
-// helpers' own tests.
+// TestErrorContract in errors_contract_test.go; this file holds
+// DeviceError's Unwrap test and the helpers' own tests.
 
 func TestDeviceErrorUnwrap(t *testing.T) {
 	t.Parallel()

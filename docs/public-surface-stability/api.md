@@ -15,9 +15,11 @@ each public surface and the make targets that guard them.
 | OP-TEE backend | `github.com/jeremyhahn/go-enclave/backends/armtrustzone` | `backends/armtrustzone/vX.Y.Z[-pre]` |
 | Intel TDX backend | `github.com/jeremyhahn/go-enclave/backends/inteltdx` | `backends/inteltdx/vX.Y.Z[-pre]` |
 | TPM 2.0 provider | `github.com/jeremyhahn/go-enclave/backends/tpm` | `backends/tpm/vX.Y.Z[-pre]` |
-| Sealing envelope | — | [Blob contract v1](../sealing/engineering.md#blob-contract-v1), which holds [envelope versions](../sealing/engineering.md#envelope-version) 0, 2 and 3; a new seal writes 3 |
+| Sealing envelope | — | [Blob contract v1](../sealing/engineering.md#blob-contract-v1), which holds envelope versions 0, 2 and 3; a new seal writes 3 |
 
-Versions follow [Semantic Versioning 2.0.0](../reference/semver-2.0.0.md).
+Versions follow [Semantic Versioning 2.0.0](../reference/semver-2.0.0.md). The
+sealing envelope is numbered on its own:
+see [Envelope version](../sealing/engineering.md#envelope-version).
 
 ## Make targets and settings
 

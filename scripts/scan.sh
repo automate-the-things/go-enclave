@@ -1,5 +1,5 @@
 #!/bin/sh
-# scan.sh <name> <finding> <command> [arg...]: run a scanner and say whether it found something or was killed by a signal.
+# scan.sh <name> <finding> <command> [arg...]: run a scanner in each SCAN_MODULES directory (default .) up to the first failure, exit with its status, and say so when a signal killed it.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

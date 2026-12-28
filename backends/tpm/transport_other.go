@@ -9,7 +9,7 @@ func openDevice(string, allocator) (device, error) {
 	return nil, &PlatformError{GOOS: runtime.GOOS}
 }
 
-// heapAllocator serves the tests off Linux; Open never gets this far.
+// heapAllocator serves the tests off Linux; Open fails before it allocates.
 type heapAllocator struct{}
 
 func newAllocator() allocator { return heapAllocator{} }

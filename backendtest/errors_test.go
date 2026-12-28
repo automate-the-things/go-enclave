@@ -43,7 +43,7 @@ func TestAbortedError(t *testing.T) {
 // NotMeasuredError and UncheckedCapabilityError match their own sentinel only,
 // and that a PropertyError matches none.
 func TestDetailErrorsMatchTheirSentinels(t *testing.T) {
-	sentinels := []error{ErrInvalidConfig, ErrNotMeasured, ErrUncheckedCapability, ErrAborted, ErrNoEndpoint, ErrNoRegistration}
+	sentinels := []error{ErrInvalidConfig, ErrNotMeasured, ErrUncheckedCapability, ErrAborted, ErrNoEndpoint, ErrNoRegistration, ErrBudgetNotMeasured}
 	tests := []struct {
 		err  error
 		want error
@@ -121,23 +121,44 @@ func TestInternalErrors(t *testing.T) {
 			t.Errorf("%T renders empty", err)
 		}
 	}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{step, "backendtest: Config.New: " + context.Canceled.Error()},
+		{&nilBackendError{backend: (*AbortedError)(nil)}, "Config.New returned a nil backend (*backendtest.AbortedError); " +
+			"a typed nil satisfies the seam interfaces and panics at the first call"},
+		{&nilHandleError{step: "k.New", handle: (*AbortedError)(nil)}, "k.New returned a nil handle (*backendtest.AbortedError) " +
+			"with a nil error; a handle factory returns a live handle or an error"},
+		{&panicError{value: "boom"}, "backendtest: operation panicked: boom"},
+		{&raceError{detail: "Size = 3"}, "Size = 3"},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("%T renders %q, want %q", tc.err, got, tc.want)
+		}
+	}
 }
 
 // errorsFile is the one backendtest file that may declare sentinels and
 // error types.
 const errorsFile = "errors.go"
 
-// TestErrorLayout pins the typed-error layer: every sentinel and every
-// ...Error type is declared in errors.go, no ...Error type is an alias (go doc
-// would hide its fields and methods), no production code builds an
-// errors.Join composite, and nothing calls fmt.Errorf.
-func TestErrorLayout(t *testing.T) {
+// sourceFile is one parsed non-test file of the package.
+type sourceFile struct {
+	name string
+	ast  *ast.File
+}
+
+// parseSources parses the package's non-test files. It fails the test when it
+// finds none, so no caller passes by checking nothing.
+func parseSources(t *testing.T) (*token.FileSet, []sourceFile) {
+	t.Helper()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read package dir: %v", err)
 	}
 	fset := token.NewFileSet()
-	checked := 0
+	var files []sourceFile
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -147,14 +168,25 @@ func TestErrorLayout(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
-		checked++
-		for _, decl := range f.Decls {
-			checkErrorDecl(t, fset, name, decl)
-		}
-		checkErrorCalls(t, fset, f)
+		files = append(files, sourceFile{name: name, ast: f})
 	}
-	if checked == 0 {
+	if len(files) == 0 {
 		t.Fatal("no production files found; the gate checked nothing")
+	}
+	return fset, files
+}
+
+// TestErrorLayout pins the typed-error layer: every sentinel and every
+// ...Error type is declared in errors.go, no ...Error type is an alias (go doc
+// would hide its fields and methods), no production code builds an
+// errors.Join composite, and nothing calls fmt.Errorf.
+func TestErrorLayout(t *testing.T) {
+	fset, files := parseSources(t)
+	for _, f := range files {
+		for _, decl := range f.ast.Decls {
+			checkErrorDecl(t, fset, f.name, decl)
+		}
+		checkErrorCalls(t, fset, f.ast)
 	}
 }
 
@@ -176,6 +208,11 @@ func checkErrorDecl(t *testing.T, fset *token.FileSet, file string, decl ast.Dec
 				t.Errorf("%s: error type %s declared outside %s", fset.Position(s.Pos()), s.Name.Name, errorsFile)
 			}
 		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if file != errorsFile && strings.HasPrefix(n.Name, "Err") {
+					t.Errorf("%s: sentinel %s declared outside %s", fset.Position(n.Pos()), n.Name, errorsFile)
+				}
+			}
 			for _, v := range s.Values {
 				if file != errorsFile && isCall(v, "errors", "New") {
 					t.Errorf("%s: sentinel declared outside %s", fset.Position(v.Pos()), errorsFile)
