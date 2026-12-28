@@ -22,17 +22,9 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
-)
 
-// allZero reports whether every byte of p is zero.
-func allZero(p []byte) bool {
-	for _, c := range p {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
-}
+	"github.com/jeremyhahn/go-enclave/internal/memscan"
+)
 
 // withMemfdSecret replaces the memfd_secret seam for one test.
 func withMemfdSecret(t *testing.T, fn func(flags int) (int, error)) {
@@ -251,7 +243,7 @@ func TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded(t *testing.T) {
 				t.Fatalf("Import returned a handle %v beside %v", h, err)
 			}
 			assertMemfdSecretRefusal(t, err, "memfd_secret", errno)
-			if !allZero(material) {
+			if !memscan.AllZero(material) {
 				t.Fatal("Import left the caller's material unwiped")
 			}
 			if a.InUse() != 0 {
@@ -317,7 +309,7 @@ func checkSecretHandle(t *testing.T, b *secretMemory, a Allocator, want []byte) 
 	if err != nil {
 		t.Fatalf("Import = %v", err)
 	}
-	if !allZero(material) {
+	if !memscan.AllZero(material) {
 		t.Fatal("Import left the caller's material unwiped")
 	}
 	if h.Backend() != Backend(b) {
@@ -486,7 +478,7 @@ func TestLinuxSecretmem_ProcessVMReadvIsRefused(t *testing.T) {
 	if err == nil {
 		t.Errorf("process_vm_readv read %d bytes of a secretmem handle, want a refusal", n)
 	}
-	if !allZero(got) {
+	if !memscan.AllZero(got) {
 		t.Error("process_vm_readv wrote to the destination buffer, want it left zero")
 	}
 }
