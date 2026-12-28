@@ -62,12 +62,12 @@ const (
 // capIPCLock is CAP_IPC_LOCK's bit number (linux/capability.h).
 const capIPCLock = 14
 
-// Problems verifies the user, the effective, permitted, bounding and ambient
-// capability sets, no-new-privileges and RLIMIT_MEMLOCK from the kernel, and
-// the FIPS mode and, when EnvFIPSMode is "only", the FIPS module version from
-// the Go runtime. It does not read the core limit in force: it checks only that
-// EnvCoreBytes is a positive integer. Each line it returns is a reason the
-// suite's results would not mean what they claim.
+// Problems verifies the user, the effective, permitted, bounding, ambient and
+// inheritable capability sets, no-new-privileges and RLIMIT_MEMLOCK from the
+// kernel, and the FIPS mode and, when EnvFIPSMode is "only", the FIPS module
+// version from the Go runtime. It does not read the core limit in force: it
+// checks only that EnvCoreBytes is a positive integer. Each line it returns is
+// a reason the suite's results would not mean what they claim.
 func Problems() []string {
 	in := inputs{
 		getenv:       os.Getenv,
@@ -112,15 +112,17 @@ func problemsFrom(in inputs) []string {
 	}
 
 	// cap_drop: [ALL] empties every set. CAP_IPC_LOCK in particular would make
-	// the kernel ignore RLIMIT_MEMLOCK and every admission test vacuous.
-	for _, field := range []string{"CapEff", "CapPrm", "CapBnd", "CapAmb"} {
+	// the kernel ignore RLIMIT_MEMLOCK and every admission test vacuous; in the
+	// inheritable set alone it does not lift the limit, so CapInh gets no such
+	// line.
+	for _, field := range []string{"CapEff", "CapPrm", "CapBnd", "CapAmb", "CapInh"} {
 		v, err := statusHex(in.status, in.statusErr, field)
 		switch {
 		case err != nil:
 			problems = append(problems, err.Error())
 		case v != 0:
 			problems = append(problems, fmt.Sprintf("%s = %#x, want 0 (compose.yaml drops ALL capabilities)", field, v))
-			if v&(1<<capIPCLock) != 0 {
+			if field != "CapInh" && v&(1<<capIPCLock) != 0 {
 				problems = append(problems, field+" holds CAP_IPC_LOCK: RLIMIT_MEMLOCK would not bind and the admission tests would be vacuous")
 			}
 		}
