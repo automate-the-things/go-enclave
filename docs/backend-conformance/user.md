@@ -1,6 +1,6 @@
 # Backend conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Check that a backend you wrote honors the [backend seam](../backends/user.md)
@@ -10,7 +10,8 @@ and runs in your own test binary ([architecture](architecture.md)).
 ## Prerequisites
 
 - A backend type that implements `enclave.Backend` and a factory that returns a
-  fresh one.
+  fresh one. The suite calls the factory many times in a run, because each check
+  makes its own backends, and never closes the backends it returns.
 - Linux, for the residue sweep. Elsewhere the sweep cannot run; see
   [Skip the residue sweep](#skip-the-residue-sweep).
 - `go test -race`: the concurrency check is only complete under the race
@@ -110,8 +111,9 @@ evidence that merely differs between calls need not bind the nonce.
 ## Skip the residue sweep
 
 On a platform without the sweep, or where it cannot measure, set
-`SkipResidueSweep` to the reason. The run logs it through `Logf`; without it the
-result is a `*NotMeasuredError`.
+`SkipResidueSweep` to the reason. It turns the sweep off for every case, and the
+run logs the reason through `Logf`; without it the result is a `*FindingsError`
+that holds a `*NotMeasuredError`.
 
 ## Check that a hardware module refuses cleanly
 
@@ -142,10 +144,11 @@ func TestRefusesWithoutHardware(t *testing.T) {
 ```
 
 A nil `New` or `Step` is `ErrInvalidConfig`. Otherwise the result is nil or a
-`*FindingsError` whose `*PropertyError`s name the broken property
-(`PropertyRefusalNew` … `PropertyRefusalBudget`); a context that ends first is
-`ErrAborted`; and an installed budget that
-cannot be read is `ErrBudgetNotMeasured`, never a pass. The checks are in
+`*FindingsError`. It holds a `*PropertyError` for each broken property
+(`PropertyRefusalNew` … `PropertyRefusalBudget`), an `*AbortedError`
+(`ErrAborted`) when the context ended first, and a `*BudgetNotMeasuredError`
+(`ErrBudgetNotMeasured`) when an installed budget cannot be read, which is never
+a pass. The checks are in
 [engineering.md](engineering.md#what-checkrefusal-checks).
 
 ## Read the result

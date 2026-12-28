@@ -196,7 +196,7 @@ func TestProvider(ctx context.Context, cfg Config) error {
 	}
 	if len(cfg.Modes) == 0 {
 		return &ConfigError{Field: "Modes", Reason: "is empty; name the modes this provider serves, " +
-			"since an unnamed mode is one the suite requires NewSealer to refuse"}
+			"since the provider must not implement the interface of a mode left out"}
 	}
 
 	claims := make(map[enclave.Mode]bool, len(cfg.Modes))
@@ -1093,12 +1093,12 @@ func checkUnsealRootFillsTheDestination(r *report, cfg Config) {
 
 	const canary = 0xAA
 	// Locked: against a real device these receive its actual root.
-	if err := withLocked(3, enclave.RootKeyBytes, func(bufs [][]byte) error {
+	r.withLocked(property, 3, enclave.RootKeyBytes, func(bufs [][]byte) {
 		first, second, third := bufs[0], bufs[1], bufs[2]
 		fill(first, canary)
 		if err := p.UnsealRoot(r.ctx, first); err != nil {
 			r.fail(property, "UnsealRoot: %v", err)
-			return nil
+			return
 		}
 
 		if cfg.SingleUseRoot != "" {
@@ -1108,10 +1108,10 @@ func checkUnsealRootFillsTheDestination(r *report, cfg Config) {
 			if bytes.Count(first, []byte{canary}) == len(first) {
 				r.fail(property, "UnsealRoot wrote NOTHING: the destination still holds the caller's own "+
 					"%#x fill across all %d bytes", canary, enclave.RootKeyBytes)
-				return nil
+				return
 			}
 			checkRootIsNotAPlaceholder(r, property, first)
-			return nil
+			return
 		}
 
 		fill(second, 0x55)
@@ -1119,7 +1119,7 @@ func checkUnsealRootFillsTheDestination(r *report, cfg Config) {
 			r.fail(property, "a second UnsealRoot on the same provider: %v. If this provider consumes a "+
 				"one-shot handle on a successful unseal, set Config.SingleUseRoot with the reason; the seam "+
 				"guarantees only that a Sealer calls UnsealRoot at most once", err)
-			return nil
+			return
 		}
 
 		if !bytes.Equal(first, second) {
@@ -1129,7 +1129,7 @@ func checkUnsealRootFillsTheDestination(r *report, cfg Config) {
 				r.fail(property, "a third UnsealRoot on the same provider: %v. If this provider consumes a "+
 					"one-shot handle on a successful unseal, set Config.SingleUseRoot with the reason; the seam "+
 					"guarantees only that a Sealer calls UnsealRoot at most once", err)
-				return nil
+				return
 			}
 			var unwritten []int
 			for i := range first {
@@ -1141,22 +1141,22 @@ func checkUnsealRootFillsTheDestination(r *report, cfg Config) {
 				r.fail(property, "UnsealRoot left %d of %d destination bytes UNWRITTEN (first at index %d): each "+
 					"kept the caller's own fill, so the root a Sealer runs its whole KEK hierarchy under is part "+
 					"caller garbage", len(unwritten), enclave.RootKeyBytes, unwritten[0])
-				return nil
+				return
 			}
 			r.fail(property, "two successive UnsealRoot calls on one provider produced DIFFERENT roots; two "+
 				"Sealers over this device would each hold a different value while both believing they hold the root")
-			return nil
+			return
 		}
 
 		checkRootIsNotAPlaceholder(r, property, first)
-		return nil
-	}); err != nil {
-		r.fail(property, "allocating locked destinations for the root: %v", err)
-	}
+	})
 }
 
-// withLocked runs fn over n locked buffers and destroys them when fn returns.
-func withLocked(n, size int, fn func(bufs [][]byte) error) error {
+// withLocked runs fn over n locked buffers and destroys them when fn
+// returns. Buffers this host cannot lock leave property unmeasured: the
+// shortage is the host's, not the provider's.
+func (r *report) withLocked(property string, n, size int, fn func(bufs [][]byte)) {
+	const reason = "locked destinations for the root are unavailable: %v"
 	encs := make([]enclave.ByteAccess, 0, n)
 	defer func() {
 		for _, e := range encs {
@@ -1166,7 +1166,8 @@ func withLocked(n, size int, fn func(bufs [][]byte) error) error {
 	for range n {
 		e, err := enclave.NewMemorySized(size)
 		if err != nil {
-			return err // the library's own typed error; the caller says what it was for
+			r.unmeasured(property, reason, err)
+			return
 		}
 		encs = append(encs, e)
 	}
@@ -1174,14 +1175,17 @@ func withLocked(n, size int, fn func(bufs [][]byte) error) error {
 	var nest func(i int) error
 	nest = func(i int) error {
 		if i == n {
-			return fn(bufs)
+			fn(bufs)
+			return nil
 		}
 		return encs[i].WithBytes(func(b []byte) error {
 			bufs[i] = b
 			return nest(i + 1)
 		})
 	}
-	return nest(0)
+	if err := nest(0); err != nil {
+		r.unmeasured(property, reason, err)
+	}
 }
 
 // checkRootIsNotAPlaceholder fails an all-zero or constant-fill root. A real
@@ -1217,22 +1221,22 @@ func checkRootDestinationNotDisturbedByALaterCall(r *report, cfg Config) {
 		return
 	}
 
-	if err := withLocked(4, enclave.RootKeyBytes, func(bufs [][]byte) error {
+	r.withLocked(property, 4, enclave.RootKeyBytes, func(bufs [][]byte) {
 		spy, want, later, third := bufs[0], bufs[1], bufs[2], bufs[3]
 		if err := p.UnsealRoot(r.ctx, spy); err != nil {
 			r.fail(property, "UnsealRoot: %v", err)
-			return nil
+			return
 		}
 		if memscan.AllZero(spy) {
 			r.fail(property, "the control did not hold — UnsealRoot returned nil and left the destination all "+
 				"zero, so nothing below could be told apart from a destination that was never populated")
-			return nil
+			return
 		}
 		copy(want, spy)
 
 		if err := p.UnsealRoot(r.ctx, later); err != nil {
 			r.fail(property, "a second UnsealRoot failed: %v", err)
-			return nil
+			return
 		}
 		if !bytes.Equal(spy, want) {
 			detail := "overwritten"
@@ -1246,16 +1250,13 @@ func checkRootDestinationNotDisturbedByALaterCall(r *report, cfg Config) {
 		enclave.Wipe(spy)
 		if err := p.UnsealRoot(r.ctx, third); err != nil {
 			r.fail(property, "a third UnsealRoot failed: %v", err)
-			return nil
+			return
 		}
 		if !memscan.AllZero(spy) {
 			r.fail(property, "the destination of an earlier UnsealRoot was written again after the caller wiped "+
 				"it: the provider writes root material into pages the caller has released")
 		}
-		return nil
-	}); err != nil {
-		r.fail(property, "allocating locked destinations for the root: %v", err)
-	}
+	})
 }
 
 // checkKeyProtectorRefusesAnEndedContext checks Protect and Unprotect refuse an ended context and consume nothing.
@@ -1361,17 +1362,17 @@ func checkRootUnsealerRefusesAnEndedContext(r *report, cfg Config) {
 		}
 	}
 
-	if err := withLocked(1, enclave.RootKeyBytes, func(bufs [][]byte) error {
+	r.withLocked(property, 1, enclave.RootKeyBytes, func(bufs [][]byte) {
 		root := bufs[0]
 		if err := p.UnsealRoot(r.ctx, root); err != nil {
 			r.fail(property, "after refusing ended contexts, UnsealRoot on the same provider with a live context "+
 				"failed: %v. A refused call must consume nothing a later call needs — a Sealer retries an unseal "+
 				"that failed, and a one-shot handle spent on a refusal leaves it no root at all", err)
-			return nil
+			return
 		}
 		if memscan.AllZero(root) {
 			r.fail(property, "the control did not hold — the live UnsealRoot returned nil and an all-zero root")
-			return nil
+			return
 		}
 		for _, dst := range refused {
 			if containsRun(dst, root) {
@@ -1379,10 +1380,7 @@ func checkRootUnsealerRefusesAnEndedContext(r *report, cfg Config) {
 					"destination; its caller has been told the call failed and will not wipe it")
 			}
 		}
-		return nil
-	}); err != nil {
-		r.fail(property, "allocating a locked destination for the root: %v", err)
-	}
+	})
 }
 
 // checkRefusal applies the verdict every ended-context call shares: it must

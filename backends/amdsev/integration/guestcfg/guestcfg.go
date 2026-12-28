@@ -14,14 +14,15 @@ import (
 
 // The console lines.
 const (
-	// ExitMarker precedes the status the init reports in its last line before
-	// it powers the guest off: the in-guest tests' exit status, or 2 when the
-	// init fails before they run.
+	// ExitMarker precedes the in-guest tests' exit status, or 2 if the init
+	// fails before it runs them. It opens the init's last line before it
+	// powers the guest off.
 	ExitMarker = "amdsev-guest: exit "
 	// NeedleMarker precedes the hex needle a guest holds in an enclave.
 	NeedleMarker = "amdsev-needle: "
-	// ReleasedLine follows the hold. The guest prints it before it destroys
-	// the needle's enclave.
+	// ReleasedLine follows the hold. The guest prints it just before it
+	// destroys the needle's enclave: a host scan that ends after it proves
+	// nothing.
 	ReleasedLine = "amdsev-needle: released"
 )
 
@@ -40,7 +41,8 @@ const DefaultHold = 120 * time.Second
 // process does not run in a guest the kit booted.
 var ErrNotKitGuest = errors.New("guestcfg: no amdsev.mode on the kernel command line; not a guest booted by scripts/amd-sev-snp/guest.sh")
 
-// Config is what the host told the guest.
+// Config is what the host told the guest, with Parse's defaults for what it left
+// out.
 type Config struct {
 	// Mode is one of SEVModes or ModePlain.
 	Mode string
@@ -71,8 +73,10 @@ func ValidMode(m string) bool {
 	return m == ModePlain || slices.Contains(SEVModes(), m)
 }
 
-// Parse reads a kernel command line (the contents of /proc/cmdline). A
-// malformed amdsev.hold is an error of its own, returned before ErrNotKitGuest
+// Parse reads a kernel command line (the contents of /proc/cmdline). An unset
+// amdsev.run is DefaultRun of the mode, and an unset amdsev.hold DefaultHold. It
+// returns ErrNotKitGuest without amdsev.mode, and an error for an unknown mode or
+// a hold that is not a positive number of seconds. The hold's error comes first,
 // even when amdsev.mode is missing.
 func Parse(cmdline string) (Config, error) {
 	var c Config

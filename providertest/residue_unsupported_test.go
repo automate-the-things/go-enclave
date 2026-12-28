@@ -29,7 +29,7 @@ func TestResidueSweepReportsItselfNotRunOffLinux(t *testing.T) {
 		t.Fatal("memscan.Supported is true in a !linux build; memscan_unsupported.go is not the file in effect")
 	}
 	var log strings.Builder
-	cfg := perOp(func() (any, error) { return &retainingProtector{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &retainingProtector{inner: software(t)}, nil })
 	cfg.Logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
 
 	err := TestProvider(t.Context(), cfg)

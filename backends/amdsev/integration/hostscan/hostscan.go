@@ -1,7 +1,8 @@
 // Package hostscan scans another process's readable memory for a needle, from
-// outside it: every readable mapping in /proc/<pid>/maps except [vvar],
-// [vvar_vclock] and [vsyscall], read through /proc/<pid>/mem. The AMD SEV kit
-// runs it as root against a guest's QEMU process.
+// outside it: every mapping in /proc/<pid>/maps with read permission, except the
+// kernel's own [vvar], [vvar_vclock] and [vsyscall], read through
+// /proc/<pid>/mem. The AMD SEV kit runs it as root against a guest's QEMU
+// process.
 //
 // The root module's internal/memscan is a separate scan, because the two answer
 // different questions. This one reads another process and asks what the host
@@ -47,17 +48,19 @@ var (
 type Result struct {
 	// Hits are the /proc/<pid>/maps lines of the mappings holding the needle.
 	Hits []string
-	// Read counts the mappings read to the end, or as far as the needle.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping a read failed in before the needle was
+	// Skipped names each mapping in which a read failed before the needle was
 	// found, with the error.
 	Skipped []string
 }
 
-// Scan reads the mappings of pid that readable accepts and reports those
-// holding needle. The Result is filled in even when the error is
-// ErrNothingRead or an *IncompleteError, so it can carry hits beside the
-// latter.
+// Scan reads the mappings of pid that readable accepts and reports those holding
+// needle. It refuses its own pid with ErrSelf and an empty needle with
+// ErrEmptyNeedle. It returns ErrNothingRead when no mapping could be read, and an
+// *IncompleteError when only some could; the Result is filled in with both, and
+// can carry hits beside the latter.
 func Scan(pid int, needle []byte) (Result, error) {
 	if pid == os.Getpid() {
 		return Result{}, ErrSelf
@@ -96,9 +99,10 @@ func (r Result) err() error {
 // IncompleteError reports a scan that read some mappings but not all. It is
 // ErrIncomplete.
 type IncompleteError struct {
-	// Read counts the mappings read to the end, or as far as the needle.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping a read failed in before the needle was
+	// Skipped names each mapping in which a read failed before the needle was
 	// found, with the error.
 	Skipped []string
 }
