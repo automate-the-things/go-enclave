@@ -39,7 +39,7 @@
 #     the tag AND the digest together, in the same change that moves go.mod.
 #   * gcc + musl-dev: `-race` is the suite's concurrency oracle (the shutdown
 #     sweep's waits, the admission CAS) and the race runtime requires cgo on
-#     linux. The library itself is pure Go. Pinned to the Alpine 3.24 branch's
+#     linux. The library itself is pure Go. Pinned to the Alpine 3.25 branch's
 #     major.minor with `~`, which takes that branch's security rebuilds and
 #     never a new compiler; an exact `=x.y.z-rN` pin stops building the day
 #     Alpine supersedes the revision, which turns a distro security fix into a
@@ -111,7 +111,7 @@
 # the toolchain's content tag (scripts/devcontainer.sh inputs); build/ci/buildgates
 # fails when the two disagree.
 
-ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+ARG GO_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 
 # The module proxy is the BuildKit secret `goproxy` (docker build --secret
 # id=goproxy,env=GO_BUILD_PROXY), never a build argument: Docker records a
@@ -158,7 +158,7 @@ ENV GOTOOLCHAIN=local \
 # `apk upgrade` first: the base is pinned by digest for a reproducible
 # toolchain, but a digest also freezes its OS packages, and the image gate
 # (`trivy image --ignore-unfixed`) correctly refuses a known-fixable
-# HIGH/CRITICAL advisory in them — measured on this base: libcrypto3/libssl3
+# HIGH/CRITICAL advisory in them — measured on an earlier base: libcrypto3/libssl3
 # 3.5.7-r0, fixed in 3.5.8-r0. Applying the distribution's security updates at
 # build time keeps the Go toolchain pinned while the OS layer carries every
 # published fix; the scan then verifies the result rather than trusting it.
