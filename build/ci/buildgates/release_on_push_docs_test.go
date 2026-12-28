@@ -100,7 +100,7 @@ func TestReleaseOnPushReadsTheRunsJobs(t *testing.T) {
 		{"the jobs cannot be read", []func(*testing.T, string){code}, nil, "could not read the jobs of CI run 42"},
 		{"the reply is no job list", []func(*testing.T, string){code}, []string{`{"message":"x"}`}, "the job list of CI run 42 is not one"},
 		{"the job is not in the list", []func(*testing.T, string){code}, []string{other}, "lists no job"},
-		{"the job did not succeed", []func(*testing.T, string){code}, []string{page("cancelled")}, "ended 'cancelled', not success"},
+		{"the job did not succeed", []func(*testing.T, string){code}, []string{page("failure")}, "ended 'failure', not success"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, bin, jobs := t.TempDir(), t.TempDir(), t.TempDir()

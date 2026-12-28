@@ -2286,7 +2286,7 @@ jobs:
     # this job runs on a Gitea forge only.
     needs: preflight   # CUSTOMIZE: for docs_push; a preflight that failed or was skipped runs no publish
     # CUSTOMIZE: not on a push that changes documentation only.
-    if: ${{ needs.preflight.result == 'success' && needs.preflight.outputs.docs_push != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.server_url != 'https://github.com' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.preflight.outputs.docs_push != 'true' && github.server_url != 'https://github.com' }}
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a cold toolchain build's p95)
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # m2101: a repository variable; ci-standard.md §9 (ruling 217(4))
