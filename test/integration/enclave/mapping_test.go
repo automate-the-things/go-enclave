@@ -117,34 +117,7 @@ func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T
 			if v.perms != wantPerms {
 				t.Errorf("%s: permissions %s, want %s: %s", s.name, v.perms, wantPerms, v)
 			}
-			// The kernel may merge adjacent PROT_NONE VMAs, so a guard VMA can
-			// exceed one page; only the immediate neighbors are checked.
-			if i == 0 || i == len(maps)-1 {
-				t.Errorf("%s: mapping has no neighbor on one side, so no guard page", s.name)
-				continue
-			}
-			for _, g := range []struct {
-				side string
-				v    vma
-				ok   bool
-			}{
-				{"below", maps[i-1], maps[i-1].hi == v.lo},
-				{"above", maps[i+1], maps[i+1].lo == v.hi},
-			} {
-				if !g.ok {
-					t.Errorf("%s: no mapping immediately %s the data (gap): %s", s.name, g.side, v)
-					continue
-				}
-				if !g.v.flags["dc"] {
-					t.Errorf("%s: the guard %s is not excluded from fork (no \"dc\"): %s", s.name, g.side, g.v)
-				}
-				if g.v.perms != "---p" {
-					t.Errorf("%s: the mapping immediately %s is %s, want an inaccessible ---p guard: %s", s.name, g.side, g.v.perms, g.v)
-				}
-				if g.v.flags["lo"] {
-					t.Errorf("%s: the guard %s is locked; guard pages must cost no locked memory: %s", s.name, g.side, g.v)
-				}
-			}
+			checkGuards(t, s.name, maps, i)
 			accounted += v.size()
 		}
 
@@ -184,6 +157,41 @@ func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T
 			}
 		}
 	})
+}
+
+// checkGuards reports a mapping at maps[i] whose immediate neighbors are not
+// adjacent, inaccessible, unlocked guards excluded from fork.
+func checkGuards(t *testing.T, name string, maps []vma, i int) {
+	t.Helper()
+	v := maps[i]
+	// The kernel may merge adjacent PROT_NONE VMAs, so a guard VMA can
+	// exceed one page; only the immediate neighbors are checked.
+	if i == 0 || i == len(maps)-1 {
+		t.Errorf("%s: mapping has no neighbor on one side, so no guard page", name)
+		return
+	}
+	for _, g := range []struct {
+		side string
+		v    vma
+		ok   bool
+	}{
+		{"below", maps[i-1], maps[i-1].hi == v.lo},
+		{"above", maps[i+1], maps[i+1].lo == v.hi},
+	} {
+		if !g.ok {
+			t.Errorf("%s: no mapping immediately %s the data (gap): %s", name, g.side, v)
+			continue
+		}
+		if !g.v.flags["dc"] {
+			t.Errorf("%s: the guard %s is not excluded from fork (no \"dc\"): %s", name, g.side, g.v)
+		}
+		if g.v.perms != "---p" {
+			t.Errorf("%s: the mapping immediately %s is %s, want an inaccessible ---p guard: %s", name, g.side, g.v.perms, g.v)
+		}
+		if g.v.flags["lo"] {
+			t.Errorf("%s: the guard %s is locked; guard pages must cost no locked memory: %s", name, g.side, g.v)
+		}
+	}
 }
 
 // TestMemoryEnclave_CoreDumpLimitUnchangedByImport pins that importing go-enclave leaves RLIMIT_CORE unchanged.
