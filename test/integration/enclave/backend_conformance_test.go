@@ -13,6 +13,8 @@ package enclave_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	enclave "github.com/jeremyhahn/go-enclave"
@@ -55,6 +57,11 @@ func TestBackendConformance_AnUnderClaimedBackendIsAFinding(t *testing.T) {
 	var pe *backendtest.PropertyError
 	if err == nil || !errors.As(err, &pe) {
 		t.Fatalf("conformance with an under-claimed capability list: err = %v, want a PropertyError", err)
+	}
+	for _, c := range []enclave.Capability{enclave.CapabilityImport, enclave.CapabilityProbe} {
+		if want := fmt.Sprintf("does not claim backend capability %q", c); !strings.Contains(err.Error(), want) {
+			t.Errorf("conformance with an under-claimed capability list: err = %v, want a finding that it %s", err, want)
+		}
 	}
 }
 
