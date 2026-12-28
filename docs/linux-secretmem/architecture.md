@@ -158,8 +158,10 @@ destination, it wraps a `*MemfdSecretError` or a `*BudgetError` in an
 table is returned unwrapped: a refused guard reservation, a failed `madvise`,
 canary fill or guard `mprotect`, and a refused final freeze. So is a refused
 lock for the data key, and a `*CleanupError` that holds a `*LockedMemoryError`,
-as when the `munmap` after a refused `memfd_secret` is refused too. `Import` and `OpenIn` never fall back to the
-memory enclave: a backend that probed usable and then fails returns its error
+as when the `munmap` after a refused `memfd_secret` is refused too.
+
+`Import` and `OpenIn` never fall back to the memory enclave: a backend that
+probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
 and the budget it charged is refunded, unless a refused `munmap` leaves the
 pages held until `WipeAll` releases them.
