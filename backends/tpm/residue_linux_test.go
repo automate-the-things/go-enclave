@@ -224,8 +224,9 @@ func newFakeTPMDevice(t *testing.T, encryptIn bool) (*fakeTPM, *tpmDevice, sessi
 }
 
 // residentCopies returns the readable anonymous or writable mappings of this
-// process holding needle anywhere but at needle itself. Mappings of 1 GiB or
-// more are the race detector's shadow, never a heap.
+// process holding needle anywhere but at needle itself. It skips mappings of
+// 1 GiB or more: the race detector's shadow is that large, and the heap of
+// these tests is not.
 func residentCopies(t *testing.T, needle []byte) []string {
 	t.Helper()
 	maps, err := os.Open("/proc/self/maps")

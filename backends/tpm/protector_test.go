@@ -27,7 +27,7 @@ import (
 type fakeDevice struct {
 	mu      sync.Mutex
 	next    tpm2.TPMHandle
-	loaded  map[tpm2.TPMHandle]string // handle -> parent id, or sealed data
+	loaded  map[tpm2.TPMHandle]string // handle -> parent id, sealed data, or a label
 	issued  map[string]string         // parent id + public + private -> data
 	log     []string
 	errs    map[command][]error
@@ -522,11 +522,12 @@ func TestProtector_FlushLostAfterUnseal(t *testing.T) {
 }
 
 // TestProtector_ReclaimAfterLostResponse loses the response of each command
-// of each sequence in turn, as an interrupt does on a stream: the command
-// ran, and a handle it made is unknown to the provider. Before the next call,
-// every handle the call made must be gone, and a handle the provider did not
-// make must stay. Behind a resource manager reopening is enough; without one,
-// the provider lists and flushes.
+// a sequence sends before its flushes in turn, as an interrupt does on a
+// stream: the command ran, and a handle it made is unknown to the provider.
+// Unless the TPM refuses the reclaim, every handle the call made must be
+// gone when the call returns, and a handle the provider did not make must
+// stay. Behind a resource manager reopening is enough; without one, the
+// provider lists and flushes.
 func TestProtector_ReclaimAfterLostResponse(t *testing.T) {
 	for _, unmanaged := range []bool{false, true} {
 		for _, op := range []string{"Protect", "Unprotect"} {
