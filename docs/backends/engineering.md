@@ -262,8 +262,8 @@ the admitting allocator as `Backend()`, `Import`, and copies of a memory enclave
 and of an `Allocator` sharing state; `enclave_test.go` covers `As` reaching
 `Freezer` through a constructor's `ByteAccess` and refusing a foreign one; `wipeall_backends_test.go` covers the sweep phase.
 
-Tests that register a backend remove it in `t.Cleanup` by editing the registry
-map directly; that is the only place a name is ever unbound.
+Unit tests that register a backend remove it in `t.Cleanup` by editing the
+registry map directly; that is the only place a name is ever unbound.
 `make integration-test-backends` runs the `TestBackends_` tests in
 `test/integration/enclave`: the default backend of a memory enclave,
 registration and its refusals, the name rule at both bounds, lookup and `As`
@@ -616,10 +616,11 @@ SEV-SNP (Zen 3 or later: EPYC 7003, Milan, or later; EPYC 7002, Rome, has SEV
 and SEV-ES only). No simulator or emulated platform stands in for it. QEMU is
 the VMM driving KVM on that CPU, never TCG. `make integration-test-amd-sev`
 runs the plan; the SNP items need `snp` in `AMDSEV_GUESTS`, whose default is
-`sev sev-es` ([running the suite](#running-the-amd-sev-snp-suite)). Unit tests cover only what
-touches no device: every detection step and refusal, including a report with
+`sev sev-es` ([running the suite](#running-the-amd-sev-snp-suite)). Unit tests need no
+device: they cover every detection step and refusal, including a report with
 the `DEBUG` policy bit from each interface, through a fake of the kernel
-calls, and the error texts and unwrapping.
+calls, and the error texts and unwrapping. `TestNewOnThisHost` runs `New` on
+the real kernel and accepts either outcome.
 
 **Hardware.** The BIOS enables SME, SEV-SNP and the IOMMU, and the host
 kernel loads AMD Secure Processor firmware with SNP support; its version is
@@ -645,8 +646,9 @@ built for SNP.
    and the same run as a non-root user gets the `open` refusal, with the
    configfs-tsm step's refusal as its `Next`, where both deny it.
 4. **The host scan and its control.** In the SNP guest the test holds a fresh
-   random needle in an enclave from the backend, and signals readiness over
-   the serial console without writing the needle anywhere. On the host, as
+   random needle in an enclave from the backend, and signals readiness by
+   printing the needle's hex on the serial console. The scan looks for the raw
+   bytes, not the hex. On the host, as
    root, a scan of the VMM process's memory (`/proc/<pid>/maps` and
    `/proc/<pid>/mem`, the scan `internal/memscan` does in-process) must not
    find the needle. The control boots the same image as a plain KVM guest,
