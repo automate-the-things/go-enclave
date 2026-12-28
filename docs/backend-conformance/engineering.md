@@ -43,7 +43,7 @@ The suite holds a backend to the contract in
 | Field | Contract |
 |---|---|
 | `Name string` | Required, unique among the cases; names the case in every failure. |
-| `New func(ctx, b enclave.Backend) (enclave.Handle, error)` | Returns a live handle of `b`, such as a key the device generates. Exactly one of `New` and `Import` is set. |
+| `New func(ctx, b enclave.Backend) (enclave.Handle, error)` | Returns a live handle of `b`, such as a key the device generates. The suite ends the handle, with `Destroy` or the backend's `Sweep`; a check cut short by a panic, a timeout or an ended context can leave it live. A handle returned with an error is dropped, not destroyed. Exactly one of `New` and `Import` is set. |
 | `Import []enclave.ImportOption` | For an `Importer`: the option set the suite imports `ImportSize` random bytes with. The case then also checks the purpose's handle contract. |
 | `ImportSize int` | Positive for an imported case. |
 | `Capabilities []enclave.Capability` | Exactly what this case's handles claim: `CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`, `CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`. |
@@ -224,12 +224,27 @@ starts itself cannot be recovered and ends the test process.
    outside the needle. After `Destroy`, a second sweep must find it nowhere. A
    backend that claims `CapabilitySweep` is measured again on a fresh handle
    ended by `Sweep` instead of `Destroy`. If the platform has no sweep, the
-   control misses, the sweep fails, locked memory for the needle is
+   control misses, either sweep fails, locked memory for the needle is
    unavailable, the material is under 16 bytes, or the
    material is one repeated byte (a needle that would match any fill), the
-   result is a `*NotMeasuredError`. For an imported case, locked memory
-   unavailable for the import source is a `*PropertyError` for residue instead:
-   raise `RLIMIT_MEMLOCK` first. With `SkipResidueSweep` set the sweep does not
+   result is a `*NotMeasuredError`. The result is a `*PropertyError` for
+   residue when:
+   - `Config.New` or the case's `New` or import returns an error or nil, or the
+     backend of an imported case is not an `Importer`;
+   - for an imported case, locked memory for the import source is unavailable:
+     raise `RLIMIT_MEMLOCK` first;
+   - copying the material into the needle fails, such as when `WithBytes`
+     returns an error;
+   - `WithBytes` lends a view whose length is not `Size`: the case is not
+     swept, and the finding gives both lengths;
+   - `Destroy` returns an error, or `Sweep` returns anything but 0 and nil: the
+     second sweep does not run;
+   - the second sweep finds the material.
+
+   None of these stops the sweep of a later case. A handle without
+   `ByteAccess`, or a backend that is not a `Sweeper`, ends its measurement
+   with no residue finding: item 3 reports the false claim. With
+   `SkipResidueSweep` set the sweep does not
    run at all, even where it could, and one note goes to `Logf`.
 
 ## What `CheckRefusal` checks
@@ -299,15 +314,16 @@ budget in `New` or `Probe`) is caught under its property, an unreadable
 budget is `ErrBudgetNotMeasured`, an ended context aborts, and, in a
 re-executed child, the check neither installs the process allocator nor hides
 a `New` that does. `residue_test.go` proves the residue check plants no copy
-of the material of its own, and `guardpages_test.go` that its note reports
+of the material of its own, `residue_view_test.go` that it reports a view
+whose length is not `Size`, and `guardpages_test.go` that its note reports
 the kernel guard pages each sweep skipped.
 `import_purpose_test.go` runs backends that import only some purposes, which
 pass. `secretmem_linux_test.go` runs the suite against the `memfd_secret`
 backend, with the residue sweep waived because `/proc/self/mem` cannot read its
 pages, and `secretmem_unsupported_test.go` checks that the constructor refuses
 where the platform has no such backend.
-`frozenhead_unix_test.go` and `frozenhead_windows_test.go` are the
-per-platform probes of a frozen mapping's first page. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
+`frozenhead_unix_test.go` and `frozenhead_windows_test.go` map, per platform,
+the pages of the fake whose `Freeze` protects only the first. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
 runs them and `make coverage-backendtest` holds the package to the coverage
 floor. `make integration-test-backend-conformance` selects the integration
 tests named `TestBackendConformance_` in
@@ -367,8 +383,9 @@ binary.
   with `enclave.Lookup`. The root's optee-tagged harness,
   `test/integration/enclave/arm_trustzone_test.go`, is not run by the target:
   the root `go.mod` never requires the nested module, so nothing can register
-  the backend in that binary, and its conformance test can only refuse with a
-  `*backendtest.RegistrationError` (`ErrNoRegistration`).
+  the backend in that binary, and its conformance test can only refuse: with a
+  `*backendtest.EndpointError` when `GO_ENCLAVE_OPTEE_ENDPOINT` is empty, and
+  otherwise with a `*backendtest.RegistrationError` (`ErrNoRegistration`).
 - **What it asks of the backend.** The registered backend has
   `Connect(endpoint string) (enclave.Backend, error)`, and `Config.New` calls it
   for a fresh backend per check. The connected backend claims
