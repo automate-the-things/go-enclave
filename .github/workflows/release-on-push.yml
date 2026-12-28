@@ -1,5 +1,6 @@
-# Publish on push: every push to main whose CI run is green gets the next
-# PATCH -alpha tag of the root module, and the tag's Release run publishes it.
+# Publish on push: a push to main whose CI run is green gets the next PATCH
+# -alpha tag of the root module, except in the cases below, and the tag's
+# Release run publishes it.
 #
 #   - `on: workflow_run` of the CI workflow, completed, on main. A
 #     workflow_run workflow always runs from the default branch, so a pull
@@ -24,11 +25,13 @@
 #     dispatches release.yml on the tag: Verify, Gate, Integration and
 #     Consumer run as for a pushed tag, and its Publish job creates the
 #     GitHub pre-release.
-#   - One concurrency group, never cancelled, so two pushes are tagged one
-#     after the other and never take the same version.
+#   - One concurrency group, and a running job is never cancelled, so two
+#     pushes are tagged one after the other and never take the same version.
+#     GitHub keeps one waiting run per group: a newer run replaces it, and
+#     the replaced run's commit gets no tag of its own.
 #
-# The workflow_run payload is read through env: only; no ${{ }} reaches a
-# shell line. GitHub only (Gitea has no workflow_run).
+# The script reads the workflow_run payload through env: only; no ${{ }}
+# reaches a shell line. The job runs on github.com only.
 name: Release on push
 
 on:
