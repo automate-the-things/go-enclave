@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Image builds use the public module proxy through GO_BUILD_PROXY, with no forge credential.
+// Image builds that download modules pass the inherited GOPROXY on as
+// GO_BUILD_PROXY, with no forge credential; with GOPROXY unset or empty the
+// Dockerfile's default, the public module proxy, applies.
 // itBuildMakeCall builds the integration image alone (ci-template v1.85.2):
 // its stage is FROM base and fetches no module, so it takes no proxy.
 const (
@@ -37,10 +40,10 @@ func proxyBuildCall(wf string) string {
 // expression that picks a runner by event.
 const hostedRunner = "ubuntu-latest"
 
-// The runs-on expressions of the CI template's own jobs (v1.48, v1.49). On
-// github.com preflight picks the runner: GitHub-hosted, or the bigdisk pool
-// when the hosted pool is full; off github.com each takes its forge label.
-// A pull request from a fork runs preflight GitHub-hosted, never on the pool.
+// The runs-on expressions of the CI template's own jobs. On github.com
+// dockerRunner and gateRunner take the label list preflight outputs, GitHub-hosted
+// or self-hosted; off github.com each takes its forge label. preflight itself
+// is GitHub-hosted on every event.
 const (
 	// preflightRunner (v1.76): ubuntu-latest on every event. The v1.66
 	// CI_RUNNER_POOL=balanced placement and the CI_PREFLIGHT_RUNS_ON
@@ -58,8 +61,7 @@ const (
 	releaseRunner = "[self-hosted linux x64 release]"
 	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
 	// ubuntu-latest, which has python3, on github.com; the batch label on
-	// another forge. It and the v1.80 gitleaks job are the jobs a server_url
-	// choice may pick.
+	// another forge. The v1.80 gitleaks job takes the same value.
 	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
 	// templateHarnessJob is the v1.78 job that runs the template harness.
 	templateHarnessJob = "template-harness"
@@ -114,8 +116,15 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 		if isFailureIssueCall(name, job.Uses) && job.RunsOn == nil {
 			continue
 		}
-		if want := wantRunsOn(runners, name); fmt.Sprint(job.RunsOn) != want {
-			bad = append(bad, fmt.Sprintf("job %s: runs-on %v, want %s", name, job.RunsOn, want))
+		want := wantRunsOn(runners, name)
+		ok := fmt.Sprint(job.RunsOn) == want
+		if strings.HasPrefix(want, "[") {
+			// A string, or a label that holds a space, prints as the list does.
+			labels, isList := job.RunsOn.([]any)
+			ok = ok && isList && len(labels) == len(strings.Fields(want))
+		}
+		if !ok {
+			bad = append(bad, fmt.Sprintf("job %s: runs-on %#v, want %s", name, job.RunsOn, want))
 		}
 	}
 	if len(wf.Jobs) == 0 {
@@ -137,6 +146,15 @@ func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
 		}
 		for _, b := range bad {
 			t.Errorf("%s: %s", f, b)
+		}
+		var wf proxyWorkflow
+		if err := yaml.Unmarshal(src, &wf); err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		for job := range templateRunners[f] {
+			if _, ok := wf.Jobs[job]; !ok {
+				t.Errorf("%s: templateRunners allows job %s a runner of its own, and the workflow has no such job", f, job)
+			}
 		}
 	}
 }
@@ -209,14 +227,55 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 			}
 		})
 	}
+
+	// Each exception allows its job one runner: with every other job on its
+	// own, the job on any other runner is the one violation.
+	runners := templateRunners[ciWorkflowFile]
+	releaseLabels := []any{"self-hosted", "linux", "x64", "release"}
+	allowed := func(job string) any {
+		if runners[job] == releaseRunner {
+			return releaseLabels
+		}
+		return runners[job]
+	}
+	for job := range runners {
+		t.Run("only "+job+" off its runner", func(t *testing.T) {
+			for _, runsOn := range []any{
+				allowed(job), hostedRunner, "self-hosted", poolRunner, dockerRunner, gateRunner, templateHarnessRunner,
+				releaseLabels, releaseRunner, []any{"self-hosted", "linux x64", "release"}, []any{"self-hosted", "linux", "x64"},
+			} {
+				jobs := map[string]any{}
+				for name := range runners {
+					jobs[name] = map[string]any{"runs-on": allowed(name)}
+				}
+				jobs[job] = map[string]any{"runs-on": runsOn}
+				src, err := yaml.Marshal(map[string]any{"jobs": jobs})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				bad, err := hostedRunnerViolations(src, runners)
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+				if reflect.DeepEqual(runsOn, allowed(job)) {
+					if len(bad) != 0 {
+						t.Errorf("runs-on %#v: violations %q, want none", runsOn, bad)
+					}
+				} else if len(bad) != 1 || !strings.HasPrefix(bad[0], "job "+job+":") {
+					t.Errorf("runs-on %#v: violations %q, want one, of job %s", runsOn, bad, job)
+				}
+			}
+		})
+	}
 }
 
 // poolRunner is the event-picked self-hosted form ci.yml's lint and
 // lint-gates jobs once took: the check refuses it on every job.
 const poolRunner = `${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}`
 
-// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that no job, lint and
-// lint-gates included, may take a self-hosted runner in any form.
+// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that a job with no entry
+// in the runners map, lint and lint-gates included, may take no self-hosted
+// runner in any form. In ci.yml templateRunners does name both.
 func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 	workflow := func(lint, lintGates, image any) []byte {
 		src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{
@@ -271,8 +330,9 @@ type proxyWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-// imageBuildProxyViolations lists what in one workflow would keep the image
-// build off the hosted runner or its default module proxy.
+// imageBuildProxyViolations lists what in one workflow would take an image
+// build off the runner wantRunsOn gives its job, or give it a module setting
+// other than the inherited GOPROXY passed as GO_BUILD_PROXY.
 func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string, error) {
 	var bad []string
 	if strings.Contains(string(src), "gomodauth") {

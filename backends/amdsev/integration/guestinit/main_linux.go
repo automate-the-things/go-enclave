@@ -3,7 +3,9 @@
 // kit's modules (the TSM report interface and the sev-guest driver) in order,
 // runs /amdsev.test as root with the selection the kernel command line gives
 // (package guestcfg), prints `amdsev-guest: exit <status>` and powers the
-// guest off. scripts/amd-sev-snp/guest-image.sh builds it static.
+// guest off. If a step before the tests fails, it prints the error, reports
+// status 2 and powers the guest off. scripts/amd-sev-snp/guest-image.sh builds
+// it static.
 package main
 
 import (

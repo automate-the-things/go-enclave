@@ -227,9 +227,9 @@ func envelopeAAD(version uint8, p SealingParameters, blob []byte) ([]byte, error
 	return append([]byte{version, byte(p.AEAD), byte(p.KEKDerivation)}, blob...), nil
 }
 
-// sealedAAD returns a fresh copy of the AAD an envelope of version binds:
-// the blob for contract v1, the version byte then the blob from version 2
-// on. The caller wipes it. An unknown version is ErrUnknownSealedVersion.
+// sealedAAD returns a fresh copy of the AAD a headerless envelope of version
+// binds: the blob for contract v1, the version byte then the blob for version
+// 2. The caller wipes it. Any other version is ErrUnknownSealedVersion.
 func sealedAAD(version uint8, blob []byte) ([]byte, error) {
 	switch version {
 	case sealedVersionV1:
@@ -257,16 +257,17 @@ func sealedAAD(version uint8, blob []byte) ([]byte, error) {
 // locked page, ErrSealerWiped after a shutdown sweep destroyed the sealer's
 // keys, and ErrSealerDestroyed after [Sealer.Destroy] on the process Sealer.
 //
-// ctx bounds every step that can block: the first root unseal in
-// [ModeRootKey], and every Protect in [ModePerOperation]. An ended context
+// ctx is passed to every step that can block: in [ModeRootKey] the first root
+// unseal and each key import into a [WithBackend] backend, and in
+// [ModePerOperation] every Protect. An ended context
 // fails the seal with an error matching both ErrSealFailed and ctx.Err(), with
 // any underlying failure joined. A context already ended on entry is refused
 // before the process Sealer is looked up, so it never installs the default.
 // A root unsealed for a caller that then gave up is kept and used by the next
 // seal. A nil ctx never ends.
 //
-// On a GOEXPERIMENT=boringcrypto build it always returns ErrSealFailed. A
-// failed seal returns a nil interface.
+// On a GOEXPERIMENT=boringcrypto build no seal succeeds: one that reaches the
+// AEAD returns ErrSealFailed. A failed seal returns a nil interface.
 func NewSealed(ctx context.Context, data []byte) (Sealed, error) {
 	return sealedOut(newSealed(orBackground(ctx), data))
 }
@@ -467,7 +468,7 @@ func (s *sealedValue) openImported(ctx context.Context, imp Importer) (Handle, e
 	return h, nil
 }
 
-// openIn is the shared body of Open and openAdmitted; the value's lock is not held across Sealer.open.
+// openIn is the shared body of Open, openAdmitted and openRegion; the value's lock is not held across Sealer.open.
 func (s *sealedValue) openIn(ctx context.Context, dst func(int) (*lockedRegion, error)) (*lockedRegion, error) {
 	if s == nil || s.sealedState == nil {
 		return nil, ErrEnclaveDestroyed

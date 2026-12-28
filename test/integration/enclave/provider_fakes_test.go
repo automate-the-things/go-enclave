@@ -26,7 +26,8 @@ import (
 	"github.com/jeremyhahn/go-enclave/providertest"
 )
 
-// Providers that each break exactly one property of the provider seam, for provider_failure_test.go.
+// Providers that each misbehave in one way, for provider_failure_test.go. One
+// fault can fail more than one of the properties below.
 
 // The properties providertest reports, as its documentation names them.
 const (
@@ -53,8 +54,8 @@ var errFake = errors.New("fake device fault")
 
 const keyLen = enclave.RootKeyBytes
 
-// overlap is how long a contended fake holds a call open, so that the suite's
-// concurrent workers are certain to be inside the provider together.
+// overlap is how long a contended fake holds a call open, long enough that the
+// suite's concurrent workers are expected to be inside the provider together.
 const overlap = 5 * time.Millisecond
 
 func isAllZero(b []byte) bool {
@@ -723,7 +724,7 @@ func unsealWritesNothing(_ *lab, f *rootFault) {
 	f.unseal = func(ctx context.Context, _ []byte) error { return ctx.Err() }
 }
 
-// unsealWritesAPlaceholder: the "root" is a constant: zero, or v.
+// unsealWritesAPlaceholder: every byte of the "root" is the constant v.
 func unsealWritesAPlaceholder(v byte) func(*lab, *rootFault) {
 	return func(_ *lab, f *rootFault) {
 		f.unseal = func(ctx context.Context, dst []byte) error {
@@ -898,7 +899,8 @@ func (r *heapRoot) UnsealRoot(ctx context.Context, dst []byte) error {
 
 // --- A public-key wrap ------------------------------------------------------
 
-// bareWrap is an unauthenticated public-key-wrap KeyProtector that only Config.Forge can tell from a sound one.
+// bareWrap is an unauthenticated public-key-wrap KeyProtector that, unless leak
+// is set, only Config.Forge can tell from a sound one.
 type bareWrap struct {
 	// leak makes Unprotect write the unmasked key into the destination before
 	// it verifies the tag.

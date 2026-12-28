@@ -8,8 +8,9 @@ import (
 // ErrSNPGuestUnavailable reports that this process could not prove it runs
 // inside an SEV-SNP guest that confines it. It is returned when the platform
 // is not Linux; when the guest device is absent, refuses the process or fails
-// its report request and no configfs-tsm report entry names the sev_guest
-// provider and returns a report; and when the report either path returns has
+// its report request and the configfs-tsm step fails too, because its entry
+// cannot be created or removed, does not name the sev_guest provider or
+// returns no report; and when the report either path returns has
 // the POLICY DEBUG bit set. A device report with DEBUG set is final:
 // configfs-tsm is not tried after it. A host, a plain VM, an SEV or SEV-ES
 // guest without SNP and an SNP guest launched with DEBUG all end here. Every
@@ -21,9 +22,9 @@ var ErrSNPGuestUnavailable = errors.New("amdsev: not an SEV-SNP guest")
 // [ProviderError] matches it.
 var ErrWrongProvider = errors.New("amdsev: the configfs-tsm provider is not sev_guest")
 
-// ErrReportRefused reports an SNP_GET_REPORT request the ioctl accepted but
-// whose response is not a report: a non-zero firmware status or a report of
-// the wrong size. It is the Cause of a [GuestError]; every [ReportError]
+// ErrReportRefused reports a report request the kernel accepted but whose
+// response is not a report: a non-zero firmware status from SNP_GET_REPORT, or
+// a report of the wrong size from it or from configfs-tsm. It is the Cause of a [GuestError]; every [ReportError]
 // matches it.
 var ErrReportRefused = errors.New("amdsev: the SEV-SNP firmware refused the report request")
 
@@ -34,11 +35,11 @@ var ErrReportRefused = errors.New("amdsev: the SEV-SNP firmware refused the repo
 var ErrDebugPolicy = errors.New("amdsev: the SEV-SNP guest policy allows debugging")
 
 // GuestError is the error behind [ErrSNPGuestUnavailable]. It names the step
-// that failed and wraps the OS error. When the guest device fails, detection
+// that failed and wraps its cause. When the guest device fails, detection
 // also tries configfs-tsm, and Next is that step's GuestError; a device
 // report refused for its policy is final and has no Next.
 type GuestError struct {
-	// Path is the device or configfs path the step used.
+	// Path is the device or configfs path the step used; empty for "platform".
 	Path string
 	// Op is the failed step: "platform" (not Linux); "open", "report" and
 	// "policy" for /dev/sev-guest; "mkdir", "provider", "privlevel",
@@ -99,9 +100,11 @@ func (e *ProviderError) Is(target error) bool { return target == ErrWrongProvide
 
 // ReportError is the error behind [ErrReportRefused].
 type ReportError struct {
-	// Status is the MSG_REPORT_RSP status; 0 is success.
+	// Status is the MSG_REPORT_RSP status; 0 is success. It is 0 for a
+	// configfs-tsm report, which carries none.
 	Status uint32
-	// Size is the report size the response claimed.
+	// Size is the report size the response claimed, or the length of the
+	// configfs-tsm outblob.
 	Size uint32
 }
 

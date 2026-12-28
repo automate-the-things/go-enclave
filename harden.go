@@ -46,8 +46,8 @@ var coreDumpLimit struct {
 // lowers the limit to zero, soft and hard, and reads it back; [CoreDumpsDisabled]
 // then reports the result. The limit is best effort and does not bind a piped
 // Linux core_pattern (core(5)); there the non-dumpable flag below, and the
-// verified per-mapping exclusion (MADV_DONTDUMP, MAP_NOCORE, MAP_CONCEAL), are
-// what keep enclave pages out of dumps.
+// per-mapping exclusion (MADV_DONTDUMP) every enclave is built with, are what
+// keep enclave pages out of dumps.
 //
 // On Linux it also marks the process non-dumpable with prctl(PR_SET_DUMPABLE,
 // 0) and reads the flag back. That stops core dumps, including ones piped to

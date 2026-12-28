@@ -5,9 +5,11 @@
 // tests run inside a guest the kit boots (scripts/amd-sev-snp/guest.sh, with
 // guestinit as /init); its TestAmdSev_Host tests run on the host, as root,
 // under scripts/amd-sev-snp/run.sh. TestAmdSev_CloudGuestConformance is the
-// entry for an SEV-SNP guest a provider booted, and runs there as root. A test
-// run in the wrong place fails. The amdsev build tag selects the suite, so make
-// test-backend-modules never runs it.
+// entry for an SEV-SNP guest a provider booted, and runs there as root. A guest
+// test fails outside a kit guest, and a host test fails inside one. The amdsev
+// build tag selects these tests, so make test-backend-modules, which sets no
+// tag, does not run them; it does run the package's untagged tests, which need
+// no hardware.
 package amdsev_test
 
 import (
@@ -315,7 +317,8 @@ func TestAmdSev_HostScan(t *testing.T) {
 			guest := exec.Command("sh", filepath.Join(scripts, "guest.sh"), "--kit", kit, "--serial", serial, "--pidfile", pidfile, tc.mode) //nolint:gosec // the kit's own script
 			guest.Stdout, guest.Stderr = os.Stdout, os.Stderr
 			// The launcher starts timeout and QEMU as descendants: its own
-			// process group lets the cleanup end all of them, on every path.
+			// process group lets the cleanup end all of them, whether the
+			// test passes or fails. A -test.timeout panic runs no cleanup.
 			guest.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := guest.Start(); err != nil {
 				t.Fatal(err)

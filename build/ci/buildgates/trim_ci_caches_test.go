@@ -205,8 +205,9 @@ func TestTrimCICaches_UnderTheBoundRemovesNothing(t *testing.T) {
 	requireNoSubstring(t, "docker log", w.log(t), "volume rm", "ps ")
 }
 
-// overBound is 10.5 GiB of volumes against an 8 GiB bound: the largest is in
-// use, the next cannot be removed, and the two after it bring the total under.
+// overBound is 10.5 GiB of cache volumes against an 8 GiB bound: the largest of
+// them is in use, the next cannot be removed, and the two after it bring the
+// total under.
 func overBound(t *testing.T) *trimWorld {
 	return newTrimWorld(t, []trimVolume{
 		{name: "p-cache-d", kib: 1 * gib},
