@@ -22,6 +22,8 @@ provider — written in your own module.
   the suite runs round trips from several at once.
 - Copy your library's decrypted bytes into the caller's slice and wipe your
   own copy before returning.
+- Leave the blob `Unprotect` is handed unchanged, on success and on refusal: a
+  `Sealer` passes its stored blob with no copy.
 - Honor the context: refuse an already-ended one before device work, with an
   error matching `ctx.Err()`; write nothing and consume nothing on a refusal.
 
@@ -60,6 +62,11 @@ func TestConformance(t *testing.T) {
 }
 ```
 
+The suite calls `New` afresh for almost every check, and twice for the
+mode/interface pairing check, so it must tolerate repeated calls. It never
+closes a provider: release what `New` opens yourself, for example with
+`t.Cleanup`.
+
 Run it with the race detector, verbose so the `Logf` notes show:
 
 ```sh
@@ -73,8 +80,8 @@ complete run you can copy: it certifies `enclave.NewSoftwareProvider()` in
 both modes.
 
 Run it on Linux: that is the only platform where the residue sweep (the only
-check that can see a retained **copy**) runs. Elsewhere the run returns an
-error matching `ErrNotMeasured` unless you set `SkipResidueSweep` (for example
+check that can see a retained **copy**) runs. Elsewhere a run that claims
+`ModePerOperation` returns an error matching `ErrNotMeasured` unless you set `SkipResidueSweep` (for example
 only when `runtime.GOOS != "linux"`). Always pass `Logf` and read it with
 `go test -v` — it is where skipped checks are reported.
 
@@ -135,7 +142,7 @@ default:
 |---|---|---|
 | `SkipResidueSweep: "<reason>"` | A transit you cannot wipe — e.g. a KMS whose plaintext arrives in an HTTP response body owned by `net/http` — or a host where the sweep cannot run (non-Linux) | Retention by **copy** is unmeasured; the reason is logged. Without it an unmeasurable sweep returns `ErrNotMeasured`. |
 | `SkipForgery: "<reason>"` | A public-key provider whose forgery refusal is proved elsewhere, e.g. the device's own test suite | Whether `Unprotect` opens a blob built from your public key is unmeasured; the reason is logged. Without it, `PublicKey` without `Forge` returns `ErrNotMeasured`. |
-| `SingleUseRoot: "<reason>"` | `UnsealRoot` consumes a one-shot handle or session on success | The full-width-write proof and the root-destination spy, which need a second call; the reason is logged. |
+| `SingleUseRoot: "<reason>"` | `UnsealRoot` consumes a one-shot handle or session on success | The full-width-write and same-root-twice proofs and the root-destination spy, which need a second call; the reason is logged. |
 
 Never set any of them to silence a failure you have not explained.
 
@@ -147,11 +154,13 @@ Never set any of them to silence a failure you have not explained.
 | a blob this provider did not produce is refused | `Unprotect` decrypts without authenticating, or returns an infrastructure error instead of `ErrSealedAuthentication` for a bad blob. |
 | a blob forged from the provider's public key is refused | `Unprotect` opens a public-key wrap without verifying a signature or MAC an attacker cannot make. |
 | Protect and Unprotect are safe for concurrent use | Shared, unsynchronized state: a scratch buffer, a session or a handle that concurrent calls overwrite. |
+| Unprotect leaves the blob it is handed unchanged | `Unprotect` decrypts or scrubs the blob in place. Work on a copy. |
+| a destination of the wrong length is an authentication failure | `Unprotect` truncates or partly fills the destination, or returns an error that does not match `ErrSealedAuthentication`. |
 | Protect does not retain the caller's key slice | The provider stored the `key` slice instead of copying it. |
 | Unprotect does not write into a destination the caller has finished with | The provider kept the destination slice and writes to it later. |
 | … refuse a context that has already ended | The provider ignores `ctx`, or reports cancellation as `ErrSealedAuthentication`. |
-| no copy of the key is findable … after Unprotect returns | A decrypted transient was not wiped (or is retained). |
-| UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), or a partial write. |
+| no copy of the key is findable … after Unprotect returns | A decrypted transient was not wiped (or is retained). The sweep looks for the whole key and for either half of it. |
+| UnsealRoot writes a root across the whole destination | A placeholder root (all-zero or constant), a partial write, or a different root on a second call. |
 | Run reported aborted, no property failed | `ctx` deadline too short for your device, or a call with an ended context that never returns. Any other call that never returns hangs the run until `go test -timeout`. |
 | `ErrNotMeasured` — forged-blob check not run | `PublicKey` is set without `Forge`. Set `Forge`, or `SkipForgery` with the reason. |
 | `ErrNotMeasured` — root check not run | `RLIMIT_MEMLOCK` too low for the locked destinations of an `UnsealRoot` check (up to four locked pages of data at once). Raise it; no `Config` field accepts this. |

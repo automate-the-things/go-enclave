@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -84,7 +84,7 @@ resolve it.
 ### Publish on push
 
 A push to `main` whose `CI` run is green is tagged as the next `-alpha`, with no
-hand step, unless step 1 or 2 below stops it. The GitHub pre-release follows
+hand step, unless step 1, 2 or 3 below stops it. The GitHub pre-release follows
 when `release.yml` passes on that tag. `release-on-push.yml` runs on `workflow_run` of
 `CI` (completed, branch `main`) and goes on only on github.com, when the run's
 conclusion is `success` and its event is `push`. It checks out the run's
@@ -93,16 +93,23 @@ conclusion is `success` and its event is `push`. It checks out the run's
 1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
 2. If the commit's `VERSION` names a release with no tag yet, it stops: the
    release pull request has merged and `make release-tag` is still due.
-3. Otherwise it takes the highest `v*` tag
+3. If the commit's own diff from its first parent is documentation only
+   (every path is markdown or under `docs/`, `ci.yml`'s `DOCS_ONLY_PATTERN`),
+   it prints a notice and stops: the commit publishes no code. A commit with
+   no parent, or a diff that is empty or cannot be read, does not count as
+   documentation only. Only the head commit is read: when one push brings a
+   code commit and then a documentation commit, the next code push's tag
+   publishes the code.
+4. Otherwise it takes the highest `v*` tag
    (`git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname`), drops
    any pre-release suffix, adds one to PATCH and appends `-alpha`:
    `v0.13.0-alpha` and `v0.13.0` both give `v0.13.1-alpha`. A publish on push
    is never lower than the last tag and never leaves alpha (no `-rc.N`, no
    plain `vX.Y.Z`). Go module versions carry no `+metadata`, so no
    build-metadata form is used.
-4. It creates that tag on `head_sha` through the API. The tag is lightweight
+5. It creates that tag on `head_sha` through the API. The tag is lightweight
    and not signed. A tag that already exists fails the run; it is never moved.
-5. A tag written with the workflow token starts no workflow, so it dispatches
+6. A tag written with the workflow token starts no workflow, so it dispatches
    `release.yml` on the tag (`gh workflow run release.yml --ref <tag>`).
 
 Only the root module's `v*` tags are read and written; the backend modules'
@@ -110,7 +117,8 @@ Only the root module's `v*` tags are read and written; the backend modules'
 workflow has one concurrency group, `release-on-push`, and a running job is
 never cancelled, so two pushes are tagged one after the other and never take
 the same version. GitHub keeps one waiting run per group: a newer run replaces
-it, and the replaced run's commit gets no tag of its own.
+it, and the replaced run's commit gets no tag of its own. When the newer run
+is for a documentation-only commit, neither gets a tag until the next code push.
 
 On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
 `VERSION` names gets the full `make release-verify`; any other must be
@@ -315,7 +323,7 @@ tagged commit again, including that it is on `main` and greater than every
 |---|---|---|
 | `make release-verify` | `TAG`, optional `MAIN_REF` | The tag agrees with `VERSION` and `CHANGELOG.md`; with `MAIN_REF`, `HEAD` is an ancestor of it |
 | `make release-tree-check` | `TAG`, `REF` | Offline, in the local clone: the tree of the published commit `REF` is byte-identical to the tree of the release tag `TAG` (SPEC release criterion 8). Refuses, naming both trees, when they differ, when either does not resolve, or when `TAG` is not a release version. Writes nothing |
-| `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
+| `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider and `backendtest.TestBackend` against the default backend. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
 | `make golden-blobs` | `TAG` | Copies the blob contract v1 vectors that the root release `TAG` shipped into `testdata/golden-blobs/<TAG>/` and records them (`scripts/golden-blobs.sh`); needs the module proxy or a module cache that holds `TAG` |
 
 `consumer-check` clears `GOFLAGS` and sets no `GOPRIVATE`,
@@ -524,6 +532,16 @@ dependency, version, licence and scope it refuses, and fails after listing
 them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
 request, in the toolchain image and offline.
 
+The repository's three container images have no published SBOM, because they are
+inputs of CI and no release ships them. The toolchain image holds the pinned Go
+and tools the gates run with, the integration image holds the source the
+integration suites test, and the OP-TEE fixture image holds the prebuilt stack
+the arm-trustzone harness boots. `toolchain-image.yml`, `ci.yml` and
+`ghcr-optee-fixture.yml` push them to the container registry for CI to pull.
+`release.yml` builds the toolchain and integration images to run its gates in,
+does not use the fixture image, and neither pushes an image nor attaches one to
+the release.
+
 ### Fuzzing
 
 `make test` only replays each fuzz target's seed corpus in `testdata/fuzz/`.
@@ -559,7 +577,7 @@ from the `publish` job of `release.yml`.
 
 ## CI
 
-`ci.yml` is the handbook's CI template v1.86.3, named on its first line. Where
+`ci.yml` is the handbook's CI template v1.89.2, named on its first line. Where
 the repository departs from the template, the line carries a `CUSTOMIZE`
 comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
@@ -570,6 +588,9 @@ an older setup-go v7 commit, upload-artifact v6.0.0 and download-artifact
 v7.0.0, and an action is never moved to an older release);
 image builds that take no module credential; and `TEMPLATE_HARNESS_TEST`
 set to `none`, so the Template Harness job runs no wrapper (below).
+GitHub runs no workflow file larger than 500 KB (512,000 bytes), so the gate
+`TestWorkflowFilesFitGitHubLimit` in `build/ci/buildgates` fails on one, and
+the version history of `ci.yml` lives in `.github/workflows/CHANGELOG-ci.md`.
 
 The Preflight job runs on `ubuntu-latest` on every event; no variable moves it.
 Preflight then picks the runner for every job that builds or runs images
@@ -607,7 +628,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Job | Tier | Runs |
 |---|---|---|
 | Preflight | PR | One job and the first of every run, on `ubuntu-latest` on every event; it picks the runner of every later job (Runners, below): the schedule guard (it refuses a `workflow_dispatch` on any ref but `main` and `ci/deps-bump`, and a pull request from a reserved checkpoint branch), the changed-files step that sets the docs-only, Lint Gates, TPM and OP-TEE path scopes, the template's scoped pull request suite (`python3 -I testdata/ci-v186-tests.py`, here because the toolchain image that runs `make check-ci-python-suites` has no PyYAML), and an import-boundary check that has nothing to enforce in this repository, on the runner's shell |
-| Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`); the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py`). A failed step does not stop the later ones. The only security scan here is `govulncheck`, on a pull request that changes a `go.mod` or `go.sum`; the other scans and the full `govulncheck` run nightly: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run on `main` in `scans.yml`, which `nightly.yml` calls |
+| Lint [lint, build tags] | PR | One job on the runner Preflight selects, beside the image job. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and each stage is a step in it: `make lint`; the `Releasability (private patterns)` search ([below](#releasability)); the static checks `make ci-lint` adds beside the Lint Gates job's (`tidy-check lint-runtimesecret lint-integration`); the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py`). A failed step does not stop the later ones. The only security scan here is `make govulncheck`, on a pull request that changes a `go.mod` or `go.sum`. It scans all six modules, so a finding in any of them fails that pull request, also when it changes another module. The other scans run nightly, and `govulncheck` runs again with them: gosec, govulncheck, `go mod verify`, trivy fs (`make security`), trivy image and `make deps-check` run on `main` in `scans.yml`, which `nightly.yml` calls |
 | Devcontainer image | PR | One job on the runner Preflight selects. It takes the toolchain image from the registry cache or builds it alone (`make docker-build-toolchain`), and runs `make build` in it. The job skips on a docs-only pull request |
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
 | Unit tests [runtimesecret] | PR | `make test-runtimesecret` in the toolchain image, built alone, in parallel with the image job. It skips on a docs-only pull request |
@@ -672,6 +693,14 @@ accepts that skip. A push to `main` whose commit already has a successful
 merge-queue run with a green CI Gate and Integration skips every later test
 job, and CI Gate passes on that proof. A proof that cannot be read runs the
 full tier.
+
+A push to `main` whose whole diff from the previous `main` commit is
+documentation (the same pattern) runs only the docs checks: Preflight, and in
+Lint the SPEC and ROADMAP agreement and the releasability patterns. No image is
+built, every build, test, FIPS, TPM, OP-TEE and integration job skips, and CI
+Gate accepts those skips; `signatures.yml`, `codeql.yml` and
+`toolchain-image.yml` do not start. A previous commit that is missing or cannot
+be fetched, or an empty diff, runs everything.
 
 **Runners.** Preflight picks the runner of every later job. On github.com the
 repository variable `CI_RUNNER_POOL` decides, and a repository administrator
@@ -786,7 +815,8 @@ when the full tier is not selected; the `nightly` job (Soak) off the schedule
 and dispatch; the `code` jobs (Devcontainer image, Integration image, Cross-build, Unit
 tests [runtimesecret], every Coverage shard, Template Harness) on a docs-only
 pull request; the `scoped` job (Lint Gates) when no changed file matches
-`LINT_GATES_PATTERN`; the `diff` job (Gitleaks) off `pull_request` and
+`LINT_GATES_PATTERN`; the `code`, `scoped`, `full` and `once` jobs on a
+documentation-only push to `main`; the `diff` job (Gitleaks) off `pull_request` and
 `merge_group`; the `once` job (Toolchain image) when the registry holds the
 image or the jobs build it on their own hosts. A skipped `pr` job (Preflight
 and Lint) fails the gate, as does any other skip, failure or cancellation, a draft
@@ -795,15 +825,15 @@ pull request, and a run the schedule guard refused.
 | Workflow | Trigger | Runs |
 |---|---|---|
 | `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` or `ci/deps-bump` | The three tiers and the CI Gate; the one CI schedule |
-| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
+| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main` that is not documentation only, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that changes code. On github.com it needs no label: a label can ask for a round earlier or choose the model. On another forge the pull request must carry `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
-| `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
+| `codeql.yml` | push to `main` that is not documentation only, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
 | `code-review-claude.yml` | `workflow_dispatch` with a pull request number and its head commit | Claude reviews the pull request's head when the review route chooses Claude, or when Codex could not review it. The handbook's code-review-claude template |
 | `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
-| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push, then `release.yml` on it |
-| `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
+| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push whose head commit is not documentation only, then `release.yml` on it |
+| `toolchain-image.yml` | push to `main` that is not documentation only, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. A fork's pull request never runs it |

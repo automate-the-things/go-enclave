@@ -193,7 +193,7 @@ func TestAllocator_Destroy_ReleasesExactlyOnce(t *testing.T) {
 // any observed point (the CAS refuses rather than overshooting), and the
 // counter returns to exactly zero once every enclave is destroyed.
 func TestAllocator_Concurrent(t *testing.T) {
-	// Budget in pages: each enclave costs one whatever its size. The admitted
+	// Budget in pages: each enclave of this size costs one. The admitted
 	// counter guards against a budget that silently admits nothing.
 	const capacity = 5
 	limit := capacity * pageSize
@@ -373,7 +373,7 @@ func TestAllocator_NewSized_RefundsWhenALockFailureLeavesNothingLocked(t *testin
 	}
 }
 
-// material returns a non-empty slice; every enclave costs one page regardless.
+// material returns a 40-byte slice; an enclave of it costs one page.
 func material() []byte { return bytes.Repeat([]byte("k"), 40) }
 
 // waitBounded joins wg or fails the test, so a deadlock regression is a named
@@ -499,7 +499,7 @@ func TestAllocator_SetLimit_Bounds(t *testing.T) {
 
 	t.Run("zero quiesces, and the allocator comes back", func(t *testing.T) {
 		// Zero is a mistake at construction and a deliberate act at runtime;
-		// the two constructors differ on it for that reason.
+		// newBudgetAllocator and SetLimit differ on it for that reason.
 		if _, err := newBudgetAllocator(0); !errors.Is(err, ErrInvalidBudget) {
 			t.Fatalf("newBudgetAllocator(0) = %v, want ErrInvalidBudget", err)
 		}
@@ -1376,8 +1376,8 @@ func TestAllocator_Retune_LoweringLosesTheContestedPage(t *testing.T) {
 	releaseParked := func() { release.Do(func() { close(resume) }) }
 	t.Cleanup(releaseParked)
 	// Set before the goroutine starts, so it needs no synchronization. One-shot
-	// because the loop reaches the seam again after its swap fails, and a second
-	// close(parked) would panic.
+	// because the loop reaches the seam again when a swap fails and enough
+	// headroom is left, and a second close(parked) would panic.
 	a.stalled = func() {
 		park.Do(func() {
 			close(parked)
@@ -1881,8 +1881,8 @@ func BenchmarkRefusalParallel(b *testing.B) {
 }
 
 // TestAllocator_NilReceiver pins that a nil *budgetAllocator refuses with
-// ErrNilAllocator from every method that can fail, wipes data New was handed,
-// and reports zero from the observers.
+// ErrNilAllocator from New, NewSized, SetLimit, ForceLimit and TransferTo,
+// wipes data New was handed, and reports zero from the observers.
 func TestAllocator_NilReceiver(t *testing.T) {
 	var a *budgetAllocator
 

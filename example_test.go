@@ -24,7 +24,7 @@ import (
 // and the material is read only inside a WithBytes borrow.
 func ExampleNewMemory() {
 	secret := []byte("correct horse battery staple")
-	e, err := enclave.NewMemory(secret) // secret is wiped, on every path
+	e, err := enclave.NewMemory(secret) // secret is wiped, even on failure, unless it is read-only
 	if err != nil {
 		log.Fatal(err)
 	}

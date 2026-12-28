@@ -1,6 +1,6 @@
 # Provider conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -23,7 +23,7 @@ A subpackage, `providertest`, in the shape of `testing/fstest.TestFS`: one call,
 `*AbortedError`. One property can contribute several
 (the tampered-blob check records one per blob it wrongly accepted), all
 carrying the same `Property` name. It does not import `testing`, takes no
-dependency on any provider, and nothing in go-enclave depends on it.
+dependency on any provider, and only tests in go-enclave import it.
 
 ```mermaid
 flowchart TD
@@ -39,7 +39,7 @@ flowchart TD
   RUC --> R["result: nil, or *FindingsError of *PropertyError<br/>and *NotMeasuredError; + *AbortedError if ctx ended"]
 ```
 
-Each check calls `cfg.New` for a fresh provider — the mode-pairing check once
+Each check that runs calls `cfg.New` for a fresh provider — the mode-pairing check once
 per mode, so twice — so one check leaving a provider in a terminal state cannot
 change the meaning of the next. Checks stop
 at the next boundary once `ctx` ends.
@@ -59,7 +59,7 @@ at the next boundary once `ctx` ends.
    writable, memfd, `/dev/shm`, `/dev/zero` and unlinked (via `/proc/self/maps`
    and `/proc/self/mem`) — for the whole needle and each of its halves outside
    its home; unreadable
-   mappings, read-only views of on-disk files and `[vvar]`/`[vsyscall]` are
+   mappings, read-only views of on-disk files and `[vvar]`, `[vvar_vclock]` and `[vsyscall]` are
    skipped, and an `EIO` on a guard page is stepped over. Any other read error
    fails the whole sweep, which is relisted and retried; if every attempt
    fails, the property is recorded as not measured (limits:
@@ -89,9 +89,9 @@ sequenceDiagram
 ```
 
 Inputs are the `Config` and the provider the author's `New` builds. The suite
-hands the provider only slices it owns, so it can watch them afterwards, and
-reads nothing from the provider but its return values and what the provider
-wrote into those slices. Findings accumulate in the run's report; the report
+hands the provider only slices it owns, so it can watch them afterwards. It
+reads the provider's return values, those slices and, in the residue sweep,
+the process's own memory. Findings accumulate in the run's report; the report
 and the `Logf` notes are the only output. The suite keeps no state between
 runs.
 
@@ -107,7 +107,7 @@ runs.
 | A boolean "skip residue sweep" | A reason string is required and echoed to `Logf`, so a green run records what it did not measure. |
 | Report a provider call aborted by the run's context as a provider failure | It proves only that the run stopped waiting. Reported as `ErrAborted` instead. |
 | Let the tamper cases stand for forgery | A bare public-key wrap refuses every malformed blob through its padding or tag and opens a well-formed one built from the public key. Only the author can build that blob, so `Config.Forge` does; a declared `PublicKey` provider without it is `ErrNotMeasured`. |
-| Find shared provider state only with `-race` | An author may not run it, and a device library's state is often outside Go. The concurrency check compares each call's output, so a racy provider fails without it. |
+| Find shared provider state only with `-race` | An author may not run it, and a device library's state is often outside Go. The concurrency check compares each call's output, so shared state that corrupts a result is found without it. |
 | Measure mid-call cancellation | Only the provider can hold a call open; the suite measures the refusal of already-ended contexts. |
 
 ## Component boundaries

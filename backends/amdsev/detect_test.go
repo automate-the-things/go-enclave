@@ -14,9 +14,11 @@ import (
 // reserved bit 17 the firmware requires to be one.
 const testDebugPolicy uint64 = 1<<19 | 1<<17
 
-// fakeGuest drives detection through the seam. Each field is the error the
-// matching call returns; provider is what the configfs entry names, and
-// policy is the POLICY field of the report both paths return.
+// fakeGuest drives detection through the seam. Each Err field is the error
+// the matching call returns. status and size are what the device's response
+// claims, provider is what the configfs entry names, policy is the POLICY
+// field of the report both paths return, and a blobLen above zero cuts the
+// outblob to that length. closed, removed, vmpl and written record the calls.
 type fakeGuest struct {
 	openErr, reportErr, mkdirErr, readErr, rmdirErr error
 	writeErr                                        error

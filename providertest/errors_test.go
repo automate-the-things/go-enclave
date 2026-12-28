@@ -48,11 +48,11 @@ func TestAbortedError(t *testing.T) {
 // NotMeasuredError match their own sentinel only.
 func TestDetailErrorsMatchTheirSentinels(t *testing.T) {
 	ce := &ConfigError{Field: "New", Reason: "is nil"}
-	if !errors.Is(ce, ErrInvalidConfig) || errors.Is(ce, ErrNotMeasured) {
+	if !errors.Is(ce, ErrInvalidConfig) || errors.Is(ce, ErrNotMeasured) || errors.Is(ce, ErrAborted) {
 		t.Errorf("%v: want ErrInvalidConfig only", ce)
 	}
 	ne := &NotMeasuredError{Property: "p", Reason: "r"}
-	if !errors.Is(ne, ErrNotMeasured) || errors.Is(ne, ErrInvalidConfig) {
+	if !errors.Is(ne, ErrNotMeasured) || errors.Is(ne, ErrInvalidConfig) || errors.Is(ne, ErrAborted) {
 		t.Errorf("%v: want ErrNotMeasured only", ne)
 	}
 }
@@ -151,6 +151,11 @@ func checkErrorDecl(t *testing.T, fset *token.FileSet, file string, decl ast.Dec
 				t.Errorf("%s: error type %s declared outside %s", fset.Position(s.Pos()), s.Name.Name, errorsFile)
 			}
 		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if file != errorsFile && strings.HasPrefix(n.Name, "Err") {
+					t.Errorf("%s: sentinel %s declared outside %s", fset.Position(n.Pos()), n.Name, errorsFile)
+				}
+			}
 			for _, v := range s.Values {
 				if file != errorsFile && isCall(v, "errors", "New") {
 					t.Errorf("%s: sentinel declared outside %s", fset.Position(v.Pos()), errorsFile)

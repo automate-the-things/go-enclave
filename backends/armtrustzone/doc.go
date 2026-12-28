@@ -5,7 +5,8 @@
 // It is pure Go over the Linux TEE subsystem's ioctl interface on /dev/tee0
 // (include/uapi/linux/tee.h) with the GP TEE Client API's semantics, so it
 // builds with CGO_ENABLED=0 into a static linux/arm64 binary. On other
-// platforms it compiles, and [Connect] returns a [PlatformError].
+// platforms it compiles, and [Connect] returns a [PlatformError], or the
+// [VaultGroupError] of the vault group check, which runs first.
 //
 // [Connect] opens a session with the trusted application
 // (interface version 1) and checks its interface with GET_INFO;
@@ -35,14 +36,15 @@
 //	vb, err := b.Vault()
 //	h, err := vb.Import(ctx, key, enclave.WithPurpose(enclave.PurposeMaterial))
 //
-// Before any session opens, Connect reads /etc/group and /etc/passwd and
-// refuses with a [VaultGroupError] ([ErrVaultGroupRefused]) when an account
+// With [WithVaultGroup], before any session opens, Connect reads /etc/group
+// and /etc/passwd and refuses with a [VaultGroupError] ([ErrVaultGroupRefused]) when an account
 // other than the effective uid's is in the group, or the group or a database
 // cannot be read; it reads those local files only, not NSS sources. The vault
 // boundary is that service account: every process in the group can list and
 // fetch its items. Application-bound login is the end state once the Linux
 // TEE core supports it; it refuses those logins today. A full store is
-// [ErrVaultFull] and an item the vault does not hold [ErrVaultItemUnknown].
+// [ErrVaultFull] and a read of an item the vault does not hold
+// [ErrVaultItemUnknown].
 // With PurposeMaterial, an item over 4096 bytes is [ErrVaultItemSize] and an
 // empty one [enclave.ErrEmptyEnclave]. [Backend.Sweep] waits for no call in
 // flight; [Backend.Close] waits out a read in flight and wipes the live items.

@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.86.3 history entry, the line after
+	// ciHistoryLine is the start of the v1.89.2 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.86.3: a download-artifact step that fails or times out is retried once,"
+	ciHistoryLine = "# v1.89.2: raises only the limit of the template's Row job"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -36,7 +36,8 @@ const (
 // public-repository flag (PRIVATE), the v1.63 main-only labels (ML, MLD), the
 // v1.64 pool switch (POOL), the v1.67 queue runner label (QL), the v1.79
 // two-way overflow wait (OW) and v1.85.2's count of this run's
-// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone).
+// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone), and the
+// v1.88.0 pull request runner label (PL).
 var runnerSelectEnv = map[string]string{
 	"OW":        "90",
 	"SERVER":    "${{ github.server_url }}",
@@ -56,6 +57,7 @@ var runnerSelectEnv = map[string]string{
 	"ML":        "${{ vars.CI_MAIN_RUNNER_LABEL }}",
 	"MLD":       "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
 	"QL":        "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
+	"PL":        "${{ vars.CI_PR_RUNNER_LABEL }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -99,7 +101,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.86.3 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.89.2 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -141,7 +143,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.70 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.88.0 does not", runnerSelectStep, k))
 			}
 		}
 	}
@@ -207,6 +209,8 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
 		// v1.67: the queue runner label is read from its repository variable.
 		{"queue runner label dropped", "QL: ${{ vars.CI_QUEUE_RUNNER_LABEL }}", "QX: ${{ vars.CI_QUEUE_RUNNER_LABEL }}"},
+		// v1.88.0: so is the pull request runner label.
+		{"pull request runner label dropped", "PL: ${{ vars.CI_PR_RUNNER_LABEL }}", "PX: ${{ vars.CI_PR_RUNNER_LABEL }}"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
 		// v1.81: only the failure-issue call job runs without a runs-on.
