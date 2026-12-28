@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034
-# lib.sh: helpers every script in scripts/ sources (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, module_path, module_requires, version_anchor, unreleased_pending).
+# lib.sh: helpers the shell scripts in scripts/ share by sourcing it (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, module_path, module_requires, version_anchor, unreleased_pending).
 LC_ALL=C
 export LC_ALL
 
@@ -13,8 +13,9 @@ NL='
 die() { echo "$prog: $*" >&2; exit 1; }
 
 # require_scanned_image: fail unless GO_ENCLAVE_IT_IMAGE, set by
-# scripts/integration-image.sh, still has the ID that script scanned
-# (GO_ENCLAVE_IT_IMAGE_ID). A suite runs only on the image that was scanned.
+# scripts/integration-image.sh, still has the ID that script recorded
+# (GO_ENCLAVE_IT_IMAGE_ID). That script scans the image unless IT_SCAN=0, and
+# a suite runs only on the image with the recorded ID.
 require_scanned_image() {
   [ -n "${GO_ENCLAVE_IT_IMAGE-}" ] && [ -n "${GO_ENCLAVE_IT_IMAGE_ID-}" ] ||
     die "GO_ENCLAVE_IT_IMAGE and GO_ENCLAVE_IT_IMAGE_ID are required: the suite runs on the image scripts/integration-image.sh scanned"

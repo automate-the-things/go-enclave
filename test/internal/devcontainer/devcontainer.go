@@ -8,12 +8,17 @@
 
 //go:build integration
 
-// Package devcontainer is the integration suites' shared guard: every suite's
-// TestMain calls Refuse, which exits unless the process is running in
-// build/docker/devcontainer with exactly the security posture and limits
-// compose.yaml declares. A suite that passes only on a workstation is measuring
-// the workstation, and one that passes under CAP_IPC_LOCK is measuring a
-// ceiling that does not bind.
+// Package devcontainer is the integration suite's guard: the TestMain of
+// test/integration/enclave calls Refuse, except in a re-executed child and in
+// the optee build, which has its own TestMain. Refuse exits unless the process
+// is running in build/docker/devcontainer as a non-root user with empty
+// effective, permitted, bounding and ambient capability sets, no-new-privileges
+// and the RLIMIT_MEMLOCK and FIPS mode the environment declares, and, when that
+// mode is "only", the FIPS module version it declares. It does not check
+// compose.yaml's other settings, such as the read-only root, the absent network
+// and the core limit in force. A suite that
+// passes only on a workstation is measuring the workstation, and one that
+// passes under CAP_IPC_LOCK is measuring a ceiling that does not bind.
 package devcontainer
 
 import (
@@ -41,8 +46,10 @@ func Refuse(suite string) {
 	os.Exit(1)
 }
 
-// Environment contract with build/docker/devcontainer/compose.yaml. These are
-// read, never defaulted: a missing value is a devcontainer that is not the one
+// Environment contract with build/docker/devcontainer: the Dockerfile's
+// integration stage sets envDevcontainer, compose.yaml the rest, and
+// `make integration-test-fips` overrides the FIPS pair. These are read, never
+// defaulted: a missing value is a devcontainer that is not the one
 // this suite was written for.
 const (
 	envDevcontainer = "GO_ENCLAVE_IT_DEVCONTAINER"
@@ -55,9 +62,12 @@ const (
 // capIPCLock is CAP_IPC_LOCK's bit number (linux/capability.h).
 const capIPCLock = 14
 
-// Problems verifies, from the kernel, the posture compose.yaml
-// declares. Each line it returns is a reason the suite's results would not
-// mean what they claim.
+// Problems verifies the user, the effective, permitted, bounding and ambient
+// capability sets, no-new-privileges and RLIMIT_MEMLOCK from the kernel, and
+// the FIPS mode and, when EnvFIPSMode is "only", the FIPS module version from
+// the Go runtime. It does not read the core limit in force: it checks only that
+// EnvCoreBytes is a positive integer. Each line it returns is a reason the
+// suite's results would not mean what they claim.
 func Problems() []string {
 	in := inputs{
 		getenv:       os.Getenv,

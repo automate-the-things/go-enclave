@@ -21,8 +21,8 @@ const maxKeyBytes = 128
 // seedValue (2+32) and at most maxKeyBytes of data (2+128): 254 bytes.
 const maxPrivateBytes = 2 + 32 + 2 + 16 + 2 + 2 + 2 + 32 + 2 + 32 + 2 + maxKeyBytes
 
-// label is bound into the parent's unique field, so only go-enclave's parent
-// loads a blob this provider sealed.
+// label is bound into the parent's unique field, so only a parent derived with
+// it loads a blob this provider sealed. It is not a secret.
 const label = "go-enclave v1 TPM KeyProtector"
 
 // parentTemplate is the ECC P-256 storage primary of the TCG "EK and SRK"
@@ -97,9 +97,9 @@ func encodeBlob(public, private []byte) []byte {
 
 // parseBlob splits a blob into its public and private areas without the
 // device, and refuses, with an error matching ErrSealedAuthentication, any
-// blob whose framing, public area or private area's size is not one Protect
-// produced. The results
-// alias blob; nothing is copied or written.
+// blob whose framing or public area is not one Protect makes, or whose private
+// area is larger than any it makes. The results alias blob, which is not
+// written.
 func parseBlob(blob []byte) (public, private []byte, err error) {
 	if len(blob) < 1 || blob[0] != tpmBlobVersion {
 		return nil, nil, &authError{reason: "the blob has no version 1 header"}

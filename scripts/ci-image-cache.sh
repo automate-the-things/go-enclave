@@ -7,15 +7,17 @@
 # its local tag is `make -s <family>-image`. The published name is
 # ghcr.io/<owner>/<repo>/toolchain:<hash>-main, or .../ci-it:<hash>-main, in
 # lower case. <hash> is `make -s <family>-hash` when a tracked Makefile or *.mk
-# defines that target, else the local tag's tag. Failures exit 1.
+# defines that target, else the local tag's tag. Failures exit non-zero.
 #
 #   resolve [toolchain|it]  prints the digest reference of <hash>-main, or exits
 #                           1 on a miss; needs no Docker daemon
 #   pull [toolchain|it]     leaves the image under its local tag and exits 0, or
-#                           exits 1 and the job builds it. With IMAGE_TAR, loads
-#                           that `save` file, checked against IMAGE_ID, and
-#                           never falls back. Else pulls BY DIGEST: IMAGE_REF,
-#                           or the digest it looks up
+#                           exits 1: on a miss the caller builds it. With
+#                           IMAGE_TAR, loads that `save` file, checked against
+#                           IMAGE_ID, and tries no registry. Else a pull request
+#                           job keeps an image the daemon already holds under
+#                           the tag, and any other case pulls BY DIGEST:
+#                           IMAGE_REF, or the digest it looks up
 #   save toolchain|it <f>   checks the daemon's image with ci-image-history.sh,
 #                           writes it to <f> and prints its config digest
 #   hash [toolchain|it]     prints <hash> alone; no registry lookup
@@ -36,7 +38,8 @@
 #
 # On another forge the registry is GITHUB_SERVER_URL's host, the name is
 # <host>/$CI_IMAGE_NAMESPACE/<toolchain tag>-main, and there are two commands:
-#   pull                    exits 0 when the daemon holds the tag, else 1
+#   pull                    exits 0 when the daemon holds the tag or the
+#                           registry's image is pulled by tag, else 1
 #   publish [make args]     on a push to main only, with RELEASE_REGISTRY_USER
 #                           and RELEASE_REGISTRY_TOKEN: build, scan, check, push
 # With no GITHUB_SERVER_URL the script does nothing and exits 0.
@@ -215,10 +218,10 @@ ghcr() {
       # v6: the trust class (CI_CACHE_CLASS, else from the event): `main` for
       # a push or schedule, `mq` for merge_group, `pr` for the rest. On a
       # shared daemon a pull request job can leave any image under any tag,
-      # so a `main` or `mq` job never uses a tag the daemon already holds
-      # unless it is the very image main published for this hash (its id
-      # equals the id of main's digest); a held tag that is not is untagged
-      # and the job takes or builds the right one. A `pr` job may use it.
+      # so a `main` or `mq` job never relies on a tag the daemon already
+      # holds: it pulls main's digest and tags that image, and when it cannot,
+      # it untags the held image, unexamined, and the job builds its own.
+      # A `pr` job may use the held one.
       class=${CI_CACHE_CLASS:-}
       if [ -z "$class" ]; then
         case ${GITHUB_EVENT_NAME:-} in
@@ -238,8 +241,8 @@ ghcr() {
       }
       # v6: the run's one build, handed over as an artifact (IMAGE_TAR, the
       # file `save` wrote). It must load as $local_tag with the builder's
-      # image id (IMAGE_ID); anything else fails the job: a handover that
-      # does not arrive is never answered by a second build.
+      # config digest (IMAGE_ID); anything else exits 1, with no registry
+      # lookup in its place.
       if [ -n "${IMAGE_TAR:-}" ]; then
         [ -s "$IMAGE_TAR" ] || die "the handed-over $fam image $IMAGE_TAR is missing or empty"
         # v10: IMAGE_ID is the builder's config digest (`save`), the one
@@ -296,7 +299,8 @@ ghcr() {
       ;;
     save)
       # v6: `save <family> <file>` writes the image the daemon holds as
-      # $local_tag to <file> for the run's other jobs and prints its id.
+      # $local_tag to <file> for the run's other jobs and prints its config
+      # digest.
       [ -n "${1:-}" ] || die "usage: ci-image-cache.sh save toolchain|it <file>"
       got=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || die "the daemon holds no $local_tag to save"
       # v8: a hand-off is a workflow artifact, which anyone who can read a

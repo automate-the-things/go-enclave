@@ -1,5 +1,6 @@
 // Package hostscan scans another process's readable memory for a needle, from
-// outside it: every readable mapping in /proc/<pid>/maps, read through
+// outside it: every mapping in /proc/<pid>/maps with read permission, except the
+// kernel's own [vvar], [vvar_vclock] and [vsyscall], read through
 // /proc/<pid>/mem. The SEV-SNP kit runs it as root against a guest's QEMU
 // process.
 //
@@ -48,13 +49,17 @@ var (
 type Result struct {
 	// Hits are the /proc/<pid>/maps lines of the mappings holding the needle.
 	Hits []string
-	// Read counts the mappings read in full.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping the kernel refused to read, with the error.
+	// Skipped names each mapping that could not be read, with the error.
 	Skipped []string
 }
 
-// Scan reads every readable mapping of pid and reports those holding needle.
+// Scan reads every readable mapping of pid and reports those holding needle. It
+// refuses its own pid with ErrSelf and an empty needle with ErrEmptyNeedle. It
+// returns ErrNothingRead when no mapping could be read, and an *IncompleteError
+// when only some could; the Result, its Hits included, is valid with both.
 func Scan(pid int, needle []byte) (Result, error) {
 	if pid == os.Getpid() {
 		return Result{}, ErrSelf
@@ -93,9 +98,10 @@ func (r Result) err() error {
 // IncompleteError reports a scan that read some mappings but not all. It is
 // ErrIncomplete.
 type IncompleteError struct {
-	// Read counts the mappings read in full.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping the kernel refused to read, with the error.
+	// Skipped names each mapping that could not be read, with the error.
 	Skipped []string
 }
 

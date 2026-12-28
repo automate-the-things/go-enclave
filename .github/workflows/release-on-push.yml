@@ -1,5 +1,6 @@
-# Publish on push: every push to main whose CI run is green gets the next
-# PATCH -alpha tag of the root module, and the tag's Release run publishes it.
+# Publish on push: a push to main whose CI run is green gets the next PATCH
+# -alpha tag of the root module, except in the cases below, and the tag's
+# Release run publishes it.
 #
 #   - `on: workflow_run` of the CI workflow, completed, on main. A
 #     workflow_run workflow always runs from the default branch, so a pull
@@ -8,6 +9,10 @@
 #     already names is not tagged again (a hand release tagged it first).
 #     A commit whose VERSION names a release not yet tagged is left alone:
 #     the release is cut and its hand tag (make release-tag) is still due.
+#     A commit whose own diff from its first parent is documentation only,
+#     by ci.yml's DOCS_ONLY_PATTERN, is not tagged: it publishes no code. A
+#     commit with no parent, or a diff that is empty or cannot be read, does
+#     not count as documentation only.
 #   - Otherwise the next version is the highest v* tag
 #     (versionsort.suffix=-, so v1.2.0-alpha sorts below v1.2.0) with any
 #     pre-release suffix dropped, PATCH plus one and `-alpha` appended:
@@ -20,11 +25,13 @@
 #     dispatches release.yml on the tag: Verify, Gate, Integration and
 #     Consumer run as for a pushed tag, and its Publish job creates the
 #     GitHub pre-release.
-#   - One concurrency group, never cancelled, so two pushes are tagged one
-#     after the other and never take the same version.
+#   - One concurrency group, and a running job is never cancelled, so two
+#     pushes are tagged one after the other and never take the same version.
+#     GitHub keeps one waiting run per group: a newer run replaces it, and
+#     the replaced run's commit gets no tag of its own.
 #
-# The workflow_run payload is read through env: only; no ${{ }} reaches a
-# shell line. GitHub only (Gitea has no workflow_run).
+# The script reads the workflow_run payload through env: only; no ${{ }}
+# reaches a shell line. The job runs on github.com only.
 name: Release on push
 
 on:
@@ -80,6 +87,18 @@ jobs:
           if ! git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then
             echo "::notice::VERSION on $HEAD_SHA reads $version, which has no tag yet: a release is cut and its tag is still due, so this push is not tagged."
             exit 0
+          fi
+
+          # The pattern is ci.yml's DOCS_ONLY_PATTERN; testdata/ci-docs-push-tests.py P3.
+          DOCS_ONLY_PATTERN='(\.md$|^docs/)'
+          changed=$(git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA") || changed=""
+          if [ -n "$changed" ]; then
+            other=0
+            grep -qvE "$DOCS_ONLY_PATTERN" <<< "$changed" || other=$?   # 1: no other path
+            if [ "$other" = 1 ]; then
+              echo "::notice::$HEAD_SHA changes documentation only, so this push is not tagged."
+              exit 0
+            fi
           fi
 
           top=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | sed -n 1p)

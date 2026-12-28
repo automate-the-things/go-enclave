@@ -359,15 +359,17 @@ CODE = ("main.go", "pkg/x/y.go", "src/a.c", "inc/a.h", "app/src/main/kotlin/A.kt
         "CHANGELOG", "LICENSE-APACHE",
         # v5.21.0 (second review, C): json, yaml and toml are not code only at the root or under a named CI, build or
         # docs entry.
-        "deploy/values.yaml", "x/y.json")
-# v5.21.0 (ruling 2029 (a)): CI and build files, dependency manifests and locks are not code.
-NON_CODE = ("README.md", "docs/a/b.png", "docs/x.txt", ".changelog/123.txt", "CHANGELOG.md",
-            "LICENSE", "LICENSE.APACHE", "ROADMAP.md", ".github/workflows/ci.yml", ".github/dependabot.yml",
-            ".github/ISSUE_TEMPLATE/bug.md", ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
-            "config.toml", ".env.example", ".gitignore", "sub/.gitignore",
-            ".editorconfig", ".gitattributes", ".dockerignore", "pkg/changelog.d/1.md", ".github/actionlint.yaml",
-            "Makefile", "build/docker/Dockerfile", "go.mod", "go.sum", ".github/scripts/runner_labels.py",
-            ".github/workflows/testdata/x-tests.py", "mk/host.mk")
+        "deploy/values.yaml", "x/y.json",
+        # CUSTOMIZE: this repository's NON_CODE_PATHS is narrower than the template's: CI, build and configuration
+        # files, dependency manifests and locks are code here.
+        "docs/a/b.png", ".changelog/123.txt", ".github/workflows/ci.yml", ".github/dependabot.yml",
+        ".github/ISSUE_TEMPLATE/bug.md", ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
+        "config.toml", ".env.example", ".gitignore", "sub/.gitignore",
+        ".editorconfig", ".gitattributes", ".dockerignore", ".github/actionlint.yaml",
+        "Makefile", "build/docker/Dockerfile", "go.mod", "go.sum", ".github/scripts/runner_labels.py",
+        ".github/workflows/testdata/x-tests.py", "mk/host.mk")
+NON_CODE = ("README.md", "docs/a/b.md", "docs/x.txt", "CHANGELOG.md", "LICENSE", "LICENSE.APACHE", "ROADMAP.md",
+            "pkg/changelog.d/1.md")
 
 
 def files_page(names):
@@ -562,7 +564,7 @@ def main():
     gate = run_script(step(job(src, "gate"), "Require a Codex approval of the head, or a no-review change"))
     genv = dict(base_env, REVIEWER=REVIEWER, EVENT_SHA=HEAD, BASE_SHA=BASE, BASE_REF="main", GITHUB_RUN_ID="77",
                 SCOPE_RESULT="success", REVIEW_RESULT="skipped")
-    for names in (["docs/a.md", ".github/actionlint.yaml", "go.yaml"], ["LICENSE"]):
+    for names in (["docs/a.md", "README.md", "CHANGELOG.md"], ["LICENSE"]):
         rc, out, _, _ = run_fake(gate, gate_routes(names, (), None), dict(genv, HEAD_REF="feature/x"))
         check(rc == 0 and "are not code (ruling 2029" in out, f"G1 non-code {names}: the gate passes without a review (rc={rc})")
     # v5.14.7: a workflow file is never no-code (REVIEWED_PATHS).

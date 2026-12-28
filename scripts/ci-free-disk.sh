@@ -13,8 +13,9 @@
 # (toolsets no CI job of ours uses) in the background and records the pid in
 # $RUNNER_TEMP/ci-free-disk.pid. wait: waits for that deletion, at most
 # CI_FREE_DISK_WAIT_SECONDS (default 600), then prints the free space; it
-# fails only when the deletion is still running at the bound. Deleting never
-# touches Docker's data, the workspace or the tool cache Go uses.
+# fails only when the deletion is still running at the bound. The default
+# FREE_DISK_PATHS holds none of Docker's data, the workspace or the tool cache
+# Go uses.
 set -uo pipefail
 
 : "${CI_FREE_DISK_MIN_GB:=40}"
