@@ -1,4 +1,4 @@
-# Manual publish of the OP-TEE fixture image from a docker save archive with crane; modes placeholder and fixture; the config digest is checked before and after the push.
+# Manual publish of the OP-TEE fixture image from a docker save archive with crane; mode fixture checks the config digest before and after the push; mode placeholder pushes a README-only image and reads no archive.
 name: Publish OP-TEE fixture
 
 on:

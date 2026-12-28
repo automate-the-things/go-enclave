@@ -4,10 +4,10 @@
 # reason recorded in place: one CVE id per line, each with a
 # comment naming why it does not apply here and what would make it apply again.
 #
-# The file itself is required. Both the nightly Trivy job (nightly.yml, whose
-# note says each repo supplies its own) and `make trivy` pass
-# `--ignorefile .trivyignore`, and trivy treats a missing ignore file as a FATAL
-# flag error rather than as an empty list — which is what reddened the nightly
-# on main while `make security` stayed green locally.
+# The file itself is required. `make trivy`, `make trivy-misconfig` and
+# `make trivy-sarif` (so `make security` and nightly.yml too), scans.yml and
+# scripts/integration-image.sh pass `--ignorefile .trivyignore`, and trivy
+# treats a missing ignore file as a FATAL flag error rather than as an empty
+# list.
 #
 # Format: https://trivy.dev/latest/docs/configuration/filtering/

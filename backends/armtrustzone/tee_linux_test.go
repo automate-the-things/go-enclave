@@ -94,10 +94,12 @@ func TestABIConstants(t *testing.T) {
 		got, want uint64
 	}{
 		{"TEE_IOC_MAGIC", teeIOCMagic, 0xa4},
+		{"TEE_IOC_BASE", teeIOCBase, 0},
 		{"TEE_GEN_CAP_GP", teeGenCapGP, 1},
 		{"TEE_GEN_CAP_REG_MEM", teeGenCapRegMem, 4},
 		{"TEE_IOCTL_PARAM_ATTR_TYPE_NONE", teeParamAttrTypeNone, 0},
 		{"TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT", teeParamAttrTypeValueOutput, 2},
+		{"TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT", teeParamAttrTypeMemrefInput, 5},
 		{"TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT", teeParamAttrTypeMemrefOutput, 6},
 		{"TEE_IOCTL_LOGIN_PUBLIC", teeIOCtlLoginPublic, 0},
 		{"TEE_IOCTL_LOGIN_USER", teeIOCtlLoginUser, 1},
@@ -105,7 +107,19 @@ func TestABIConstants(t *testing.T) {
 		{"TEE_IOCTL_LOGIN_APPLICATION", teeIOCtlLoginApplication, 4},
 		{"TEE_IOCTL_LOGIN_USER_APPLICATION", teeIOCtlLoginUserApplication, 5},
 		{"TEE_IOCTL_LOGIN_GROUP_APPLICATION", teeIOCtlLoginGroupApplication, 6},
-		{"TEE_IOCTL_UUID_LEN", teeIOCtlUUIDLen, uuidLen},
+		{"TEE_IOCTL_UUID_LEN", teeIOCtlUUIDLen, 16},
+		{"TEE_IOCTL_UUID_LEN as uuidLen", uuidLen, 16},
+
+		// The GP TEE Client API's size of TEEC_Operation.params.
+		{"TEEC_CONFIG_PAYLOAD_REF_COUNT", teeNumParams, 4},
+
+		// include/uapi/asm-generic/ioctl.h.
+		{"_IOC_NRSHIFT", iocNRShift, 0},
+		{"_IOC_TYPESHIFT", iocTypeShift, 8},
+		{"_IOC_SIZESHIFT", iocSizeShift, 16},
+		{"_IOC_DIRSHIFT", iocDirShift, 30},
+		{"_IOC_WRITE", iocWrite, 1},
+		{"_IOC_READ", iocRead, 2},
 	}
 	for _, c := range cases {
 		if c.got != c.want {

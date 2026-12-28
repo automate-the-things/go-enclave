@@ -30,7 +30,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestFindPlantsNoCopyOfTheNeedle sweeps while signals land on the sweeping thread, then sweeps again.
+// TestFindPlantsNoCopyOfTheNeedle runs the sweep's compare while signals land
+// on its thread, then sweeps the process for a copy of the needle.
 func TestFindPlantsNoCopyOfTheNeedle(t *testing.T) {
 	// 16 bytes fit one vector register, 32 bytes four general registers: the
 	// lengths a short-needle search keeps whole in registers on amd64 and arm64.
@@ -58,8 +59,9 @@ func testFindPlantsNoCopy(t *testing.T, n int) {
 }
 
 // runSweepChild runs sweepChild(mode, n) in a copy of this test binary and
-// kills it once limit passes. code is the child's exit status; err is set
-// only when the child could not run or was killed.
+// kills it once limit passes. err is set when the child could not run or was
+// killed, or when a round fell short of its signals; code is the child's exit
+// status when err is nil.
 func runSweepChild(mode string, n int, limit time.Duration) (out string, rounds []int, code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -216,8 +218,9 @@ func TestMain(m *testing.M) {
 	os.Exit(sweepChild(mode, n))
 }
 
-// sweepChild maps an n-byte needle, sweeps for it under signals three
-// times and once more after, and returns the exit status for the parent.
+// sweepChild maps an n-byte needle, runs three rounds that each compare
+// under signals and then sweep for it, sweeps once more after, and returns
+// the exit status for the parent. The first round that fails ends it.
 // In childStall mode it stops this process while its sweep runs instead,
 // so the parent's deadline fires with Find in progress.
 func sweepChild(mode string, n int) int {
@@ -242,7 +245,7 @@ func sweepChild(mode string, n int) int {
 			_ = syscall.Kill(syscall.Getpid(), syscall.SIGSTOP)
 		}()
 		_, _ = Find(needle, home)
-		time.Sleep(time.Hour) // never exits on its own
+		time.Sleep(time.Hour) // outlasts the parent's deadline
 		return exitChildError
 	}
 
@@ -278,16 +281,16 @@ func sweepChild(mode string, n int) int {
 
 // sweepNeedleStart fixes up the first two bytes of a random needle. The
 // first is never zero: zero bytes fill most of a process, and each one
-// would send Find to a whole-needle compare. The second differs from the
+// would send Find to a byte-by-byte compare. The second differs from the
 // first, so memory dense with the first byte never matches the needle.
 func sweepNeedleStart(needle []byte) {
 	needle[0] = 1 + needle[0]%255
 	needle[1] = needle[0] ^ 1
 }
 
-// TestSweepUnderSignalsSendsTheMinimum holds the worker past the signal
-// window. A round counts only once the sweeping thread has taken at least
-// minSignals signals: a window that runs out first proves nothing.
+// TestSweepUnderSignalsSendsTheMinimum pins that each of the child's three
+// rounds counted at least minSignals signals: a round that spends its send
+// budget first proves nothing.
 func TestSweepUnderSignalsSendsTheMinimum(t *testing.T) {
 	// A 32-byte random needle: a short one can match unrelated memory and
 	// fail the round as residue rather than on its signal count.
@@ -310,8 +313,8 @@ func TestSweepUnderSignalsSendsTheMinimum(t *testing.T) {
 }
 
 func TestSignalRoundFailsAStarvedSender(t *testing.T) {
-	// A sender that lands only a few signals before the window closes: the
-	// round must fail rather than pass on the window alone.
+	// A sender that lands only a few signals and then fails: the round must
+	// fail on its send budget rather than pass with too few.
 	ctx, cancel := context.WithTimeout(context.Background(), controlDeadline)
 	defer cancel()
 	// The child stands in as one that counts every landed send.
@@ -349,8 +352,8 @@ func TestSignalRoundFailsAChildThatNeverCompares(t *testing.T) {
 	}
 }
 
-// A round ends on its send budget, not on the clock: a child that never
-// counts a signal fails after maxSends sends however long ctx still runs,
+// A round short of its signals ends on its send budget while ctx runs: a child
+// that never counts a signal fails after maxSends sends however long ctx has left,
 // so a slow runner sends as many signals as a fast one before the verdict.
 func TestSignalRoundEndsOnItsSendBudget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -368,11 +371,12 @@ func TestSignalRoundEndsOnItsSendBudget(t *testing.T) {
 	}
 }
 
-// While a send is in flight, between its sendBefore and its sendAfter or
-// sendIdle, the next read of a marked search keeps the compare window
-// open: seq stays and inside stays set, so the window outlasts the
+// While a send in flight holds the compare window, from its sendBefore to
+// its sendAfter or sendIdle, the next read of a marked search keeps the
+// window open: seq stays and inside stays set, so the window outlasts the
 // parent's round trip however slow the runner. Once the send is judged the
-// next read closes it, and a read at hi ends the search with no window.
+// next read closes it and opens another, and a read at hi ends the search
+// with no window.
 func TestMarkedReaderHoldsTheWindowWhileASendIsInFlight(t *testing.T) {
 	var st passState
 	r := markedReader{b: 0xa5, st: &st, flag: true, hi: denseSpan}
@@ -416,9 +420,9 @@ func TestSweepUnderSignalsFailsAPausedChild(t *testing.T) {
 
 // TestSweepUnderSignalsFailsSignalsOutsideCompares runs a child that keeps
 // comparing and runs the normal reader and counter, but never marks a
-// pass as comparing and sleeps between passes, where most signals land:
-// no signal is shown to have interrupted a comparison, so the round must
-// count none and fail.
+// pass as comparing. Signals land in its passes and in the short sleeps
+// between them, and none is shown to have interrupted a comparison, so the
+// round must count none and fail.
 func TestSweepUnderSignalsFailsSignalsOutsideCompares(t *testing.T) {
 	requireRunEvidence(t)
 	out, sent, _, err := runSweepChild(childOutside, 32, controlDeadline)
@@ -560,7 +564,7 @@ func TestWithUrgBlockedHoldsTheSignalPending(t *testing.T) {
 }
 
 // TestSweepNeedleNeverStartsWithZero: a needle that starts with a zero
-// byte sends Find's search to a whole-needle compare at every zero byte of
+// byte sends Find's search to a byte-by-byte compare at every zero byte of
 // the process, which under the race detector takes seconds per sweep and
 // ran the sweep child into its deadline.
 func TestSweepNeedleNeverStartsWithZero(t *testing.T) {
@@ -577,10 +581,11 @@ func TestSweepNeedleNeverStartsWithZero(t *testing.T) {
 }
 
 // TestSweepUnderSignalsBoundsAStalledSweep stalls the sweep past its
-// deadline. The sweep must fail within the bound, wherever it is stuck.
+// deadline. runSweepChild must return an error within five seconds of it.
 // Under the race detector the elapsed-time bound is not asserted: its
 // instrumentation stretches the child's start and exit by an unknown
-// factor. The deadline's error and the child's progress still are.
+// factor. That there is an error, and that the child reached its sweep,
+// still are.
 func TestSweepUnderSignalsBoundsAStalledSweep(t *testing.T) {
 	const limit = 2 * time.Second
 	start := time.Now()
@@ -627,7 +632,7 @@ func sweepRound(needle []byte, home uintptr, mode string) (hits []string, aborte
 		}
 	}
 	fmt.Printf("%s%d\n", roundTid, syscall.Gettid())
-	// Memory dense with the needle's first byte keeps the search on the whole-needle compare path.
+	// Memory dense with the needle's first byte sends the search to a byte-by-byte compare at every offset.
 	done := make(chan error, 1)
 	go readParent(&st, done)
 	var wide []byte // childClear's buffer
@@ -674,8 +679,8 @@ func sweepRound(needle []byte, home uintptr, mode string) (hits []string, aborte
 				return nil, false, err
 			}
 		case childOutside:
-			// The pass compares with the flag clear and the sleep after it
-			// takes most signals: none of them may count.
+			// The pass compares with the flag clear, so no signal may
+			// count, whether it lands in the pass or in the sleep after it.
 			if err := pass(false); err != nil {
 				return nil, false, err
 			}
@@ -697,9 +702,10 @@ func sweepRound(needle []byte, home uintptr, mode string) (hits []string, aborte
 }
 
 // passState is what the sweeping thread publishes about its compare
-// passes. seq is the pass it is in or last ran, raised before the pass
-// starts; inside is set only while that pass compares. hold is the seq of
-// the window a send in flight keeps open, 0 for none. verdict is the
+// windows, of which a pass has many (see markedReader). seq numbers the
+// window it is in or last left, raised before the window opens; inside is
+// set only while a window is open. hold is the seq of the window a send in
+// flight keeps open, 0 for none. verdict is the
 // parent's verdict byte, 0 until it arrives, or verdictFailed.
 type passState struct {
 	seq     atomic.Uint64
@@ -748,8 +754,8 @@ func readParent(st *passState, done chan<- error) {
 				open = st.inside.Load()
 				if open && held == 0 {
 					// Hold this window open for this send. A window that
-					// already holds a counted signal is not held again,
-					// so it closes and that signal reports.
+					// already has a signal waiting to count is not held
+					// again, so it closes and that signal reports.
 					st.hold.Store(at)
 					st.watch.Store(at)
 				}
@@ -775,7 +781,9 @@ func readParent(st *passState, done chan<- error) {
 	}
 }
 
-// signalRound sends SIGURG every signalInterval until the child reports minSignals, failing after maxSends.
+// signalRound calls send at most once every signalInterval until the child has
+// reported minSignals and signalPhase has passed since its first report. It
+// fails after maxSends sends short of minSignals, or when ctx ends.
 func signalRound(ctx context.Context, signaled func() int, send func() error) (count int, ok bool) {
 	tick := time.NewTicker(signalInterval)
 	defer tick.Stop()
@@ -834,8 +842,8 @@ func threadRun(pid, tid int) (state byte, ran uint64, err error) {
 
 // runEvidence polls thread tid of process pid for up to runWait and
 // returns its on-CPU time once the thread is running (state R) with more
-// than since nanoseconds on the CPU. A parked thread is never R and gains
-// nothing past the time its signal handler takes. When strict, a read
+// than since nanoseconds on the CPU. A parked thread is R, and gains time
+// on the CPU, only while it handles a signal. When strict, a read
 // that finds the thread not running ends the wait without evidence.
 func runEvidence(pid, tid int, since uint64, strict bool) (uint64, bool) {
 	deadline := time.Now().Add(runWait)
@@ -926,7 +934,7 @@ const (
 	// round needs up to 4*minSignals sends (the child reads its stdin only
 	// when the sweep is preempted), so the budget is twice that.
 	maxSends       = 8 * minSignals
-	signalPhase    = 50 * time.Millisecond  // of signals to the sweeping thread per round
+	signalPhase    = 50 * time.Millisecond  // the least a round goes on after its first counted signal
 	signalInterval = 200 * time.Microsecond // between signals to the sweeping thread
 	ackWait        = 250 * time.Millisecond // for the child to take the pass state at a sendBefore
 	searchSpan     = ^uintptr(0) >> 1       // a marked search's span: its reader ends it at hi
@@ -946,14 +954,14 @@ const (
 
 	sweepChildEnv     = "MEMSCAN_SWEEP_CHILD" // "<mode> <needle length>" for TestMain
 	roundTid          = "sweep thread "       // the child's line naming a round's sweeping thread
-	roundSignaled     = "sweep signaled "     // the child's count of compare passes a send landed in
+	roundSignaled     = "sweep signaled "     // the child's count of signals that landed in a compare window
 	roundAck          = "sweep ack "          // the child's count of sendBefore bytes it took the pass state at
 	sendBefore        = "b"                   // the parent's byte before each signal
 	sendAfter         = "k"                   // the parent's byte after each signal it saw land on a running thread
 	sendIdle          = "i"                   // the parent's byte after a signal it could not tie to a running thread
 	runWait           = 50 * time.Millisecond // for the run evidence around each signal
 	runPoll           = 100 * time.Microsecond
-	passSpan          = 200 * time.Millisecond // a compare pass lasts at least this
+	passSpan          = 200 * time.Millisecond // a compare pass lasts at least this, unless the verdict arrives first
 	verdictSweep      = "s"                    // the parent's byte: the signals landed, sweep now
 	verdictAbort      = "a"                    // the parent's byte: too few signals, give up
 	childSweep        = "sweep"                // three rounds under signals, then a check sweep
@@ -985,7 +993,8 @@ func (r firstByteReader) ReadAt(p []byte, _ int64) (int, error) {
 	return len(p), nil
 }
 
-// markedReader is a firstByteReader that opens a compare window after each full fill and closes it on the next read.
+// markedReader is a firstByteReader that, with flag set, opens a compare window after each full fill
+// and closes it on the next read, unless a send in flight holds it open.
 type markedReader struct {
 	b    byte
 	st   *passState

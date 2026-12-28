@@ -292,6 +292,19 @@ func TestSoftwareProvider_OpenableDoesNotGenerateARoot(t *testing.T) {
 			"so nothing it holds is unopenable", err)
 	}
 
+	// Sealing would generate the root, so the value is built by hand.
+	s, err := newEnvelopeSealer(WithKeyProtector(p))
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	v := &sealedValue{sealedState: &sealedState{
+		sealer: s, sealed: []byte("ciphertext"), blob: []byte("blob"), size: 1,
+		version: sealedVersionCurrent, params: s.params, sealedAtGen: sweepGeneration(),
+	}}
+	if err := v.Openable(); err != nil {
+		t.Errorf("Openable through a fresh provider = %v, want nil", err)
+	}
+
 	p.s.mu.Lock()
 	root := p.s.root
 	p.s.mu.Unlock()

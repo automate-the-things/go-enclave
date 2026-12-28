@@ -5,8 +5,11 @@
 
 ## Problem
 
-go-enclave will hold material in hardware enclaves: TEEs (Intel SGX), secure
-elements and TPMs. A confidential
+go-enclave holds bytes in protected memory, and hardware offers that in
+several forms ([scope](../SPEC.md#scope)). A TEE such as OP-TEE on Arm
+TrustZone, or Intel SGX, has memory the normal world cannot read. A secure
+element or a TPM holds keys that never leave it: the seam fits one, but this
+repository plans no such backend, because keys belong to go-xkms. A confidential
 VM (AMD SEV-SNP, Intel TDX) protects every page of the guest alike: its
 backends hold no material of their own and add the `Confiner` claim
 ([confidential-VM guest backends](#confidential-vm-guest-backends)), and its
@@ -156,9 +159,14 @@ its `ByteAccess`.
     shipped backends that implement `Confiner` are `backends/amdsev` and
     `backends/inteltdx`.
 
-[^tpm]: no TPM backend ships. The column says what one would provide. The
-    TPM support in this repository is a `KeyProtector` provider, the nested
-    module `backends/tpm` ([TPM provider](../sealing/architecture.md#tpm-provider)).
+[^tpm]: no secure-element or TPM backend ships, and none is planned here. The
+    column says what one would provide. The TPM support in this repository is a
+    `KeyProtector` provider, the nested module `backends/tpm`
+    ([TPM provider](../sealing/architecture.md#tpm-provider)).
+
+No backend in this repository provides `AEAD`, `crypto.Signer`,
+`crypto.Decrypter`, `Deriver` or `Attester`: they are declared for a backend
+outside it.
 
 Four backends ship beside the locked-memory default:
 
@@ -170,8 +178,8 @@ Four backends ship beside the locked-memory default:
   `backends/armtrustzone`) reaches a trusted application in OP-TEE. Its
   `Prober` ranks 2. Its handles are `ByteAccess` memory enclaves filled with
   random bytes from the secure world by its native `Random`. Its `*Backend`
-  is no `Importer`, so `OpenIn` and `WithBackend` refuse it with a
-  `*CapabilityError`. With a vault group, its `*VaultBackend` is an
+  is no `Importer`, so `OpenIn`, and `NewSealer` for a `ModeRootKey` sealer
+  given it by `WithBackend`, refuse it with a `*CapabilityError`. With a vault group, its `*VaultBackend` is an
   `Importer` too. Its key sealing is a separate `KeyProtector`.
 - The [amd-sev-snp backend](#amd-sev-snp) (the nested module
   `backends/amdsev`, named `"sev-snp"`) and the
@@ -206,6 +214,9 @@ the report-data size of TDX and SEV-SNP; a backend that cannot bind every byte
 refuses rather than truncating. Verification belongs to the format's verifier,
 outside this module, which never parses evidence. `Attester` does not embed
 `Backend`, so a value outside any backend can implement it too.
+
+**Planned:** `Attester` and `Evidence` are to be removed, and attestation moves
+to go-xkms ([removal](../SPEC.md#key-operation-api-removal)).
 
 ### A missing capability
 
@@ -301,7 +312,8 @@ mean nothing outside locked memory. A backend with a scarce resource budgets
 it in its own module, in its own unit.
 
 `Allocator` is the locked-memory backend: it implements `Backend`
-(name `"locked-memory"`) and `Importer`, so a budgeted locked memory is
+(name `"locked-memory"`) and `Importer`, and the value the constructors return
+is a `Prober` too. So a budgeted locked memory is
 injected like any other backend, `WithBackend(a)`. A memory enclave's
 `Backend()` then returns the admitting `Allocator`, or `DefaultBackend()` for an
 unbudgeted enclave. An `Allocator` is not registered: the registered
@@ -337,17 +349,21 @@ in [locked-memory-budget](../locked-memory-budget/architecture.md).
   The plaintext still never reaches the heap. A backend without `Importer` is
   a `*CapabilityError{Capability: CapabilityImport}` before anything is
   decrypted; a returned handle without `ByteAccess` is destroyed and refused
-  with `CapabilityBytes`.
+  with `CapabilityBytes`. If that handle's `Destroy` fails, the sealer keeps
+  the handle for its own `Destroy` to retry.
 - **The sealer's own keys.** `NewSealer(…, WithBackend(b))` chooses where a
   `ModeRootKey` sealer holds its wrapping key and KEKs (default: locked
   memory), importing each with `PurposeWrappingKey` and
   `AlgorithmAES256GCM`. A key handle that implements `AEAD` wraps inside the
-  device; one with only `ByteAccess` wraps in-process. `NewSealer` refuses a
-  `b` without `Importer` eagerly, but it cannot refuse one whose handles will
+  device; one with only `ByteAccess` wraps in-process. For such a sealer
+  `NewSealer` refuses a `b` without `Importer` eagerly (`DefaultBackend()` is
+  accepted and keeps the keys in locked memory), but it cannot refuse one whose handles will
   lack both: no handle exists at construction, and a `Backend` declares
   nothing about future handles. That check runs where each key is imported,
   when the sealer first unseals its root or creates a KEK, which destroys the
-  handle and fails with `*CapabilityError{Capability: CapabilityAEAD}`.
+  handle and fails with `*CapabilityError{Capability: CapabilityAEAD}`. In
+  `ModePerOperation` the provider holds every key: `b` need not be an
+  `Importer`, and only its `Confiner` claim is read.
 - **Seal from an enclave.** `Sealer.SealFrom(ctx, src Handle)` and
   `NewSealedFrom(ctx, src Handle)`, named to pair with `Seal` and `NewSealed`.
   `src` needs `ByteAccess` (else `CapabilityBytes`), is read under its own
@@ -359,8 +375,8 @@ in [locked-memory-budget](../locked-memory-budget/architecture.md).
   of a read-only slice. A
   `data` that is a view into a frozen enclave (passed from inside `WithBytes`)
   makes that wipe fault, and a fault on a protected page kills the process.
-  `Seal` first probes `data`: it writes each end back unchanged with
-  `debug.SetPanicOnFault` set, so a read-only page panics recoverably instead,
+  `Seal` first probes `data`: it writes one byte of each page `data` spans, and
+  its last byte, back unchanged with `debug.SetPanicOnFault` set, so a read-only page panics recoverably instead,
   and refuses it with `ErrSealSourceReadOnly`, wiping nothing, before any key
   is touched. Any read-only memory is caught, not only an enclave's. The
   remedy it names is `SealFrom`.
@@ -380,7 +396,11 @@ on, which is a sealing question.
 
 ### `WipeAll` and the shutdown sweep
 
-`WipeAll(ctx)` runs in two phases, inside the one sweep slot it already takes:
+One sweep runs at a time in a process. A `WipeAll` that finds another running
+waits for it as long as `ctx` allows (a nil `ctx` does not wait), and if it is
+never admitted it sweeps nothing and returns `ErrSweepInProgress` with the
+number of memory enclaves in the ledger. An admitted `WipeAll(ctx)` runs in two
+phases:
 
 1. **Locked memory**: every memory enclave in the ledger, an `Allocator`'s
    included. The built-in backend does not implement `Sweeper`, so it is never
@@ -398,7 +418,8 @@ waiting, everything not held is released even under a done or nil `ctx`, a
 nil `ctx` never waits and never panics, and a `ctx` ending mid-sweep is not an
 error. `WipeAll` passes `ctx` through unchanged, `nil` included, so every
 `Sweeper` handles a nil `ctx` itself ([backend.go](../../backend.go)). The
-count it returns is the sum of every held count.
+count it returns is the number of memory enclaves still in the ledger plus
+every backend's held count; a negative held count adds nothing.
 
 Backend failures extend the existing `*SweepError` with `Backends
 []BackendSweepFailure` (one entry per backend whose `Sweep` failed, in name
@@ -406,8 +427,9 @@ order) and `Unwrap() []error`; there is no second error type, so one
 `errors.As(err, &se)` covers the whole sweep. `Is` keeps matching
 `ErrEnclaveCorrupted` and `ErrReleasedWithoutWipe` from the counts; `Unwrap`
 makes each backend's own typed error reachable with `errors.Is` and
-`errors.As`. `WipeAll` returns a `*SweepError` when any of the three is
-non-zero, and `Error()` adds one line per failed backend, its name quoted. The
+`errors.As`. An admitted `WipeAll` returns a `*SweepError` when it found a
+corrupt enclave, one released without a wipe, or a failed backend, and
+nil otherwise, even with a non-zero count. `Error()` adds one line per failed backend, its name quoted. The
 sweep's own design is in [shutdown-sweep](../shutdown-sweep/architecture.md).
 
 `Sweep` releases what lives for the process: TEE memory, device sessions,
@@ -440,14 +462,17 @@ Three things close that exposure, and a backend can supply two of them:
 the opt-in strict mode, with `ErrKeyScheduleExposed` and the typed error
 `KeyScheduleExposedError`, whose `Name` is the key class: `"wrapping-key"` or
 `"dek"`. With the option, `NewSealer` refuses a configuration in which any key
-class's schedule would be exposed, naming the first such class. A class is
+class's schedule would be exposed. A class is
 covered when the build erases, the sealer's backend confines, or, for the
 wrapping key and the KEKs, their handles offload. DEKs are generated per value
 in the process, so only erasure or confinement covers them.
 
-A `ModeRootKey` sealer whose keys stay in this process's locked memory (no
-importing backend) is refused naming `"wrapping-key"`, the first class it
-finds exposed; every other configuration is refused naming `"dek"`.
+A `ModeRootKey` sealer with no importing backend (no `WithBackend`, or
+`DefaultBackend()`) is refused naming `"wrapping-key"`; every other
+configuration is refused naming `"dek"`. An `Allocator` and the
+linux-secretmem backend are importing backends, so a sealer over one is refused
+naming `"dek"` although its wrapping key is used in this process too: no handle
+exists yet to ask.
 
 **Offload alone never satisfies the option.** Offloading the wrapping key and
 KEKs still leaves every DEK's schedule in-process, so a sealer without
@@ -632,24 +657,25 @@ readable by the normal-world process and kernel like any memory enclave. The
 | `*Backend` | An `enclave.Backend`, `enclave.Prober` and `enclave.Sweeper` named `arm-trustzone`, rank 2. Its native API is `Random`, `KeyProtector`, `Vault`, `Sweep` and `Close`. |
 | `*VaultBackend` | The `*Backend` with its vault session open, from `Backend.Vault`, `Connector.Connect` or `enclave.As`. It adds `Import`, so it is an `enclave.Importer`. |
 | `Connector` | A value to register by name before connecting. Its `Options` are passed to `Connect`. Its `Connect` returns the `*VaultBackend` when the vault session is open and the `*Backend` otherwise, as an `enclave.Backend`. It is no `Prober`. |
-| handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. |
-| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. |
+| handles from `Random` | Memory enclaves (`ByteAccess`) whose `Backend()` is the `*Backend` that filled them. They stay writable: they do not implement `Freezer`. |
+| handles from `Import` | `ByteAccess` handles that hold only the vault item's handle and size. Their `Backend()` is the `*Backend`, not the `*VaultBackend` that imported them; `enclave.As` on it reaches the `*VaultBackend`. |
 | `*KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`, over the TA's SEAL and UNSEAL commands. |
 
 The backend implements `Prober`, so [`Detect`](../backend-detection/architecture.md)
 can select it. Rank 2 places it above secretmem (1) and locked memory (0):
 its random bytes come from the secure world, beyond the reach of this
 process's memory. `*Backend` is a `Sweeper`, but not an `Importer`,
-`Attester` or `Confiner`, so `OpenIn` and `WithBackend` refuse it with a
-`*CapabilityError` ([a missing capability](#a-missing-capability)).
+`Attester` or `Confiner`, so `OpenIn`, and `NewSealer` for a `ModeRootKey`
+sealer given it by `WithBackend`, refuse it with a `*CapabilityError` ([a missing capability](#a-missing-capability)).
 The `*VaultBackend` is an `Importer`.
 
 ### arm-trustzone data flow
 
 1. `Connect(endpoint)` opens the device (`/dev/tee0`), checks
    `TEE_IOC_VERSION` reports a GlobalPlatform TEE, opens a public-login session
-   with the TA by its UUID, and runs GET_INFO. A missing device, a missing TA,
-   a refused session or another interface version is a typed error, and
+   with the TA by its UUID, and runs GET_INFO. A missing or refusing device is
+   a `*DeviceError`, a missing TA or a refused session a `*SessionError`, and
+   an interface other than version 1 with flags 0 an `*InterfaceError`;
    everything opened so far is closed.
 2. `Probe(ctx)` runs GET_INFO again. `Detect` calls it.
 3. `Random(ctx, n)` refuses `n < 1` before the TA is called, allocates a
@@ -660,32 +686,40 @@ The `*VaultBackend` is an `Importer`.
    application answers `TEE_ERROR_CANCEL` or the ioctl fails. A cancel that
    arrives during the last chunk can come too late: if the trusted application
    finishes that chunk anyway, the handle is returned.
-4. Calls to the TA are serialized on the session. A caller waiting for the
+4. Calls are serialized on each session: the TA's and the vault's have a lock
+   each, so a vault call does not wait for `Random`. A caller waiting for a
    session leaves with its context's error as soon as the context ends. A
    `ctx` that ends during a call issues `TEE_IOC_CANCEL`, but the call returns
-   only when the trusted application answers, and a command that finished
-   anyway keeps its result. `Connect` and a vault handle's `WithBytes`,
-   `EqualTo` and `Destroy` take no context, so a caller cannot cancel them.
+   only when the ioctl does. It returns the context's error when the trusted
+   application answers `TEE_ERROR_CANCEL` or the ioctl fails; a command that
+   finished anyway keeps its result. `Connect` and a vault handle's
+   `WithBytes`, `EqualTo` and `Destroy` take no context, so a caller cannot
+   cancel them. `Destroy` waits out a read in flight on its item, then gives
+   its WIPE the 30 seconds of step 8; `Connect` and the reads have no limit.
 5. With `WithVaultGroup(gid)`, `Connect` first reads `/etc/group` and
    `/etc/passwd` and refuses with `*VaultGroupError` (`ErrVaultGroupRefused`)
    when any account other than the effective uid's is in the group, by the
-   member list of every group record with the gid or by primary gid; a group
-   with no members is accepted. A missing group or an unreadable database is a
-   refusal too. It then opens a second session, on the vault TA's UUID with
-   `GROUP` login as that gid, and checks the vault's GET_INFO pair. Without
-   the option no vault session opens, `*Backend` implements no `Import`
-   and `Backend.Vault` returns `ErrVaultGroupUnset`; with it,
-   `Backend.Vault` and `Connector.Connect` return the `*VaultBackend` that
-   imports.
+   member list of every group record with the gid or by primary gid. The
+   account is the first `/etc/passwd` record with the effective uid: a second
+   name for the same uid counts as another account. A group with no members is
+   accepted. A missing group or an unreadable database is a refusal too. It then opens the TA's session (step 1) and a second one, on
+   the vault TA's UUID with `GROUP` login as that gid, and checks the vault's
+   GET_INFO pair. The check does not ask whether the process itself is in the
+   group: the Linux TEE core does, and its refusal is a `*DeviceError`. Without
+   the option no vault session opens and `Backend.Vault` returns
+   `ErrVaultGroupUnset`; with it, `Backend.Vault` and `Connector.Connect`
+   return the `*VaultBackend` that imports. `*Backend` itself never has an
+   `Import`.
 6. `Import(ctx, material, opts...)` checks the options, the context and the
    length before any call, STOREs the item and wipes `material` on every
    return. Read-only `material` is the exception: it is refused with the root
    package's `ErrSourceReadOnly` and left as it was. Each `WithBytes` FETCHes
    the item into a locked buffer that is destroyed when the callback returns;
-   `Destroy` WIPEs it. An invalid option, or an AES-256-GCM key that is not 32
-   bytes, is the root package's `ErrInvalidImport`, an empty import its
-   `ErrEmptyEnclave`, a size above 4096 bytes `ErrVaultItemSize`, a full store
-   `ErrVaultFull` and an item the vault does not hold `ErrVaultItemUnknown`.
+   `Destroy` WIPEs it, and succeeds when the vault no longer holds it. An
+   invalid option, or an AES-256-GCM key that is not 32 bytes, is the root
+   package's `ErrInvalidImport`, an empty import its `ErrEmptyEnclave`, a size above 4096 bytes `ErrVaultItemSize` and a full
+   store `ErrVaultFull`. A read of an item the vault does not hold is
+   `ErrVaultItemUnknown`.
 7. `Sweep(ctx)` releases every live handle, vault items and `Random`
    handles. It waits for no lock: a handle a call in flight holds, or an item
    whose wipe finds the vault session busy or fails, counts as held. It runs
@@ -695,9 +729,10 @@ The `*VaultBackend` is an `Importer`.
    ends the sessions and closes the device. Each wipe has 30 seconds to get the
    vault session and finish; then it is cancelled. `Close` as a whole has no
    time limit: it waits for the trusted application to answer the cancel, and
-   for any call in flight. An item whose wipe fails stays in the vault, and
-   `Close` returns the failure. A second `Close` changes nothing; it and later
-   calls that reach a trusted application return `ErrBackendClosed`.
+   for any call in flight. An item whose wipe fails may stay in the vault, and
+   `Close` returns the failure. `Random` handles stay usable. A second
+   `Close` changes nothing; it and later calls that reach a trusted
+   application return `ErrBackendClosed`.
 
 ### arm-trustzone trust boundary
 
@@ -708,15 +743,18 @@ before it writes that buffer is the TA's to wipe. On the go-enclave side:
 - **Registered memory.** Where the driver claims `TEE_GEN_CAP_REG_MEM` and
   accepts the handle's own locked, guarded pages through
   `TEE_IOC_SHM_REGISTER`, the TA writes into them. There is no copy, and
-  the handle's own zeroization on `Destroy` wipes the bytes. Each buffer whose
-  address is passed to the driver is pinned (`runtime.Pinner`) until the
-  driver releases it.
+  the handle's own zeroization on `Destroy` wipes the bytes. A registered
+  buffer is pinned (`runtime.Pinner`) until its registration is closed.
 - **Driver shared memory.** Otherwise, when the driver does not claim the
   capability or refuses to register the pages (secretmem pages, for one,
   cannot be pinned), the backend allocates driver shared memory
   (`TEE_IOC_SHM_ALLOC`, `mmap`), copies each chunk into the handle, and
   zeroes the shared buffer after each copy and before `munmap`, on every path,
   an error or a cancelled `ctx` included.
+
+A vault item (STORE and FETCH) and the key UNSEAL writes take the same two
+routes. The key SEAL reads always crosses driver shared memory, which is
+zeroed before `munmap`.
 
 `Random` keeps nothing in the secure world. The bytes leave it as soon as
 they are produced, and the handle in the normal world is their only holder.
@@ -727,11 +765,12 @@ vault session logs in with `GROUP` on a dedicated group whose only member is
 the service account of the process that holds the backend. Every process in
 that group, which is every process of that service account, can list and
 fetch the group's items: the vault does not tell one process from another
-inside the account. The connect-time group check keeps any other account
-out of the group; it does not keep another process of the same account out.
-It reads the local files `/etc/group` and `/etc/passwd` only: a member that
-an NSS source such as LDAP or sssd adds is not seen, so the vault group and
-the service account belong in the local files.
+inside the account. The group check refuses a group that holds any other
+account when `Connect` runs; it does not see an account added later, and it
+does not keep another process of the same account out. It reads the local
+files `/etc/group` and `/etc/passwd` only: a member that an NSS source such as
+LDAP or sssd adds is not seen, so the vault group and the service account
+belong in the local files.
 Application-bound login (`APPLICATION` and its variants), which binds the
 items to one executable, is the intended end state once the Linux TEE core
 computes a client identity for it; today the core refuses those logins with
@@ -740,7 +779,9 @@ computes a client identity for it; today the core refuses those logins with
 A blob the `KeyProtector` seals opens only on the device and TA that sealed
 it. The `KeyProtector` meets the
 [provider contract](../sealing/engineering.md#provider-contract); how it does
-is in [engineering](engineering.md#the-arm-trustzone-keyprotector).
+is in [engineering](engineering.md#the-arm-trustzone-keyprotector). The pinned
+fixture's TA has no SEAL or UNSEAL, so its conformance has run only against the
+fake TEE.
 
 ### arm-trustzone vault storage
 
@@ -767,7 +808,7 @@ The published interface settles:
 |---|---|
 | UUID | A TA of its own, `5d6a0cd6-896f-4bf2-853c-320dfd1fd741`, beside the TA that serves `Random` and SEAL |
 | Logins | A session opens only with `GROUP`, `APPLICATION`, `USER_APPLICATION` or `GROUP_APPLICATION` (`tfw_vault_ta.h` lines 17 to 19 and 56 to 59); `PUBLIC` and `USER` answer `TEE_ERROR_ACCESS_DENIED`. The Linux TEE user API defines all six as the login classes a client passes in `clnt_login` ([`linux-uapi-tee.h`](../reference/linux-uapi-tee.h) lines 187 to 192 and 248) and withholds from user space only the range `0x80000000` to `0xBFFFFFFF` (lines 194 to 196): the header does not refuse the application logins. The Linux TEE core refuses the three application logins with `EINVAL` ([trust boundary](#arm-trustzone-trust-boundary)). So the vault's trust boundary is that identity (`tfw_vault_ta.h` lines 20 and 21): every client OP-TEE reports with the same login and UUID opens the vault as the same identity and reaches the same items |
-| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build |
+| Commands | `GET_INFO`, `STORE`, `FETCH`, `WIPE`, `LIST`; `MAINT_STATS` and `MAINT_WIPE_ALL` for the one maintenance identity fixed at the TA's build. go-enclave calls the first four |
 | Parameters | `STORE` takes the bytes and answers a handle; `FETCH` takes the handle and fills a buffer the client allocates (a short one answers `TEE_ERROR_SHORT_BUFFER` with the size); `WIPE` takes the handle. The TA names an item: a handle is 16 random bytes from the TA, never a counter, and the caller gives none |
 | Limits | An item is 1 to 4096 bytes (outside: `TEE_ERROR_BAD_PARAMETERS`); how many fit is the TA's heap, set at its build, not a count; a store that does not fit answers `TEE_ERROR_OUT_OF_MEMORY` and keeps nothing |
 | Version and flags | `GET_INFO` answers interface version 1 and flags 0, the same pair as the other TA: the UUID, not the pair, tells the two apart |
@@ -871,8 +912,8 @@ go-enclave's toolchain image. The `ghcr-optee-fixture` workflow publishes that
 image, built from the trusted-firmware release, and go-enclave pins it by
 digest. The fixture's host packages belong to the fixture; copying them into
 the toolchain image would grow every other job's image and drift from the
-pin. A local run without `OPTEE_FIXTURE_IMAGE` builds the stack on the host
-instead, which fetches and builds several GB on its first run.
+pin. A local run with `OPTEE_FIXTURE_IMAGE` set empty builds the stack on the
+host instead, which fetches and builds several GB on its first run.
 
 ### What arm-trustzone does not do
 
@@ -887,6 +928,9 @@ instead, which fetches and builds several GB on its first run.
 - Bind vault items to one executable or one process: under `GROUP` login
   every process of the service account reaches them, until the Linux TEE
   core accepts the application logins ([trust boundary](#arm-trustzone-trust-boundary)).
+- Find items an earlier process left: the backend does not call `LIST`, so an
+  item whose process ended without `Destroy`, `Sweep` or `Close` stays until
+  `MAINT_WIPE_ALL`, a reboot or the end of the TA instance.
 - Reach vault items from `enclave.WipeAll` through a registered `Connector`,
   which is no `Sweeper`: `WipeAll` sweeps a registered `*Backend` or
   `*VaultBackend`, and otherwise `Sweep` or `Close` wipes them.
@@ -925,14 +969,19 @@ Virtualization with Secure Nested Paging) guest, SPEC row
 [confiner-sev-snp](../SPEC.md#features). The module `backends/amdsev` is
 canonical: where it and this section disagree, this section is fixed to match
 it. An SNP guest encrypts every private page with a key the host never holds,
-and the Reverse Map Table refuses host writes, remaps and replays.
+and the Reverse Map Table refuses host writes, remaps and replays. Its hardware
+suite, `backends/amdsev/integration`, has two CI jobs, each off while no host
+is registered for it. `amd-sev` runs the refusals and the host scan for SEV and
+SEV-ES guests. `amd-sev-snp` runs `backendtest` and the host scan for an SNP
+guest; until it has a host, `backendtest` inside an SNP guest is unproven
+([running the suite](engineering.md#running-the-amd-sev-snp-suite)).
 
 **Scope.**
 
 - **In:** detecting, from userspace, that the process runs in an SEV-SNP
-  guest; the backend seam and `Confiner`; handles that are the root module's
-  locked-memory enclaves; `backendtest` inside an SNP guest; proof that the
-  host cannot find the material.
+  guest whose policy forbids debugging; the backend seam and `Confiner`;
+  handles that are the root module's locked-memory enclaves; `backendtest`
+  inside an SNP guest; proof that the host cannot find the material.
 - **Out:** attestation of the guest (SNP attestation reports, certificate
   chains, verification) and hardware key protectors (the SNP derived key).
   Both belong to go-xkms ([SPEC scope](../SPEC.md#scope)). The backend
@@ -961,11 +1010,12 @@ and the Reverse Map Table refuses host writes, remaps and replays.
   answer is fixed for the backend's life and never blocks, as `Confiner`
   requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
-  allocator `New` was given returns; the backend makes handles only through
-  `Import`. SNP adds nothing per handle inside the guest: the guest kernel and
-  guest root read the process's memory as they would outside a confidential
-  VM. What the backend adds is the claim, which a caller can require with
-  a type assertion to `enclave.Confiner`.
+  allocator `New` was given returns, each wrapped so that its `Backend()` is
+  this backend; the backend makes handles only through `Import`. SNP adds
+  nothing per handle inside the guest: the guest kernel and guest root read the
+  process's memory as they would outside a confidential VM. What the backend
+  adds is the claim, which a caller can require with a type assertion to
+  `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no SNP guest interface exists, and `New` refuses as it
@@ -1053,11 +1103,12 @@ waits for a host with Intel TDX, and until then the unit tests run.
   cannot debug, whose private memory holds the whole process. The answer is
   fixed for the backend's life and never blocks, as `Confiner` requires.
 - **Handles are the root's locked-memory enclaves** that the `Import` of the
-  allocator `New` was given returns; the backend makes handles only through
-  `Import`. TDX adds nothing per handle inside the TD: the guest kernel and
-  guest root read the process's memory as they would outside a confidential
-  VM. What the backend adds is the claim, which a caller can require with
-  a type assertion to `enclave.Confiner`.
+  allocator `New` was given returns, each wrapped so that its `Backend()` is
+  this backend; the backend makes handles only through `Import`. TDX adds
+  nothing per handle inside the TD: the guest kernel and guest root read the
+  process's memory as they would outside a confidential VM. What the backend
+  adds is the claim, which a caller can require with a type assertion to
+  `enclave.Confiner`.
 - **Linux only.** On any other OS a stub compiles whose `New` returns a typed
   error, so a cross-platform `main` that links the module builds everywhere.
   On Linux off amd64 no TDX guest device exists, and `New` refuses as it does
@@ -1207,8 +1258,13 @@ func (b *Backend) ConfinesProcess() bool { return true }
 // inside the TD. A locked-memory handle has ByteAccess, which meets every
 // purpose's contract, so any valid spec is accepted; an AES-256-GCM key
 // that is not 32 bytes is refused, as every Importer refuses a length the
-// algorithm does not take.
+// algorithm does not take. Memory this process cannot write, such as a frozen
+// enclave's view, is refused first: wiping it would fault. readOnly probes it
+// as the one in backends/armtrustzone does.
 func (b *Backend) Import(ctx context.Context, material []byte, opts ...enclave.ImportOption) (enclave.Handle, error) {
+	if readOnly(material) {
+		return nil, enclave.ErrSourceReadOnly
+	}
 	spec, err := enclave.NewImportSpec(opts...)
 	if err != nil {
 		enclave.Wipe(material)

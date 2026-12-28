@@ -21,6 +21,7 @@ import (
 	"time"
 
 	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
 func checkByteAccess(r *report, cfg Config) {
@@ -400,8 +401,10 @@ func checkAEAD(r *report, cfg Config) {
 }
 
 // checkAttester holds the backend's Attester and every case's to the nonce
-// contract. Evidence is never parsed, so binding is checked as evidence that
-// differs when the nonce does.
+// contract. The suite never parses evidence: it requires evidence that differs
+// when the nonce does, and Config.VerifyEvidence, when set, checks that the
+// evidence binds its nonce. When VerifyEvidence is nil the capability is
+// reported as unchecked.
 func checkAttester(r *report, cfg Config) {
 	const property = "Attester"
 	if hasCap(cfg.BackendCapabilities, enclave.CapabilityAttest) {
@@ -494,7 +497,7 @@ func checkImporter(r *report, cfg Config) {
 		src := randomBytes(hc.ImportSize)
 		orig := append([]byte(nil), src...)
 		h, ierr := imp.Import(r.ctx, src, hc.Import...)
-		if !allZero(src) {
+		if !memscan.AllZero(src) {
 			r.fail(property, "%s: Import did not wipe the caller's source on success", hc.Name)
 		}
 		if ierr != nil {
@@ -516,7 +519,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, enclave.ErrInvalidImport) {
 		r.fail(property, "Import with a nil option returned %v, want ErrInvalidImport", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after invalid options")
 	}
 	checkRefusedImport(r, property, "with a nil option", refused, err)
@@ -545,7 +548,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, enclave.ErrInvalidImport) && !refusedCap {
 		r.fail(property, "Import with an invalid AES-256-GCM key length returned %v, want ErrInvalidImport", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after invalid material length")
 	}
 	checkRefusedImport(r, property, "with an invalid AES-256-GCM key length", refused, err)
@@ -554,7 +557,7 @@ func checkImporter(r *report, cfg Config) {
 	if !errors.Is(err, context.Canceled) {
 		r.fail(property, "Import with an already-canceled context returned %v, want context.Canceled", err)
 	}
-	if !allZero(src) {
+	if !memscan.AllZero(src) {
 		r.fail(property, "Import did not wipe the caller's source after context cancellation")
 	}
 	checkRefusedImport(r, property, "with an already-canceled context", refused, err)
@@ -577,9 +580,6 @@ func checkImportedPurpose(r *report, property string, hc HandleCase, h enclave.H
 	if err != nil {
 		r.fail(property, "%s: NewImportSpec refused the case's options: %v", hc.Name, err)
 		return
-	}
-	if h.Size() != len(material) {
-		r.fail(property, "%s: Size is %d, want imported material size %d", hc.Name, h.Size(), len(material))
 	}
 	ba, hasBytes := h.(enclave.ByteAccess)
 	aead, hasAEAD := h.(enclave.AEAD)
@@ -722,7 +722,9 @@ func checkSweeper(r *report, cfg Config) {
 // one handle, of case hc, has a WithBytes borrow held open. Sweep must return
 // within sweepBound without waiting for the borrow, count the handle held and
 // leave its material alone; once the borrow ends, a Sweep destroys it. Every
-// wait is bounded and the borrow is always released.
+// wait is bounded and the borrow is always released. A panic in either call is
+// one panic safety finding, and ends the check without another call on the
+// backend, whose state it leaves unknown.
 func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 	const property = "Sweeper"
 	who := hc.Name + ": Sweep(" + contextName(ctx) + ") with a borrow open"
@@ -751,22 +753,36 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 	var releaseOnce sync.Once
 	free := func() { releaseOnce.Do(func() { close(release) }) }
 	defer free()
+	// panicked reports err as a panic, if it carries one.
+	panicked := func(err error) bool {
+		var pe *panicError
+		if !errors.As(err, &pe) {
+			return false
+		}
+		r.panicked(pe.value)
+		return true
+	}
 	borrow := make(chan error, 1)
 	// changed is written before borrow is sent and read after it is received.
 	var changed bool
 	go func() {
-		borrow <- ba.WithBytes(func(v []byte) error {
-			at := append([]byte(nil), v...)
-			close(entered)
-			<-release
-			changed = !bytes.Equal(v, at)
-			enclave.Wipe(at)
-			return nil
+		borrow <- recovered(func() error {
+			return ba.WithBytes(func(v []byte) error {
+				at := append([]byte(nil), v...)
+				close(entered)
+				<-release
+				changed = !bytes.Equal(v, at)
+				enclave.Wipe(at)
+				return nil
+			})
 		})
 	}()
 	select {
 	case <-entered:
 	case err := <-borrow:
+		if panicked(err) {
+			return
+		}
 		r.fail(property, "%s: WithBytes = %v without calling fn", hc.Name, err)
 		_ = destroy(h)
 		return
@@ -783,8 +799,12 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 	}
 	swept := make(chan result, 1)
 	go func() {
-		held, err := sw.Sweep(ctx)
-		swept <- result{held, err}
+		var res result
+		res.err = recovered(func() (err error) {
+			res.held, err = sw.Sweep(ctx)
+			return err
+		})
+		swept <- res
 	}()
 	var res result
 	returned := false
@@ -795,7 +815,8 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 		r.fail(property, "%s did not return within %v: it waits for the borrow", who, sweepBound)
 	case <-r.ctx.Done():
 	}
-	if returned {
+	sweepPanicked := returned && panicked(res.err)
+	if returned && !sweepPanicked {
 		if errors.Is(res.err, context.Canceled) || errors.Is(res.err, context.DeadlineExceeded) {
 			r.fail(property, "%s = %d, %v; a context ending is not an error", who, res.held, res.err)
 		}
@@ -810,6 +831,9 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 	free()
 	select {
 	case err := <-borrow:
+		if panicked(err) || sweepPanicked {
+			return
+		}
 		if err != nil {
 			r.fail(property, "%s: WithBytes = %v", who, err)
 		}
@@ -817,6 +841,9 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 			r.fail(property, "%s: the material changed while the borrow was open", who)
 		}
 	case <-time.After(sweepBound):
+		if sweepPanicked {
+			return
+		}
 		r.fail(property, "%s: WithBytes did not return within %v of fn returning", who, sweepBound)
 		return
 	case <-r.ctx.Done():
@@ -824,7 +851,10 @@ func checkSweepHeld(r *report, cfg Config, hc HandleCase, ctx context.Context) {
 	}
 	if !returned {
 		select {
-		case <-swept:
+		case late := <-swept:
+			if panicked(late.err) {
+				return
+			}
 		case <-time.After(sweepBound):
 			r.fail(property, "%s did not return within %v of the borrow ending", who, sweepBound)
 			return

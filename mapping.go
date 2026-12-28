@@ -73,16 +73,18 @@ func lockedSize(n int64) (int64, bool) {
 //	| preguard | canary … data | postguard |
 //	|<- page ->|<-- innerLen ->|<- page  ->|
 type mapping struct {
-	// memory is the whole allocation. Every other field is a sub-slice of it.
+	// memory is the whole allocation. Every other slice is a sub-slice of it.
 	memory []byte
 	// data is the caller-visible region.
 	data []byte
-	// inner is the mlock'd region: canary plus data, a whole number of pages.
+	// inner is the locked region: canary plus data, a whole number of pages.
 	inner []byte
-	// preguard and postguard are the inaccessible pages either side of inner.
+	// preguard and postguard are the pages either side of inner, inaccessible
+	// from the end of construction until release.
 	preguard  []byte
 	postguard []byte
-	// canary is the slack ahead of data, verified on release.
+	// canary is the slack ahead of data, verified on release. It is empty when
+	// data fills whole pages.
 	canary []byte
 	// mutable records whether inner is writable.
 	mutable bool
@@ -100,12 +102,15 @@ type mapping struct {
 	// does a secretmem mapping. Such pages are never munlock'd, so unlocked
 	// is true, yet they still count against RLIMIT_MEMLOCK until unmapped.
 	kernelLocked bool
-	// abandoned marks an empty mapping a failed construction gave up.
+	// abandoned marks a mapping a failed construction gave up. No caller holds
+	// it, so a refused munlock does not stop its munmap.
 	abandoned bool
 }
 
 // newMapping maps, locks and guards a zeroed, mutable region for size bytes.
-// Every failure returns a LockedMemoryError and rolls back what it took.
+// It returns ErrInvalidSize for a size that cannot be mapped. Any later failure
+// matches ErrLockedMemoryUnavailable and rolls back what it took; pages the
+// rollback could not unmap travel in the error as a pagesHeldError.
 func newMapping(size int) (*mapping, error) {
 	innerLen, ok := lockedSize(int64(size))
 	if !ok {
@@ -239,7 +244,8 @@ func (m *mapping) freeze() error {
 	return nil
 }
 
-// wipeAndVerify zeroes the mapping, then checks the canary and guards, at most once.
+// wipeAndVerify zeroes the data, checks the canary and guards, then zeroes the
+// whole mapping. Once that has completed, a repeat call only reports its verdict.
 func (m *mapping) wipeAndVerify() error {
 	if m.verified {
 		if m.corrupted {
@@ -283,7 +289,8 @@ func (m *mapping) wipeAndVerify() error {
 	return nil
 }
 
-// release wipes and verifies, munlocks and munmaps; a refused munlock or munmap keeps the mapping for a retry.
+// release wipes and verifies, munlocks and munmaps. A refused munmap keeps the
+// mapping for a retry, and so does a refused munlock unless it is abandoned.
 func (m *mapping) release() error {
 	// Step 1. Corruption falls through and is reported once the pages are
 	// gone; any other error is the refused mprotect.

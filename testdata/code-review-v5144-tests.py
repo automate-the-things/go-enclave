@@ -438,12 +438,13 @@ def section_d(src):
     code = run_script(scope_step)
     cenv = dict(env, HEAD_REF="dependabot/go_modules/x-1.2.3")
     for what, files, author, want_deps, want_code in (
-            # v5.21.0 (ruling 2029 (a)): manifests, locks and workflows are not code; the update is still deps=true.
-            ("dependabot, go.mod and go.sum", DEPS_OK, BOT, "true", "false"),
+            # CUSTOMIZE: manifests, locks and workflows are code under this repository's NON_CODE_PATHS; the update is
+            # still deps=true.
+            ("dependabot, go.mod and go.sum", DEPS_OK, BOT, "true", "true"),
             ("dependabot, package files and a uses: bump", [f("package.json"), f(".github/workflows/ci.yml", BUMP)],
-             BOT, "true", "false"),
+             BOT, "true", "true"),
             ("dependabot, go.mod and main.go", DEPS_OK + [f("main.go")], BOT, "false", "true"),
-            ("a factory App, only go.mod", [f("go.mod")], "o-agent[bot]", "false", "false")):
+            ("a factory App, only go.mod", [f("go.mod")], "o-agent[bot]", "false", "true")):
         routes = [["/pulls/7/files?*&page=1", 200, json.dumps(files)], files_route([])] + commits_routes(ONE) + [
                   ["/pulls/7", 200, json.dumps(live_pr(author))]]
         rc, out, reqs, o = run_fake(code, routes, cenv)
@@ -523,10 +524,10 @@ def section_d(src):
         rc, out = gate(script, [f(".github/workflows/ci.yml", RUN_LINE)])
         check(rc == 3 and "dependency update" not in out,
               f"D5 {name} gate: dependabot, a workflow `run:` change, no approval: not exempt, fails (rc={rc})")
-        # v5.21.0 (ruling 2029 (a), (b)): go.mod is not code, so a trusted author's head passes on a green CI Gate.
+        # CUSTOMIZE: go.mod is code under this repository's NON_CODE_PATHS, so a trusted author's head needs an approval.
         rc, out = gate(script, [f("go.mod")], author="o-agent[bot]")
-        check(rc == 0 and "dependency update" not in out and "are not code (ruling 2029" in out,
-              f"D5 {name} gate: a factory App with only go.mod, no approval: not code, passes on a green CI Gate (rc={rc})")
+        check(rc == 3 and "dependency update" not in out and "are not code (ruling 2029" not in out,
+              f"D5 {name} gate: a trusted App with only go.mod, no approval: code, fails at the verdict (rc={rc})")
         rc, out = gate(script, [f("go.mod")], commits=[cm(), cm("o-agent[bot]")])
         check(rc == 3 and "dependency update" not in out,
               f"D5 {name} gate: an agent's commit on the Dependabot branch, only go.mod: not exempt, fails (rc={rc})")

@@ -190,4 +190,14 @@ func TestSweepError_BackendFailures(t *testing.T) {
 	if !errors.Is(se, ErrReleasedWithoutWipe) || errors.Is(se, ErrEnclaveCorrupted) {
 		t.Error("the counts no longer decide the locked-memory sentinels")
 	}
+
+	// Both count lines come before the backend lines.
+	se.Corrupt = 1
+	lines = strings.Split(se.Error(), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("Error() with both counts has %d lines, want 4: %q", len(lines), se.Error())
+	}
+	if !strings.HasSuffix(lines[0], ErrEnclaveCorrupted.Error()) || !strings.HasSuffix(lines[1], ErrReleasedWithoutWipe.Error()) {
+		t.Errorf("first two lines = %q, want the Corrupt line and the Unwiped line", lines[:2])
+	}
 }

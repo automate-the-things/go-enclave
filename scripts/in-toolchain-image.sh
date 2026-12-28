@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# in-toolchain-image.sh <image> <command...>: run a command in the toolchain image against a copy of the checkout, with the job slot's CPU and memory bounds and named cache volumes.
+# in-toolchain-image.sh <image> <command...>: run a command in the toolchain image against a copy of the checkout, with the job slot's CPU and memory bounds and, unless CI_CACHE=off, named cache volumes or the directories under CI_GO_CACHE_DIR.
 set -euo pipefail
-# Every script shares scripts/lib.sh.
+# The helpers most scripts share.
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
 
@@ -142,7 +142,7 @@ if [ "$network" = bridge ]; then
   # A bridge stage gets a per-run GOPATH on the tmpfs and DEVCACHE_GOPROXY, when set, before the public proxy, with no direct entry.
   args+=(--env "GOPROXY=${DEVCACHE_GOPROXY:+$DEVCACHE_GOPROXY|}https://proxy.golang.org" --env "GOMODCACHE=$modcache"
     --env GOPATH=/tmp/gopath)
-  # The runner's Trivy database repositories travel with the stage.
+  # GOPRIVATE, the runner's git settings and its Trivy database repositories travel with the stage.
   for v in GOPRIVATE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 \
     TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
     if [ -n "${!v:-}" ]; then args+=(--env "$v"); fi

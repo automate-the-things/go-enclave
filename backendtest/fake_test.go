@@ -42,6 +42,11 @@ type faults struct {
 	// sweepHidesHeld makes Sweep leave a handle with a borrow open alive
 	// but report it released: Sweep returns at once with 0 held.
 	sweepHidesHeld bool
+	// panicSweepHeld makes Sweep panic when a handle has a borrow open.
+	panicSweepHeld bool
+	// panicSweptBorrow makes WithBytes panic as its borrow ends, once a Sweep
+	// has found a borrow open.
+	panicSweptBorrow bool
 	// sweepReportsEnded makes Sweep under an ended context return the
 	// context's error, as if its ending were a failure.
 	sweepReportsEnded bool
@@ -228,7 +233,8 @@ func edit(cfg Config, fn func(*Config)) Config {
 
 type fakeBackend struct {
 	faults
-	// self is the backend handles report: the fake, or the wrapper hiding Sweep.
+	// self is the backend handles report: the fake itself, or the wrapper
+	// around it that the factory returned.
 	self enclave.Backend
 
 	mu       sync.Mutex
@@ -244,6 +250,9 @@ type fakeBackend struct {
 	// destroying is set by a Destroy called with a borrow open, for
 	// sizeRacesDestroy and freezeRacesDestroy.
 	destroying atomic.Bool
+	// sweptBorrowed is set by a Sweep that found a borrow open, for
+	// panicSweptBorrow.
+	sweptBorrowed atomic.Bool
 	// refused holds the memory of each handle whose Destroy was refused,
 	// for destroyRefusedOnce.
 	refused sync.Map
@@ -397,6 +406,12 @@ func (f *fakeBackend) Sweep(ctx context.Context) (int, error) {
 	f.sweeps++
 	again := f.sweeps > 1
 	f.mu.Unlock()
+	if slices.ContainsFunc(handles, isBorrowed) {
+		if f.panicSweepHeld {
+			panic("fake: Sweep with a borrow open")
+		}
+		f.sweptBorrowed.Store(true)
+	}
 	if f.sweepTwiceHeld && again {
 		return 1, nil
 	}
@@ -743,6 +758,9 @@ func (h *memHandle) WithBytes(fn func([]byte) error) error {
 		return h.mem.WithBytes(func(b []byte) error { return fn(make([]byte, len(b))) })
 	}
 	err := h.mem.WithBytes(fn)
+	if h.backend.panicSweptBorrow && h.backend.sweptBorrowed.Load() {
+		panic("fake: WithBytes after a Sweep with the borrow open")
+	}
 	if h.gone() {
 		// The racingDestroyReturnsEarly wipe, once a borrow exits.
 		_ = h.mem.Destroy()

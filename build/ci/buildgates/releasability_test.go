@@ -15,7 +15,10 @@ import (
 	"testing"
 )
 
-// Releasability gate: no tracked file may name private addresses, hosts or home paths; waive a line with `lab-string-ok: <reason>`.
+// Releasability gate: no tracked text file may hold a 192.168/16 address or
+// match a site rule (addresses, hosts, owner paths; see patternsEnv), and no
+// internal file (internalFileRules) may be tracked. `lab-string-ok: <reason>`
+// waives a content finding on its line and the next.
 
 // leakClass says what a finding leaks.
 type leakClass string
@@ -133,7 +136,8 @@ func contentRules(path string) ([]leakPattern, error) {
 }
 
 // internalFileRule marks a tracked path that must not be published at all. A
-// rule matches the path's basename, or, for a directory, any path component.
+// rule matches the path's basename, or, for a directory, any path
+// component before the basename.
 type internalFileRule struct {
 	name string
 	dir  bool
@@ -159,8 +163,8 @@ type leakFinding struct {
 	guidance string
 }
 
-// String renders a finding in the file:line: form editors can jump to. The
-// matched text is never rendered, so a secret class cannot leak into a log.
+// String renders a finding in the file:line: form editors can jump to. It
+// leaves out match, so the value a content rule matched stays out of the log.
 func (f leakFinding) String() string {
 	return fmt.Sprintf("%s:%d: [%s] -- %s", f.path, f.line, f.class, f.guidance)
 }
@@ -170,7 +174,7 @@ func (f leakFinding) String() string {
 const binarySniff = 8000
 
 // Discovery floor: an empty listing would report a clean tree. The floor sits
-// well below the current count (~70) so deleting files is not a failure; the
+// far below the current count (over 600) so deleting files is not a failure; the
 // anchors prove the listing is this repository's.
 const minTrackedFiles = 40
 
@@ -294,8 +298,8 @@ func TestReleasability_PlantedValuesAreCaught(t *testing.T) {
 	}
 }
 
-// TestReleasability_DocumentationValuesPass pins that the documentation values
-// the gate recommends do not fire.
+// TestLeakFindingStringOmitsMatch pins that a rendered finding leaves out the
+// matched text.
 func TestLeakFindingStringOmitsMatch(t *testing.T) {
 	const secret = "fake-secret-7f3a9c1e"
 	f := leakFinding{
@@ -315,6 +319,8 @@ func TestLeakFindingStringOmitsMatch(t *testing.T) {
 	}
 }
 
+// TestReleasability_DocumentationValuesPass pins that the documentation values
+// the gate recommends do not fire.
 func TestReleasability_DocumentationValuesPass(t *testing.T) {
 	rules := siteRules(t)
 	clean := []string{
@@ -678,8 +684,8 @@ func trackedFiles(root string) ([]string, error) {
 
 // scanTree applies the file rules and the content rules to the named files, read relative to root. A
 // tracked file missing from the working tree (a deletion in progress) and a
-// binary file are skipped; a symlink is judged by its target text, since that
-// text is what git stores and publishes.
+// binary file get the file rules only; a symlink is judged by its target text,
+// since that text is what git stores and publishes.
 func scanTree(root string, files []string, rules []leakPattern) ([]leakFinding, error) {
 	var findings []leakFinding
 	for _, name := range files {

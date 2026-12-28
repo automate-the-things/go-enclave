@@ -36,10 +36,12 @@ func madviseRegion(b []byte, advice int) error {
 
 // excludeFromCoreDump marks b so the kernel omits it from any core dump,
 // independently of RLIMIT_CORE, which does not bind a core_pattern pipe. It is
-// the verified step: a failure fails the allocation.
+// the verified step: a failure fails the allocation. On OpenBSD it makes no
+// call, since sysMap already mapped b with MAP_CONCEAL.
 func excludeFromCoreDump(b []byte) error { return madviseRegion(b, coreDumpAdvice) }
 
-// excludeFromFork keeps b out of any child created by fork(2): the child has
-// no mapping at that address, so a read there faults rather than seeing zeros
-// (MADV_WIPEONFORK). A refusal is reported.
+// excludeFromFork, on Linux, keeps b out of any child created by fork(2): the
+// child has no mapping at that address, so a read there faults rather than
+// seeing zeros (MADV_WIPEONFORK). A refusal is reported. The BSDs here have no
+// fork advice: it makes no call, and a forked child inherits the pages.
 func excludeFromFork(b []byte) error { return madviseRegion(b, forkAdvice) }

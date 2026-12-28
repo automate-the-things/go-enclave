@@ -1,5 +1,5 @@
 #!/bin/sh
-# sbom-bundle.sh <sbom-dir> <out.tar>: write SHA256SUMS over the SBOMs scripts/sbom.sh left in <sbom-dir>, then pack it and them into <out.tar>. The same SBOMs give the same bytes. Anything in <sbom-dir> that is not one CycloneDX 1.6 document named *.cdx.json is refused (a SHA256SUMS from an earlier run is rewritten), and a refusal leaves no <out.tar>.
+# sbom-bundle.sh <sbom-dir> <out.tar>: write SHA256SUMS over the SBOMs scripts/sbom.sh left in <sbom-dir>, then pack it and them into <out.tar>. The same SBOMs give the same bytes. Anything in <sbom-dir> that is not one CycloneDX 1.6 document named *.cdx.json is refused (a SHA256SUMS from an earlier run is rewritten), and that refusal leaves no <out.tar>, not even an earlier one.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

@@ -56,7 +56,7 @@ The reader also opens envelope version 3 vectors; a release directory holding
 them is added after the first release that ships them.
 
 Every release that `scripts/release.sh` cuts is recorded: alpha, candidate
-and plain. The patch alphas that each green push to `main` tags do not change
+and plain. The patch alphas that `release-on-push.yml` tags do not change
 `VERSION` and are not recorded. Record a release after it is published and
 before the next one is prepared:
 
@@ -85,6 +85,12 @@ throwaway consumer of the root module at `TAG`; with `MODULE=backends/<m>` it
 builds every package of that backend module at its tag and checks that it
 selects the root release it requires. `MODULE` must be one of
 `BACKEND_MODULES`, so the check reaches every backend module.
+
+The root module's consumer, `scripts/testdata/consumer`, runs both conformance
+suites: `providertest.TestProvider` against the software provider and
+`backendtest.TestBackend` against the default backend.
+`TestScriptsConsumerCheck_ProgramUsesEverySDKPackage` in `build/ci/buildgates`
+fails when a public package of the root module is missing from that program.
 
 The release workflow (`.github/workflows/release.yml`) runs it on every
 release tag, and its failure fails that release:

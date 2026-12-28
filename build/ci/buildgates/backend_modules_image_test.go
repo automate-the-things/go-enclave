@@ -10,11 +10,11 @@ import (
 
 // TestBackendModules_TheOfflineImagePreparesEach holds every module of the
 // Makefile's BACKEND_MODULES to what the offline gates need from the
-// toolchain image: the Dockerfile copies its go.mod and go.sum and downloads
-// its dependencies, the build context's allowlist admits both files, the
-// image's content key covers them, and it selects the golang.org/x/sys
-// version the root does, so no gate asks GOPROXY=off for an archive the
-// image never fetched.
+// toolchain image: the Dockerfile copies its go.mod and go.sum and follows
+// them with a RUN step (what the step runs is not checked), the build
+// context's allowlist admits both files, the image's content key covers them,
+// and a golang.org/x/sys version its go.mod names is the root's, so no gate
+// asks GOPROXY=off for an x/sys archive the image never fetched.
 func TestBackendModules_TheOfflineImagePreparesEach(t *testing.T) {
 	root := repoRoot(t)
 	read := func(rel string) string {

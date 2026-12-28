@@ -48,9 +48,20 @@ func openSWTPM(t *testing.T) *KeyProtector {
 // seals the key under the standard storage template (no label) on the same
 // TPM, so the suite measures the label binding.
 func TestProviderConformance_OnSWTPM(t *testing.T) {
-	p := openSWTPM(t)
+	// The previous provider is closed before the next is opened: the fixture
+	// is one TPM behind one command socket, and the suite has finished with a
+	// provider when it asks for another.
+	var last *KeyProtector
 	cfg := providertest.Config{
-		New:   func() (any, error) { return p, nil },
+		New: func() (any, error) {
+			if last != nil {
+				if err := last.Close(); err != nil {
+					return nil, err
+				}
+			}
+			last = openSWTPM(t)
+			return last, nil
+		},
 		Modes: []enclave.Mode{enclave.ModePerOperation},
 		Forge: func(kp enclave.KeyProtector, key []byte) ([]byte, error) {
 			return kp.(*KeyProtector).protect(context.Background(), key, storageTemplate(make([]byte, 32)))
@@ -74,8 +85,8 @@ func TestBlobLength_OnSWTPM(t *testing.T) {
 }
 
 // trip cancels a context the moment a chosen command has been written to the
-// TPM, so that the interrupt lands while the TPM runs the command and its
-// response is lost.
+// TPM, before the provider reads the response, so that the response is lost
+// whether or not the TPM has finished the command.
 type trip struct {
 	mu     sync.Mutex
 	cc     tpm2.TPMCC
@@ -176,12 +187,13 @@ func liveHandles(t *testing.T, p *KeyProtector) (objects, sessions int) {
 	return count(tpm2.TPMHTTransient), count(tpm2.TPMHTLoadedSession)
 }
 
-// TestReclaimAfterInterrupt_OnSWTPM interrupts each handle-bearing command
-// of Protect and Unprotect, right after it reaches the TPM, more times than
-// the TPM has transient-object and session slots (swtpm has 3 of each). A
-// simulator socket has no resource manager, so every handle the calls made
-// must be flushed by the provider: the counts end where they began, and the
-// next Protect and Unprotect succeed.
+// TestReclaimAfterInterrupt_OnSWTPM interrupts Protect in
+// TPM2_CreatePrimary, TPM2_StartAuthSession and TPM2_Create, and Unprotect in
+// TPM2_Load and TPM2_Unseal, right after the command is written to the TPM,
+// more times than the TPM has transient-object and session slots (swtpm has 3
+// of each). A simulator socket has no resource manager, so every handle the
+// calls made must be flushed by the provider: the counts end where they
+// began, and the next Protect and Unprotect succeed.
 func TestReclaimAfterInterrupt_OnSWTPM(t *testing.T) {
 	p, tr := openTripSWTPM(t)
 	key := bytes.Repeat([]byte{0x5a}, 32)

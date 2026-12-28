@@ -20,24 +20,25 @@ import (
 	"github.com/jeremyhahn/go-enclave/backendtest"
 )
 
-// Covers backendtest against the arm-trustzone backend on OP-TEE; the backend registers itself from arm_trustzone_register_test.go.
+// Covers backendtest against a backend registered as arm-trustzone on OP-TEE. Nothing in this binary registers one, and no make target runs this file.
 
-// armTrustZoneRegistered is set by the init of arm_trustzone_register_test.go
-// once that file registers the backend in this process.
+// armTrustZoneRegistered is for a file that registers the backend in this
+// process to set. No file in this package does, so it stays false.
 var armTrustZoneRegistered bool
 
 const (
-	// armTrustZoneBackend is the name the fixture registers the backend under.
+	// armTrustZoneBackend is the name the harness looks the backend up under.
 	armTrustZoneBackend = "arm-trustzone"
-	// opteeEndpointVar names the TEE client endpoint the fixture sets, such as
-	// the guest's /dev/tee0; the harness never assumes a path.
+	// opteeEndpointVar names the variable that holds the TEE client endpoint,
+	// such as the guest's /dev/tee0. armTrustZoneConfig assumes no path when it
+	// is empty; TestMain then checks for /dev/tee0.
 	opteeEndpointVar = "GO_ENCLAVE_OPTEE_ENDPOINT"
 	// opteeRandomSize is the size of the handle the TA's rng command fills.
 	opteeRandomSize = 32
 )
 
 // teeConnector is what the harness asks of the registered backend beyond the
-// seam: a fresh backend bound to the TEE at endpoint, one per check.
+// seam: a fresh backend bound to the TEE at endpoint, one per Config.New call.
 type teeConnector interface {
 	Connect(endpoint string) (enclave.Backend, error)
 }
@@ -48,8 +49,8 @@ type teeRandom interface {
 	Random(ctx context.Context, n int) (enclave.Handle, error)
 }
 
-// armTrustZoneConfig is the conformance run for the TA's command set, version
-// (0x1) behind Probe and rng (0x2) behind the one handle case. It fails with a
+// armTrustZoneConfig is the conformance run for two of the TA's commands,
+// GET_INFO (0x1) behind Probe and GET_RANDOM (0x2) behind the one handle case. It fails with a
 // typed error, never a skip, when the endpoint is unset, when registered
 // reports that no file in the binary registers the backend, or when no backend
 // is registered under the name: a skipped conformance run would read as a pass.

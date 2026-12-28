@@ -19,8 +19,8 @@ import (
 // is given an empty path.
 const DefaultPath = "/dev/tpmrm0"
 
-// maxResponseBytes bounds a TPM response; every TPM 2.0 response the
-// provider receives fits.
+// maxResponseBytes bounds a TPM response, and a command that execute builds;
+// every TPM 2.0 response the provider receives fits.
 const maxResponseBytes = 4096
 
 // Retry defaults for TPM_RC_RETRY, TPM_RC_YIELDED and TPM_RC_TESTING.
@@ -30,8 +30,10 @@ const (
 )
 
 // defaultCloseWait is how long Close waits for the call in progress before
-// it interrupts it, and cleanupTimeout bounds the flushes that end a call,
-// which run after its context has ended.
+// it interrupts it. cleanupTimeout bounds the flushes that end a call, which
+// run even after its context has ended, and the recovery that starts a call or
+// ends Close. On a device without deadlines, a command in progress can outlast
+// it.
 const (
 	defaultCloseWait = 2 * time.Second
 	cleanupTimeout   = 5 * time.Second
@@ -86,7 +88,8 @@ type config struct {
 
 // WithRetry sets how many times a command is sent while the TPM answers
 // TPM_RC_RETRY, TPM_RC_YIELDED or TPM_RC_TESTING (attempts, at least 1), and
-// the first back-off, which doubles after each attempt.
+// the first back-off, which doubles after each attempt; a negative backoff is
+// taken as 0. The defaults are 5 attempts and 20 milliseconds.
 func WithRetry(attempts int, backoff time.Duration) Option {
 	return func(c *config) {
 		c.attempts = max(attempts, 1)
@@ -97,7 +100,14 @@ func WithRetry(attempts int, backoff time.Duration) Option {
 // Open opens the TPM at path, the kernel's resource manager
 // [DefaultPath] when path is empty, and returns a provider over it. On
 // Linux, path may also name a TPM simulator's command socket as
-// "unix:<path>" or "tcp:<host:port>". The device stays open until Close.
+// "unix:<path>" or "tcp:<host:port>"; any other path must be absolute and name
+// a character device. The provider holds the device until Close, and reopens
+// it after an exchange that was interrupted or failed.
+//
+// Open sends no TPM command, so it does not prove that the TPM answers. A
+// device it cannot open is an error matching [ErrDeviceUnavailable], a refused
+// locked buffer one matching [ErrLockedMemory], and a platform other than Linux
+// one matching [ErrUnsupportedPlatform].
 func Open(path string, opts ...Option) (*KeyProtector, error) {
 	if path == "" {
 		path = DefaultPath
@@ -127,7 +137,8 @@ func newKeyProtector(dev device, alloc allocator, cfg config) *KeyProtector {
 }
 
 // Protect seals key, 1 to 128 bytes, and returns the blob. It keeps no copy
-// of key: its transient is wiped before it returns, on every path. A nil ctx
+// of key: its transient is wiped before it returns, on every path. A key of
+// another length is refused with an error matching [ErrKeySize]. A nil ctx
 // never ends.
 func (p *KeyProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
 	if ctx == nil {
@@ -175,9 +186,12 @@ func (p *KeyProtector) protect(ctx context.Context, key []byte, template tpm2.TP
 }
 
 // Unprotect opens blob into key. It refuses, with an error matching
-// [enclave.ErrSealedAuthentication], a blob this provider's Protect did not
-// produce and a key whose length is not the sealed key's. key is written only
-// on success, as the last step. A nil ctx never ends.
+// [enclave.ErrSealedAuthentication], a blob that is not in Protect's format, a
+// blob the TPM does not authenticate under the provider's parent, such as one
+// that was altered or sealed on another TPM, and a key whose length is not the
+// sealed key's. Another client of the same TPM that derives the same parent
+// can make a blob Unprotect accepts. key is written only on success, as the
+// last step. A nil ctx never ends.
 func (p *KeyProtector) Unprotect(ctx context.Context, blob, key []byte) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -224,7 +238,8 @@ func (p *KeyProtector) Unprotect(ctx context.Context, blob, key []byte) error {
 	return nil
 }
 
-// Health returns nil: the key lives in the TPM, and Health does not block.
+// Health always returns nil, after Close too: the provider depends on no key
+// material in this process, and Health does not probe the device.
 func (p *KeyProtector) Health() error { return nil }
 
 // Close waits up to 2 seconds for the call in progress, if any, then
@@ -235,12 +250,17 @@ func (p *KeyProtector) Health() error { return nil }
 // recovery fails, whose error comes next. An exchange with a simulator socket
 // or a pollable device ends at once; on a device without deadlines, it ends
 // when the TPM answers or the kernel's TPM command timeout does. The call
-// returns after the recovery that can follow, which takes at most 5 seconds.
-// Without a resource manager, Close then finishes, within 5 seconds, the
-// reclaim of handles an interrupted call left and the flush of handles the TPM
-// refused to flush, and returns its failure joined with the close's. A call
-// waiting for the provider when Close starts, and a call after Close, returns
-// [ErrClosed] without reaching the device; a second Close returns nil.
+// returns after the recovery that can follow, which is bounded to 5 seconds.
+// Without a resource manager, Close then finishes, in at most another 5
+// seconds, the reclaim of handles an interrupted call left and the flush of
+// handles the TPM refused to flush, and returns its failure joined with the
+// close's. On a device without deadlines, a command in progress can outlast
+// both bounds.
+//
+// A Protect or Unprotect waiting for the provider when Close starts, or called
+// after it, returns [ErrClosed] without reaching the device, unless its context
+// has ended or its arguments are refused, whose error it can return instead. A
+// second Close returns nil.
 func (p *KeyProtector) Close() error {
 	// Refuse the calls queued behind the one in progress first: the one
 	// interrupt below frees sem for Close only if none of them can take it.
@@ -534,8 +554,9 @@ type allocator interface {
 	free(b []byte)
 }
 
-// tpmDevice sends the provider's commands with go-tpm over a transport whose
-// buffers it wipes after every command.
+// tpmDevice sends the provider's commands over a transport whose buffers it
+// wipes after every command: with go-tpm, except TPM2_Create and TPM2_Unseal,
+// which carry the key and which it marshals itself.
 type tpmDevice struct {
 	t  *streamTransport
 	rm bool // behind the kernel's resource manager

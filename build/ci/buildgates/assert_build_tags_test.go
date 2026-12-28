@@ -10,13 +10,15 @@ import (
 // fakeGoBody is a `go` that answers `go list [-tags T] ...` from fixture
 // files: the -tags value, whitespace-normalised, names the file
 // "$FAKE_GO_DIR/list.<tags>" ("list.none" without -tags). A tag set with no
-// fixture fails like a broken `go list` (exit 1). Every call logs its
+// fixture, or a -f template that leaves out a kind of Go file, fails like a
+// broken `go list` (exit 1). Every call logs its
 // normalised tag set, one line per call, to $FAKE_GO_LOG.
 const fakeGoBody = `#!/bin/sh
 tags=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-tags) tags=$2; shift ;;
+	-f) format=$2; shift ;;
 	esac
 	shift
 done
@@ -24,6 +26,12 @@ done
 key=$(echo $tags)
 printf '[%s]\n' "$key" >>"$FAKE_GO_LOG"
 f="$FAKE_GO_DIR/list.${key:-none}"
+for field in GoFiles CgoFiles TestGoFiles XTestGoFiles; do
+	case $format in
+	*"range .$field}"*) ;;
+	*) echo "go: the template lists no .$field" >&2; exit 1 ;;
+	esac
+done
 [ -f "$f" ] || { echo "go: no fixture for -tags '$key'" >&2; exit 1; }
 cat "$f"
 `
@@ -198,6 +206,11 @@ func TestAssertBuildTagsGoListFails(t *testing.T) {
 	}{
 		"every list fails":  {"a", nil},
 		"tagged list fails": {"a", map[string][]string{"": {"m/x.go"}}},
+		"untagged list fails": {"a b", map[string][]string{
+			"a b": {"m/a.go", "m/b.go", "m/x.go"},
+			"a":   {"m/a.go", "m/x.go"},
+			"b":   {"m/b.go", "m/x.go"},
+		}},
 		"drop list fails": {"a b", map[string][]string{
 			"":    {"m/x.go"},
 			"a b": {"m/a.go", "m/b.go", "m/x.go"},

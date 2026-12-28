@@ -19,7 +19,8 @@ package enclave
 type protection uint8
 
 const (
-	// protNoAccess is the guard pages' state for the life of a mapping.
+	// protNoAccess is the guard pages' state from the end of a mapping's
+	// construction until its release.
 	protNoAccess protection = iota + 1
 	// protReadOnly is a frozen data region.
 	protReadOnly

@@ -26,14 +26,15 @@ const fakeImporterName = "fake-importer"
 type importMode int
 
 const (
-	importBytes  importMode = iota // a ByteAccess handle
-	importAEAD                     // an AEAD handle whose key never leaves it
-	importOpaque                   // a handle with neither
-	importNil                      // a nil handle and no error
+	importBytes       importMode = iota // a ByteAccess handle
+	importAEAD                          // an AEAD handle whose key never leaves it
+	importOpaque                        // a handle with neither
+	importNil                           // a nil handle and no error
+	importLendingAEAD                   // an AEAD handle that also lends its bytes
 )
 
 func (m importMode) String() string {
-	return [...]string{"bytes", "aead", "opaque", "nil"}[m]
+	return [...]string{"bytes", "aead", "opaque", "nil", "lending-aead"}[m]
 }
 
 // fakeImporter is an Importer whose handles hold their material in locked
@@ -88,6 +89,8 @@ func (b *fakeImporter) Import(_ context.Context, material []byte, opts ...Import
 	switch mode {
 	case importAEAD:
 		h = &deviceKey{m: m, b: b}
+	case importLendingAEAD:
+		h = &lendingDeviceKey{&deviceKey{m: m, b: b}}
 	case importOpaque:
 		h = &opaqueHandle{m: m, b: b}
 	default:
@@ -189,6 +192,12 @@ func (k *deviceKey) gcm(fn func(cipher.AEAD) error) error {
 	})
 }
 
+// lendingDeviceKey is a deviceKey that implements ByteAccess too.
+type lendingDeviceKey struct{ *deviceKey }
+
+func (k *lendingDeviceKey) WithBytes(fn func([]byte) error) error { return k.m.WithBytes(fn) }
+func (k *lendingDeviceKey) EqualTo(other []byte) (bool, error)    { return k.m.EqualTo(other) }
+
 // namedBackend is a backend with no optional capability.
 type namedBackend struct{}
 
@@ -225,6 +234,14 @@ func TestSealed_OpenInTheDefaultBackend(t *testing.T) {
 	}
 	if !holds(m, material) {
 		t.Fatal("OpenIn opened the wrong material")
+	}
+	if err := m.WithBytes(func(p []byte) error {
+		if !readOnly(p) {
+			t.Error("OpenIn(DefaultBackend()) returned writable memory, want it frozen as Open's is")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes: %v", err)
 	}
 	if m.Backend().Name() != LockedMemoryBackendName {
 		t.Fatalf("the opened handle reports backend %q", m.Backend().Name())
@@ -275,7 +292,7 @@ func TestSealed_OpenInRefusals(t *testing.T) {
 	_, err := v.OpenIn(ctx, namedBackend{})
 	requireCapability(t, err, "named-backend", CapabilityImport)
 
-	for _, mode := range []importMode{importOpaque, importNil} {
+	for _, mode := range []importMode{importAEAD, importOpaque, importNil} {
 		b := &fakeImporter{material: mode}
 		_, err := v.OpenIn(ctx, b)
 		requireCapability(t, err, fakeImporterName, CapabilityBytes)
@@ -340,7 +357,7 @@ func TestSealer_WithBackendIsValidated(t *testing.T) {
 // in the device when the handle is an AEAD, survive rotation, and are released
 // by Destroy.
 func TestSealer_KeysLiveInTheBackend(t *testing.T) {
-	for _, mode := range []importMode{importAEAD, importBytes} {
+	for _, mode := range []importMode{importAEAD, importLendingAEAD, importBytes} {
 		t.Run(mode.String(), func(t *testing.T) {
 			ctx := t.Context()
 			b := &fakeImporter{keys: mode}
@@ -382,7 +399,11 @@ func TestSealer_KeysLiveInTheBackend(t *testing.T) {
 			if s.root != handles[0] || s.kek != handles[len(handles)-1] {
 				t.Fatal("the sealer's keys are not the imported handles")
 			}
-			if dk, ok := s.root.(*deviceKey); ok && (dk.seals.Load() == 0 || dk.opens.Load() == 0) {
+			dk, ok := s.root.(*deviceKey)
+			if lk, lends := s.root.(*lendingDeviceKey); lends {
+				dk, ok = lk.deviceKey, true
+			}
+			if ok && (dk.seals.Load() == 0 || dk.opens.Load() == 0) {
 				t.Fatal("the device wrapping key never wrapped or unwrapped")
 			}
 

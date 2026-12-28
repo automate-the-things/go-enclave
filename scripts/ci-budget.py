@@ -50,7 +50,8 @@ Options:
   --wall-minutes M   a wall over this is reported (the budget, by
                      default)
   --mode MODE        report (default) or enforce: the check conclusion over
-                     the limit, neutral or failure (CI_BUDGET_MODE)
+                     the limit or unmeasurable, neutral or failure; the exit
+                     status is the same (the workflow passes CI_BUDGET_MODE)
   --workflow FILE    the workflow file for --last (default ci.yml)
   --format F         stdout as a markdown table (default) or json
   --json FILE        also write the JSON there
@@ -58,7 +59,7 @@ Options:
   --fixtures FILE    answer API paths from a JSON map (tests); no network
 
 The API token is GITHUB_TOKEN or GH_TOKEN (actions: read and contents: read
-suffice), the API root GITHUB_API_URL (default https://api.github.com).
+suffice for the budget, checks: read adds the selection), the API root GITHUB_API_URL (default https://api.github.com).
 """
 import argparse
 import datetime

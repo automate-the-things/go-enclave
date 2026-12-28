@@ -58,6 +58,7 @@ func TestWriteCheckoutGate_WorkflowLevelPermissions(t *testing.T) {
 		{"job inherits workflow read-all", "permissions: read-all\njobs:\n  p:\n" + ck, true},
 		{"job empty map overrides workflow write-all", "permissions: write-all\njobs:\n  p:\n    permissions: {}\n" + ck, true},
 		{"job read overrides workflow write-all", "permissions: write-all\njobs:\n  p:\n    permissions: {contents: read}\n" + ck, true},
+		{"job write overrides workflow read-all", "permissions: read-all\njobs:\n  p:\n    permissions: {contents: write}\n" + ck, false},
 		{"inherited write does not persist", "permissions: write-all\njobs:\n  p:\n" + ck + "        with: {persist-credentials: false}\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,6 +118,7 @@ func FuzzWorkflowGates(f *testing.F) {
 		"jobs:\n",
 		"",
 		"on: push\n",
+		"jobs: [\n", // does not parse
 	} {
 		f.Add(s)
 	}

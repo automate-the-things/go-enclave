@@ -20,8 +20,7 @@ import (
 )
 
 // The architectures listed are those x/sys carries SYS_MEMFD_SECRET for; every
-// other Linux one compiles secretmem_unsupported.go. x/sys has no wrapper, so
-// the call is a raw syscall.
+// other Linux one compiles secretmem_unsupported.go. The call is a raw syscall.
 
 // memfdSecret is memfd_secret(2), returning the descriptor or the errno. It
 // is a variable only so this package's tests can inject a refusal without

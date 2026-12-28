@@ -192,12 +192,24 @@ func TestSealer_RefusesForeignProvider(t *testing.T) {
 			}
 			defer warm.Destroy()
 
-			foreign := &sealedValue{sealedState: &sealedState{sealer: b, sealed: v.sealed, blob: v.blob, size: v.size}}
+			foreign := &sealedValue{sealedState: &sealedState{sealer: b, sealed: v.sealed, blob: v.blob, size: v.size,
+				version: v.version, params: v.params}}
 			if e, err := foreign.Open(t.Context()); !errors.Is(err, ErrSealedAuthentication) {
 				t.Errorf("Open under a foreign provider = %v, want ErrSealedAuthentication", err)
 				if e != nil {
 					e.Destroy()
 				}
+			}
+
+			// The key unwrap refuses the blob by itself, before the data AEAD
+			// has a say.
+			dek, err := newMemorySized(dekBytes)
+			if err != nil {
+				t.Fatalf("allocating dek: %v", err)
+			}
+			defer func() { _ = dek.Destroy() }()
+			if err := b.unprotect(t.Context(), v.blob, dek); !errors.Is(err, ErrSealedAuthentication) {
+				t.Errorf("unwrapping a foreign provider's blob = %v, want ErrSealedAuthentication", err)
 			}
 
 			// Control: the same envelope opens under its own sealer.
@@ -268,7 +280,8 @@ func TestSealer_EnvelopeBindsBlobToCiphertext(t *testing.T) {
 		t.Fatal("the alias blob recovers a different DEK; the test setup is broken")
 	}
 
-	repaired := &sealedValue{sealedState: &sealedState{sealer: s, sealed: v.sealed, blob: aliasBlob, size: v.size}}
+	repaired := &sealedValue{sealedState: &sealedState{sealer: s, sealed: v.sealed, blob: aliasBlob, size: v.size,
+		version: v.version, params: v.params}}
 	if e, err := repaired.Open(t.Context()); !errors.Is(err, ErrSealedAuthentication) {
 		t.Errorf("Open with a re-paired (valid, same-DEK) blob = %v, want ErrSealedAuthentication: "+
 			"the ciphertext is not bound to the exact blob it was sealed with", err)

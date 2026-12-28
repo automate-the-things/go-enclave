@@ -8,8 +8,8 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// TestSized drives the size-prefixed field reader directly, on every
-// boundary of its two length checks.
+// TestSized drives the size-prefixed field reader directly, with inputs that
+// pass and inputs that fail each of its two length checks.
 func TestSized(t *testing.T) {
 	cases := []struct {
 		name        string

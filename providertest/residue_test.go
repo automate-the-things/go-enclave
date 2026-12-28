@@ -49,6 +49,22 @@ func TestSweepForKeyOrHalfKeepsAHitAcrossALaterProbeError(t *testing.T) {
 	if res, err := sweepForKeyOrHalf(make([]byte, keyBytes), 0); !errors.Is(err, errProbe) || res.Hits != nil {
 		t.Fatalf("sweepForKeyOrHalf with every probe failing = %q, %v; want no hits and the probe error", res.Hits, err)
 	}
+
+	// One failed probe is enough, whichever of the three it is: the whole key
+	// or either half.
+	for failing := range 3 {
+		probe := 0
+		sweepProcess = func([]byte, uintptr) (memscan.Result, error) {
+			defer func() { probe++ }()
+			if probe == failing {
+				return memscan.Result{}, errProbe
+			}
+			return memscan.Result{}, nil
+		}
+		if res, err := sweepForKeyOrHalf(make([]byte, keyBytes), 0); !errors.Is(err, errProbe) || res.Hits != nil {
+			t.Errorf("sweepForKeyOrHalf with only probe %d failing = %q, %v; want no hits and the probe error", failing, res.Hits, err)
+		}
+	}
 }
 
 // TestSweepForKeyOrHalfKeepsTheGuardPageCount pins that the half-key probes
@@ -64,6 +80,22 @@ func TestSweepForKeyOrHalfKeepsTheGuardPageCount(t *testing.T) {
 	if err != nil || res.GuardPages != keyBytes || res.Hits != nil {
 		t.Fatalf("sweepForKeyOrHalf = %+v, %v; want no hits and %d guard pages", res, err, keyBytes)
 	}
+
+	// The count survives whichever of the three probes met the guard pages.
+	for guarded := range 3 {
+		probe := 0
+		sweepProcess = func([]byte, uintptr) (memscan.Result, error) {
+			defer func() { probe++ }()
+			if probe == guarded {
+				return memscan.Result{GuardPages: 3}, nil
+			}
+			return memscan.Result{}, nil
+		}
+		res, err := sweepForKeyOrHalf(make([]byte, keyBytes), 0)
+		if err != nil || res.GuardPages != 3 {
+			t.Errorf("sweepForKeyOrHalf with guard pages in probe %d alone = %+v, %v; want 3 guard pages", guarded, res, err)
+		}
+	}
 }
 
 // TestAResidueHitBeforeAProbeErrorIsAFinding pins that a key the sweep found
@@ -76,7 +108,7 @@ func TestAResidueHitBeforeAProbeErrorIsAFinding(t *testing.T) {
 	sweepProcess = plantedSweep("planted-mapping", errors.New("planted: /proc/self/mem unreadable"))
 
 	cfg := Config{
-		New:   func() (any, error) { return software(), nil },
+		New:   func() (any, error) { return software(t), nil },
 		Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 		Logf:  t.Logf,
 	}

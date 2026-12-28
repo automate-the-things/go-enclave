@@ -6,7 +6,10 @@ domain (TD). It is its own module and requires a released go-enclave root.
 The TDX module encrypts the TD's private memory with a key the host never
 holds, so the whole process lies inside the trust boundary. The backend's
 handles are the root package's locked-memory enclaves; it adds
-`enclave.Confiner`, whose `ConfinesProcess` reports true. Its name is `tdx`.
+`enclave.Confiner`, whose `ConfinesProcess` reports true. A `Sealer` built on it
+with `enclave.WithBackend` therefore passes
+`enclave.WithRequireKeyScheduleErasure` on a build that does not erase AES key
+schedules. The backend's name is `tdx`.
 
 ## Install
 
@@ -18,8 +21,9 @@ go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha
 
 ## Device
 
-Inside a TD the kernel provides `/dev/tdx_guest`, root-only by default. Check
-that it exists and that the process can open it read-write:
+Inside a TD a kernel with the `CONFIG_TDX_GUEST_DRIVER` driver provides
+`/dev/tdx_guest`, root-only by default. Check that it exists and that the
+process can open it read-write:
 
 ```sh
 ls -l /dev/tdx_guest
@@ -29,11 +33,13 @@ ls -l /dev/tdx_guest
 
 The program needs a TD and permission to open `/dev/tdx_guest` read-write, so
 run it as root unless you changed the device's mode. It registers the backend
-and prints its name.
+and prints `registered: tdx`.
 
 The program itself locks no memory. Handles made through the backend do: they
 count against the allocator's budget, 1 MiB here, and against the soft
-`RLIMIT_MEMLOCK` (`ulimit -S -l`).
+`RLIMIT_MEMLOCK` (`ulimit -S -l`), which the kernel does not enforce on a
+process that holds `CAP_IPC_LOCK` in the initial user namespace, as root
+normally does.
 
 Save this as `main.go` in the module where you ran the install step (start one
 with `go mod init example.com/app` before it):
@@ -104,8 +110,9 @@ A CPUID flag is never taken as proof. Every refusal is a `*GuestError`
 matching `ErrTDXGuestUnavailable` whose `Op` names the step: `open`, `report`,
 `reporttype` (its `Cause` a `*ReportTypeError` when the report's type is not
 `0x81`), `attributes` (its `Cause` an `*AttributesError` matching
-`ErrDebugTD`), or `platform` off Linux. The TDREPORT's MAC is not checked and the report is not
-kept or returned.
+`ErrDebugTD`), or `platform` off Linux. A nil allocator returns
+`enclave.ErrAllocatorNotConstructed` before any step runs. The TDREPORT's MAC
+is not checked and the report is not kept or returned.
 
 The backend is not an `enclave.Prober`: `Detect` never selects it, and
 `main` registers it. Attestation and key protection are not in this module.

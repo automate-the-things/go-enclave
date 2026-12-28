@@ -2,6 +2,7 @@ package tpm
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"testing"
@@ -141,6 +142,12 @@ func TestBlob_TemplateFieldChanged(t *testing.T) {
 		"sign_set":              func(p *tpm2.TPMTPublic) { p.ObjectAttributes.SignEncrypt = true },
 		"decrypt_set":           func(p *tpm2.TPMTPublic) { p.ObjectAttributes.Decrypt = true },
 		"admin_with_policy_set": func(p *tpm2.TPMTPublic) { p.ObjectAttributes.AdminWithPolicy = true },
+		"restricted_set":        func(p *tpm2.TPMTPublic) { p.ObjectAttributes.Restricted = true },
+		"x509_sign_set":         func(p *tpm2.TPMTPublic) { p.ObjectAttributes.X509Sign = true },
+		"firmware_limited_set":  func(p *tpm2.TPMTPublic) { p.ObjectAttributes.FirmwareLimited = true },
+		"encrypted_duplication_set": func(p *tpm2.TPMTPublic) {
+			p.ObjectAttributes.EncryptedDuplication = true
+		},
 		"st_clear_set":          func(p *tpm2.TPMTPublic) { p.ObjectAttributes.STClear = true },
 		"auth_policy_non_empty": func(p *tpm2.TPMTPublic) { p.AuthPolicy = tpm2.TPM2BDigest{Buffer: make([]byte, 32)} },
 		"unique_short":          func(p *tpm2.TPMTPublic) { p.Unique = sealedTemplate(make([]byte, 20)).Unique },
@@ -178,5 +185,8 @@ func TestBlob_ParentTemplateBindsTheLabel(t *testing.T) {
 	}
 	if len(bound.X.Buffer) != 32 || !bytes.Equal(bound.Y.Buffer, make([]byte, 32)) {
 		t.Fatal("the parent's unique is not SHA-256 of the label and 32 zero bytes")
+	}
+	if want := sha256.Sum256([]byte(label)); !bytes.Equal(bound.X.Buffer, want[:]) {
+		t.Fatalf("the parent's unique.x is %x, want SHA-256 of the label, %x", bound.X.Buffer, want)
 	}
 }
