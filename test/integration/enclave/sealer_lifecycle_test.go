@@ -204,6 +204,11 @@ func TestSealing_UnconstructedSealerAndRedactedFormatting(t *testing.T) {
 			t.Fatalf("NewSealer: %v", err)
 		}
 		defer func() { _ = s.Destroy() }()
+		// Installation is one-shot, so this succeeds only if the refusals
+		// above installed nothing.
+		if err := enclave.SetSealer(s); err != nil {
+			t.Errorf("SetSealer after the refusals = %v, want nil: a refusal installed a sealer", err)
+		}
 		v := sealNeedle(t, ctx, s, newNeedle(t))
 		o, err := v.Open(ctx)
 		if err != nil {
@@ -213,8 +218,8 @@ func TestSealing_UnconstructedSealerAndRedactedFormatting(t *testing.T) {
 			"Sealed": fmt.Sprintf("%#v", v),
 			"Memory": fmt.Sprintf("%#v", o),
 		} {
-			if got != what+"(sealed)" && got != what+"(redacted)" {
-				t.Errorf("%%#v of a %s = %q, want its redacted form", what, got)
+			if want := map[string]string{"Sealed": "Sealed(sealed)", "Memory": "Memory(redacted)"}[what]; got != want {
+				t.Errorf("%%#v of a %s = %q, want its redacted form %q", what, got, want)
 			}
 		}
 		_ = o.Destroy()
