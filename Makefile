@@ -618,12 +618,18 @@ integration-test-arm-trustzone: docker-build-toolchain
 ## integration-test-amd-sev: the AMD SEV hardware run on the host: records the host, builds the guest kit from pinned inputs, boots a fresh guest for each mode AMDSEV_GUESTS lists and a plain KVM control, runs the TestAmdSev_ tests of backends/amdsev/integration in and around them; fails naming what is missing where a listed mode is absent
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
-# in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backend-modules builds a test that needs the hardware.
+# in the backends/amdsev module behind the amdsev build tag. No target of the
+# root module builds it; make test-backend-modules compiles and vets it (kittest)
+# and never runs a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:
 	@AMDSEV_GUESTS="$$AMDSEV_GUESTS" sh scripts/amd-sev-snp/run.sh
+
+## integration-test-amd-sev-cloud: the amd-sev-snp conformance inside a cloud provider's SEV-SNP guest; no provider is supported yet, so it fails saying so
+.PHONY: integration-test-amd-sev-cloud
+integration-test-amd-sev-cloud:
+	@sh scripts/amd-sev-snp/cloud-run.sh
 
 ## SWTPM_PORT=<port>: integration-test-tpm: the swtpm command port on 127.0.0.1 (default 2321)
 ## SWTPM_CTRL_PORT=<port>: integration-test-tpm: the swtpm control port on 127.0.0.1 (default 2322)
