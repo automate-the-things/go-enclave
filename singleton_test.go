@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 var (
@@ -55,6 +56,9 @@ func TestProcessSingleton_DefaultIsBuiltOnceAndLocksTheSlot(t *testing.T) {
 	if err := s.install(new(int)); !errors.Is(err, errTestTaken) {
 		t.Fatalf("install after the default = %v, want errTaken", err)
 	}
+	if v, err := s.get(); err != nil || v != first {
+		t.Fatalf("get after a refused install = %p, %v; want the default %p", v, err, first)
+	}
 }
 
 func TestProcessSingleton_InstallRefusesNilAndLeavesTheSlotEmpty(t *testing.T) {
@@ -95,6 +99,8 @@ func TestProcessSingleton_ConcurrentGetBuildsOnce(t *testing.T) {
 		errTaken: errTestTaken,
 		build: func() (*int, error) {
 			builds.Add(1)
+			// Long enough for the other goroutines to call get meanwhile.
+			time.Sleep(20 * time.Millisecond)
 			return new(int), nil
 		},
 	}
