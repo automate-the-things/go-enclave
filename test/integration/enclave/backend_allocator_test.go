@@ -57,6 +57,8 @@ func TestBackends_AnAllocatorNamesTheDefaultBackendAndOwnsWhatItAdmits(t *testin
 	defer plain.Destroy()
 	if got := plain.Backend(); got.Name() != enclave.LockedMemoryBackendName {
 		t.Fatalf("Backend of an unbudgeted enclave = %q, want the default", got.Name())
+	} else if got != enclave.DefaultBackend() {
+		t.Fatalf("Backend of an unbudgeted enclave = %T, want DefaultBackend()", got)
 	}
 }
 
@@ -144,7 +146,7 @@ func TestBackends_AnAllocatorRefusesAnImportItCannotHonour(t *testing.T) {
 		want error
 	}{
 		{"NoPurpose", a, ctx, enclave.RootKeyBytes, nil, enclave.ErrInvalidImport},
-		{"NilOption", a, ctx, enclave.RootKeyBytes, []enclave.ImportOption{nil}, enclave.ErrInvalidImport},
+		{"NilOption", a, ctx, enclave.RootKeyBytes, key(nil), enclave.ErrInvalidImport},
 		{"AlgorithmOnMaterial", a, ctx, enclave.RootKeyBytes, []enclave.ImportOption{enclave.WithPurpose(enclave.PurposeMaterial), enclave.WithAlgorithm(enclave.AlgorithmAES256GCM)}, enclave.ErrInvalidImport},
 		{"ShortKey", a, ctx, 16, key(), enclave.ErrInvalidImport},
 		{"LongKey", a, ctx, 48, key(), enclave.ErrInvalidImport},
