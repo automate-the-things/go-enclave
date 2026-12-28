@@ -403,6 +403,7 @@ endif
 ## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+	$(if $(CHECK_FLOOR_FIRST),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD")
 ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 else
@@ -445,6 +446,9 @@ coverage: $(COVERAGE_TARGETS) test-backend-modules
 else
 coverage: selected-coverage test-backend-modules
 endif
+# Under -j test-backend-modules starts beside coverage-threshold, so as part of
+# coverage it checks the floor itself before its suites; on its own it has none.
+coverage: CHECK_FLOOR_FIRST := 1
 
 .PHONY: coverage-threshold
 coverage-threshold:
