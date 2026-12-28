@@ -5,3 +5,4 @@
 ### Fixed
 
 - **sealing**: `OpenIn` into an importing backend now fails with an error matching `ErrOpenFailed` and the context's error when the context ends during an import that still succeeds, and destroys the imported handle. It returned the handle and a nil error. ([#551](https://github.com/jeremyhahn/go-enclave/issues/551))
+- **sealing**: The text of `ErrInvalidSealerOption` now also covers an option that does not apply to the sealer's mode, such as `WithKEKDerivation` with a per-operation provider. It said that the option was nil. ([#551](https://github.com/jeremyhahn/go-enclave/issues/551))

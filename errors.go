@@ -484,7 +484,7 @@ var (
 	// ErrInvalidSealerOption is returned by [NewSealer] for a nil
 	// [SealerOption], and for [WithKEKDerivation] in [ModePerOperation],
 	// which derives no KEK.
-	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil")
+	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil or does not apply to the sealer's mode")
 
 	// ErrSealSourceReadOnly is returned by [Sealer.Seal] and [NewSealed] for
 	// data this process cannot write, such as a view into a frozen memory enclave
