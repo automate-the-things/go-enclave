@@ -82,12 +82,16 @@ func TestReleaseVerifyArguments(t *testing.T) {
 
 // TestReleaseVerifyRefusesUnplainRef: a MAIN_REF that could be read as an
 // option or carries shell metacharacters is refused before git ever runs. A
-// fake git first on PATH announces itself if it is called.
+// fake git first on PATH leaves a file behind if it is called, so a call whose
+// output the script captures is seen too.
 func TestReleaseVerifyRefusesUnplainRef(t *testing.T) {
 	dir := releaseVerifyRepo(t)
 	bin := filepath.Join(t.TempDir(), "bin")
-	const called = "fake git was called"
-	fakeTool(t, bin, "git", called)
+	called := filepath.Join(t.TempDir(), "git-was-called")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	writeExecutable(t, filepath.Join(bin, "git"), []byte("#!/bin/sh\n: >'"+called+"'\n"))
 	over := map[string]string{"PATH": bin + string(os.PathListSeparator) + isolatedPath(t)}
 	for k, v := range gitFixtureEnv {
 		over[k] = v
@@ -97,7 +101,7 @@ func TestReleaseVerifyRefusesUnplainRef(t *testing.T) {
 		if ok || !strings.Contains(out, "MAIN_REF is not a plain ref name; refusing it") {
 			t.Errorf("MAIN_REF %q: ok=%v, want the refusal:\n%s", ref, ok, out)
 		}
-		if strings.Contains(out, called) {
+		if _, err := os.Stat(called); !os.IsNotExist(err) {
 			t.Errorf("MAIN_REF %q: git ran before the refusal:\n%s", ref, out)
 		}
 	}
