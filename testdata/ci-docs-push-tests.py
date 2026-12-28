@@ -204,6 +204,8 @@ for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
     check(re.findall(r"paths-ignore: (.*)", on) == ["['**.md', 'docs/**']"], f"P2 {name} ignores the same paths, once")
     push = re.search(r"^  push:\n((?:    .*\n)+)", on, re.M).group(1)
     check("paths-ignore" in push and "branches: [main]" in push, f"P2 {name}: on its push only")
+# CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh.
+check(f"\n          DOCS_ONLY_PATTERN='{PATTERN}'\n" in read("release-on-push.yml"), "P3 release-on-push.yml has the same pattern")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
