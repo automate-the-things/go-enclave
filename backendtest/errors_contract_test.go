@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -308,24 +306,10 @@ func checkCovered(t *testing.T, kind string, declared, covered map[string]bool, 
 // exported ...Error type names and Err... variable names.
 func exportedErrorDecls(t *testing.T) (types, sentinels map[string]bool) {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read package dir: %v", err)
-	}
 	types, sentinels = make(map[string]bool), make(map[string]bool)
-	fset := token.NewFileSet()
-	parsed := 0
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		parsed++
-		for _, decl := range f.Decls {
+	_, files := parseSources(t)
+	for _, f := range files {
+		for _, decl := range f.ast.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok {
 				continue
@@ -346,8 +330,8 @@ func exportedErrorDecls(t *testing.T) (types, sentinels map[string]bool) {
 			}
 		}
 	}
-	if parsed == 0 || len(types) == 0 || len(sentinels) == 0 {
-		t.Fatalf("parsed %d files, found %d error types and %d sentinels; the check checked nothing", parsed, len(types), len(sentinels))
+	if len(types) == 0 || len(sentinels) == 0 {
+		t.Fatalf("parsed %d files, found %d error types and %d sentinels; the check checked nothing", len(files), len(types), len(sentinels))
 	}
 	return types, sentinels
 }

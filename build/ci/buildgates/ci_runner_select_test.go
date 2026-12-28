@@ -11,32 +11,33 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Runner selection picks hosted or self-hosted once per run; a fork's PR always runs hosted.
+// Runner selection picks hosted or self-hosted once per run; a fork's pull request is never given a self-hosted runner.
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.86.3 history entry, the line after
+	// ciHistoryLine is the start of the v1.89.2 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.86.3: a download-artifact step that fails or times out is retried once,"
+	ciHistoryLine = "# v1.89.2: raises only the limit of the template's Row job"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
 	// dockerRunsOn and gateRunsOn read the step's outputs.
 	dockerRunsOn = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}`
 	gateRunsOn   = `${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}`
-	// publishIf: publishJob, the one job off the selection, runs on a push to
+	// publishIf: publishJob, on its own self-hosted label, runs on a push to
 	// main only, never on a pull request, and (v1.77) on a Gitea forge only:
 	// on github.com toolchain-image.yml publishes to ghcr.io instead.
-	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.server_url != 'https://github.com' }}`
+	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.preflight.outputs.docs_push != 'true' && github.server_url != 'https://github.com' }}`
 	hostedRunsOn  = "ubuntu-latest"
 	hostedDefault = `"ubuntu-latest"`
 )
 
-// runnerSelectEnv is the step's env as v1.67 to v1.70 write it: v1.54's, the v1.62
+// runnerSelectEnv is the step's env as v1.86.3 writes it: v1.54's, the v1.62
 // public-repository flag (PRIVATE), the v1.63 main-only labels (ML, MLD), the
 // v1.64 pool switch (POOL), the v1.67 queue runner label (QL), the v1.79
 // two-way overflow wait (OW) and v1.85.2's count of this run's
-// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone).
+// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone), and the
+// v1.88.0 pull request runner label (PL).
 var runnerSelectEnv = map[string]string{
 	"OW":        "90",
 	"SERVER":    "${{ github.server_url }}",
@@ -56,6 +57,7 @@ var runnerSelectEnv = map[string]string{
 	"ML":        "${{ vars.CI_MAIN_RUNNER_LABEL }}",
 	"MLD":       "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
 	"QL":        "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
+	"PL":        "${{ vars.CI_PR_RUNNER_LABEL }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -90,7 +92,7 @@ func needsPreflight(needs any) bool {
 	return false
 }
 
-// runnerSelectViolations checks ci.yml's runner selection against v1.54 and
+// runnerSelectViolations checks ci.yml's runner selection against v1.86.3 and
 // returns the step's run script.
 func runnerSelectViolations(src []byte) (script string, bad []string, err error) {
 	var wf runnerSelectWorkflow
@@ -99,7 +101,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.86.3 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.89.2 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -141,7 +143,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 		}
 		for k := range st.Env {
 			if _, ok := runnerSelectEnv[k]; !ok {
-				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.70 does not", runnerSelectStep, k))
+				bad = append(bad, fmt.Sprintf("step %q env sets %s, which v1.88.0 does not", runnerSelectStep, k))
 			}
 		}
 	}
@@ -207,6 +209,8 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 		{"pool switch dropped", "POOL: ${{ vars.CI_RUNNER_POOL }}", "POOL: balanced"},
 		// v1.67: the queue runner label is read from its repository variable.
 		{"queue runner label dropped", "QL: ${{ vars.CI_QUEUE_RUNNER_LABEL }}", "QX: ${{ vars.CI_QUEUE_RUNNER_LABEL }}"},
+		// v1.88.0: so is the pull request runner label.
+		{"pull request runner label dropped", "PL: ${{ vars.CI_PR_RUNNER_LABEL }}", "PX: ${{ vars.CI_PR_RUNNER_LABEL }}"},
 		{"a docker job on bigdisk outright", "    runs-on: " + dockerRunsOn, "    runs-on: [self-hosted, linux, x64, bigdisk]"},
 		{"gate output renamed", "runner: ${{ steps.runner.outputs.runner }}", "runner: ${{ steps.pool.outputs.runner }}"},
 		// v1.81: only the failure-issue call job runs without a runs-on.
@@ -261,7 +265,7 @@ func runSelectStatus(t *testing.T, script string, env map[string]string) (output
 		"SERVER": "https://github.com", "EVENT": "pull_request", "HEAD_REPO": "o/r", "REF": "refs/pull/1/merge",
 		"REPO": "o/r", "API": "https://api.github.invalid/repos/o/r/actions",
 		"RUN_ID": "100", "JOB_TOKEN": "t", "HS": "12", "C1": "4", "C2": "4",
-		// This repository sets CI_RUNNER_POOL=balanced; the main-only labels are unset.
+		// The default case is balanced, with the main-only labels unset.
 		"PRIVATE": "false", "RUN_D": "13", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
 	}
 	for k, v := range env {
@@ -328,7 +332,8 @@ func TestRunnerSelectionKeepsForksHosted(t *testing.T) {
 // 1959). CI_RUNNER_POOL is hosted, self-hosted or balanced; any other value,
 // unset or empty included, fails the step with an ::error::, no output and no
 // call (v1.64 ran such a run hosted). Under balanced an unset, 0 or
-// non-numeric cap or share fails it too (v1.86.0 ran hosted or read HS 150).
+// non-numeric cap or share fails it too (v1.86.0 ran hosted or read HS 150),
+// except on a run that is hosted before they are read, such as a fork's.
 func TestRunnerSelectionRefusesInvalidValues(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
 	if err != nil {
@@ -373,7 +378,8 @@ func TestRunnerSelectionRefusesInvalidValues(t *testing.T) {
 
 // TestRunnerSelectionSelfHostedRunsEveryJobSelfHosted: v1.86.1, under
 // CI_RUNNER_POOL=self-hosted a push to main, a same-repository pull request and
-// a merge_group run take the self-hosted pool lists with no call and no cap read.
+// a merge_group run take the self-hosted pool lists with no call and no cap read
+// when the main-only and queue labels are unset.
 func TestRunnerSelectionSelfHostedRunsEveryJobSelfHosted(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
 	if err != nil {

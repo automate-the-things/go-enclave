@@ -3,9 +3,10 @@
 pull request's Go jobs, and its nightly audit.
 
 A pull request runs the tests (and the lint) of the packages its change can
-reach and nothing else; the merge queue, a push to main and a schedule run
-always run the whole suite, and never call `select` with a pull_request
-event. Ships beside ci.yml; copy it to scripts/ with the workflow.
+reach and nothing else, unless something below selects everything; for any
+other event (the merge queue, a push to main, a schedule) `select` gives the
+whole suite. It does so for a pull request too when CI_MERGE_QUEUE is not
+`true` or CI_AFFECTED_SELECTION is `off`. Ships beside ci.yml; copy it to scripts/ with the workflow.
 
   select   the packages, build tags and integration shards for this run
   contract fail when a Go package embeds a file of a declared non-Go component
@@ -19,19 +20,19 @@ the runner has), for the repository's full tag set, its core tag set and the
 tag set this run tests, repeated until that set is stable, and the edges are
 the union of every listing: an import that exists under any listed tag set is
 an edge. A changed package is one that holds a changed non-test Go file, or
-whose resolved embed list (EmbedFiles, TestEmbedFiles, XTestEmbedFiles: go
-list resolves the patterns) holds a changed file. The selection is the
-reverse closure of the changed packages over Imports, plus every package
-whose test or external-test imports reach that closure, plus each package
-whose only change is its own _test.go files. A package outside the selection
+whose resolved embed list (EmbedFiles: go list resolves the patterns) holds a
+changed file. The selection is the reverse closure of the changed packages
+over Imports, plus every package whose test or external-test imports reach
+that closure, plus each package whose only change is its own _test.go files
+or a file its tests embed (TestEmbedFiles, XTestEmbedFiles). A package outside the selection
 compiles from no changed byte under any listed tag set, so its test binary
 is the one main tested. Everything the graph cannot see selects EVERYTHING:
-go.mod, go.sum or go.work anywhere; a path matching CI_AFFECTED_ALL_PATTERN
-(the Makefile, Dockerfiles, compose files, the linters' configuration, CI
-files, scripts/); any file under a testdata/ directory (another package's
-tests may read it); generated Go (`// Code generated ... DO NOT EDIT.`);
-cgo (a file importing "C", a package with cgo files, C, assembly or syso
-files); a Go file in no listed package; any other file that is not docs, not
+go.mod, go.sum or go.work anywhere; a path matching ALWAYS_ALL (the Makefile,
+Dockerfiles, compose files, the linters' configuration, CI files, scripts/)
+or CI_AFFECTED_ALL_PATTERN; outside a declared non-Go component, any file
+under a testdata/ directory (another package's tests may read it); generated
+Go (`// Code generated ... DO NOT EDIT.`); cgo (a file importing "C", a
+package with cgo files, C, assembly or syso files); a Go file in no listed package; any other file that is not docs, not
 embedded and not in a declared non-Go component (a test may read it at run
 time); a diff that cannot be read; a go list that fails; a Makefile that does
 not take the package list. Build tags: a pull request builds with
@@ -43,9 +44,11 @@ binary compiles from the module is then compiled as the full build compiles
 it, so a selected package always builds (a package naming tag a whose
 imports are constrained to tag b gets b as well).
 
-Exit status: select 0 always once it has written its outputs (an error makes
-the run full, never red); contract 1 on a violation; audit 0, or 2 when it
-could not read the API (the job fails, so a broken audit is never silent).
+Exit status: select 0 once it has written its outputs (a selection error
+makes the run full, not red), or 1 with no outputs on a malformed
+CI_IT_SHARDS; contract 1 on a violation or when it could not check; audit 0,
+misses included, or 2 when it could not read the API or file its issue (the
+job fails, so a broken audit is not silent).
 Pure standard library; run it with python3 -I.
 """
 import argparse
@@ -187,7 +190,7 @@ def read_head(path, n=40):
 
 
 def go_header(lines):
-    """(generated, build-tag identifiers, imports C) from a Go file's head."""
+    """(generated, build-tag identifiers) from a Go file's head."""
     gen, tags = False, set()
     for line in lines:
         s = line.rstrip("\n")
@@ -673,7 +676,7 @@ def pr_selection(api, repo, pr, before):
 
 
 def run_failures(api, repo, run_id):
-    """Packages the Devcontainer image job of one run reported failed."""
+    """Packages the unit job (UNIT_JOB) of one run reported failed."""
     failed = set()
     jobs = api.get(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
     for j in jobs:

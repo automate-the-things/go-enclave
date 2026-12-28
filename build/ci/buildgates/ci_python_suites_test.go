@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// ciPythonSuites are the CI template's own regression suites the repository
+// ciPythonSuites are regression suites of the CI template that the repository
 // carries: Go does not discover them, so a make target runs them and
 // lint-gates depends on it.
 var ciPythonSuites = []string{
@@ -24,7 +24,7 @@ var ciPythonSuites = []string{
 	// CI Gate's always() and not-canceled conditions per event.
 	"testdata/ci-gate-cancel-tests.py",
 	// The template-harness job (v1.78): its shape, CI Gate's needs and check
-	// lines, and its step script under bash against stub go and python3.
+	// lines, and its step script under bash against a stub go.
 	"testdata/template-harness-tests.py",
 	// The merge queue proof (v1.80): preflight's tested-tree step, CI Gate's
 	// mqproven, and the gitleaks job's PR-diff scan.
@@ -39,7 +39,7 @@ var ciPythonSuites = []string{
 	// the merge queue, and CI Gate's code skips.
 	"testdata/ci-v184-tests.py",
 	// The image built at most once per run (v1.85.0): the toolchain and
-	// integration image handovers, ci-image-cache.sh v6, the hosted Go cache
+	// integration image handovers, ci-image-cache.sh, the hosted Go cache
 	// and the cache trust classes.
 	"testdata/ci-v185-tests.py",
 	// Artifact downloads (v1.86.2, v1.86.3): the ten-minute limit, the one
@@ -48,7 +48,7 @@ var ciPythonSuites = []string{
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the
-// tree.
+// tree or does not name ci.yml.
 func TestCIPythonSuitesShip(t *testing.T) {
 	for _, suite := range ciPythonSuites {
 		if src := readRepoFile(t, suite); !strings.Contains(src, "ci.yml") {

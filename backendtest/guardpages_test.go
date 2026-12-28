@@ -18,9 +18,14 @@ func TestBackendConformance_ResidueReportsSkippedGuardPages(t *testing.T) {
 		t.Fatalf("the residue sweep needs Linux: %s", memscan.UnsupportedReason)
 	}
 	defer func(orig func([]byte, uintptr) (memscan.Result, error)) { sweepProcess = orig }(sweepProcess)
+	// The sweeps alternate: one while the handle is alive, one after its end.
+	sweeps := 0
 	sweepProcess = func(needle []byte, home uintptr) (memscan.Result, error) {
 		r, err := memscan.Sweep(needle, home)
 		r.GuardPages = 3
+		if sweeps++; sweeps%2 == 0 {
+			r.GuardPages = 5
+		}
 		return r, err
 	}
 
@@ -30,7 +35,7 @@ func TestBackendConformance_ResidueReportsSkippedGuardPages(t *testing.T) {
 	if err := runFake(context.Background(), cfg); err != nil {
 		t.Fatalf("TestBackend = %v", err)
 	}
-	const want = "skipped 3 kernel guard page(s) while the handle was alive and 3 after"
+	const want = "skipped 3 kernel guard page(s) while the handle was alive and 5 after"
 	for _, n := range notes {
 		if strings.Contains(n, "residue sweep ran") && strings.Contains(n, want) {
 			return

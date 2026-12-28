@@ -95,7 +95,8 @@ var sentinelRows = map[string]error{
 	"ErrClosed":              ErrClosed,
 }
 
-// allSentinels is every sentinel an error of this module may match.
+// allSentinels is every exported sentinel of the module, and the root
+// package's ErrSealedAuthentication, which authError matches.
 func allSentinels() []error {
 	all := []error{enclave.ErrSealedAuthentication}
 	for _, s := range sentinelRows {
@@ -201,8 +202,9 @@ func checkMessage(t *testing.T, err error, prefix string) {
 	}
 }
 
-// checkNoMarker places errMarker in every byte field of err and checks the
-// message does not carry it. The module's error types hold no key or blob
+// checkNoMarker places errMarker in every exported byte field of a copy of err
+// and checks the message does not carry it; an unexported byte field fails the
+// test. The module's error types hold no key or blob
 // bytes; a byte field added later must keep them out of the message.
 func checkNoMarker(t *testing.T, err error) {
 	t.Helper()

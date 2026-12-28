@@ -19,9 +19,10 @@ import (
 	"time"
 )
 
-// sweepHangBound is the deadline every test sweep runs under. It is a hang
-// detector only: a sweep that waits forever returns a non-zero count the test
-// names, instead of dying at the go test timeout.
+// sweepHangBound is the deadline of the ctx [sweep] passes to WipeAll, and how
+// long a test waits for a WipeAll in another goroutine. It is a hang detector
+// only: a sweep that would wait forever fails its test by name instead of dying
+// at the go test timeout.
 const sweepHangBound = 60 * time.Second
 
 // progressStallBound is how long a concurrency test's workers may go without
@@ -419,7 +420,8 @@ func TestWipeAll_ConcurrentWithAllocatorConstructionKeepsTheBudgetExact(t *testi
 	}
 }
 
-// TestWipeAll_RetriesAReaderRatherThanAbandoningIt pins that every pass reconsiders every registered enclave.
+// TestWipeAll_RetriesAReaderRatherThanAbandoningIt pins that an enclave being
+// read when the sweep starts is reclaimed by that sweep once the reader is done.
 func TestWipeAll_RetriesAReaderRatherThanAbandoningIt(t *testing.T) {
 	requireCleanLedger(t)
 
@@ -1311,8 +1313,9 @@ func TestHolders_TheLastReleaseWakesOnlyAnArmedSweep(t *testing.T) {
 	}
 }
 
-// TestHolders_EveryMethodLeavesTheCountBalanced pins that every acquisition on
-// lockedRegion is bracketed, including a borrow whose callback panics: a count
+// TestHolders_EveryMethodLeavesTheCountBalanced pins that each call in the
+// table returns the holder count to zero, a borrow whose callback panics
+// included: a count
 // stuck above zero makes a Background sweep wait forever, one below zero lets
 // it wait with no holder to wake it.
 func TestHolders_EveryMethodLeavesTheCountBalanced(t *testing.T) {
@@ -1753,7 +1756,7 @@ func TestAllocator_NewSized_UnlockedOrphanIsReclaimedWithoutASecondRefund(t *tes
 }
 
 // TestNewMemoryCopy_FailedConstructionIsReclaimedByWipeAll pins orphan
-// reclamation for the unadmitted constructors, where no budget is involved.
+// reclamation for NewMemoryCopy, where no budget is involved.
 func TestNewMemoryCopy_FailedConstructionIsReclaimedByWipeAll(t *testing.T) {
 	requireCleanLedger(t)
 	t.Cleanup(func() { _, _ = WipeAll(context.Background()) })
@@ -1819,9 +1822,9 @@ func TestWipeAll_ReclaimsALockedOrphanWhoseUnlockStaysRefused(t *testing.T) {
 }
 
 // TestWipeAll_ReclaimsAFrozenCopyOrphanWhoseUnlockStaysRefused checks that a
-// copying constructor whose freeze and munlock are both refused leaves an
-// orphan the sweep reclaims through the munmap, which drops the lock with the
-// pages, and that the Allocator charge it kept is refunded.
+// copying constructor whose freeze and munlock are both refused leaves nothing
+// a sweep finds held: its own cleanup goes on to the munmap, which drops the
+// lock with the pages, and the Allocator charge is refunded.
 func TestWipeAll_ReclaimsAFrozenCopyOrphanWhoseUnlockStaysRefused(t *testing.T) {
 	cases := []struct {
 		name string

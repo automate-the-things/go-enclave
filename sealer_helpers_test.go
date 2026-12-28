@@ -33,6 +33,7 @@ func TestSealerHelpersUseBackend(t *testing.T) {
 		{name: "typed nil backend", mode: ModeRootKey, backend: (*fakeImporter)(nil), wantErr: ErrInvalidBackend},
 		{name: "locked memory", mode: ModeRootKey, backend: lockedMemory{}},
 		{name: "per-operation without importer", mode: ModePerOperation, backend: bareBackend{}},
+		{name: "per-operation with importer", mode: ModePerOperation, backend: imp},
 		{name: "root key without importer", mode: ModeRootKey, backend: bareBackend{}, wantCap: true},
 		{name: "root key with importer", mode: ModeRootKey, backend: imp, importer: imp},
 	} {
@@ -75,6 +76,7 @@ func TestSealerHelpersKeySchedulesCovered(t *testing.T) {
 	}{
 		{name: "erasure available", erases: true, state: &sealerState{mode: ModeRootKey}},
 		{name: "confining backend", state: &sealerState{mode: ModeRootKey, backend: confinedBackend{confines: true}}},
+		{name: "per operation with confining backend", state: &sealerState{mode: ModePerOperation, backend: confinedBackend{confines: true}}},
 		{name: "non-confining backend", state: &sealerState{mode: ModePerOperation, backend: confinedBackend{}}, wantName: "dek"},
 		{name: "root key without importer", state: &sealerState{mode: ModeRootKey}, wantName: "wrapping-key"},
 		{name: "root key with importer", state: &sealerState{mode: ModeRootKey, backend: bareBackend{}, importer: &fakeImporter{}}, wantName: "dek"},
@@ -113,6 +115,8 @@ func TestSealerHelpersIsNilInterface(t *testing.T) {
 		{"nil unsafe pointer", unsafe.Pointer(nil), true},
 		{"pointer", &x, false},
 		{"map", map[string]int{}, false},
+		{"chan", make(chan int), false},
+		{"func", func() {}, false},
 		{"slice", []byte{}, false},
 		{"unsafe pointer", unsafe.Pointer(&x), false},
 		{"int", 0, false},
@@ -177,6 +181,22 @@ func TestSealerHelpersDestroyOrRetain(t *testing.T) {
 	requireCleanupFailure(t, err)
 	if len(s.retained) != 1 {
 		t.Fatalf("retained = %v after a refused retry, want the handle kept", s.retained)
+	}
+
+	// A second refused handle joins the first, and a refused retry reports both.
+	second, err := b.Import(t.Context(), make([]byte, 32), WithPurpose(PurposeMaterial))
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	requireCleanupFailure(t, s.destroyOrRetain(failure, second), failure)
+	if len(s.retained) != 2 || s.retained[0] != h || s.retained[1] != second {
+		t.Fatalf("retained = %v, want both refused handles", s.retained)
+	}
+	s.mu.Lock()
+	err = s.releaseRetainedLocked()
+	s.mu.Unlock()
+	if !errors.As(err, &ce) || len(ce.Causes) != 2 {
+		t.Fatalf("releaseRetainedLocked = %v, want a *CleanupError with both refusals", err)
 	}
 
 	b.refuse.Store(false)

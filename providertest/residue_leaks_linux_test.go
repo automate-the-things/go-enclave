@@ -228,7 +228,7 @@ func TestSuiteCatchesEachRetention(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &keepingProtector{inner: software(), keep: tc.keep(t)}
+			p := &keepingProtector{inner: software(t), keep: tc.keep(t)}
 			err := TestProvider(t.Context(), Config{
 				New:   func() (any, error) { return p, nil },
 				Modes: []enclave.Mode{enclave.ModePerOperation},
@@ -244,7 +244,7 @@ func TestSuiteCatchesEachRetention(t *testing.T) {
 	}
 	t.Run("clean provider", func(t *testing.T) {
 		err := TestProvider(t.Context(), Config{
-			New:   func() (any, error) { return software(), nil },
+			New:   func() (any, error) { return software(t), nil },
 			Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 			Logf:  t.Logf,
 		})

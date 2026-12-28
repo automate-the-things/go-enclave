@@ -128,7 +128,8 @@ func TestCleanToolsRemoves(t *testing.T) {
 	}
 }
 
-// fakeGofmt makes a GOCMD whose gofmt logs its argv and prints fixture.
+// fakeGofmt makes a GOCMD whose gofmt logs its argv, prints fixture and exits
+// with FAKE_GOFMT_EXIT, or 0 when the returned environment does not set it.
 func fakeGofmt(t *testing.T, fixture string) (map[string]string, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -138,6 +139,7 @@ func fakeGofmt(t *testing.T, fixture string) (map[string]string, string) {
 	if fixture != "" {
 		body += "printf '%s\\n' '" + fixture + "'\n"
 	}
+	body += "exit \"${FAKE_GOFMT_EXIT:-0}\"\n"
 	if err := os.MkdirAll(filepath.Join(goroot, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +189,19 @@ func TestFmtScript(t *testing.T) {
 			}
 		}
 	})
+	for _, tc := range []struct{ mode, argv string }{{"write", "-w .\n"}, {"check", "-l .\n"}} {
+		t.Run(tc.mode+" gofmt fails", func(t *testing.T) {
+			env, log := fakeGofmt(t, "")
+			env["FAKE_GOFMT_EXIT"] = "2"
+			out, code := runToolScript(t, t.TempDir(), env, nil, "fmt.sh", tc.mode)
+			if code == 0 {
+				t.Errorf("fmt.sh %s exits 0 when gofmt exits 2: %s", tc.mode, out)
+			}
+			if got := readToolLog(t, log); got != tc.argv {
+				t.Errorf("gofmt argv = %q, want %q", got, tc.argv)
+			}
+		})
+	}
 	for _, args := range [][]string{nil, {"fix"}} {
 		t.Run("usage "+strings.Join(args, ""), func(t *testing.T) {
 			env, log := fakeGofmt(t, "")

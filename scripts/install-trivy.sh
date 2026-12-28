@@ -3,20 +3,18 @@
 #
 #   usage: scripts/install-trivy.sh <install-dir> [version]
 #
-# The ONE installer for trivy in this repo. Both `make install-tools` and the
-# Gitea path of .github/workflows/nightly.yml call it, so the scanner on a
-# developer's machine and the scanner in CI are the same binary — and neither
-# can drift from the other by editing one of them.
+# For a run by hand: no make target, workflow or script in this repo calls it.
+# The trivy that `make trivy`, `make security` and CI run is the one
+# scripts/tool.sh resolves, at the version and binary SHA-256s pinned in
+# scripts/tool-pins.sh; this script reads its version from .trivy-version.
 #
 # WHY NOT `curl .../install.sh | sh`
 # ---------------------------------
-# That is what this replaces, in both call sites. It fetched a script from a
-# MUTABLE ref (contrib/install.sh on `main`) and executed it, unread and
-# unverified, as the build user. Anyone who could change that file — upstream
-# compromise, account takeover, a MITM on the fetch — would get arbitrary code
-# execution on the runner, and in nightly.yml that runner holds a token with
-# security-events: write. Pulling the security scanner itself through an
-# unverified channel inverts the point of running it.
+# That fetches a script from a MUTABLE ref (contrib/install.sh on `main`) and
+# executes it, unread and unverified, as the user who runs it. Anyone who could
+# change that file — upstream compromise, account takeover, a MITM on the
+# fetch — would get arbitrary code execution. Pulling the security scanner
+# itself through an unverified channel inverts the point of running it.
 #
 # WHAT THIS GUARANTEES, AND WHAT IT DOES NOT
 # ------------------------------------------
@@ -29,13 +27,11 @@
 # tarball, so this is not a signature check and does not defend against a
 # compromised release where an attacker rewrites both. Upstream publishes a
 # sigstore bundle next to each artifact (trivy_<ver>_checksums.txt.sigstore.json);
-# verifying that with cosign is the next hardening step and needs cosign on the
-# runners first. Stated here rather than implied, so nobody reads "verified" as
-# more than it is.
+# this script does not verify it. Stated here rather than implied, so nobody
+# reads "verified" as more than it is.
 #
-# To bump trivy: edit .trivy-version, run this, and re-run `make security`. The
-# same file feeds the trivy-action `version:` input in nightly.yml, so the
-# GitHub and Gitea paths move together.
+# To bump the trivy this installs: edit .trivy-version and run this. That does
+# not move the trivy of `make security` or CI, which scripts/tool-pins.sh pins.
 
 set -eu
 
@@ -60,8 +56,7 @@ if [ -z "${VERSION}" ]; then
 	# below — verify-not-normalise, at the source. awk emits the value only when
 	# the file holds exactly one whitespace-delimited token; anything else yields
 	# empty, caught by the "resolved to empty" guard immediately after. This keeps
-	# EVERY call site strict (Makefile, nightly.yml, a bare direct invocation),
-	# not just the one that passes $2.
+	# a run that reads the file as strict as one that passes $2.
 	VERSION=$(awk '{for(i=1;i<=NF;i++){n++;v=$i}} END{if(n==1)print v}' "${REPO_ROOT}/.trivy-version")
 fi
 if [ -z "${VERSION}" ]; then
@@ -106,12 +101,12 @@ esac
 # would still report success. Self-reported version is not a trust anchor.
 #
 # A trustworthy skip would hash the on-disk binary against the pinned EXTRACTED
-# binary's SHA-256 (as scripts/install-shellcheck.sh now does). trivy cannot pin
-# that in-repo the same way: its checksums are FETCHED from the release origin,
-# not committed here, and its version is data-driven from .trivy-version — so a
-# per-version binary hash in this script would break the single-source
-# "bump = edit .trivy-version only" workflow and would not scale across the many
-# versions the fleet pins. The honest fix is therefore to ALWAYS run the
+# binary's SHA-256 (as scripts/tool.sh does with the pins in
+# scripts/tool-pins.sh). This script holds no such hash: its checksums are
+# FETCHED from the release origin, not committed here, and its version is
+# data-driven from .trivy-version — so a per-version binary hash in this script
+# would break the "bump = edit .trivy-version only" workflow. The honest fix is
+# therefore to ALWAYS run the
 # verified path below: download, check the tarball against the published SHA-256,
 # extract, install. The cost is one download per explicit invocation (this is an
 # explicitly-invoked install step, not a per-build hook), and correctness is

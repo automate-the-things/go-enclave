@@ -1,6 +1,6 @@
 # Backend detection — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `detection.go`, and the
@@ -37,7 +37,7 @@ type ProbeError struct {
 |---|---|
 | `Prober.Rank` | How secure the backend is; higher is more secure, and locked memory is 0. Fixed for the backend's life; never blocks. |
 | `Prober.Probe` | Nil when this host can run the backend, else the backend's own typed error. It is safe to call repeatedly and concurrently, and its verdict is stable. It changes no lasting state and never panics. A nil `ctx` never ends. |
-| `Detect` | Returns the usable `Prober` with the highest rank, or `DefaultBackend()` when none ranks above 0. The results hold one entry per registered backend, the default included, in byte order of name. It never fails, runs only when called and is safe for concurrent use. |
+| `Detect` | Returns the usable `Prober` with the highest rank, or `DefaultBackend()` when none ranks above 0. The results hold one entry per registered backend, the default included, in byte order of name. It returns no error, runs only when called and is safe for concurrent use. It does not recover a panic raised by a `Probe`. |
 | `ProbeResult` | `Backend` is the registered name. `Rank` is the reported rank, or 0 for a backend that is no `Prober`. `Err` is nil when usable, else why the backend was passed over. |
 | `ProbeError` | A `Probe` failure: `Backend` names the backend, and `Cause` is what its `Probe` returned. |
 | Default backend, `Allocator` | `Prober`s of rank 0 whose `Probe` returns nil: locked memory is usable wherever the module runs, and a refused lock surfaces at the constructor. |
@@ -50,14 +50,14 @@ type ProbeError struct {
 2. **Nothing probes unless `Detect` is called.** Importing and `Register` call
    no `Rank` or `Probe`.
 3. **`Detect` always returns a backend.** Locked memory is always registered
-   and always usable, so it is the floor.
+   and its `Probe` always returns nil, so it is the floor.
 4. **A backend is selected only if it is a `Prober`, it probed usable, and it
    ranks strictly above the current selection.** The selection starts at
    locked memory, and backends are visited in byte order of name. So a tie
    goes to locked memory, then to the first name. The result never depends on
    map order.
-5. **Every registered backend gets a result**, and the probe of each gets the
-   caller's `ctx` unchanged.
+5. **Every registered backend gets a result**, and the probe of each
+   `Prober` gets the caller's `ctx` unchanged.
 6. **No lock is held while probing**, so `Register`, `Lookup` and other
    `Detect` calls proceed during a slow probe.
 
@@ -69,7 +69,7 @@ type ProbeError struct {
 | `ProbeResult.Err` | Means | Matches |
 |---|---|---|
 | nil | Usable. If it is not the selection, it was outranked or lost a tie. | — |
-| `*ProbeError` | Its `Probe` failed: the host lacks the device, firmware or permission. | `ErrBackendUnavailable`; it unwraps to `Cause`, so `errors.Is` also reaches the backend's own error. |
+| `*ProbeError` | Its `Probe` failed: the host lacks the device, firmware or permission, or `ctx` ended first. | `ErrBackendUnavailable`; it unwraps to `Cause`, so `errors.Is` also reaches the backend's own error. |
 | `*CapabilityError` | It is no `Prober`, so it has no rank to compare. Select it by name with `Lookup`, or make it a `Prober`. | `ErrCapabilityUnsupported`; `Capability` is `CapabilityProbe`. |
 
 A `ProbeError`'s text is the sentinel's, then the quoted backend name, then the
@@ -79,7 +79,7 @@ then the quoted backend name and the quoted capability. Match with `errors.Is` a
 ## Cost
 
 One read lock to snapshot the registry, a sort of the names, and then one
-`Rank` and one `Probe` per registered backend. The probes cost whatever each
+`Rank` and one `Probe` per registered `Prober`. The probes cost whatever each
 backend's own check costs: a device open, a CPUID or a firmware query. Call
 `Detect` once at startup, not per operation.
 
@@ -98,17 +98,19 @@ also covers a tie with locked memory
 under a name that sorts first, a tie between two names (repeated), a backend
 that is no `Prober`, name order of the results, probing only on the call with
 the caller's `ctx` (and a nil one), a canceled `ctx` reaching the probe, a
-failed high-ranked probe listed with its rank, concurrent `Register` and `Detect` under
+failed high-ranked probe listed with its rank, `Register` and `Lookup` called
+from inside a `Rank` and a `Probe`, concurrent `Register` and `Detect` under
 `-race`, `ProbeError`'s text and `Unwrap`, and the default, an `Allocator` and
 a nil allocator as rank-0 `Prober`s. `make test-backend-detection` runs them
 with the rest of the root package.
 
 `make integration-test-backend-detection` runs the `TestBackendDetection_`
-tests in `test/integration/enclave`. On a plain host with no other backend
-registered, detection selects locked memory, and a memory enclave made
+tests in `test/integration/enclave`. On a plain host where no usable backend
+outranks it, detection selects locked memory, and a memory enclave made
 afterwards reports that backend; this is the release criterion. With an absent higher-ranked device
 and a backend that is no `Prober` registered, detection still falls back, and
-each result says why.
+each result says why. In a fresh process with nothing registered, the one
+result is locked memory's.
 
 `backendtest.TestBackend` checks a backend claiming `CapabilityProbe`: its rank
 is stable, and its probe verdict is stable across calls, under a nil `ctx` and
@@ -118,7 +120,7 @@ under concurrent calls, without panicking
 ## Observability
 
 `Detect`'s results are the record of the choice: log each `ProbeResult` with
-the selected `Backend().Name()` at startup, next to `BackendNames()` and
+the selected backend's `Name()` at startup, next to `BackendNames()` and
 `HardenProcess`'s report. Each passed-over backend carries its reason in
 `Err`, and the selection is the one with no error and the highest rank
 above 0. A tie goes to locked memory, then to the name first in byte order;

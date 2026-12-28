@@ -5,7 +5,10 @@ package backendtest
 import (
 	"context"
 	"crypto/rand"
+	"os"
+	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -30,12 +33,36 @@ func (h signalingHandle) WithBytes(fn func([]byte) error) error {
 	})
 }
 
+// residueChildEnv marks the re-executed test binary that runs the residue
+// rounds.
+const residueChildEnv = "BACKENDTEST_RESIDUE_CHILD"
+
 // TestBackendConformance_ResidueHarnessLeavesNoRegisterCopy proves the
 // residue check plants no copy of its own: the harness reads the material
 // into its needle, and if that read keeps the material whole in registers, a
 // signal on the thread writes it into the Go heap, where the sweep after
 // Destroy finds it and blames a backend that kept nothing.
+//
+// The rounds run in a re-executed test binary with asynchronous preemption
+// off: a preemption signal on the same thread overwrites the frame, and the
+// sweep then misses a copy the harness did leave.
 func TestBackendConformance_ResidueHarnessLeavesNoRegisterCopy(t *testing.T) {
+	if os.Getenv(residueChildEnv) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+		godebug := "asyncpreemptoff=1"
+		if inherited := os.Getenv("GODEBUG"); inherited != "" {
+			godebug = inherited + "," + godebug
+		}
+		cmd.Env = append(os.Environ(), residueChildEnv+"=1", "GODEBUG="+godebug)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("child: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("child never ran %s, so it verified nothing:\n%s", t.Name(), out)
+		}
+		return
+	}
 	cfg := Config{
 		New: func() (enclave.Backend, error) { return enclave.DefaultBackend(), nil },
 		Handles: []HandleCase{{

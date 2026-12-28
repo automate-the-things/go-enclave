@@ -28,4 +28,10 @@ func TestVaultClient_RefusesOffLinux(t *testing.T) {
 	if err := c.vaultWipe(ctx, itemName{}); !errors.Is(err, ErrUnsupportedPlatform) {
 		t.Fatalf("vaultWipe = %v; want ErrUnsupportedPlatform", err)
 	}
+	if err := c.vaultTryWipe(itemName{}); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatalf("vaultTryWipe = %v; want ErrUnsupportedPlatform", err)
+	}
+	if v, err := openVaultClient("/dev/tee0", 0); v != nil || !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatalf("openVaultClient = %v, %v; want ErrUnsupportedPlatform", v, err)
+	}
 }

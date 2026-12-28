@@ -107,8 +107,9 @@ func TestBackends_RegisterThenLookup(t *testing.T) {
 	}
 }
 
-// TestBackends_RegisterAcceptsBoundaryNames requires the longest valid name and
-// the shortest to register, and names with interior '-' and '.' too.
+// TestBackends_RegisterAcceptsBoundaryNames requires a name of the longest valid
+// length, a short one of digits alone, and one with interior '-' and '.' to
+// register.
 func TestBackends_RegisterAcceptsBoundaryNames(t *testing.T) {
 	longest := fmt.Sprint(backendSeq.Add(1))
 	longest = strings.Repeat("x", 64-len(longest)) + longest
@@ -367,8 +368,9 @@ func TestBackends_AsRefusesABadTarget(t *testing.T) {
 	}
 }
 
-// TestBackends_ImportSpecValid requires NewImportSpec to resolve every valid
-// purpose and algorithm combination, applying options in order.
+// TestBackends_ImportSpecValid requires NewImportSpec to resolve every purpose,
+// a key purpose with this package's algorithm or a backend's own, applying
+// options in order.
 func TestBackends_ImportSpecValid(t *testing.T) {
 	for _, tc := range []struct {
 		name string

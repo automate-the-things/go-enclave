@@ -110,6 +110,9 @@ func TestKernelMmapRoundTrip(t *testing.T) {
 	if err := (kernel{}).munmap(b); err != nil {
 		t.Fatalf("munmap: %v", err)
 	}
+	if err := (kernel{}).munmap(b); !errors.Is(err, unix.EINVAL) {
+		t.Fatalf("second munmap = %v; want EINVAL, the first having unmapped the page", err)
+	}
 
 	got := make([]byte, size)
 	if n, err := unix.Pread(fd, got, 0); err != nil || n != size {

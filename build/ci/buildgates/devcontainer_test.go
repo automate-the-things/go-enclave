@@ -70,8 +70,9 @@ func readDockerfileStages(t *testing.T) []dockerfileStage {
 
 // TestScriptsDevcontainer_ToolsStayOutOfTheIntegrationImage pins the stage
 // shape: toolchain and integration are both FROM base, so the suite runs on
-// the Go the other gates run on, and integration takes nothing from the tools
-// stage or the toolchain's inputs. The suite scans its own image, and
+// the Go the other gates run on, and integration copies from no other stage
+// and, scripts/lib.sh aside, COPYs none of the files the tools and toolchain
+// stages COPY. The suite scans its own image, and
 // developer tool binaries do not ship into it.
 func TestScriptsDevcontainer_ToolsStayOutOfTheIntegrationImage(t *testing.T) {
 	byName := map[string]dockerfileStage{}
@@ -101,7 +102,9 @@ func TestScriptsDevcontainer_ToolsStayOutOfTheIntegrationImage(t *testing.T) {
 	}
 }
 
-// TestScriptsDevcontainer_ToolchainTagCoversEveryInput pins that the toolchain tag hashes every file the stages COPY.
+// TestScriptsDevcontainer_ToolchainTagCoversEveryInput pins that the
+// toolchain tag hashes the Dockerfile, its allowlist and every file a stage
+// other than integration COPYs, and nothing else.
 func TestScriptsDevcontainer_ToolchainTagCoversEveryInput(t *testing.T) {
 	root := repoRoot(t)
 	want := []string{devcontainerDockerfile, devcontainerDockerfile + ".dockerignore"}

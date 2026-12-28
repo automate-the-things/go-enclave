@@ -239,8 +239,8 @@ func buildCall(t *testing.T, calls []string) string {
 }
 
 // A selected buildx builder keeps its result in its own store: with
-// BUILDX_BUILDER set the toolchain build loads it; with none set (a developer
-// host, a lane) the build is today's.
+// BUILDX_BUILDER set the toolchain build passes --load; with none set (a
+// developer host) it does not.
 func TestScriptsDevcontainer_BuildLoadsTheResultWithASelectedBuilder(t *testing.T) {
 	ref := toolchainRef(t)
 	out, calls, ok := runDevcontainerBuild(t, nil, map[string]string{"BUILDX_BUILDER": "ci-1-1-image-0"})

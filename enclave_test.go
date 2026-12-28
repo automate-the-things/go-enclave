@@ -484,8 +484,8 @@ func TestMemory_DestroyWaitsForInFlightReader(t *testing.T) {
 	}
 }
 
-// TestMemory_ConcurrentReadersAndDestroy runs every scoped-borrow path
-// against a concurrent Destroy. Under -race this catches an access that
+// TestMemory_ConcurrentReadersAndDestroy runs WithBytes, EqualTo, Size and
+// String against a concurrent Destroy. Under -race this catches an access that
 // escapes the enclave's lock; without it, it still catches a read that
 // dereferences a destroyed buffer.
 func TestMemory_ConcurrentReadersAndDestroy(t *testing.T) {
@@ -666,7 +666,7 @@ func isRegistered(e *lockedRegion) bool {
 	return ok
 }
 
-// TestDestroy_WipedWritableEnclaveIsNotUnwiped pins L1: a writable enclave
+// TestDestroy_WipedWritableEnclaveIsNotUnwiped pins that a writable enclave
 // is wiped before the release mprotect, so a refused mprotect followed by a
 // successful unmap is a clean release, not ErrReleasedWithoutWipe, and the
 // reservation and ledger entry are settled.
@@ -963,8 +963,8 @@ func TestNewMemorySized_FillsInPlace(t *testing.T) {
 }
 
 // TestNewMemorySized_RejectsNonPositive pins that a non-positive size is
-// refused with ErrInvalidSize before any mapping is attempted; reaching the
-// allocator would surface as ErrLockedMemoryUnavailable instead.
+// refused with ErrInvalidSize; a refused mapping would match
+// ErrLockedMemoryUnavailable instead.
 func TestNewMemorySized_RejectsNonPositive(t *testing.T) {
 	for _, n := range []int{0, -1, -4096} {
 		t.Run(fmt.Sprintf("%d", n), func(t *testing.T) {
@@ -983,7 +983,8 @@ func TestNewMemorySized_RejectsNonPositive(t *testing.T) {
 }
 
 // TestNewMemorySized_Lifecycle pins the destroyed contract for a filled
-// sized enclave: every accessor reports ErrEnclaveDestroyed.
+// sized enclave: IsAlive is false, Size is 0, WithBytes returns
+// ErrEnclaveDestroyed and EqualTo does not match.
 func TestNewMemorySized_Lifecycle(t *testing.T) {
 	e, err := newMemorySized(16)
 	if err != nil {
@@ -1234,7 +1235,7 @@ func TestLockedSize(t *testing.T) {
 	}
 
 	// The mapping is the data region plus two guard pages in int arithmetic,
-	// so the largest constructible enclave stops two pages short of maxInt.
+	// so the largest constructible enclave is at least two pages short of maxInt.
 	maxIntV := int(^uint(0) >> 1)
 	if got := LockedSize(maxIntV); got != 0 {
 		t.Errorf("LockedSize(maxInt) = %d, want 0", got)
@@ -1256,8 +1257,8 @@ func TestLockedSize(t *testing.T) {
 // TestSizedConstructors_RefuseUnmappableSizes pins that both sized
 // constructors refuse a size whose mapping (data region plus two guard pages)
 // overflows int, with ErrInvalidSize and before any mapping is attempted. An
-// unrelated canary enclave must survive. The budget is large enough that
-// admission cannot be what refuses.
+// unrelated canary enclave must survive. The budget is maxInt, so
+// the size check refuses and not the budget.
 func TestSizedConstructors_RefuseUnmappableSizes(t *testing.T) {
 	maxIntV := int(^uint(0) >> 1)
 
@@ -1289,7 +1290,7 @@ func TestSizedConstructors_RefuseUnmappableSizes(t *testing.T) {
 				e.Destroy()
 			}
 
-			// Admitted path, with a budget admission cannot refuse on.
+			// Admitted path, with the largest budget an int holds.
 			a, err := newBudgetAllocator(maxInt)
 			if err != nil {
 				t.Fatalf("NewAllocator: %v", err)
@@ -1873,7 +1874,7 @@ func TestAllocator_FreezeKeepsTheReservation(t *testing.T) {
 
 // The borrow benchmarks measure what a reader pays for an enclave's read-lock
 // bracket. Compare them with benchstat before and after any change to
-// withLocked, Size, IsAlive or borrow bookkeeping. The callback is empty so the
+// WithBytes, Size, IsAlive or borrow bookkeeping. The callback is empty so the
 // bracket dominates.
 
 // newBenchEnclave returns a small frozen enclave, destroyed at cleanup.
@@ -1948,7 +1949,8 @@ func BenchmarkBorrowParallelDistinct(b *testing.B) {
 	})
 }
 
-// BenchmarkIsAliveParallel polls IsAlive on one enclave from every core.
+// BenchmarkIsAliveParallel polls IsAlive on one enclave from
+// GOMAXPROCS goroutines.
 func BenchmarkIsAliveParallel(b *testing.B) {
 	e := newBenchEnclave(b)
 

@@ -333,7 +333,8 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 }
 
 // vaultFetch copies the item the vault holds under name into dst, which
-// must be the item's size. On any failure dst is cleared.
+// must be the item's size. When the FETCH fails dst is cleared; a failure
+// before it (dst's size, ctx, a closed client) leaves dst as it was.
 func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) error {
 	if len(dst) < vaultItemMin || len(dst) > vaultItemMax {
 		return &VaultItemSizeError{N: len(dst)}
@@ -409,8 +410,7 @@ type vaultSlot struct {
 	attr uint64
 	buf  []byte
 	// item marks the item's own buffer: registered in place when the
-	// driver allows, so the item never passes through driver shared
-	// memory.
+	// driver allows, and only then kept out of driver shared memory.
 	item bool
 }
 

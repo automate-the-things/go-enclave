@@ -151,7 +151,7 @@ func TestMapping_WipesBeforeRelease(t *testing.T) {
 
 	copy(m.data, bytes.Repeat([]byte{0xA5}, 64))
 
-	// Taken first: release nils the fields.
+	// Unlocked and unmapped by hand below; release is not called.
 	memory, inner := m.memory, m.inner
 
 	if err := m.wipeAndVerify(); err != nil {
@@ -273,8 +273,8 @@ func TestMapping_LayoutInvariants(t *testing.T) {
 func TestPackageDoesNotImportMemguard(t *testing.T) {
 	const forbidden = "github.com/awnumar/memguard"
 
-	// File by file rather than parser.ParseDir, which is deprecated and would
-	// skip files excluded by build tags on this platform.
+	// File by file rather than parser.ParseDir, which is deprecated. Files the
+	// build tags exclude on this platform are parsed too.
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("reading the package directory: %v", err)
@@ -303,7 +303,7 @@ func TestPackageDoesNotImportMemguard(t *testing.T) {
 		t.Fatalf("only %d Go files parsed; the test would be vacuous", files)
 	}
 
-	// An indirect requirement in go.mod means something still links it.
+	// A requirement in go.mod, indirect included, keeps it in the module graph.
 	mod, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatalf("reading go.mod: %v", err)
@@ -357,7 +357,7 @@ func TestMapping_FrozenRegionIsStillWiped(t *testing.T) {
 		t.Fatal("the mapping is still writable after freeze; this test would be measuring the unfrozen path")
 	}
 
-	// Taken first: release nils the fields.
+	// Unlocked and unmapped by hand below; release is not called.
 	memory, inner := m.memory, m.inner
 
 	if err := m.wipeAndVerify(); err != nil {
@@ -500,8 +500,8 @@ func FuzzLockedSize(f *testing.F) {
 }
 
 // TestMapping_ReleaseKeepsStateWhenUnmapFails pins that a release the kernel
-// refuses keeps every field of the mapping, reports the pages as held, and that a
-// retry then completes.
+// refuses keeps the mapping's memory, data and guard slices, reports the pages as
+// held, and that a retry then completes.
 func TestMapping_ReleaseKeepsStateWhenUnmapFails(t *testing.T) {
 	m, err := newMapping(64)
 	if err != nil {
@@ -628,8 +628,8 @@ func TestMapping_WipesMaterialBeforeAnySyscallThatCanFail(t *testing.T) {
 	}
 }
 
-// TestMapping_AbandonReleasesAPartialMapping pins the constructor's rollback: the
-// pages go back, the error matches ErrLockedMemoryUnavailable and wraps the cause.
+// TestMapping_AbandonReleasesAPartialMapping pins the error of the constructor's
+// rollback: it matches ErrLockedMemoryUnavailable and wraps the cause.
 func TestMapping_AbandonReleasesAPartialMapping(t *testing.T) {
 	m, err := newMapping(64)
 	if err != nil {
@@ -646,7 +646,7 @@ func TestMapping_AbandonReleasesAPartialMapping(t *testing.T) {
 		t.Errorf("abandon = %v, want the original cause to remain reachable", got)
 	}
 
-	// A second release must fail rather than double-free.
+	// abandon returns its cause on a second call too.
 	if second := m.abandon(cause, true); second == nil {
 		t.Error("abandon reported success unmapping an already-released region")
 	}
@@ -981,7 +981,7 @@ func TestMapping_RetryAfterARefusedUnmapDoesNotUnlockAgain(t *testing.T) {
 }
 
 // TestNewMapping_EveryConstructionStepRollsBack fails each step of newMapping
-// in turn, through the public constructor, and asserts the rollback: the
+// after the mmap in turn, through newMemorySized, and asserts the rollback: the
 // region is unlocked if it had been locked, unmapped once, reported as held
 // only when the unmap was refused, and a held region is adopted as an orphan
 // that a later WipeAll reclaims.

@@ -262,6 +262,10 @@ func TestScriptsSbomBundle_BundlesWhatSbomWrote(t *testing.T) {
 		t.Fatalf("sbom.sh failed:\n%s", out)
 	}
 	want := dirNames(t, sboms)
+	wrote := map[string]string{}
+	for _, name := range want {
+		wrote[name] = readFile(t, filepath.Join(sboms, name))
+	}
 	tarball := filepath.Join(t.TempDir(), "dist", "sbom.tar")
 	bundleSBOMs(t, sboms, tarball)
 
@@ -271,6 +275,11 @@ func TestScriptsSbomBundle_BundlesWhatSbomWrote(t *testing.T) {
 	}
 	if got := dirNames(t, unpacked); !slices.Equal(got, append([]string{"SHA256SUMS"}, want...)) {
 		t.Fatalf("the bundle holds %v, want SHA256SUMS and %v", got, want)
+	}
+	for _, name := range want {
+		if got := readFile(t, filepath.Join(unpacked, name)); got != wrote[name] {
+			t.Errorf("the bundle's %s is not what sbom.sh wrote:\n got %s\nwant %s", name, got, wrote[name])
+		}
 	}
 	check := exec.Command("sha256sum", "-c", "--strict", "SHA256SUMS")
 	check.Dir = unpacked
@@ -304,6 +313,9 @@ func TestScriptsSbomBundle_IsReproducible(t *testing.T) {
 	if err := os.Chmod(root, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(sboms, "SHA256SUMS"), []byte("stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	second := filepath.Join(t.TempDir(), "second.tar")
 	bundleSBOMs(t, sboms, second)
 
@@ -323,6 +335,14 @@ func TestScriptsSbomBundle_Refuses(t *testing.T) {
 		{"a CycloneDX 1.5 document", "old.cdx.json", map[string]string{
 			"root.cdx.json": minimalSBOM, "old.cdx.json": `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[]}`,
 		}},
+		{"a document of another format", "other.cdx.json", map[string]string{
+			"root.cdx.json": minimalSBOM, "other.cdx.json": `{"bomFormat":"Other","specVersion":"1.6","components":[]}`,
+		}},
+		{"two documents in one file", "two.cdx.json", map[string]string{
+			"root.cdx.json": minimalSBOM, "two.cdx.json": minimalSBOM + minimalSBOM,
+		}},
+		{"a hidden file", ".hidden", map[string]string{"root.cdx.json": minimalSBOM, ".hidden": "x\n"}},
+		{"a directory", "nested", map[string]string{"root.cdx.json": minimalSBOM, "nested/sub.cdx.json": minimalSBOM}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeTree(t, tc.files)
@@ -344,6 +364,17 @@ func TestScriptsSbomBundle_Refuses(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a symbolic link to an SBOM", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{"root.cdx.json": minimalSBOM})
+		link := filepath.Join(dir, "link.cdx.json")
+		if err := os.Symlink(filepath.Join(dir, "root.cdx.json"), link); err != nil {
+			t.Fatal(err)
+		}
+		out, ok := runScript(t, t.TempDir(), nil, "sbom-bundle.sh", dir, filepath.Join(t.TempDir(), "sbom.tar"))
+		if ok || !strings.Contains(out, link+"'") {
+			t.Fatalf("ok=%v, want a refusal that names '%s':\n%s", ok, link, out)
+		}
+	})
 }
 
 func TestScriptsSbomBundle_MakeTargetRunsTheLicenceCheckFirst(t *testing.T) {

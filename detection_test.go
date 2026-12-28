@@ -74,6 +74,13 @@ func TestDetect_SelectsTheHigherRankedUsableBackend(t *testing.T) {
 	if r := resultFor(t, results, low.name); r.Rank != 10 || r.Err != nil {
 		t.Fatalf("outranked result = %+v, want rank 10, usable", r)
 	}
+	// high is probed before low. top is probed after both, so the first usable
+	// backend is not the highest-ranked one.
+	top := &fakeProber{name: "test-detect-top", rank: 30}
+	registerForTest(t, top)
+	if got, _ := Detect(context.Background()); got != top {
+		t.Fatalf("Detect selected %q, want %q", got.Name(), top.name)
+	}
 }
 
 func TestDetect_PassesOverAnUnusableHigherRankedBackend(t *testing.T) {
@@ -221,10 +228,18 @@ func TestDetect_IsSafeForConcurrentUse(t *testing.T) {
 			if err := Register(b); err != nil {
 				t.Errorf("Register(%q) = %v", b.name, err)
 			}
+			_, results := Detect(context.Background())
+			if !slices.Contains(results, ProbeResult{Backend: b.name, Rank: b.rank}) {
+				t.Errorf("Detect after Register(%q) returned %v, want that backend listed", b.name, results)
+			}
 		})
 		wg.Go(func() {
-			if got, _ := Detect(context.Background()); got != DefaultBackend() {
+			got, results := Detect(context.Background())
+			if got != DefaultBackend() {
 				t.Errorf("Detect selected %q, want the default", got.Name())
+			}
+			if !slices.Contains(results, ProbeResult{Backend: LockedMemoryBackendName, Rank: lockedMemoryRank}) {
+				t.Errorf("Detect returned %v, want the default listed", results)
 			}
 		})
 	}

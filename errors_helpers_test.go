@@ -53,6 +53,8 @@ func TestErrorHelpersWithCleanupFailure(t *testing.T) {
 		{name: "CleanupError cleanup without failure flattened", failure: failure, cleanups: []error{flatNoFailure, c1}, wantFailure: failure, wantCauses: []error{c2, c1}},
 		{name: "wrapped CleanupError kept whole", failure: failure, cleanups: []error{wrapped}, wantFailure: failure, wantCauses: []error{wrapped}},
 		{name: "CleanupError failure gets causes appended", failure: topFailure, cleanups: []error{c2, c3}, wantFailure: inner, wantCauses: []error{c1, c2, c3}},
+		{name: "CleanupError failure without failure gets causes appended", failure: flatNoFailure, cleanups: []error{c1}, wantCauses: []error{c2, c1}},
+		{name: "wrapped CleanupError failure kept whole", failure: wrapped, cleanups: []error{c1}, wantFailure: wrapped, wantCauses: []error{c1}},
 		{name: "CleanupError failure and flattened cleanup", failure: topFailure, cleanups: []error{flat}, wantFailure: inner, wantCauses: []error{c1, inner, c2, c3}},
 	}
 	for _, tt := range tests {
