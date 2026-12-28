@@ -628,6 +628,30 @@ func TestSealer_NilOptionsAndReceivers(t *testing.T) {
 	}
 }
 
+// TestSealer_InvalidOptionText pins the exact text of ErrInvalidSealerOption
+// for both refusals that return it: a nil option, and an option that does not
+// apply to the sealer's mode.
+func TestSealer_InvalidOptionText(t *testing.T) {
+	const want = "enclave: a sealer option is nil or does not apply to the sealer's mode"
+	for _, c := range []struct {
+		name string
+		opts []SealerOption
+	}{
+		{"nil option", []SealerOption{nil}},
+		{"KEK derivation in ModePerOperation", []SealerOption{WithKeyProtector(NewSoftwareProvider()), WithKEKDerivation(KEKDerivationHKDFSHA384)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := NewSealer(c.opts...)
+			if s != nil || !errors.Is(err, ErrInvalidSealerOption) {
+				t.Fatalf("NewSealer = (%v, %v), want (nil, ErrInvalidSealerOption)", s, err)
+			}
+			if got := err.Error(); got != want {
+				t.Errorf("NewSealer error text = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestSealer_DefaultProviderIsReleasedAfterTheUnseal pins that the root of the
 // SoftwareProvider NewSealer created serves one unseal and is then destroyed.
 func TestSealer_DefaultProviderIsReleasedAfterTheUnseal(t *testing.T) {
