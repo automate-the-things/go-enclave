@@ -315,6 +315,12 @@ func TestScriptsReleaseTagModules_RefusesBeforeItTags(t *testing.T) {
 			r.git(r.bare, "-c", "gpg.format=openpgp", "tag", "-s", "-m", "x", tag, "main")
 			r.git(r.bare, "verify-tag", tag)
 		}, "tag backends/alpha/" + tagModulesVersion + " on dev has no valid signature"},
+		{"a module tag on dev is the signed tag of another module", tagModulesVersion, func(r *releaseRepo) {
+			r.signOnDev("backends/beta", "KEYT")
+			beta := "refs/tags/backends/beta/" + tagModulesVersion
+			r.git(r.bare, "update-ref", "refs/tags/backends/alpha/"+tagModulesVersion, beta)
+			r.git(r.bare, "update-ref", "-d", beta)
+		}, "tag backends/alpha/" + tagModulesVersion + " on dev is a tag object that names backends/beta/" + tagModulesVersion},
 		{"a module tag cannot be fetched from dev", tagModulesVersion, func(r *releaseRepo) {
 			r.signOnDev("backends/alpha", "KEYT")
 			r.beforeTagFetch("exit 1")
