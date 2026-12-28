@@ -229,6 +229,21 @@ for name in ("SPEC and ROADMAP agree (roadmap.md §2a)", "Releasability (private
     m = re.search(r"^        if: (.*)$", steps[name], re.M)
     check(not m or "TOOLCHAIN_IMAGE" not in m.group(1), f"I7 the docs check runs: {name}")
 
+# CUSTOMIZE (go-enclave): the two docs checks need no Docker, and nothing is
+# published for documentation. A term is a whole `&&` part of the condition.
+def terms(c):
+    c = re.sub(r"\s+#.*$", "", c)
+    return [] if "||" in c else [x.strip() for x in re.sub(r"^\$\{\{|\}\}$", "", c).split("&&")]
+
+
+for name in ("Reap stale CI image builders", "Create the CI image builder", "Remove the CI image builder"):
+    m = re.search(r"^        if: (.*)$", steps[name], re.M)
+    check(bool(m) and "needs.preflight.outputs.docs_push != 'true'" in terms(m.group(1)), f"I10 Lint skips the builder step: {name}")
+pub = terms(cond("publish-images"))
+check("needs.preflight.outputs.docs_push != 'true'" in pub, "I11 publish-images skips")
+check(re.search(r"^    needs: preflight\b", jobs["publish-images"], re.M) is not None and "needs.preflight.result == 'success'" in pub
+      and not any(f in cond("publish-images") for f in ("always()", "cancelled()", "failure()")), "I12 publish-images runs only after a preflight that succeeded")
+
 # ---- P: one rule everywhere ----------------------------------------------------
 check(PATTERN == r"(\.md$|^docs/)", f"P1 the pinned pattern: {PATTERN}")
 for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
