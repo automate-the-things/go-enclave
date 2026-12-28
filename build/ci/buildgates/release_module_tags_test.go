@@ -89,7 +89,7 @@ func jobRuns(t *testing.T, name, cond, ref string) bool {
 }
 
 // runsAfterVerify reports whether a job runs for ref: its own condition holds
-// and, if it needs Verify, Verify runs too.
+// and every job it needs, directly or through another, runs too.
 func runsAfterVerify(t *testing.T, wf releaseWorkflow, name, ref string) bool {
 	t.Helper()
 	j := wf.Jobs[name]
@@ -115,8 +115,8 @@ func consumerCheckStep(t *testing.T, name string, j releaseJob) releaseStep {
 	return releaseStep{}
 }
 
-// A root tag runs Verify, Gate, Integration and Consumer and no module job; a
-// backend module tag runs only Module consumer.
+// A root tag runs Verify, Gate, Integration, Consumer and Publish and no module
+// job; a backend module tag runs only Module consumer.
 func TestReleaseWorkflow_ModuleTags(t *testing.T) {
 	wf := loadReleaseWorkflow(t)
 	root := repoRoot(t)
@@ -182,7 +182,8 @@ func TestReleaseWorkflow_ModuleTags(t *testing.T) {
 
 // The Module consumer step, run with a stand-in make, hands consumer-check the
 // module and version the tag names, fails when consumer-check fails, and
-// refuses a ref that is not backends/<m>/vX.Y.Z without running make.
+// without running make refuses a root tag, a tag with no module or a nested
+// one, a version that does not start with v, and shell characters.
 func TestReleaseWorkflow_ModuleConsumerStep(t *testing.T) {
 	wf := loadReleaseWorkflow(t)
 	step := consumerCheckStep(t, "module-consumer", wf.Jobs["module-consumer"])

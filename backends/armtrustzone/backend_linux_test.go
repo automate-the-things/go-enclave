@@ -14,9 +14,9 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// TestBackendClose covers Close over the fake TEE: it is idempotent, later
-// calls are refused, it waits out a call in flight, and it leaves the device
-// holding nothing.
+// TestBackendClose covers Close over the fake TEE: a second Close and later
+// calls return ErrBackendClosed, it waits out a call in flight, and it leaves
+// the device holding nothing.
 func TestBackendClose(t *testing.T) {
 	t.Run("second close", func(t *testing.T) {
 		forEachDriver(t, func(t *testing.T, f *fakeTEE) {

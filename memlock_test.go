@@ -156,7 +156,8 @@ func TestClassifyRlimit(t *testing.T) {
 }
 
 // TestClassifyRlimit_WrongSentinelIsCaught pins why the sentinel is an
-// argument: the BSD value read with the Linux sentinel is not a ceiling.
+// argument: the BSD unlimited value read with the Linux sentinel is reported as
+// a bounded ceiling, though the limit is unlimited.
 func TestClassifyRlimit_WrongSentinelIsCaught(t *testing.T) {
 	// A BSD-unlimited value read with the Linux sentinel: a bounded ceiling
 	// of nine exabytes.
@@ -423,8 +424,8 @@ func TestAllocator_RLimitContract_TransferAgreesWithSetLimit(t *testing.T) {
 	}
 
 	// Control: a transfer that leaves the destination within the ceiling
-	// must succeed. Figures come from the discovered ceiling, since a
-	// one-page host would correctly refuse a two-page transfer.
+	// must succeed. Figures come from the discovered ceiling, since a host
+	// whose ceiling is under two pages correctly refuses this one-page transfer.
 	small, err := newBudgetAllocatorWithinRLimit(pageSize)
 	if err != nil {
 		t.Logf("this host refuses a one-page checked budget (%v); the control cannot run", err)
@@ -436,7 +437,7 @@ func TestAllocator_RLimitContract_TransferAgreesWithSetLimit(t *testing.T) {
 	}
 
 	if host.Bounded && host.Bytes < 2*pageSize {
-		// No positive transfer fits this ceiling, so assert the refusal and
+		// A one-page transfer does not fit this ceiling, so assert the refusal and
 		// its reason instead.
 		t.Logf("this host's ceiling is %d bytes, under two pages; asserting the refusal instead of an accepted control", host.Bytes)
 		if err := feeder.TransferTo(small, pageSize); !errors.Is(err, ErrBudgetExceedsRLimit) {
@@ -553,7 +554,7 @@ func TestCheckRaise(t *testing.T) {
 
 // TestAllocator_RLimitContract_FailedDiscoveryStillLowers pins that a failed
 // ceiling read refuses raises but never a lowering, so an over-ceiling
-// allocator can always shrink. It uses the unexported entry point because a
+// allocator can still shrink to what it has in use. It uses the unexported entry point because a
 // failed read cannot be produced in a healthy process.
 func TestAllocator_RLimitContract_FailedDiscoveryStillLowers(t *testing.T) {
 	boom := errors.New("getrlimit refused by policy")

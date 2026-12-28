@@ -24,7 +24,7 @@
 # opening /dev/sev need it. Nothing is skipped; each missing piece fails the
 # run with its name.
 set -eu
-here=$(cd "${0%/*}" && pwd)
+here=$(CDPATH='' cd -- "${0%/*}" && pwd)
 # shellcheck source=../lib.sh
 . "$here/../lib.sh"
 
@@ -34,15 +34,16 @@ fail() { echo "$prog: $*" >&2; exit 2; }
 
 module=$(cd "$here/../../backends/amdsev/integration" && pwd)
 cache=${AMDSEV_CACHE:-${HOME:-/nonexistent}/.cache/go-enclave/amd-sev-snp}
-# Absolute: step 4 runs from $results and is handed paths under the cache.
+# Absolute: step 4 runs from $results and is handed paths under the cache. No
+# CDPATH: an exported one resolves a relative path to another directory.
 mkdir -p "$cache"
-cache=$(cd "$cache" && pwd)
+cache=$(CDPATH='' cd -P -- "$cache" && pwd -P)
 results=${AMDSEV_RESULTS:-$cache/results}
 export AMDSEV_CACHE="$cache"
 
 # Absolute for the same reason: the host tests resolve it from inside it.
 mkdir -p "$results"
-results=$(cd "$results" && pwd)
+results=$(CDPATH='' cd -P -- "$results" && pwd -P)
 rm -f -- "${results:?}"/*
 guests=${AMDSEV_GUESTS-sev sev-es}
 AMDSEV_GUESTS=$guests sh "$here/host-record.sh" >"$results/host-record.txt" 2>&1 || {

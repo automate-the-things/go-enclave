@@ -298,8 +298,8 @@ check(re.match(r"# signatures-template: v(2(\.\d+)*|[3-9]\d*(\.\d+)*|[1-9]\d+(\.
 check('if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || [ -z "$PR" ]; then' in read("signatures.yml")
       and '[ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] && [ -n "$PR" ] ||' not in read("signatures.yml"),
       "K4 signatures.yml v2.1 checks its inputs with if/then")
-check("needs.analyze.result != 'skipped'" in read("codeql.yml") and read("codeql.yml").startswith("# codeql-template: v1.3 "),
-      "K4 codeql.yml v1.3: the failure-issue job skips when analyze was skipped")
+check("needs.analyze.result != 'skipped'" in read("codeql.yml") and read("codeql.yml").startswith("# codeql-template: v1.4 "),
+      "K4 codeql.yml v1.4: the failure-issue job skips when analyze was skipped")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
 

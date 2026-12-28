@@ -284,7 +284,10 @@ func TestSealedOpenTargets_OpenImportedSealerDestroyedMeanwhile(t *testing.T) {
 	a := openTestAllocator(t)
 	var got Handle
 	imp := &openTestImporter{do: func(ctx context.Context, material []byte) (Handle, error) {
-		h, err := a.Import(ctx, append([]byte(nil), material...))
+		h, err := a.Import(ctx, append([]byte(nil), material...), WithPurpose(PurposeMaterial))
+		if err != nil {
+			t.Fatalf("Import: %v; the sealer check after the import is never reached", err)
+		}
 		got = h
 		go func() { _ = sealer.Destroy() }()
 		deadline := time.Now().Add(5 * time.Second)
@@ -302,6 +305,9 @@ func TestSealedOpenTargets_OpenImportedSealerDestroyedMeanwhile(t *testing.T) {
 	}
 	if err == nil {
 		t.Error("openImported under a destroyed sealer = nil error")
+	}
+	if !errors.Is(err, ErrSealerDestroyed) {
+		t.Errorf("openImported under a destroyed sealer = %v, want ErrSealerDestroyed", err)
 	}
 	if got != nil && got.IsAlive() {
 		t.Error("the handle opened under a destroyed sealer is still alive")

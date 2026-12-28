@@ -1,5 +1,5 @@
 #!/bin/sh
-# deps-check.sh [module-dir ...]: fails when a required module is behind its latest release for 7 days without a `// held: <reason>` comment.
+# deps-check.sh [module-dir ...]: fails when a module listed in go.mod is behind a latest release that is at least 7 days old, or of unknown age, and its line has no `// held: <reason>` comment.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

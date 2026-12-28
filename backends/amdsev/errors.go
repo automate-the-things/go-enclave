@@ -24,8 +24,8 @@ var ErrWrongProvider = errors.New("amdsev: the configfs-tsm provider is not sev_
 
 // ErrReportRefused reports a report request the kernel accepted but whose
 // response is not a report: a non-zero firmware status from SNP_GET_REPORT, or
-// a report of the wrong size from it or from configfs-tsm. It is the Cause of a [GuestError]; every [ReportError]
-// matches it.
+// a report of the wrong size from it or from configfs-tsm. It is the Cause of a
+// [GuestError]; every [ReportError] matches it.
 var ErrReportRefused = errors.New("amdsev: the SEV-SNP firmware refused the report request")
 
 // ErrDebugPolicy reports an SEV-SNP guest whose attestation report has the

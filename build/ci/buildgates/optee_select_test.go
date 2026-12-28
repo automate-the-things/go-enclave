@@ -52,6 +52,7 @@ func TestScriptsOPTEESelect_SelectsWhatTheHarnessRuns(t *testing.T) {
 		{"the image script", []string{"scripts/devcontainer.sh"}, "", "true"},
 		{"the scripts' shared library", []string{"scripts/lib.sh"}, "", "true"},
 		{"a toolchain image input script", []string{"scripts/install-tools.sh"}, "", "true"},
+		{"the tool resolver", []string{"scripts/tool.sh"}, "", "true"},
 		{"the image hand-off script", []string{"scripts/ci-image-cache.sh"}, "", "true"},
 		{"the devcontainer", []string{"build/docker/devcontainer/Dockerfile"}, "", "true"},
 		{"the backend", []string{"backends/armtrustzone/optee_test.go"}, "", "true"},
@@ -65,10 +66,14 @@ func TestScriptsOPTEESelect_SelectsWhatTheHarnessRuns(t *testing.T) {
 		{"a Makefile elsewhere", []string{"docs/Makefile"}, "", "false"},
 		{"a TRUSTED_FIRMWARE_TAG pin change", []string{"scripts/tool-pins.sh"},
 			pinsDiff("TRUSTED_FIRMWARE_TAG=v0.4.1-alpha", "TRUSTED_FIRMWARE_TAG=v0.4.2-alpha"), "true"},
+		{"a TRUSTED_FIRMWARE_COMMIT pin change", []string{"scripts/tool-pins.sh"},
+			pinsDiff("TRUSTED_FIRMWARE_COMMIT=00", "TRUSTED_FIRMWARE_COMMIT=11"), "true"},
 		{"a fixture image pin change", []string{"scripts/tool-pins.sh"},
 			pinsDiff("OPTEE_FIXTURE_IMAGE=", "OPTEE_FIXTURE_IMAGE=x@sha256:00"), "true"},
 		{"an unrelated pin change", []string{"scripts/tool-pins.sh"},
 			pinsDiff("GOLANGCI_LINT_VERSION=v2.1.0", "GOLANGCI_LINT_VERSION=v2.2.0"), "false"},
+		{"an unrelated pin change beside a trusted-firmware pin", []string{"scripts/tool-pins.sh"},
+			pinsDiff("GOLANGCI_LINT_VERSION=v2.1.0", "GOLANGCI_LINT_VERSION=v2.2.0") + " TRUSTED_FIRMWARE_TAG=v0.4.2-alpha\n", "false"},
 		{"an empty diff", nil, "", "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,5 +93,12 @@ func TestScriptsOPTEESelect_FailsWithoutThePinsDiff(t *testing.T) {
 	cmd.Stdin = strings.NewReader("Makefile\n")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("optee-selected.sh without a pins diff exited zero:\n%s", out)
+	}
+
+	cmd = exec.Command("sh", filepath.Join(repoRoot(t), "scripts", "optee-selected.sh"), filepath.Join(t.TempDir(), "missing.diff"))
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader("scripts/tool-pins.sh\n")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("optee-selected.sh with a missing pins diff exited zero:\n%s", out)
 	}
 }

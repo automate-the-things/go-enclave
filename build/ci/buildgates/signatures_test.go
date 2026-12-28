@@ -97,7 +97,8 @@ esac
 `
 
 // signaturesFakeCurl stands in for the commits API: a commit listed in
-// $SIG_VERIFIED is verified and committed by web-flow, any other is not.
+// $SIG_VERIFIED is verified, any other is not; web-flow is the committer of
+// both.
 const signaturesFakeCurl = `#!/usr/bin/env bash
 url=
 for a in "$@"; do url=$a; done
@@ -221,7 +222,7 @@ func (r *sigRepo) commit(t *testing.T, committer, key string, verified bool, fil
 }
 
 // run runs the step for an event: before and head are the push's before and
-// sha, or the pull request's base and head.
+// sha, or the base and head of the pull request or the queue entry.
 func (r *sigRepo) run(t *testing.T, script, event, before, head string) (string, bool) {
 	t.Helper()
 	env := append([]string{}, r.env...)
@@ -449,8 +450,9 @@ type signaturesTriggers struct {
 	} `yaml:"jobs"`
 }
 
-// signaturesTriggerViolations lists what keeps Signatures from checking a
-// merge-queue commit as it checks a pull request: the `Signatures` context
+// signaturesTriggerViolations lists a missing pull_request_target or push
+// trigger, and what keeps Signatures from checking a merge-queue commit as it
+// checks a pull request: the `Signatures` context
 // is required, so a queue commit without a run would wait for ever, and one
 // checked from anything but the queue's base registry would trust its head.
 func signaturesTriggerViolations(src []byte) ([]string, error) {
@@ -549,8 +551,8 @@ func TestSignaturesWorkflow_RunsOnTheMergeQueue_RefusesWhatItMustRefuse(t *testi
 }
 
 // TestSignaturesWorkflow_AdoptsTheRegistryOnlyFromACommitThatPassesIt pins
-// the registry the verify step trusts. A push reads it from its before
-// commit. When the before has never had one (the push that adopts the
+// the registry the verify step trusts. A push that has a before commit reads
+// it from there. When the before has never had one (the push that adopts the
 // gate), it reads it from the first pushed commit that adds it, and that
 // commit, like every commit of the push, must pass against it: signed by a
 // key the registry names to its committer, or made by GitHub and verified.

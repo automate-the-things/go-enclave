@@ -50,9 +50,8 @@ func vmLckBytes() (int64, error) {
 
 // TestAllocator_ChargesWhatTheKernelLocks pins the accounting unit against the
 // kernel: each allocation's reservation must equal the change in VmLck, and
-// Destroy must return both. Other tests compare against this package's own
-// page rounding, so only this one would notice if guard pages started being
-// locked or the rounding were wrong.
+// Destroy must return both. A test that compares only against LockedSize would
+// not notice guard pages being locked.
 func TestAllocator_ChargesWhatTheKernelLocks(t *testing.T) {
 	a, err := newBudgetAllocator(64 * pageSize)
 	if err != nil {
@@ -122,7 +121,7 @@ func TestAllocator_ChargesWhatTheKernelLocks(t *testing.T) {
 }
 
 // TestAllocator_BudgetHoldsTheEnclavesItPromises pins that a budget of N pages
-// holds N enclaves and refuses the next, whatever their material's size.
+// holds N enclaves of 32 bytes, each charged a whole page, and refuses the next.
 func TestAllocator_BudgetHoldsTheEnclavesItPromises(t *testing.T) {
 	const capacity = 5
 	a, err := newBudgetAllocator(capacity * pageSize)

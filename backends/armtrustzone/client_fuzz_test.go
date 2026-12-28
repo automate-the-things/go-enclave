@@ -39,6 +39,9 @@ func FuzzParseUUID(f *testing.F) {
 		"23751b49-3a76-4e49-b63c-e5853742fa1f0",
 		"23751b493a764e49b63ce5853742fa1f",
 		"23751b49_3a76-4e49-b63c-e5853742fa1f",
+		"23751b49-3a76_4e49-b63c-e5853742fa1f",
+		"23751b49-3a76-4e49_b63c-e5853742fa1f",
+		"23751b49-3a76-4e49-b63c_e5853742fa1f",
 		"23751b49-3a76-4e49-b63c-e5853742fa1g",
 		"{3751b49-3a76-4e49-b63c-e5853742fa1f",
 		// Dashes where digits belong: the parser must not skip them.

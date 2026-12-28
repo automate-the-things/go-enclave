@@ -48,7 +48,7 @@ func readAMDSEVWorkflow(t *testing.T) map[string]amdsevJob {
 }
 
 // guestsOf returns the AMDSEV_GUESTS modes a step runs, from the step's env,
-// an inline assignment in its run, or the job's env.
+// an inline assignment in its run (its first word only), or the job's env.
 func guestsOf(job amdsevJob, s amdsevStep) []string {
 	if g, ok := s.Env["AMDSEV_GUESTS"]; ok {
 		return strings.Fields(g)
@@ -181,7 +181,7 @@ func runSNPCheck(t *testing.T, script string) {
 	}
 }
 
-// No step of either job exits 0 when SNP is missing.
+// No step whose script names sev_snp contains `exit 0`, in either job.
 func TestAMDSEVWorkflow_NoStepPassesOnMissingSNP(t *testing.T) {
 	for name, job := range readAMDSEVWorkflow(t) {
 		for _, s := range job.Steps {

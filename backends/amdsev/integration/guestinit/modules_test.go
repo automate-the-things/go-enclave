@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,9 +28,20 @@ func TestAmdSev_ModulesInOrder(t *testing.T) {
 	if filepath.Base(got[0]) != "1-tsm_report.ko.zst" || filepath.Base(got[1]) != "2-sev-guest.ko.zst" || filepath.Base(got[9]) != "10-z.ko.zst" {
 		t.Fatalf("order %v", got)
 	}
+	want := []string{"1-tsm_report.ko.zst", "2-sev-guest.ko.zst", "3-a.ko.zst", "4-b.ko.zst", "5-c.ko.zst", "6-d.ko.zst", "7-e.ko.zst", "8-f.ko.zst", "9-g.ko.zst", "10-z.ko.zst"}
+	for i, n := range want {
+		want[i] = filepath.Join(d, n)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("modules %v, want %v", got, want)
+	}
 }
 
 func TestAmdSev_ModulesInOrderRefuses(t *testing.T) {
+	withDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(withDir, "1-a.ko.zst"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		dir   string
@@ -38,6 +50,8 @@ func TestAmdSev_ModulesInOrderRefuses(t *testing.T) {
 		{"missing dir", filepath.Join(t.TempDir(), "none"), "modules:"},
 		{"empty", dirWith(t), "sev-guest"},
 		{"unnumbered", dirWith(t, "sev-guest.ko.zst"), "<n>-<module>"},
+		{"a number alone", dirWith(t, "1"), "<n>-<module>"},
+		{"a directory", withDir, "<n>-<module>"},
 		{"a gap", dirWith(t, "1-a.ko.zst", "3-c.ko.zst"), "no module 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

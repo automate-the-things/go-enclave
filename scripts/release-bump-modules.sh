@@ -42,7 +42,8 @@ GOWORK=off
 GOFLAGS=
 export GOWORK GOFLAGS
 
-# The module proxy serves the release before any go.mod is touched.
+# The release must resolve, through GOPROXY or the module cache, before any go.mod
+# is touched.
 # shellcheck disable=SC2086 # a list of directories, none holding a space
 set -- $modules
 first=$1

@@ -33,7 +33,8 @@ const (
 	// LimitNotEnforced means a finite RLIMIT_MEMLOCK was read, but the calling
 	// thread holds CAP_IPC_LOCK in the initial user namespace, so mlock may
 	// exceed it. The capability held only inside a child user namespace (a
-	// rootless container) reports [LimitRLimit]. The figure is in
+	// rootless container) reports [LimitRLimit], unless that namespace maps the
+	// full uid range onto itself, which reads as the initial one. The figure is in
 	// [LockedMemoryLimit.Bytes] for diagnostics and is never a ceiling.
 	// Capabilities are per-thread on Linux; if threads diverge, the effect is a
 	// skipped refusal and the allocation still fails with

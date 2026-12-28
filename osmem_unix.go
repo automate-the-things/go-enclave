@@ -85,5 +85,3 @@ func sysDisableCoreDumps() error {
 	}
 	return nil
 }
-
-// unixProtection translates a protection to PROT_* bits.

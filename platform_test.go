@@ -17,14 +17,14 @@ import (
 	"testing"
 )
 
-// knownGOOS is every GOOS go/build accepts. hurd and zos are not ports but
-// are listed because hurd satisfies the unix meta-tag.
+// knownGOOS is every GOOS go/build knows except nacl. hurd and zos are not
+// ports of the toolchain; hurd satisfies the unix meta-tag and zos does not.
 var knownGOOS = []string{
 	"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
 	"js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos",
 }
 
-// supportedGOOS is every GOOS where x/sys provides the memory primitives.
+// supportedGOOS is every GOOS osmem_unix.go or osmem_windows.go is built for.
 // android, ios and illumos are implied by linux, darwin and solaris.
 var supportedGOOS = []string{
 	"aix", "android", "darwin", "dragonfly", "freebsd", "illumos", "ios",
@@ -99,8 +99,9 @@ type platformFamily struct {
 	want func(platformBuild) string
 }
 
-// platformFamilies is the whole layer: a file named <concern>_*.go that is not
-// listed here is an implementation of that concern and is held to the rule.
+// platformFamilies is every concern these tests cover; secretmem is not one of
+// them. A file named <concern>_*.go that is not listed here is an
+// implementation of that concern and is held to the rule.
 var platformFamilies = []platformFamily{
 	{
 		concern:  "osmem",
@@ -156,8 +157,8 @@ var platformFamilies = []platformFamily{
 		},
 	},
 	{
-		// The Makefile's test-runtimesecret target names these two files, so
-		// they keep their names; the erasing build is linux, not android, on
+		// scripts/test-runtimesecret.sh names these two files, so they keep
+		// their names; the erasing build is linux, not android, on
 		// amd64 or arm64, with the experiment on.
 		concern:  "secret",
 		catchAll: "secret_noerase.go",
@@ -189,8 +190,8 @@ func platformBuilds() []platformBuild {
 
 // TestPlatformLayer_EveryGOOSHasExactlyOneImplementation pins that, for every
 // concern of the platform layer and every GOOS, exactly one implementation file
-// is compiled, and it is the one the contract names: a real one for the
-// supported set, the _unsupported catch-all otherwise. A family's shared file
+// is compiled, and it is the one the family's want names: a platform's own file
+// where the family has one, its catch-all otherwise. A family's shared file
 // is compiled with every real implementation and never with the catch-all.
 func TestPlatformLayer_EveryGOOSHasExactlyOneImplementation(t *testing.T) {
 	for _, fam := range platformFamilies {
@@ -232,11 +233,9 @@ func TestPlatformLayer_EveryGOOSHasExactlyOneImplementation(t *testing.T) {
 	}
 }
 
-// TestPlatformLayer_NoRetiredNames pins the one naming scheme: a file's platform
-// is its suffix (_linux, _bsd, _openbsd, _unix, _windows), and the only
-// catch-all is _unsupported. _other and _nocore, which each meant something
-// different from file to file, do not return, in this package or its
-// subpackages.
+// TestPlatformLayer_NoRetiredNames pins that no file in this package or in
+// providertest ends in _other or _nocore, which each meant something different
+// from file to file.
 func TestPlatformLayer_NoRetiredNames(t *testing.T) {
 	for _, dir := range []string{".", "providertest"} {
 		entries, err := os.ReadDir(dir)

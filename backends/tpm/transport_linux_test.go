@@ -14,9 +14,8 @@ import (
 	"testing"
 )
 
-// TestOpenDevice_RefusesPath opens paths that exist and can be read and
-// written but are not TPM devices: each is refused with a DeviceError
-// naming the path.
+// TestOpenDevice_RefusesPath opens paths that exist but are not TPM devices:
+// each is refused with a DeviceError naming the path.
 func TestOpenDevice_RefusesPath(t *testing.T) {
 	dir := t.TempDir()
 	regular := filepath.Join(dir, "tpmrm0")
@@ -229,8 +228,8 @@ func TestOpenCharDevice(t *testing.T) {
 	})
 }
 
-// TestLockedAllocator_Free releases only what alloc handed out, once: every
-// other slice is a no-op, and no case panics.
+// TestLockedAllocator_Free releases only what alloc handed out, once: a slice
+// that does not start where one of those does is a no-op, and no case panics.
 func TestLockedAllocator_Free(t *testing.T) {
 	newLocked := func(t *testing.T) *lockedAllocator {
 		t.Helper()

@@ -28,16 +28,18 @@ const (
 )
 
 // fakeTEE is a teeDriver that stands in for the Linux TEE driver and, behind
-// it, for a trusted application with GET_INFO, SEAL and UNSEAL. It checks
-// what the driver checks (the device and shared-memory fds, the buffer
-// sizes, each memref's shared memory and bounds) and what a SEAL-capable TA
-// checks (the parameter types), and reads and writes the memrefs in the
-// shared memory the client allocated or registered, as the kernel does.
+// it, for two trusted applications: the TA with GET_INFO, GET_RANDOM, SEAL
+// and UNSEAL, and, unless noVault is set, the vault TA. It checks what the
+// driver checks (the device and shared-memory fds, the buffer sizes, each
+// memref's shared memory and bounds) and what a SEAL-capable TA checks (the
+// parameter types), and reads and writes the memrefs in the shared memory
+// the client allocated or registered, as the kernel does.
 //
-// SEAL's blob is the TA's own: a 12-byte nonce, then AES-256-GCM of the
-// plaintext under a key only the fake holds, with the associated data as
-// the AAD. UNSEAL answers TEE_ERROR_BAD_FORMAT for a blob too short to be
-// one and TEE_ERROR_MAC_INVALID for one that does not open.
+// SEAL's blob is the fake's own format, not the real TA's: a 12-byte nonce,
+// then AES-256-GCM of the plaintext under a key only the fake holds, with
+// the associated data as the AAD. UNSEAL answers TEE_ERROR_BAD_FORMAT for a
+// blob too short to be one and TEE_ERROR_MAC_INVALID for one that does not
+// open.
 type fakeTEE struct {
 	regMem bool
 	aead   cipher.AEAD
@@ -84,7 +86,8 @@ type fakeShm struct {
 	random     bool // a GET_RANDOM has used it as driver memory
 }
 
-// fakeInvoke records one TEE_IOC_INVOKE the TA ran.
+// fakeInvoke records one TEE_IOC_INVOKE that passed the driver's checks,
+// whether the TA then ran it or the test made it fail or wait.
 type fakeInvoke struct {
 	cmd    uint32
 	params [teeNumParams]fakeParam
@@ -362,9 +365,10 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	}
 	gid := binary.NativeEndian.Uint32(b.Arg.ClntUUID[:4])
 	f.logins = append(f.logins, fakeLogin{uuid: b.Arg.UUID, login: b.Arg.ClntLogin, gid: gid})
-	// The kernel's TEE core, before the driver: it computes a client
-	// identity for PUBLIC, USER and GROUP only, refuses any other login
-	// with EINVAL, and refuses a group the caller is not in with EPERM.
+	// The kernel's TEE core, before the TA is reached: of the logins the
+	// tests use, it computes a client identity for PUBLIC, USER and GROUP
+	// only, refuses the application logins with EINVAL, and refuses a
+	// group the caller is not in with EPERM.
 	switch b.Arg.ClntLogin {
 	case teeIOCtlLoginPublic, teeIOCtlLoginUser:
 	case teeIOCtlLoginGroup:
@@ -614,8 +618,11 @@ func (f *fakeTEE) itemCount() int {
 	return len(f.items)
 }
 
-// vault answers cmd as the vault TA of docs/reference/tfw_vault_ta.h
-// would, and returns the result code.
+// vault is the vault TA: it answers GET_INFO, STORE, FETCH and WIPE after
+// docs/reference/tfw_vault_ta.h and returns the result code. Unlike the real
+// vault it does not bind an item to the client that stored it, never runs out
+// of memory, and answers TEE_ERROR_NOT_SUPPORTED to LIST and the maintenance
+// commands.
 func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumParams][]byte) uint32 {
 	var types [teeNumParams]uint64
 	for i := range params {

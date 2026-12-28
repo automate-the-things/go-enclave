@@ -275,8 +275,9 @@ func goModPath(dir string) (string, error) {
 }
 
 // loadSurface type-checks the module in dir and returns its public packages:
-// every package but internal and main ones. env is goEnv's. Loading may fetch
-// the module's dependencies, so it gets the attempts of a download.
+// every package but internal and main ones, and those with no non-test file
+// that builds for this platform without build tags. env is goEnv's. Loading may
+// fetch the module's dependencies, so it gets the attempts of a download.
 func loadSurface(dir string, env []string, sleep func(time.Duration)) ([]*types.Package, error) {
 	return retry(surfaceAttempts, sleep, func() ([]*types.Package, error) {
 		return loadSurfaceOnce(dir, env)
@@ -303,7 +304,7 @@ func loadSurfaceOnce(dir string, env []string) ([]*types.Package, error) {
 			continue
 		}
 		if len(p.GoFiles) == 0 && len(p.CompiledGoFiles) == 0 {
-			continue // every file is behind a build tag
+			continue // every file is a test or excluded by a build constraint
 		}
 		if len(p.Errors) > 0 {
 			return nil, fmt.Errorf("%s: %v", p.PkgPath, p.Errors[0])

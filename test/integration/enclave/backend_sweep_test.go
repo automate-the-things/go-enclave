@@ -13,6 +13,7 @@ package enclave_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +49,12 @@ func TestShutdownSweep_WipeAllSweepsEveryRegisteredBackendAndReportsTheFailures(
 			t.Fatalf("Register: %v", err)
 		}
 
+		var order []string
+		for _, s := range []*sweepingBackend{a, b, c} {
+			s.enter = func(context.Context) { order = append(order, s.name) }
+		}
+		byName := []string{a.name, b.name, c.name}
+
 		held, err := enclave.WipeAll(context.Background())
 		if held != 7 {
 			t.Errorf("WipeAll = %d, want 7: what the backends still hold, 2 and 5, and nothing of the ledger", held)
@@ -60,6 +67,9 @@ func TestShutdownSweep_WipeAllSweepsEveryRegisteredBackendAndReportsTheFailures(
 			if got := s.calls.Load(); got != 1 {
 				t.Errorf("%s was swept %d times, want 1", s.name, got)
 			}
+		}
+		if !slices.Equal(order, byName) {
+			t.Errorf("the backends were swept in the order %q, want name order, %q", order, byName)
 		}
 		if len(se.Backends) != 2 || se.Backends[0].Backend != a.name || se.Backends[1].Backend != b.name {
 			t.Fatalf("SweepError.Backends = %+v, want the failures of %q then %q", se.Backends, a.name, b.name)
@@ -92,9 +102,13 @@ func TestShutdownSweep_WipeAllSweepsEveryRegisteredBackendAndReportsTheFailures(
 		// Another sweep is a fresh one, and a backend that has stopped
 		// failing leaves the error.
 		a.err, b.err = nil, nil
+		order = nil
 		held, err = enclave.WipeAll(context.Background())
 		if err != nil || held != 7 {
 			t.Errorf("second WipeAll = %d, %v; want 7 and no error", held, err)
+		}
+		if !slices.Equal(order, byName) {
+			t.Errorf("the second sweep ran in the order %q, want name order, %q", order, byName)
 		}
 		if a.calls.Load() != 2 || c.calls.Load() != 2 {
 			t.Errorf("swept %d and %d times, want 2 each", a.calls.Load(), c.calls.Load())

@@ -33,7 +33,8 @@ var registrationBackendDirs = []string{
 // file's slash-separated path from the repository root.
 //
 // It reads one file's syntax, so it does not follow a call into a helper
-// function that registers, or a function literal passed to another function.
+// function that registers, or a function literal that is stored or passed to
+// another function.
 // TestImport_RegistersOnlyTheDefaultBackend catches those for the root package.
 func importTimeRegistrations(name string, src []byte) ([]string, error) {
 	fset := token.NewFileSet()
@@ -74,8 +75,8 @@ func importTimeRegistrations(name string, src []byte) ([]string, error) {
 
 	var found []string
 	scan := func(root ast.Node, where string) {
-		// A function literal runs here only when it is called on the spot; one
-		// that is only stored registers nothing.
+		// Only a function literal called on the spot is read; one that is stored
+		// or passed on is not, even when it is called later in root.
 		called := map[*ast.FuncLit]bool{}
 		ast.Inspect(root, func(n ast.Node) bool {
 			switch n := n.(type) {
@@ -117,7 +118,8 @@ func importTimeRegistrations(name string, src []byte) ([]string, error) {
 }
 
 // TestRegistration_NoPackageRegistersAtImport checks every shipped Go file:
-// importing a package registers no backend, main does.
+// importing a package makes no Register call that importTimeRegistrations
+// finds; registering is left to main.
 func TestRegistration_NoPackageRegistersAtImport(t *testing.T) {
 	root := repoRoot(t)
 	files, err := trackedFiles(root)

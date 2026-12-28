@@ -159,6 +159,11 @@ CROSS_TARGETS := linux/amd64 linux/arm64 linux/386 linux/arm \
 	darwin/amd64 darwin/arm64 freebsd/amd64 openbsd/amd64 netbsd/amd64 dragonfly/amd64 \
 	illumos/amd64 solaris/amd64 aix/ppc64 windows/amd64 windows/386 \
 	android/arm64
+# Built and vetted, with no test binary linked: Go links ios externally, which
+# needs Apple's toolchain, so ios cannot be in CROSS_TARGETS.
+BUILD_ONLY_TARGETS := ios/arm64
+# The build must fail, with the identifier osmem_unsupported.go names.
+UNSUPPORTED_TARGETS := js/wasm wasip1/wasm plan9/amd64
 
 # Per-package targets (test-, coverage-, bench-<pkg>). The root package is enclave;
 # memscan is internal/memscan, the process-memory sweep the Linux tests share.
@@ -613,12 +618,18 @@ integration-test-arm-trustzone: docker-build-toolchain
 ## integration-test-amd-sev: the AMD SEV hardware run on the host: records the host, builds the guest kit from pinned inputs, boots a fresh guest for each mode AMDSEV_GUESTS lists and a plain KVM control, runs the TestAmdSev_ tests of backends/amdsev/integration in and around them; fails naming what is missing where a listed mode is absent
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
-# in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backend-modules builds a test that needs the hardware.
+# in the backends/amdsev module behind the amdsev build tag. No target of the
+# root module builds it; make test-backend-modules compiles and vets it (kittest)
+# and never runs a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:
 	@AMDSEV_GUESTS="$$AMDSEV_GUESTS" sh scripts/amd-sev-snp/run.sh
+
+## integration-test-amd-sev-cloud: the amd-sev-snp conformance inside a cloud provider's SEV-SNP guest; no provider is supported yet, so it fails saying so
+.PHONY: integration-test-amd-sev-cloud
+integration-test-amd-sev-cloud:
+	@sh scripts/amd-sev-snp/cloud-run.sh
 
 ## SWTPM_PORT=<port>: integration-test-tpm: the swtpm command port on 127.0.0.1 (default 2321)
 ## SWTPM_CTRL_PORT=<port>: integration-test-tpm: the swtpm control port on 127.0.0.1 (default 2322)
@@ -710,10 +721,12 @@ toolchain-image:
 build:
 	"$$GOCMD" build $(PKG)
 
-## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH
+## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH (ios: compile and vet the root module), and check that an unsupported GOOS fails to compile with the named error
 .PHONY: cross-build
 cross-build:
 	@sh scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh builds $(BUILD_ONLY_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh refuses $(UNSUPPORTED_TARGETS) -- .
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && sh ../../scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)) || exit 1; done
 
 # BUILD GATES: their own module under build/ci/buildgates (it needs a YAML parser
@@ -771,7 +784,7 @@ check-scripts: vet-buildgates
 check-in-toolchain-image:
 	@bash scripts/in-toolchain-image_test.sh
 
-## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, lint-integration and release-verify pass and fail as they should
+## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, platform-build, lint-integration and release-verify pass and fail as they should
 # Stub go, swtpm and swtpm_ioctl on PATH and a scratch git tree; no toolchain,
 # TPM, network or Docker.
 .PHONY: check-project-scripts
@@ -803,7 +816,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -813,6 +826,7 @@ check-ci-python-suites:
 	@python3 -I testdata/runner-select-tests.py
 	@python3 -I testdata/merge-queue-tests.py
 	@python3 -I testdata/hold-tests.py
+	@python3 -I testdata/ci-docs-push-tests.py
 	@python3 -I testdata/ci-gate-cancel-tests.py
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py

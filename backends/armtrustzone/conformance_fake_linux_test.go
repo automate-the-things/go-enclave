@@ -10,8 +10,9 @@ import (
 
 // TestBackendConformance_OnFakeTEE runs backendtest against the backend on
 // the fake TEE with the vault group set: the backend claims Probe, Import and
-// Sweep, and both the TA's random-filled handles and vault items pass,
-// Sweep with a read in flight on either among them.
+// Sweep, and both the TA's random-filled handles and vault items pass. Its
+// Sweep check with a read in flight uses the first handle case only, the
+// random-filled one; TestBackend_SweepNeverWaits holds a vault item's read.
 func TestBackendConformance_OnFakeTEE(t *testing.T) {
 	eachMem(t, func(t *testing.T, f *fakeTEE) {
 		cfg := backendtest.Config{

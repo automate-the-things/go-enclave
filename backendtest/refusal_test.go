@@ -73,12 +73,19 @@ func TestCheckRefusalPasses(t *testing.T) {
 // TestCheckRefusalConfig pins that a configuration without New or Step is
 // refused before anything runs.
 func TestCheckRefusalConfig(t *testing.T) {
+	ran := false
 	for name, cfg := range map[string]RefusalConfig{
-		"no New":  {Step: stepOf},
-		"no Step": {New: refuseNew},
+		"no New": {Step: stepOf},
+		"no Step": {New: func() (enclave.Backend, error) {
+			ran = true
+			return refuseNew()
+		}},
 	} {
 		if err := CheckRefusal(context.Background(), cfg); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("%s: CheckRefusal = %v, want ErrInvalidConfig", name, err)
+		}
+		if ran {
+			t.Errorf("%s: New ran under a refused configuration", name)
 		}
 	}
 }
@@ -127,6 +134,18 @@ func TestCheckRefusalCatches(t *testing.T) {
 			}
 			return nil, &hardwareError{step: "open"}
 		}), PropertyRefusalRegistration},
+		{"probe registers", func() RefusalConfig {
+			// New refuses cleanly; Probe alone registers a backend.
+			cfg := passingRefusal()
+			cfg.Probe = func(context.Context) error {
+				name := fmt.Sprintf("refusal-fake-%d", registerRuns.Add(1))
+				if err := enclave.Register(namedRefusalBackend{name: name}); err != nil {
+					t.Errorf("Register(%q) = %v", name, err)
+				}
+				return &hardwareError{step: "probe"}
+			}
+			return cfg
+		}(), PropertyRefusalRegistration},
 		{"typed nil", withNew(func() (enclave.Backend, error) {
 			return (*refusalBackend)(nil), &hardwareError{step: "open"}
 		}), PropertyRefusalNew},
@@ -314,6 +333,26 @@ func TestCheckRefusalCancelled(t *testing.T) {
 		err := CheckRefusal(ctx, cfg)
 		if !errors.Is(err, ErrAborted) || !errors.Is(err, context.Canceled) {
 			t.Fatalf("CheckRefusal = %v, want %v from %v", err, ErrAborted, context.Canceled)
+		}
+	})
+	t.Run("during New with Probe", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var called atomic.Bool
+		cfg := withNew(func() (enclave.Backend, error) {
+			cancel()
+			return nil, &hardwareError{step: "open"}
+		})
+		cfg.Probe = func(ctx context.Context) error {
+			called.Store(true)
+			return ctx.Err()
+		}
+		err := CheckRefusal(ctx, cfg)
+		if !errors.Is(err, ErrAborted) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("CheckRefusal = %v, want %v from %v", err, ErrAborted, context.Canceled)
+		}
+		if called.Load() {
+			t.Fatal("Probe ran on a context that New had ended")
 		}
 	})
 	t.Run("Probe panics after cancel", func(t *testing.T) {

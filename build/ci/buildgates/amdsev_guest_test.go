@@ -33,8 +33,8 @@ func amdsevGuest(t *testing.T, root string, args ...string) (string, bool) {
 	return strings.TrimSpace(string(out)), err == nil
 }
 
-// Each mode's dry run prints one QEMU command line: KVM on the real CPU, the
-// pinned OVMF and the direct-boot kernel, initrd and command line, the serial
+// Each mode's dry run prints one QEMU command line: KVM acceleration, a
+// firmware image, a direct-boot kernel, initrd and command line, the serial
 // console in a file, no network device, and the mode's SEV object or none.
 func TestAMDSEVGuest_DryRunPrintsTheModesQEMUObjects(t *testing.T) {
 	common := []string{"-accel kvm", "-bios ", "-kernel ", "-initrd ", "-append ", "-serial file:", "-nic none", "-nodefaults", "-no-reboot"}

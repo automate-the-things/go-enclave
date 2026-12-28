@@ -13,8 +13,8 @@ import (
 // A write-capable job must not run repository code it has not verified, and
 // must not leave its token in the checkout. A publishing job that runs under
 // always(), so a failed stage turns it red, also starts after a failed
-// Verify: its first step must therefore check every stage inline, before any
-// checkout, and its checkouts must not persist the job token.
+// Verify: a step before its first checkout must therefore check every stage
+// inline, and its checkouts must not persist the job token.
 
 func workflowJobs(src []byte) (map[string]map[string]any, error) {
 	var doc struct {
@@ -95,8 +95,9 @@ func writeCheckoutViolations(src []byte) ([]string, error) {
 }
 
 // publishGateViolations returns what is wrong with the order of the named job's
-// steps: a step that runs no repository code must check every need's result for
-// success before the first checkout.
+// steps: before the first checkout, the steps that use no action must run no
+// repository code, name every need's result and mention `success`. It looks for
+// those texts and does not evaluate the check.
 func publishGateViolations(src []byte, job string) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {

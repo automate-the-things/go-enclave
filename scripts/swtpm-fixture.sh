@@ -11,7 +11,8 @@
 # (TestProviderConformance_OnSWTPM, TestBlobLength_OnSWTPM and
 # TestReclaimAfterInterrupt_OnSWTPM) under the race detector with
 # GO_ENCLAVE_SWTPM=tcp:127.0.0.1:SWTPM_PORT, and exits with
-# their status. swtpm is stopped and its state removed on every exit path.
+# their status. swtpm is stopped and its state removed when the script exits,
+# also on HUP, INT or TERM.
 # Without swtpm and swtpm_ioctl on PATH it refuses: a fixture that is absent
 # fails the run, never skips it.
 set -eu

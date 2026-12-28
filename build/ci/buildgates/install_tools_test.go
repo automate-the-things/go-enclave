@@ -26,17 +26,32 @@ var installTools = []struct{ name, pin string }{
 	{"shellcheck", "SHELLCHECK_VERSION"},
 }
 
+// toolShPins are the tool-pins.sh variables scripts/tool.sh reads from its
+// environment.
+var toolShPins = []string{
+	"XTOOLS_VERSION", "XNET_VERSION", "XCRYPTO_VERSION", "XTEXT_VERSION",
+	"TRIVY_BIN_SHA256_LINUX_AMD64", "TRIVY_BIN_SHA256_LINUX_ARM64",
+	"SHELLCHECK_SHA256_LINUX_AMD64", "SHELLCHECK_SHA256_LINUX_ARM64",
+	"SHELLCHECK_BIN_SHA256_LINUX_AMD64", "SHELLCHECK_BIN_SHA256_LINUX_ARM64",
+}
+
 // fakeToolSh is a stand-in for scripts/tool.sh: it logs its arguments,
 // TOOL_INSTALL, TOOLS_DIR and whether TOOLS_DIR exists, fails for the tool
-// named by FAIL_TOOL, and otherwise prints the path of STUB_BIN.
+// named by FAIL_TOOL, and otherwise writes "stub <tool> <version>" to STUB_BIN
+// and prints its path. It logs the value its environment gives each
+// variable of PIN_NAMES to INSTALL_LOG.pins.
 const fakeToolSh = `#!/bin/sh
 d=no
 [ -d "$TOOLS_DIR" ] && d=yes
 echo "$1 $2 TOOL_INSTALL=$TOOL_INSTALL TOOLS_DIR=$TOOLS_DIR exists=$d" >> "$INSTALL_LOG"
+for p in $PIN_NAMES; do
+	echo "$1 $p=$(printenv "$p")" >> "$INSTALL_LOG.pins"
+done
 if [ "$1" = "${FAIL_TOOL-}" ]; then
 	echo "fake tool.sh: $1 failed" >&2
 	exit 1
 fi
+echo "stub $1 $2" > "$STUB_BIN"
 echo "$STUB_BIN"
 `
 
@@ -92,6 +107,7 @@ func newInstallFixture(t *testing.T) installFixture {
 			"INSTALL_LOG":  log,
 			"STUB_BIN":     stub,
 			"FAIL_TOOL":    "",
+			"PIN_NAMES":    strings.Join(toolShPins, " "),
 			"TOOL_INSTALL": "",
 			"TOOLS_DIR":    "",
 		},
@@ -257,6 +273,13 @@ func TestInstallToolsRefusesRelativeBindir(t *testing.T) {
 }
 
 func TestInstallToolsInstallsEveryPinnedTool(t *testing.T) {
+	// A pin the caller exports would hide one install-tools.sh does not.
+	for _, pin := range toolShPins {
+		t.Setenv(pin, "")
+		if err := os.Unsetenv(pin); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f := newInstallFixture(t)
 	dest := filepath.Join(t.TempDir(), "not", "yet", "bin")
 	out, ok := f.run(t, dest)
@@ -268,7 +291,13 @@ func TestInstallToolsInstallsEveryPinnedTool(t *testing.T) {
 	if len(calls) != len(installTools) {
 		t.Fatalf("tool.sh ran %d times, want %d: %q", len(calls), len(installTools), calls)
 	}
+	seen := readFile(t, f.log+".pins")
 	for i, tool := range installTools {
+		for _, pin := range toolShPins {
+			if want := tool.name + " " + pin + "=" + pins[pin] + "\n"; pins[pin] == "" || !strings.Contains(seen, want) {
+				t.Errorf("tool.sh did not get %s=%q from tool-pins.sh in its environment for %s", pin, pins[pin], tool.name)
+			}
+		}
 		version := pins[tool.pin]
 		if version == "" {
 			t.Fatalf("tool-pins.sh has no %s", tool.pin)
@@ -287,6 +316,9 @@ func TestInstallToolsInstallsEveryPinnedTool(t *testing.T) {
 		}
 		if mode := fi.Mode().Perm(); mode != 0o755 {
 			t.Errorf("%s mode = %o, want 755", tool.name, mode)
+		}
+		if got, want := readFile(t, filepath.Join(dest, tool.name)), "stub "+tool.name+" "+version+"\n"; got != want {
+			t.Errorf("the installed %s holds %q, want the binary tool.sh named, %q", tool.name, got, want)
 		}
 		if !strings.Contains(out, "installed "+tool.name+" "+version+" into "+dest) {
 			t.Errorf("no install line for %s in:\n%s", tool.name, out)

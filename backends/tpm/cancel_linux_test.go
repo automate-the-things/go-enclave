@@ -131,6 +131,12 @@ func TestKeyProtector_ContextEndsOnSilentTPM(t *testing.T) {
 		t.Fatalf("Protect: %v, want %v", err, context.DeadlineExceeded)
 	}
 
+	// Drop the arrival Protect's command left, so that the cancel below waits
+	// for Unprotect's own command.
+	select {
+	case <-s.got:
+	default:
+	}
 	ctx, cancel = context.WithCancel(context.Background())
 	go func() {
 		<-s.got

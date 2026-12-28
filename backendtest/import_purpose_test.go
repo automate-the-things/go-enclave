@@ -41,7 +41,7 @@ func (p *purposeImporter) Import(ctx context.Context, material []byte, opts ...e
 	return p.f.Import(ctx, material, opts...)
 }
 
-// keyOnlyImporter holds wrapping keys and refuses PurposeMaterial, as a
+// keyOnlyImporter holds every key purpose and refuses PurposeMaterial, as a
 // secure element whose keys never become ByteAccess does.
 type keyOnlyImporter struct{ purposeImporter }
 

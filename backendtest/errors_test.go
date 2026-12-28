@@ -43,7 +43,7 @@ func TestAbortedError(t *testing.T) {
 // NotMeasuredError and UncheckedCapabilityError match their own sentinel only,
 // and that a PropertyError matches none.
 func TestDetailErrorsMatchTheirSentinels(t *testing.T) {
-	sentinels := []error{ErrInvalidConfig, ErrNotMeasured, ErrUncheckedCapability, ErrAborted, ErrNoEndpoint, ErrNoRegistration}
+	sentinels := []error{ErrInvalidConfig, ErrNotMeasured, ErrUncheckedCapability, ErrAborted, ErrNoEndpoint, ErrNoRegistration, ErrBudgetNotMeasured}
 	tests := []struct {
 		err  error
 		want error
@@ -121,6 +121,22 @@ func TestInternalErrors(t *testing.T) {
 			t.Errorf("%T renders empty", err)
 		}
 	}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{step, "backendtest: Config.New: " + context.Canceled.Error()},
+		{&nilBackendError{backend: (*AbortedError)(nil)}, "Config.New returned a nil backend (*backendtest.AbortedError); " +
+			"a typed nil satisfies the seam interfaces and panics at the first call"},
+		{&nilHandleError{step: "k.New", handle: (*AbortedError)(nil)}, "k.New returned a nil handle (*backendtest.AbortedError) " +
+			"with a nil error; a handle factory returns a live handle or an error"},
+		{&panicError{value: "boom"}, "backendtest: operation panicked: boom"},
+		{&raceError{detail: "Size = 3"}, "Size = 3"},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("%T renders %q, want %q", tc.err, got, tc.want)
+		}
+	}
 }
 
 // errorsFile is the one backendtest file that may declare sentinels and
@@ -192,6 +208,11 @@ func checkErrorDecl(t *testing.T, fset *token.FileSet, file string, decl ast.Dec
 				t.Errorf("%s: error type %s declared outside %s", fset.Position(s.Pos()), s.Name.Name, errorsFile)
 			}
 		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if file != errorsFile && strings.HasPrefix(n.Name, "Err") {
+					t.Errorf("%s: sentinel %s declared outside %s", fset.Position(n.Pos()), n.Name, errorsFile)
+				}
+			}
 			for _, v := range s.Values {
 				if file != errorsFile && isCall(v, "errors", "New") {
 					t.Errorf("%s: sentinel declared outside %s", fset.Position(v.Pos()), errorsFile)

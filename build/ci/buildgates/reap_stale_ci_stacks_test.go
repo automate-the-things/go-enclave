@@ -109,6 +109,9 @@ func TestReapStaleCIStacksRefusesBadArguments(t *testing.T) {
 		{"min-age with a unit", nil, []string{"ci-", "1h"}},
 		{"image min age not a number", map[string]string{"REAP_IMAGE_MIN_AGE": "x"}, []string{"ci-"}},
 		{"negative lock wait", map[string]string{"REAP_LOCK_WAIT": "-1"}, []string{"ci-"}},
+		{"zero command timeout", map[string]string{"REAP_CMD_TIMEOUT": "0"}, []string{"ci-"}},
+		{"command timeout with a unit", map[string]string{"REAP_CMD_TIMEOUT": "30s"}, []string{"ci-"}},
+		{"budget not a number", map[string]string{"REAP_BUDGET": "x"}, []string{"ci-"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,12 +135,15 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 	const zero = "0001-01-01T00:00:00Z"
 	const zeroTag = "0001-01-01 00:00:00 +0000 UTC"
 	old, recent := 2*time.Hour, time.Minute
+	// Past the container bound (3600 s), within the image bound (5400 s).
+	between := 75 * time.Minute
 	inspect := func(state string, finished, created string) string {
 		return state + " " + finished + " " + created + "\n"
 	}
 
 	fix := map[string]string{
-		"projects": "ci-a\nci-b\nci-c\nci-d\nother-p\n",
+		// docker ps prints a project once for each of its containers.
+		"projects": "ci-a\nci-a\nci-b\nci-c\nci-d\nother-p\n",
 		// ci-a: every container stale, one exited, one created and never
 		// started, aged by Created.
 		"project-ci-a": "a1\na2\n",
@@ -163,13 +169,14 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 
 		// Loose containers: a compose one (skipped), a stale and a fresh
 		// prefixed one, and one whose name lacks the prefix.
-		"loose":      "a1 ci-a-web-1 ci-a\nl1 ci-loose-old\nl2 ci-loose-new\nx1 other-x\n",
+		"loose":      "a1 ci-a-web-1 ci-a\nl1 ci-loose-old\nl2 ci-loose-new\nl3 ci-loose-dead\nx1 other-x\n",
 		"inspect-l1": inspect("exited", ts(old), ts(old)),
 		"inspect-l2": inspect("exited", ts(recent), ts(old)),
+		"inspect-l3": inspect("dead", ts(between), ts(old)),
 		"inspect-x1": inspect("exited", ts(old), ts(old)),
 
 		// Images.
-		"images":               "ci-it:old\nci-it:oldtag\nci-it:retagged\nci-it:fresh\nci-it:used\nci-it:leased\nci-it:noid\nci-it:tagfail\nci-it:tagempty\nother:tag\n",
+		"images":               "ci-it:old\nci-it:oldtag\nci-it:retagged\nci-it:fresh\nci-it:between\nci-it:used\nci-it:leased\nci-it:noid\nci-it:tagfail\nci-it:tagempty\nother:tag\n",
 		"image-ci-it:old":      "sha256:old " + ts(old) + "\n",
 		"tag-ci-it:old":        zeroTag + "\n",
 		"image-ci-it:oldtag":   "sha256:oldtag " + ts(old+time.Hour) + "\n",
@@ -178,6 +185,8 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"tag-ci-it:retagged":   tag(recent) + "\n",
 		"image-ci-it:fresh":    "sha256:fresh " + ts(recent) + "\n",
 		"tag-ci-it:fresh":      zeroTag + "\n",
+		"image-ci-it:between":  "sha256:between " + ts(between) + "\n",
+		"tag-ci-it:between":    zeroTag + "\n",
 		"image-ci-it:used":     "sha256:used " + ts(old) + "\n",
 		"tag-ci-it:used":       zeroTag + "\n",
 		"users-sha256:used":    "b2\n",
@@ -192,7 +201,7 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"image-ci-it:tagempty":  "sha256:tagempty " + ts(old) + "\n",
 		"image-other:tag":       "sha256:other " + ts(old) + "\n",
 	}
-	out, code, log := reapRun(t, fix, map[string]string{"REAP_IMAGE_MIN_AGE": "3600"}, "ci-", "3600")
+	out, code, log := reapRun(t, fix, map[string]string{"REAP_IMAGE_MIN_AGE": "5400"}, "ci-", "3600")
 	if code != 0 {
 		t.Fatalf("exit %d, want 0; output:\n%s", code, out)
 	}
@@ -216,12 +225,15 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		"keep  ci-d (a container is live or stopped within 3600s)",
 		"reap  container ci-loose-old",
 		"dry   docker rm -v l1",
+		"reap  container ci-loose-dead",
+		"dry   docker rm -v l3",
 		"reap  image ci-it:old",
 		"dry   docker image rm ci-it:old",
 		"reap  image ci-it:oldtag",
 		"dry   docker image rm ci-it:oldtag",
-		"keep  image ci-it:retagged (created or tagged within 3600s)",
-		"keep  image ci-it:fresh (created or tagged within 3600s)",
+		"keep  image ci-it:retagged (created or tagged within 5400s)",
+		"keep  image ci-it:fresh (created or tagged within 5400s)",
+		"keep  image ci-it:between (created or tagged within 5400s)",
 		"keep  image ci-it:used (in use: 1 container(s) on sha256:used)",
 		"keep  image ci-it:leased (in use: 1 container(s) on sha256:leased)",
 		"keep  image ci-it:noid (docker image inspect gave no id)",
@@ -237,9 +249,9 @@ func TestReapStaleCIStacksDryRun(t *testing.T) {
 		t.Errorf("last line %q is not the dry-run summary", lines[len(lines)-1])
 	}
 	for _, unwanted := range []string{
-		"other-p", "o1", "ci-loose-new", "l2", "other-x", "x1", "other:tag",
+		"other-p", "o1", "ci-a-web-1", "ci-loose-new", "l2", "other-x", "x1", "other:tag",
 		"net-b", "rm -v b1", "rm -v c1", "rm -v d1",
-		"image rm ci-it:retagged", "image rm ci-it:fresh", "image rm ci-it:used",
+		"image rm ci-it:retagged", "image rm ci-it:fresh", "image rm ci-it:between", "image rm ci-it:used",
 		"image rm ci-it:leased", "image rm ci-it:noid",
 		"image rm ci-it:tagfail", "image rm ci-it:tagempty",
 	} {

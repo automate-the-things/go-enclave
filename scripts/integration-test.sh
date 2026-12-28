@@ -1,7 +1,8 @@
 #!/bin/sh
-# integration-test.sh <package> <coverpkg> [docker-run-flag...]: one package's integration suite in the devcontainer, on an image scripts/integration-image.sh built once and
-# trivy-scanned (CRITICAL,HIGH, fixable only — devops §8): this script neither
-# builds nor scans it.
+# integration-test.sh <package> <coverpkg> [docker-run-flag...]: one package's integration suite in the devcontainer, on the image scripts/integration-image.sh
+# builds when missing and trivy-scans (CRITICAL,HIGH, fixable only — devops §8)
+# unless IT_SCAN=0. With GO_ENCLAVE_IT_IMAGE unset, this script runs itself
+# through that one.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

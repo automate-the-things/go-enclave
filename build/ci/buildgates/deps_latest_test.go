@@ -89,6 +89,7 @@ func depsCalls(t *testing.T, log []string) []string {
 func TestDepsLatestBumpsInternalModulesToLastVersion(t *testing.T) {
 	a := "github.com/jeremyhahn/go-a"
 	none := "github.com/jeremyhahn/go-none"
+	nested := depsSelf + "/backends/tpm"
 	f := depsFake{
 		mods: []string{
 			depsSelf,
@@ -97,10 +98,12 @@ func TestDepsLatestBumpsInternalModulesToLastVersion(t *testing.T) {
 			"golang.org/x/sys",
 			"github.com/jeremyhahnx/y",
 			none,
+			nested,
 		},
 		versions: map[string]string{
-			a:    a + " v0.1.0 v0.2.0 v0.10.0",
-			none: none,
+			a:      a + " v0.1.0 v0.2.0 v0.10.0",
+			none:   none,
+			nested: nested + " v0.3.0",
 		},
 	}
 	out, ok, log := runDepsLatest(t, f)
@@ -114,6 +117,8 @@ func TestDepsLatestBumpsInternalModulesToLastVersion(t *testing.T) {
 		"list -m -versions " + a,
 		"get " + a + "@v0.10.0",
 		"list -m -versions " + none,
+		"list -m -versions " + nested,
+		"get " + nested + "@v0.3.0",
 		"mod tidy",
 	}
 	if !slices.Equal(got, want) {
