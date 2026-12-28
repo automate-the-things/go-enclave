@@ -17,10 +17,13 @@
 # --dry-run prints the pins and the paths and changes nothing.
 #
 # The kit directory is $AMDSEV_CACHE/kit (AMDSEV_CACHE defaults to
-# ~/.cache/go-enclave/amd-sev-snp); guest.sh and run.sh read it from there.
+# ~/.cache/go-enclave/amd-sev-snp). run.sh boots its guests from there; guest.sh
+# run by hand does not read AMDSEV_CACHE and takes another kit from --kit or
+# AMDSEV_KIT.
 # Every guest boots this kit fresh: the initrd is the guest's whole root and
-# nothing persists between boots. AMDSEV_SNAPSHOT and AMDSEV_QEMU_URL replace
-# the download bases (the pinned hashes still apply).
+# nothing persists between boots. AMDSEV_SNAPSHOT replaces the base URL of the
+# packages and AMDSEV_QEMU_URL the whole URL of the QEMU tarball (the pinned
+# hashes still apply).
 set -eu
 here=$(cd "${0%/*}" && pwd)
 # shellcheck source=../lib.sh

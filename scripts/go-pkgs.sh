@@ -10,10 +10,11 @@
 #
 # <module> is `.` for the root module, or a nested module's directory, and
 # <pattern> is relative to that module. A pattern inside a nested module goes
-# to it alone; a recursive pattern above nested modules (`./...`,
-# `./backends/...`) goes to each of them and, when it matches packages of its
-# own, to the root. A pattern inside an <other-modules> module selects nothing.
-# A pattern that is malformed, or matches no package and no module, fails.
+# to it alone, and is not checked to match a package there; a recursive pattern
+# above <modules> modules (`./...`, `./backends/...`) goes to each of them and,
+# when it matches packages of its own, to the root. A pattern inside an
+# <other-modules> module selects nothing. A pattern that is malformed, or
+# matches no root package and no <modules> module, fails.
 # Every word printed matches ^[A-Za-z0-9./_-]+:[A-Za-z0-9./_-]+$, so the
 # Makefile may splice it into a recipe.
 set -eu

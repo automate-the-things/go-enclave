@@ -6,13 +6,15 @@ import (
 	"github.com/jeremyhahn/go-enclave/backendtest"
 )
 
-// allocatorSize is the locked arena newBackend gives the backend: room for the
-// conformance suite's handles.
+// allocatorSize is the locked-memory budget of the allocator newBackend gives
+// the backend: room for the conformance suite's handles.
 const allocatorSize = 1 << 20
 
 // newBackend constructs the amd-sev backend with amdsev.New over a fresh
-// allocator: inside an SEV-SNP guest a backend whose ConfinesProcess is true,
-// elsewhere no backend and an error that is amdsev.ErrSNPGuestUnavailable.
+// allocator: a backend whose ConfinesProcess is true where the process obtains
+// a report of an SEV-SNP guest with DEBUG clear, and otherwise no backend and
+// an error that is amdsev.ErrSNPGuestUnavailable. An allocator that cannot be
+// made is its own error.
 func newBackend() (enclave.Backend, error) {
 	a, err := enclave.NewAllocator(allocatorSize)
 	if err != nil {

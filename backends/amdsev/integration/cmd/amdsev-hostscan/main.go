@@ -7,8 +7,8 @@
 // It exits 0 when the needle is not found, 1 when it is (naming each mapping
 // that holds it, even when another mapping could not be read), and 2 on an
 // error, including when no mapping could be read or when a mapping could not
-// be read and the needle was not found. A mapping the kernel refuses to read
-// is named on stderr.
+// be read and the needle was not found. A mapping that could not be read is
+// named on stderr.
 package main
 
 import (

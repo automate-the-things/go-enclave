@@ -5,8 +5,9 @@ import (
 	"strconv"
 )
 
-// Every failure of this module is one of the sentinels below or a type that
-// matches one with errors.Is; read a type's fields with errors.As.
+// Every failure this module defines matches one of the sentinels below with
+// errors.Is; read a type's fields with errors.As. A call can also return its
+// context's error or an error of package enclave.
 
 // ErrUnsupportedPlatform reports a build for a platform without the Linux TEE
 // subsystem: the backend runs on linux only. Every [PlatformError] matches it.
@@ -27,8 +28,8 @@ func (e *PlatformError) Error() string {
 func (e *PlatformError) Is(target error) bool { return target == ErrUnsupportedPlatform }
 
 // ErrDeviceUnavailable reports that the TEE device refused the backend: it is
-// missing or refuses the process, a TEE ioctl failed, or it is not a
-// GlobalPlatform TEE ([ErrNotGlobalPlatform]). Every [DeviceError] matches it.
+// missing or refuses the process, a TEE ioctl or another system call on it
+// failed, or it is not a GlobalPlatform TEE ([ErrNotGlobalPlatform]). Every [DeviceError] matches it.
 var ErrDeviceUnavailable = errors.New("armtrustzone: the TEE device is unavailable")
 
 // ErrNotGlobalPlatform reports a TEE device that does not claim
@@ -84,15 +85,17 @@ func (e *SessionError) Error() string {
 func (e *SessionError) Is(target error) bool { return target == ErrSessionRefused }
 
 // ErrCommandFailed reports a command the trusted application did not complete:
-// TEEC_InvokeCommand returned a code other than TEEC_SUCCESS. Every
-// [CommandError] matches it.
+// TEEC_InvokeCommand returned a code other than TEEC_SUCCESS, or the TA
+// reported an output size the command cannot have. Every [CommandError]
+// matches it.
 var ErrCommandFailed = errors.New("armtrustzone: the trusted application's command failed")
 
 // CommandError is the error behind [ErrCommandFailed].
 type CommandError struct {
 	// Command is the TA command id, such as TFW_TA_CMD_GET_RANDOM.
 	Command uint32
-	// Code is the TEEC_Result the TEE returned.
+	// Code is the TEEC_Result the TEE returned, or the one this client sets,
+	// with [OriginAPI], for a vault output of the wrong size.
 	Code uint32
 	// Origin is the TEEC_ORIGIN_* the code came from.
 	Origin uint32
@@ -147,8 +150,8 @@ func (e *SizeError) Error() string { return ErrRandomSize.Error() + ": " + strco
 // Is reports every SizeError as [ErrRandomSize].
 func (e *SizeError) Is(target error) bool { return target == ErrRandomSize }
 
-// ErrShortRandom reports that GET_RANDOM wrote fewer bytes than its chunk
-// asked for. Every [ShortRandomError] matches it.
+// ErrShortRandom reports that GET_RANDOM did not report writing exactly the
+// bytes its chunk asked for. Every [ShortRandomError] matches it.
 var ErrShortRandom = errors.New("armtrustzone: the trusted application returned fewer random bytes than asked")
 
 // ShortRandomError is the error behind [ErrShortRandom].
@@ -256,9 +259,9 @@ func (e *VaultFullError) Error() string {
 func (e *VaultFullError) Is(target error) bool { return target == ErrVaultFull }
 
 // ErrVaultItemSize reports an item outside the vault's 1 to 4096 bytes,
-// refused before the vault TA is called; [VaultBackend.Import] returns it
-// for an item above 4096 bytes and [enclave.ErrEmptyEnclave] for an empty
-// one. Every [VaultItemSizeError] matches it.
+// refused before the vault TA is called. With [enclave.PurposeMaterial],
+// [VaultBackend.Import] returns it for an item above 4096 bytes and
+// [enclave.ErrEmptyEnclave] for an empty one. Every [VaultItemSizeError] matches it.
 var ErrVaultItemSize = errors.New("armtrustzone: the vault item size is outside 1 to 4096 bytes")
 
 // VaultItemSizeError is the error behind [ErrVaultItemSize].
@@ -276,9 +279,10 @@ func (e *VaultItemSizeError) Error() string {
 func (e *VaultItemSizeError) Is(target error) bool { return target == ErrVaultItemSize }
 
 // ErrVaultItemUnknown reports a fetch or wipe of an item the vault TA does
-// not hold for this client: never stored, already wiped, or stored by
-// another login (TEE_ERROR_ITEM_NOT_FOUND). Every [VaultItemUnknownError]
-// matches it.
+// not hold for this client: never stored, already wiped, lost at a reboot,
+// or stored by another login (TEE_ERROR_ITEM_NOT_FOUND). A handle's read
+// returns it; Destroy, Sweep and Close take such an item as already wiped.
+// Every [VaultItemUnknownError] matches it.
 var ErrVaultItemUnknown = errors.New("armtrustzone: the vault holds no such item")
 
 // VaultItemUnknownError is the error behind [ErrVaultItemUnknown].

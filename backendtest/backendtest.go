@@ -25,6 +25,8 @@ const (
 	concurrencyRuns = 32
 	// maxNonce is the longest nonce Attest takes.
 	maxNonce = 64
+	// maxBackendName is the longest backend name, in bytes, the root package takes.
+	maxBackendName = 64
 	// destroyAttempts bounds the Destroy calls the suite makes while a backend
 	// reports the release refused for a retry to resume.
 	destroyAttempts = 4
@@ -38,9 +40,10 @@ const (
 
 // Config describes the backend under test.
 type Config struct {
-	// New returns a fresh backend ready for use. It is called at most once per
-	// check, so a check that leaves a backend in a terminal state does not
-	// affect the next.
+	// New returns a fresh backend ready for use. A run calls it many times, and
+	// one check may call it once for each handle case or more; it must succeed
+	// on every call. No two checks share a backend, so a check that leaves one
+	// in a terminal state does not affect the next.
 	New func() (enclave.Backend, error)
 	// BackendCapabilities is exactly what the backend itself claims:
 	// CapabilityImport, CapabilitySweep, CapabilityConfine, CapabilityAttest
@@ -48,8 +51,11 @@ type Config struct {
 	BackendCapabilities []enclave.Capability
 	// Handles are the kinds of handle the backend makes; at least one.
 	Handles []HandleCase
-	// SkipResidueSweep, if set, is the reason the residue sweep may not run.
-	// Without it, a sweep that cannot run is reported as ErrNotMeasured.
+	// SkipResidueSweep, if set, is the reason the residue sweep does not run.
+	// The sweep is then skipped even where it could run, and the reason goes to
+	// Logf. Without it, a sweep that cannot run is reported as ErrNotMeasured.
+	// Either way the sweep covers only the cases that claim CapabilityBytes: the
+	// residue of any other case is not measured, and nothing reports that.
 	SkipResidueSweep string
 	// VerifyEvidence, if set, returns nil when evidence binds nonce and an
 	// error when it does not, as the attestation's relying party would judge
@@ -59,7 +65,9 @@ type Config struct {
 	// differs between calls, and reports CapabilityAttest as an
 	// [*UncheckedCapabilityError] for every Attester it meets.
 	VerifyEvidence func(nonce []byte, evidence enclave.Evidence) error
-	// Logf receives notes about skipped optional measurements.
+	// Logf, if set, receives notes: one for each optional measurement skipped,
+	// one for each residue sweep that ran, and one when the release of the
+	// residue check's own locked memory is refused.
 	Logf func(format string, args ...any)
 }
 
@@ -387,7 +395,10 @@ func checkDestroy(r *report, property, who string, h enclave.Handle) {
 	judgeDestroy(r, property, who, h, destroy(h))
 }
 
-// judgeDestroy fails property unless err is an outcome the Destroy contract allows.
+// judgeDestroy fails property unless err, the outcome of destroy, is one the
+// suite accepts. A nil error needs a dead handle. ErrLockedMemoryUnavailable
+// was retried and fails when every attempt returned it. Any other error passes
+// only when the handle is dead.
 func judgeDestroy(r *report, property, who string, h enclave.Handle, err error) {
 	switch {
 	case err == nil && h.IsAlive():
@@ -760,6 +771,17 @@ func operations(ctx context.Context, b enclave.Backend, h enclave.Handle, materi
 	return ops
 }
 
+// recovered runs fn and returns its error, or its panic as a *panicError. The
+// checks call it in the goroutines they start.
+func recovered(fn func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = &panicError{value: p}
+		}
+	}()
+	return fn()
+}
+
 // exercise runs ops in a worker goroutine, recovering a panic as a *panicError.
 func exercise(ops []operation, dr *destroyRace, dead func() (core, capabilities []string)) (err error) {
 	defer func() {
@@ -957,15 +979,6 @@ func wrongNonceFor(aead enclave.AEAD) []byte {
 	return make([]byte, aead.NonceSize()-1)
 }
 
-func allZero(b []byte) bool {
-	for _, v := range b {
-		if v != 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func canceledContext(parent context.Context) context.Context {
 	ctx, cancel := context.WithCancel(parent)
 	cancel()
@@ -985,15 +998,18 @@ func isNilInterface(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
 		return rv.IsNil()
 	default:
 		return false
 	}
 }
 
+// validBackendName reports whether s follows the rule on [enclave.Backend.Name].
+// The root package does not export its rule, so this is a copy; a test holds
+// the two equal.
 func validBackendName(s string) bool {
-	if len(s) == 0 || len(s) > 64 {
+	if len(s) == 0 || len(s) > maxBackendName {
 		return false
 	}
 	for i := 0; i < len(s); i++ {

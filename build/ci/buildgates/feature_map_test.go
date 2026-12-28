@@ -239,9 +239,9 @@ func TestFeatureMap_EveryIntegrationTestBelongsToExactlyOneFeature(t *testing.T)
 // docsNonFeatureDirs are the directories under docs/ that hold no feature,
 // each with the reason it is not one.
 var docsNonFeatureDirs = map[string]string{
-	// The standards the code implements (handbook documentation.md §9).
+	// The standards the code implements.
 	"reference": "standards text",
-	// Row plans, docs/plans/<issue>.md, which land before a row's lane starts.
+	// Row plans, docs/plans/<issue>.md.
 	"plans": "row plans",
 	// The build, CI and release page, docs/build-and-release/engineering.md: the
 	// gates and release tooling, which no source file of the root module maps to.

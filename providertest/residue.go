@@ -210,8 +210,9 @@ func sweepForKeyOrHalf(needle []byte, home uintptr) (memscan.Result, error) {
 	return res, nil
 }
 
-// equalBytes is written out so borrowed slices are never passed to code this
-// package does not control. It makes no timing claim.
+// equalBytes compares one byte at a time because bytes.Equal loads the key in
+// wide pieces, into registers that a signal can spill to memory the residue
+// sweep then searches. It makes no timing claim.
 func equalBytes(a, b []byte) bool {
 	if len(a) != len(b) {
 		return false

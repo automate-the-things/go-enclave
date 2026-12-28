@@ -11,18 +11,19 @@ func connectOn(f *fakeTEE, cfg config) func() (*Backend, error) {
 	return func() (*Backend, error) { return connectWith(fakeOpener(f), fakeEndpoint, cfg) }
 }
 
-// TestBenchHarness_Fake runs every benchmark body once against the fake TEE
+// TestBenchHarness_Fake runs every benchmark body against the fake TEE
 // with the fake vault TA and a vault group configured, with and without
 // registered memory: the Random bodies and the vault bodies of both
-// benchmarks. It also runs both benchmarks with the Random bodies alone on
-// a backend connected without a vault group, as the optee-tagged build
-// runs them on the fixture. It checks the harness, not the timings: no
-// benchmark or sub-benchmark fails (b.Failed, read inside the benchmark
-// function), every body completes iterations and reports both metrics, the
-// Vault bodies send the fake vault TA one STORE, FETCH and WIPE for each
-// item they import, read and destroy, counted over every run
-// testing.Benchmark makes, and the fake's cleanup fails the test on any
-// device fd, session or shared-memory object left behind.
+// benchmarks. It also runs both benchmarks whole, with every body and with
+// the Random bodies alone on a backend connected without a vault group, as
+// the optee-tagged build runs them on the fixture. It checks the harness,
+// not the timings: no benchmark or sub-benchmark fails (b.Failed, read
+// inside the benchmark function), every body completes iterations and
+// reports both metrics, the Vault bodies, run on their own, send the fake
+// vault TA one STORE for each import, one FETCH for each read and one WIPE
+// for each destroy, counted over every run testing.Benchmark makes, and the
+// fake's cleanup fails the test on any device fd, session or shared-memory
+// object left behind.
 func TestBenchHarness_Fake(t *testing.T) {
 	type body struct {
 		name string

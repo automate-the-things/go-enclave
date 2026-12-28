@@ -25,8 +25,8 @@ var goldenBlobsDir = filepath.Join("..", "..", "..", "testdata", "golden-blobs")
 // to their record: every release directory is named in RECORD.md with the
 // command that produced it, every recorded release has its directory, and each
 // directory holds both vector files with at least one sealed value. The root
-// package's unit tests open the blobs; this checks that none was dropped or
-// added without its provenance.
+// package's unit tests open the blobs; this checks that the record and the
+// directories name the same releases.
 func TestPublicSurfaceStability_GoldenBlobsRecorded(t *testing.T) {
 	record, err := os.ReadFile(filepath.Join(goldenBlobsDir, "RECORD.md"))
 	if err != nil {

@@ -150,8 +150,8 @@ func allocLeakChild(t *testing.T) {
 		t.Fatalf("VmLck = %d after %d failed mappings, want the starting %d (locked pages leaked)",
 			lockedAfter, failures, lockedBefore)
 	}
-	// The runtime maps on its own account, so allow drift that does not scale
-	// with the failures; a per-failure leak of three VMAs would be ~768.
+	// The runtime maps on its own account, so allow a drift of 16. Leaked
+	// mappings that the kernel merges into one VMA stay below it.
 	if drift := vmasAfter - vmasBefore; drift > 16 {
 		t.Fatalf("VMA count drifted by %d over %d failed mappings, want no growth that scales with them "+
 			"(%d before, %d after)", drift, failures, vmasBefore, vmasAfter)
@@ -166,7 +166,8 @@ const (
 	rollbackNone = "failed copy constructors returned locked memory to its baseline"
 )
 
-// TestNewFrozenCopy_FailedConstructionReturnsToBaseline pins the rollback of every copying constructor.
+// TestNewFrozenCopy_FailedConstructionReturnsToBaseline pins the rollback of NewMemory,
+// NewMemoryCopy and Allocator.New.
 func TestNewFrozenCopy_FailedConstructionReturnsToBaseline(t *testing.T) {
 	if os.Getenv(rollbackMarker) == "1" {
 		copyRollbackChild(t)
@@ -342,7 +343,7 @@ const (
 // TestMemory_CopyConstructedPagesAreReadOnly pins that the copy
 // constructor's pages are read-only as enforced by the MMU, not only as recorded
 // by the mapping's flag (TestNewMemoryCopy_PagesAreFrozen). The write runs
-// in a subprocess because succeeding at it kills the process.
+// in a subprocess because the fault kills the process.
 func TestMemory_CopyConstructedPagesAreReadOnly(t *testing.T) {
 	if os.Getenv(copyFrozenMarker) == "1" {
 		copyFrozenWriteChild(t)
@@ -559,7 +560,7 @@ func TestFrozenReleaseKeepsTheMappingWhenTheBypassAlsoFails(t *testing.T) {
 
 // TestKeptMappingReadsAsDestroyedOnceWiped pins that a mapping kept after a
 // successful wipe (its munlock or munmap refused) reads as destroyed: IsAlive is
-// false, Size is 0, and Open, WithBytes and EqualTo return ErrEnclaveDestroyed
+// false, Size is 0, and WithBytes and EqualTo return ErrEnclaveDestroyed
 // rather than exposing zeroes.
 func TestKeptMappingReadsAsDestroyedOnceWiped(t *testing.T) {
 	e, err := unpublishedCopy([]byte("material that is about to be wiped"))

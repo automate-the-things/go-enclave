@@ -14,8 +14,8 @@
 #   - an AMD CPU, with the sev, sev_es or sev_snp flag in /proc/cpuinfo for
 #     each listed guest
 #   - /dev/kvm
-#   - kvm_amd loaded with sev=Y, sev_es=Y or sev_snp=Y for each listed guest
-#     (/sys/module/kvm_amd/parameters/)
+#   - kvm_amd loaded with sev, sev_es or sev_snp set to Y or 1 for each listed
+#     guest (/sys/module/kvm_amd/parameters/)
 #   - /dev/sev, the SEV firmware device QEMU opens
 # When all are present it prints `amd-sev: ready` last and exits 0. Nothing is
 # skipped: a host without a listed guest's support fails.
@@ -108,7 +108,7 @@ flag_on() {
   return 1
 }
 
-# param NAME WHAT: kvm_amd must be loaded with NAME=Y.
+# param NAME WHAT: kvm_amd must be loaded with NAME set to Y or 1.
 param() {
   p=$root/sys/module/kvm_amd/parameters/$1
   if [ -r "$p" ]; then

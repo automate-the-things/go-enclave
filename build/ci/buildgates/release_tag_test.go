@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
-// Tests for build/ci/release-tag.sh, which release.yml runs (with sh) to turn
-// GITHUB_REF into the tag= and sha= step outputs. Git and the `v*` trigger
-// accept tag names such as v`id` and v$(id); the script must refuse every
-// name that is not a plain version string before it is echoed or written.
+// Tests for build/ci/release-tag.sh, which release.yml runs (with sh) to write
+// the tag in GITHUB_REF and the commit at HEAD as the tag= and sha= step
+// outputs. Git and the `v*` trigger accept tag names such as v`id` and v$(id);
+// the script must refuse every name that does not start with v or holds a
+// character outside [0-9A-Za-z.-] before it is echoed or written.
 
 // releaseTagScript is the script's path relative to scripts/, where
 // runScript looks.

@@ -663,9 +663,15 @@ func TestProviderConformance_ShortLockedMemoryIsReportedNotMeasured(t *testing.T
 				Logf:  t.Logf,
 			})
 			v := judge(err)
-			if !v.properties[propRootFill] || !v.properties[propRootRetain] || v.properties[propRootEnded] {
-				t.Errorf("TestProvider = %v; want the paired and quadruple destinations of the fill and retention checks "+
-					"reported failed, and the single destination of the ended-context check to have been allocated", err)
+			if !v.unmeasured[propRootFill] || !v.unmeasured[propRootRetain] || !errors.Is(err, providertest.ErrNotMeasured) {
+				t.Errorf("TestProvider = %v; want the fill and retention checks, whose destinations do not fit, reported "+
+					"not measured", err)
+			}
+			if v.properties[propRootFill] || v.properties[propRootRetain] {
+				t.Errorf("TestProvider = %v; the suite's own shortage of locked memory was charged to the provider", err)
+			}
+			if v.properties[propRootEnded] || v.unmeasured[propRootEnded] {
+				t.Errorf("TestProvider = %v; want no finding for the ended-context check, whose one destination fits", err)
 			}
 		})
 	})

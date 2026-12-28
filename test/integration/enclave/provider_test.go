@@ -26,8 +26,9 @@ import (
 // Covers provider.go and provider_software.go: the shipped SoftwareProvider
 // run through providertest's conformance suite — the instrument a provider
 // author is told to use — inside the devcontainer, where its residue sweep can
-// run, and in a child without locked memory, where it cannot; and the provider
-// seam as a consumer injects into it.
+// run; a provider that needs no locked memory run through it in a child without
+// any, where the sweep cannot; and the provider seam as a consumer injects into
+// it.
 
 // providerOption injects p in mode m, for tests that range over both modes.
 func providerOption(p any, m enclave.Mode) enclave.SealerOption {
@@ -59,7 +60,8 @@ func stallingContext(parent context.Context) (context.Context, <-chan struct{}) 
 	return context.WithValue(parent, stallKey{}, entered), entered
 }
 
-// waitObservingContext closes the returned channel on the first Done call, proving the caller is queued.
+// waitObservingContext closes the returned channel on the first Done call: the
+// caller has reached the select in which it waits for another's initialization.
 func waitObservingContext(parent context.Context) (context.Context, <-chan struct{}) {
 	c := &observedDone{Context: parent, observed: make(chan struct{})}
 	return c, c.observed

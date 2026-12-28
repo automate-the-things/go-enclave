@@ -1,5 +1,5 @@
 #!/bin/sh
-# forge-resolution.sh asserts the runner configured GOPRIVATE and a tokened git rewrite, checking shape only and printing nothing.
+# forge-resolution.sh asserts the runner configured GOPRIVATE and a git insteadOf rewrite in GIT_CONFIG_*, checking that they are set and printing neither value.
 set -eu
 
 if [ -z "$(go env GOPRIVATE)" ]; then

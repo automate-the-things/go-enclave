@@ -69,8 +69,9 @@ func TestMemoryEnclave_HardenProcess_KernelReportsNotDumpable(t *testing.T) {
 }
 
 // TestMemoryEnclave_HardenProcess_ReportsARefusedPrctl refuses PR_SET_DUMPABLE with a
-// seccomp filter and requires the refusal back as a typed error with nothing
-// reported in effect.
+// seccomp filter and requires the refusal back as a typed error, with
+// NotDumpable unreported and the kernel's flag unchanged. HardenProcess still
+// runs the RLIMIT_CORE step, whose result this test does not check.
 func TestMemoryEnclave_HardenProcess_ReportsARefusedPrctl(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		installErrnoFilter(t, unix.SYS_PRCTL, 0, unix.PR_SET_DUMPABLE, unix.EPERM)

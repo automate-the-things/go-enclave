@@ -40,8 +40,9 @@ func (s *retuneRaceSide) overcommitted() (inUse, limit int64, over, judged bool)
 	return limit - free, limit, free < 0, before == after && before%2 == 0
 }
 
-// retuneRaceCounts are the controls: each must be non-zero, or the race
-// exercised less than it claims.
+// retuneRaceCounts are the controls: each must be non-zero when the test ends.
+// The quiet phase after the race adds to every one but forced, so only forced
+// shows what the race itself did.
 type retuneRaceCounts struct {
 	admitted, refused, transfers, lowerings, forced atomic.Int64
 }
@@ -82,7 +83,7 @@ func TestAllocator_RetuneRace_AdmissionsDestroysAndTransfers(t *testing.T) {
 	)
 
 	for _, s := range sides {
-		// Admitters: one-page enclaves through New and NewSized, destroyed at once.
+		// Admitters: one-page enclaves through admitData and admitSized, destroyed at once.
 		workers(admitters, func(g int) {
 			for i := 0; i < admits; i++ {
 				var (
@@ -110,7 +111,8 @@ func TestAllocator_RetuneRace_AdmissionsDestroysAndTransfers(t *testing.T) {
 			}
 		})
 
-		// SetLimit up and down by a page, within [1, maxPages] pages.
+		// SetLimit up and down by a page: never a raise above maxPages pages,
+		// nor a lowering below one.
 		workers(1, func(int) {
 			for i := 0; i < retunes; i++ {
 				retune.Lock()
