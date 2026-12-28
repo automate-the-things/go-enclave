@@ -355,6 +355,8 @@ it. Contract v1 gains no byte.
    provider call returns. An already-ended context on `NewSealed` is refused
    before the process sealer is looked up, so it never installs the default.
    In `ModeRootKey`, `Open` makes no provider call and checks `ctx` on entry only.
+   In both modes, an `OpenIn` that imports into a backend also checks `ctx`
+   after its `Import` returns.
 9. **Destroy fails closed.** `Sealer.Destroy` takes the hierarchy's write
    lock, so it waits for a data-key wrap or unwrap in progress, but not for the
    rest of a seal or open, nor for a provider. A seal or open checks the sealer
@@ -382,10 +384,10 @@ it. Contract v1 gains no byte.
     ledger, until a later retry reclaims it.
 13. **A refused handle `Destroy` is never dropped.** A key or plaintext
     handle the sealer no longer needs (a retired KEK, an import that failed or
-    lacked a capability, an `OpenIn` result under a destroyed sealer) whose
-    `Destroy` fails still holds its material. The sealer keeps it, the
-    operation fails with a `*CleanupError`, and every `Sealer.Destroy`
-    retries it, keeping the ones that refuse again.
+    lacked a capability, an `OpenIn` result under a destroyed sealer or an
+    ended context) whose `Destroy` fails still holds its material. The sealer
+    keeps it, the operation fails with a `*CleanupError`, and every
+    `Sealer.Destroy` retries it, keeping the ones that refuse again.
 
 ## Error semantics
 
