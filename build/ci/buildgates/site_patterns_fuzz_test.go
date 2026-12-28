@@ -196,6 +196,7 @@ func TestScanContentLineEdges(t *testing.T) {
 		{"single line without a newline", "192.0.2.1", []hit{{1, "192.0.2.1"}}},
 		{"CRLF line ends", "plain\r\nexample.com\r\n", []hit{{2, "example.com"}}},
 		{"two matches on one line", "example.com 192.0.2.9", []hit{{1, "example.com"}, {1, "192.0.2.9"}}},
+		{"two matches of one rule on one line", "192.0.2.1 192.0.2.9", []hit{{1, "192.0.2.1"}, {1, "192.0.2.9"}}},
 		{"waiver on the same line", "plain\nexample.com " + waiver + "\n", nil},
 		{"waiver on the line before", waiver + "\nexample.com\n", nil},
 		{"waiver on the line before, last line without a newline", "plain\n" + waiver + "\n192.0.2.3", nil},
