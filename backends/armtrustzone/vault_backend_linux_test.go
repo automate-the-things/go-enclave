@@ -26,7 +26,8 @@ func vaultBackend(t *testing.T, f *fakeTEE) *Backend {
 	return b
 }
 
-// invokeCount is how many commands f has run, on any session.
+// invokeCount is how many commands f has recorded, on any session, whether or
+// not the TA ran them.
 func invokeCount(f *fakeTEE) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
