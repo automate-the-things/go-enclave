@@ -636,6 +636,8 @@ func TestMapping_AbandonReleasesAPartialMapping(t *testing.T) {
 		t.Fatalf("newMapping: %v", err)
 	}
 
+	memory := m.memory
+
 	cause := errors.New("induced construction failure")
 	got := m.abandon(cause, true)
 
@@ -646,9 +648,18 @@ func TestMapping_AbandonReleasesAPartialMapping(t *testing.T) {
 		t.Errorf("abandon = %v, want the original cause to remain reachable", got)
 	}
 
-	// abandon returns its cause on a second call too.
-	if second := m.abandon(cause, true); second == nil {
+	// A second call returns the cause again, as every abandon does, so a non-nil
+	// error alone proves nothing. It also reports the pages as held, because
+	// sysUnmap refuses a region the first call already unmapped.
+	second := m.abandon(cause, true)
+	if second == nil {
 		t.Error("abandon reported success unmapping an already-released region")
+	}
+	if !pagesHeld(second) {
+		t.Errorf("second abandon = %v, want its unmap refused: the first left the pages mapped", second)
+	}
+	if err := sysUnmap(memory); err == nil {
+		t.Error("the region was still mapped after abandon")
 	}
 }
 
