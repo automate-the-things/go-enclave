@@ -28,8 +28,9 @@ if [ -n "$version" ]; then
 fi
 
 # tagged_copy: copy the root module, without its .git, to $scratch/module and
-# make that a repository of one commit tagged $version. No configuration, hook,
-# template or GIT_* variable of the caller reaches it.
+# make that a repository of one commit tagged $version. The caller's git
+# configuration, hooks, templates, identity and repository variables (those
+# `git rev-parse --local-env-vars` lists) do not reach it.
 tagged_copy() (
   # shellcheck disable=SC2046 # a list of variable names
   unset $(git rev-parse --local-env-vars)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-check-tag.sh <tag>: refuse a release tag that disagrees with VERSION, CHANGELOG.md or changelog.d/, reporting every failure.
+# release-check-tag.sh <tag>: refuse a release tag that disagrees with VERSION, CHANGELOG.md, changelog.d/ or the Upgrading notes in docs/README.md, reporting every failure.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
