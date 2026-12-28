@@ -80,6 +80,8 @@ func TestSealNext(t *testing.T) {
 		{"done, full buffer", nil, 96, 96, false, 0, nil},
 		{"empty blob", nil, 96, 0, false, 0, ErrCommandFailed},
 		{"overlong blob", nil, 96, 97, false, 0, ErrCommandFailed},
+		{"done at the cap", nil, sealMaxBlob + 1, sealMaxBlob, false, 0, nil},
+		{"done above the cap", nil, sealMaxBlob + 1, sealMaxBlob + 1, false, 0, ErrCommandFailed},
 		{"short buffer retried", short, 96, 200, false, 200, nil},
 		{"short buffer at the cap", short, 96, sealMaxBlob, false, sealMaxBlob, nil},
 		{"short buffer above the cap", short, 96, sealMaxBlob + 1, false, 0, ErrCommandFailed},
