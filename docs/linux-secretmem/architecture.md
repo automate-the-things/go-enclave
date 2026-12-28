@@ -1,6 +1,6 @@
 # Linux secretmem backend — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -22,7 +22,7 @@ process's memory:
 `memfd_secret(2)` (Linux 5.14) creates memory that closes these paths, with no
 special hardware. The secretmem backend holds material in it, so a Linux host
 that allows it gets a stronger software floor than the memory enclave, while
-every hardware backend still ranks above it.
+a hardware backend that detection can select still ranks above it.
 
 ## What secretmem adds over the memory enclave
 
@@ -112,7 +112,7 @@ flowchart LR
   sweeps each handle.
 - Each handle is admitted through an `Allocator`, so one budget covers this
   backend and locked memory, and the charge matches `RLIMIT_MEMLOCK`'s.
-- Rank 1 ([D3](#d3-rank-1)); the probe runs only from `Detect` ([D4](#d4-the-detection-probe)).
+- Rank 1 ([D3](#d3-rank-1)); the package runs the probe only from `Detect` ([D4](#d4-the-detection-probe)).
 - It passes `backendtest`.
 - It builds on every GOOS of the platform contract: off Linux, and on a Linux
   architecture without `SYS_MEMFD_SECRET`, a stub compiles whose constructor
@@ -135,8 +135,11 @@ holds.
 | Anonymous guard reservation refused; `MADV_DONTDUMP`, `MADV_DONTFORK`, the canary fill or a guard `mprotect` failed; the final freeze refused | `Import`, `OpenIn` | the memory enclave's existing `*LockedMemoryError`, matching `ErrLockedMemoryUnavailable` |
 | `mprotect`, `munmap` refused; canary mismatch | `Freeze`, `Destroy` | the memory enclave's existing `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrEnclaveCorrupted` |
 
-A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and the
-memory enclave stays selected. `Import` and `OpenIn` never fall back to the
+A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and
+`Detect` does not select the backend. `OpenIn` returns a failure to allocate its
+destination wrapped in an `*OpenError`, which matches `ErrOpenFailed`; a refused
+final freeze, or a refused lock for the data key, is an unwrapped
+`*LockedMemoryError`. `Import` and `OpenIn` never fall back to the
 memory enclave: a backend that probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
 and the budget it charged is refunded, unless a refused `munmap` leaves the
@@ -226,8 +229,10 @@ through an `Allocator`, so one budget covers both.
 
 ### D3: rank 1
 
-Above locked memory (0) and below every hardware backend, each of which then
-reports a rank above 1. Rank stays each backend's own property, as detection
+Above locked memory (0) and below every hardware backend that implements
+`Prober`, each of which then reports a rank above 1. The amd-sev and intel-tdx
+backends do not implement it: their handles are locked memory, and `Detect`
+never selects them. Rank stays each backend's own property, as detection
 requires; "0 is locked memory" gains "1 is secretmem", so hardware rows know
 the value to beat. A wider gap was rejected: a number with no meaning but its
 order.
@@ -236,8 +241,8 @@ order.
 
 `Probe(ctx)` checks `ctx`, then calls `memfd_secret(O_CLOEXEC)`, `ftruncate`
 to one page, `mmap` it `MAP_SHARED`, closes the fd, touches the page under
-`debug.SetPanicOnFault`, and unmaps it, leaving nothing behind. It runs only
-from `Detect`. A refused system call returns `*MemfdSecretError` naming the
+`debug.SetPanicOnFault`, and unmaps it, leaving nothing behind. This package
+calls it only from `Detect`. A refused system call returns `*MemfdSecretError` naming the
 call and its errno, and a fault on the first touch returns one whose `Cause`
 is the recovered fault and names neither, so the `ProbeResult` says why the
 memory enclave was kept (`ENOSYS`: disabled or too old; `EPERM`: filtered;

@@ -803,7 +803,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.14.5 and v5.14.7 suites
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -813,6 +813,7 @@ check-ci-python-suites:
 	@python3 -I testdata/runner-select-tests.py
 	@python3 -I testdata/merge-queue-tests.py
 	@python3 -I testdata/hold-tests.py
+	@python3 -I testdata/ci-docs-push-tests.py
 	@python3 -I testdata/ci-gate-cancel-tests.py
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py
@@ -849,6 +850,12 @@ check-ci-python-suites:
 	@python3 -I -B testdata/code-review-v5190-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5200-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v5206-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5211-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5212-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5220-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5230-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-v5240-tests.py .github/workflows/code-review.yml
+	@python3 -I -B testdata/code-review-not-code-read-tests.py .github/workflows/code-review.yml
 
 # SBOM AND LICENCES: one CycloneDX JSON SBOM per Go module, written by the
 # pinned cyclonedx-gomod from the module cache (offline once the cache holds

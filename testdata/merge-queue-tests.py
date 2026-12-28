@@ -78,9 +78,12 @@ def main():
     # v1.76 (Tenant Agent order 17:34Z, item 412): preflight runs on
     # ubuntu-latest on every event; the v1.65/v1.66 balanced placement is
     # withdrawn, so no form of it and no CI_PREFLIGHT_RUNS_ON read is left.
+    # v1.89.1: v1.89.0's merge queue
+    # unit in a merge_group run is withdrawn too.
     ro = pre and re.findall(r"\n    runs-on: (.*)\n", pre.group(1))
-    check(ro == ["ubuntu-latest   # v1.76"],
-          f"M7 preflight runs on ubuntu-latest on every event, merge_group included: {ro}")
+    want = "ubuntu-latest   # v1.76"
+    check(ro == [want],
+          f"M7 preflight runs on ubuntu-latest on every event, merge_group with the queue label included: {ro}")
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
     check("vars.CI_PREFLIGHT_RUNS_ON" not in code,
           "M8 CI_PREFLIGHT_RUNS_ON is read nowhere (CI_RUNNER_POOL stays in the selection step for the later jobs)")

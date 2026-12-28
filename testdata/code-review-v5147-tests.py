@@ -498,9 +498,10 @@ def section_c(src, env):
                   ["/pulls/7", 200, json.dumps(live_pr(**kw))]]
         return run_fake(code, routes, cenv)
     rc, out, reqs, o = run()
-    # v5.21.0 (ruling 2029): a rollout of workflow files is no code (code=false) and sensitive.
-    check(rc == 0 and o.get("config") == "true" and o.get("code") == "false" and o.get("sensitive") == "true",
-          f"C2 a config-only rollout: config=true, code=false, sensitive (rc={rc}, {o}, {tail(out, -300)})")
+    # CUSTOMIZE: workflow files are code under this repository's NON_CODE_PATHS. The step's `sensitive` output covers
+    # not-code files only (it is read when code=false); the gates hold a sensitive code file themselves (G4).
+    check(rc == 0 and o.get("config") == "true" and o.get("code") == "true" and o.get("sensitive") == "false",
+          f"C2 a config-only rollout: config=true, code=true, sensitive=false (rc={rc}, {o}, {tail(out, -300)})")
     for what, kw in (("ci added last by the lane App", {"events": [labeled(APP, "ci")]}),
                      ("a product file", {"files": ROLLOUT + [f("main.go")]}),
                      ("a release workflow", {"files": [f(".github/workflows/release.yml")]}),
@@ -529,14 +530,19 @@ def section_n(src, env):
     for files, want in (([f(".github/workflows/release.yml")], "sensitive"), ([f(".github/workflows/ci.yml")], "sensitive"),
                         ([f(".goreleaser.yaml")], "sensitive"), ([f(".github/CODEOWNERS")], "sensitive"),
                         ([f(".github/workflows/Nightly.YML")], "sensitive"), ([f(".gitea/workflows/docs-ci.yml")], "sensitive"),
+                        ([f(".github/scripts/README.md")], "sensitive"),
                         ([f("docs/x.md"), f("README.md")], "false"), ([f("config.yml")], "false")):
         routes = [["/pulls/7/files?*&page=1", 200, json.dumps(files)], ["/pulls/7/files?*", 200, "[]"],
                   ["/issues/7/timeline?*", 200, "[]"], ["/pulls/7", 200, json.dumps(live_pr(labels=("code-review",)))]]
         rc, out, reqs, o = run_fake(code, routes, cenv)
         names = ", ".join(x["filename"] for x in files)
-        check(rc == 0 and o.get("code") == "false" and o.get("sensitive") == str(want == "sensitive").lower()
+        # CUSTOMIZE: only the documents are not code under this repository's NON_CODE_PATHS, and the step's `sensitive`
+        # output covers not-code files only; the gates hold a sensitive code file themselves (N2, G4).
+        code_want = str(not all(x["filename"].endswith(".md") for x in files)).lower()
+        sens_want = str(want == "sensitive" and code_want == "false").lower()
+        check(rc == 0 and o.get("code") == code_want and o.get("sensitive") == sens_want
               and o.get("trusted") == "true",
-              f"N1 code step, a trusted author's {names}: code=false, sensitive={want == 'sensitive'} (rc={rc}, {o})")
+              f"N1 code step, a trusted author's {names}: code={code_want}, sensitive={sens_want} (rc={rc}, {o})")
     rc, out, reqs, o = run_fake(code, [["/pulls/7/files?*&page=1", 200, json.dumps([f("docs/x.md")])], ["/pulls/7/files?*", 200, "[]"],
                                        ["/pulls/7", 200, json.dumps(live_pr(labels=()))]], dict(cenv, REVIEWED_PATHS=""))
     check(rc != 0, f"N1 code step with an empty REVIEWED_PATHS fails closed (rc={rc})")
@@ -550,11 +556,11 @@ def section_n(src, env):
                       [f(".github/allowed_signers")], [f(".github/workflows/code-review.yml"), f("docs/x.md")]):
             rc, out, reqs, _ = run_fake(script, gate_routes(files=files, events=[], reviews=[], pr=nolabel), genv)
             names = ", ".join(x["filename"] for x in files)
-            # allowed_signers was never no-code; the others were, so the gate says why.
-            why = "allowed_signers" in names or "needs an allowlisted approval of its head" in out
+            # CUSTOMIZE: each is code under this repository's NON_CODE_PATHS, so the gate asks for the reviewer's approval.
+            why = "are not code (ruling 2029" not in out and "must approve" in out
             check(rc == 3 and "documentation or configuration" not in out and why,
                   f"N2 {name} gate: a trusted author's {names}, no approval: not exempt, fails naming why (rc={rc}, {tail(out, -200)})")
-        rc, out, reqs, _ = run_fake(script, gate_routes(files=[f("docs/x.md"), f(".changelog/unreleased/x.md")], events=[],
+        rc, out, reqs, _ = run_fake(script, gate_routes(files=[f("docs/x.md"), f("changelog.d/x.md")], events=[],
                                                         reviews=[], pr=nolabel), genv)
         check(rc == 0 and "are not code (ruling 2029" in out and "CI Gate is green" in out,
               f"N3 {name} gate: a trusted author's docs-only PR: exempt once CI Gate is green (rc={rc}, {tail(out, -300)})")

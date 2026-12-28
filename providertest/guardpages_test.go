@@ -34,7 +34,7 @@ func TestTheResidueSweepReportsSkippedGuardPages(t *testing.T) {
 
 	var notes []string
 	cfg := Config{
-		New:   func() (any, error) { return software(), nil },
+		New:   func() (any, error) { return software(t), nil },
 		Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 		Logf:  func(format string, args ...any) { notes = append(notes, fmt.Sprintf(format, args...)) },
 	}
