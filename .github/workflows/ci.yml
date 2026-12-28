@@ -2741,7 +2741,11 @@ jobs:
                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
                timeout 120 git fetch -q --no-tags --depth=1 origin "$BEFORE" &&
                files=$(git diff --name-only --no-renames "$BEFORE" "$PUSH_SHA") && [ -n "$files" ]; then
-              if ! printf '%s\n' "$files" | grep -qvE "$DOCS_ONLY_PATTERN"; then
+              # CUSTOMIZE: no pipe, whose early end pipefail reads as "no
+              # other path"; only grep's exit 1 says that every path matched.
+              other=0
+              grep -qvE "$DOCS_ONLY_PATTERN" <<< "$files" || other=$?
+              if [ "$other" = 1 ]; then
                 docs_push=true docs_only=true lint_gates=false
                 printf '%s\n' "$files"
               fi

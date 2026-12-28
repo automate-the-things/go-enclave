@@ -120,6 +120,20 @@ with tempfile.TemporaryDirectory() as root:
     for event in ("merge_group", "schedule", "workflow_dispatch"):
         check(everything(run(a, b, event=event)), f"D11 {event} runs everything")
     check(everything(run(a, b, ref="refs/heads/x")), "D12 a push to another branch runs everything")
+    # CUSTOMIZE (go-enclave): a file list larger than a pipe holds, code first. With
+    # pipefail, `printf | grep -q` fails when grep stops reading early, and that
+    # failure read as "documentation only".
+    before = git("rev-parse", "HEAD")
+    os.makedirs(os.path.join(work, "docs", "many"))
+    for i in range(3000):
+        open(os.path.join(work, "docs", "many", f"{i:05d}" + "x" * 120 + ".md"), "w").close()
+    git("add", "docs")
+    after_docs = commit()
+    check(docs(run(before, after_docs)), "D14 a large docs-only push runs the docs checks")
+    with open(os.path.join(work, "a.go"), "w") as f:
+        f.write("x\n")
+    after_code = commit("a.go")
+    check(everything(run(before, after_code)), "D14 a large push whose first path is code runs everything")
 for line in ("REF: ${{ github.ref }}", "BEFORE: ${{ github.event.before }}", "PUSH_SHA: ${{ github.sha }}"):
     check(line in HEAD_ENV, f"D13 the step reads {line}")
 
