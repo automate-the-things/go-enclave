@@ -2146,45 +2146,176 @@ func receiverTypeName(fn *ast.FuncDecl) string {
 	return ""
 }
 
-// returnsSealed reports whether any result is Sealed or *Sealed.
+// returnsSealed reports whether any result holds a sealed value, by its
+// interface or its concrete type, in any shape [holdsType] walks.
 func returnsSealed(fn *ast.FuncDecl) bool {
 	if fn.Type.Results == nil {
 		return false
 	}
 	for _, res := range fn.Type.Results.List {
-		expr := res.Type
-		if star, ok := expr.(*ast.StarExpr); ok {
-			expr = star.X
-		}
-		if ident, ok := expr.(*ast.Ident); ok && ident.Name == "Sealed" {
+		if holdsType(res.Type, func(leaf ast.Expr) bool {
+			ident, ok := leaf.(*ast.Ident)
+			return ok && (ident.Name == "Sealed" || ident.Name == "sealedValue")
+		}) {
 			return true
 		}
 	}
 	return false
 }
 
-// takesForeignBytes reports whether any parameter is a []byte, a string, or
-// an io.Reader — the shapes through which caller-supplied bytes arrive.
+// ioReaderTypes are the types of package io that caller-supplied bytes are
+// read from.
+var ioReaderTypes = map[string]bool{
+	"Reader": true, "ReaderAt": true, "ReadCloser": true, "ReadSeeker": true,
+	"ReadSeekCloser": true, "ReadWriter": true, "ReadWriteCloser": true,
+	"ReadWriteSeeker": true, "ByteReader": true, "ByteScanner": true,
+	"RuneReader": true, "RuneScanner": true, "LimitedReader": true,
+	"SectionReader": true, "PipeReader": true,
+}
+
+// takesForeignBytes reports whether any parameter holds bytes, a string or an
+// io reader in any shape [holdsType] walks: the shapes through which
+// caller-supplied bytes arrive. A lone byte is a flag or a version, not
+// material, and is not reported.
 func takesForeignBytes(fn *ast.FuncDecl) bool {
 	for _, param := range fn.Type.Params.List {
-		switch typ := param.Type.(type) {
-		case *ast.ArrayType:
-			if typ.Len == nil {
-				if ident, ok := typ.Elt.(*ast.Ident); ok && ident.Name == "byte" {
-					return true
-				}
+		if holdsType(param.Type, func(leaf ast.Expr) bool {
+			switch typ := leaf.(type) {
+			case *ast.Ident:
+				return typ.Name == "string" ||
+					(typ.Name == "byte" || typ.Name == "uint8") && leaf != param.Type
+			case *ast.SelectorExpr:
+				pkg, ok := typ.X.(*ast.Ident)
+				return ok && pkg.Name == "io" && ioReaderTypes[typ.Sel.Name]
 			}
-		case *ast.Ident:
-			if typ.Name == "string" {
-				return true
-			}
-		case *ast.SelectorExpr:
-			if pkg, ok := typ.X.(*ast.Ident); ok && pkg.Name == "io" && typ.Sel.Name == "Reader" {
-				return true
-			}
+			return false
+		}) {
+			return true
 		}
 	}
 	return false
+}
+
+// holdsType reports whether match accepts expr, or a type expr reaches through
+// pointers, slices, arrays, variadic parameters, maps (key or element) and
+// channels.
+func holdsType(expr ast.Expr, match func(leaf ast.Expr) bool) bool {
+	switch typ := expr.(type) {
+	case *ast.ParenExpr:
+		return holdsType(typ.X, match)
+	case *ast.StarExpr:
+		return holdsType(typ.X, match)
+	case *ast.ArrayType:
+		return holdsType(typ.Elt, match)
+	case *ast.Ellipsis:
+		return holdsType(typ.Elt, match)
+	case *ast.MapType:
+		return holdsType(typ.Key, match) || holdsType(typ.Value, match)
+	case *ast.ChanType:
+		return holdsType(typ.Value, match)
+	}
+	return match(expr)
+}
+
+// TestSealed_ForeignBytesGuardShapes pins what the two helpers of
+// TestSealed_NoForeignBytesConstructor recognise, one signature per shape.
+func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
+	check := func(t *testing.T, helper string, report func(*ast.FuncDecl) bool, signature string, want bool) {
+		t.Helper()
+		t.Run(helper+"/"+signature, func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "shape.go", "package p\nfunc F"+signature, 0)
+			if err != nil {
+				t.Fatalf("parsing the signature: %v", err)
+			}
+			if got := report(file.Decls[0].(*ast.FuncDecl)); got != want {
+				t.Errorf("%s(func F%s) = %v, want %v", helper, signature, got, want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		result string
+		want   bool
+	}{
+		{"Sealed", true},
+		{"*Sealed", true},
+		{"sealedValue", true},
+		{"*sealedValue", true},
+		{"(int, Sealed, error)", true},
+		{"(v *sealedValue, err error)", true},
+		{"[]Sealed", true},
+		{"[]*sealedValue", true},
+		{"[2]Sealed", true},
+		{"map[string]Sealed", true},
+		{"map[string][]*sealedValue", true},
+		{"chan Sealed", true},
+		{"<-chan *sealedValue", true},
+
+		{"", false},
+		{"error", false},
+		{"([]byte, error)", false},
+		{"Sealer", false},
+		{"[]Handle", false},
+		{"map[string]int", false},
+		{"other.Sealed", false},
+	} {
+		check(t, "returnsSealed", returnsSealed, "() "+tc.result, tc.want)
+	}
+
+	for _, tc := range []struct {
+		params string
+		want   bool
+	}{
+		{"b []byte", true},
+		{"b []uint8", true},
+		{"b *[]byte", true},
+		{"b [32]byte", true},
+		{"b *[32]byte", true},
+		{"b *byte", true},
+		{"b ...byte", true},
+		{"b ...[]byte", true},
+		{"b [][]byte", true},
+		{"b map[int][]byte", true},
+		{"b chan []byte", true},
+		{"s string", true},
+		{"s *string", true},
+		{"s []string", true},
+		{"s [2]string", true},
+		{"s ...string", true},
+		{"s map[int]string", true},
+		{"s map[string]int", true},
+		{"s <-chan string", true},
+		{"ctx context.Context, n int, b []byte", true},
+		{"r io.Reader", true},
+		{"r []io.Reader", true},
+		{"r ...io.Reader", true},
+		{"r io.ReaderAt", true},
+		{"r io.ReadCloser", true},
+		{"r io.ReadSeeker", true},
+		{"r io.ReadSeekCloser", true},
+		{"r io.ReadWriter", true},
+		{"r io.ReadWriteCloser", true},
+		{"r io.ReadWriteSeeker", true},
+		{"r io.ByteReader", true},
+		{"r io.ByteScanner", true},
+		{"r io.RuneReader", true},
+		{"r io.RuneScanner", true},
+		{"r *io.LimitedReader", true},
+		{"r *io.SectionReader", true},
+		{"r *io.PipeReader", true},
+
+		{"", false},
+		{"version byte", false},
+		{"n int", false},
+		{"n ...int", false},
+		{"n map[int]int", false},
+		{"ctx context.Context, src Handle", false},
+		{"w io.Writer", false},
+		{"w io.ReaderFrom", false},
+		{"r other.Reader", false},
+	} {
+		check(t, "takesForeignBytes", takesForeignBytes, "("+tc.params+")", tc.want)
+	}
 }
 
 // functionExists reports whether an exported function or method of that name
