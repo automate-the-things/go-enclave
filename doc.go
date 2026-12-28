@@ -44,17 +44,19 @@
 // with [Register] and finds it by name with [Lookup]. [Detect] probes every
 // registered backend that implements [Prober] and returns the highest-ranked
 // one this host can run, with locked memory as the floor, together with one
-// [ProbeResult] per backend saying why each other was passed over. Nothing
-// registers or probes at import.
+// [ProbeResult] per backend giving its rank and, for one this host cannot run,
+// why. Nothing registers or probes at import.
 //
 // [NewSecretMemory] returns the linux-secretmem backend: memory enclaves whose
 // pages are memfd_secret(2) memory, which the kernel removes from its direct
 // map and refuses to ptrace and /proc/<pid>/mem. It ranks above locked memory,
-// and [Sealed.OpenIn] decrypts straight into it. Where memfd_secret is not
-// available it returns [ErrMemfdSecretUnavailable].
+// and [Sealed.OpenIn] decrypts straight into it. On a platform without
+// memfd_secret it returns [ErrMemfdSecretUnavailable]; a host that refuses the
+// call is reported by Probe and Import.
 //
 // [WipeAll] destroys every enclave the package still holds, including
-// in-process sealing keys. It belongs to the program that owns the process,
+// in-process sealing keys, except one still borrowed when its context ends,
+// which it counts. It belongs to the program that owns the process,
 // never to a library.
 //
 // The package supports Linux, Android, the BSDs, darwin, iOS, illumos,

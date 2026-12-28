@@ -14,11 +14,12 @@ import (
 	"math"
 )
 
-// Blob framing: a fixed header, also the wrapping's AAD, starts every wrapped-key blob.
+// Blob framing: a fixed header, also the wrapping's AAD, starts every
+// wrapped-key blob this package makes. Any other [KeyProtector]'s blob is opaque.
 const (
 	// blobVersion makes an accidental format change fail authentication
-	// instead of misparse. Sealed values do not outlive the process, so there
-	// is no cross-version compatibility promise.
+	// instead of misparse. The framed bytes are fixed by blob contract v1
+	// (docs/sealing/engineering.md).
 	blobVersion = 1
 
 	blobKindDEK byte = 1 // a DEK wrapped under a KEK generation
