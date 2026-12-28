@@ -37,6 +37,7 @@ func TestHardenProcess_OutcomeMatrix(t *testing.T) {
 		{"set refused", func(uintptr) error { return os.NewSyscallError("prctl", unix.EPERM) }, getZero, unix.EPERM},
 		{"read-back error", setOK, func() (int, error) { return 0, os.NewSyscallError("prctl", unix.EINVAL) }, unix.EINVAL},
 		{"read-back 1", setOK, func() (int, error) { return 1, nil }, errDumpableNotCleared},
+		{"read-back 2", setOK, func() (int, error) { return 2, nil }, errDumpableNotCleared},
 	}
 	refused := os.NewSyscallError("setrlimit", unix.EPERM)
 	cores := []struct {
