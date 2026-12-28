@@ -65,16 +65,18 @@ const (
 	// refuses nothing.
 	notEnforcedConfirmed = "an unenforced RLIMIT_MEMLOCK refused nothing"
 
-	// constructorReturned is logged last, proving the refusal came back as a
-	// value rather than ending the process.
+	// constructorReturned is logged last under either contract, proving the
+	// constructor returned rather than ending the process. Only the enforced
+	// contract has a refusal to return.
 	constructorReturned = "the refusal returned to its caller; the process was not aborted"
 )
 
 // TestNewAllocatorWithinRLimit_StartupContract injects an RLIMIT_MEMLOCK
 // ceiling and asserts that it is discovered, a budget within it is accepted and
 // usable, and a budget above it is refused with a typed error naming both
-// figures, returned as a value. It runs in a subprocess (runTestChild) because
-// setrlimit is process-wide.
+// figures, returned as a value. A child that holds CAP_IPC_LOCK and cannot drop
+// it asserts instead that nothing is refused. It runs in a subprocess
+// (runTestChild) because setrlimit is process-wide.
 func TestNewAllocatorWithinRLimit_StartupContract(t *testing.T) {
 	if os.Getenv(memlockContractMarker) == "1" {
 		memlockContractChild(t)
@@ -257,8 +259,8 @@ func testHoldsIPCLock(t *testing.T) bool {
 	return data[ipcLockWord].Effective&ipcLockBit != 0
 }
 
-// dropIPCLock removes CAP_IPC_LOCK from this thread's effective and permitted
-// sets, so RLIMIT_MEMLOCK binds and the capability cannot be raised back. The
+// dropIPCLock removes CAP_IPC_LOCK from this thread's effective, permitted and
+// inheritable sets, so RLIMIT_MEMLOCK binds and the capability cannot be raised back. The
 // caller must hold the OS thread, since capset is per-thread.
 func dropIPCLock() error {
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
@@ -289,8 +291,9 @@ const (
 
 // TestAllocator_RLimitContract_UnderAnInjectedCeiling asserts the sticky
 // ceiling contract against an injected ceiling, including that the ceiling is
-// re-read on every raise rather than remembered from construction. It runs in a
-// subprocess (runTestChild) because setrlimit is process-wide.
+// re-read on every raise rather than remembered from construction. A child that
+// holds CAP_IPC_LOCK and cannot drop it asserts instead that nothing is refused.
+// It runs in a subprocess (runTestChild) because setrlimit is process-wide.
 func TestAllocator_RLimitContract_UnderAnInjectedCeiling(t *testing.T) {
 	if os.Getenv(retuneContractMarker) == "1" {
 		retuneContractChild(t)
@@ -530,8 +533,8 @@ func retuneEnforcedContract(t *testing.T, high, low uint64, setCeiling func(uint
 	t.Log(retunePlainUnaffected)
 }
 
-// retuneUnenforcedContract asserts the privileged case: nothing is refused,
-// on any path.
+// retuneUnenforcedContract asserts the privileged case: neither the constructor
+// nor a raise through SetLimit is refused.
 func retuneUnenforcedContract(t *testing.T, high uint64) {
 	t.Helper()
 
