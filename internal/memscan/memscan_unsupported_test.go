@@ -25,7 +25,10 @@ func TestFindRefusesOffLinux(t *testing.T) {
 	if err == nil || hits != nil {
 		t.Fatalf("Find = %v, %v off Linux; want nil and an error", hits, err)
 	}
-	if !strings.Contains(err.Error(), UnsupportedReason) {
+	if UnsupportedReason == "" || !strings.Contains(err.Error(), UnsupportedReason) {
 		t.Errorf("Find's error %q does not give the reason %q", err, UnsupportedReason)
+	}
+	if r, err := Sweep([]byte("needle"), 0); err == nil || r.Hits != nil || r.GuardPages != 0 {
+		t.Errorf("Sweep = %+v, %v off Linux; want an empty Result and an error", r, err)
 	}
 }
