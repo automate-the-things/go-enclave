@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -363,8 +363,9 @@ SEAL and UNSEAL return `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the size
 they needed in param 2's size; UNSEAL returns `TEE_ERROR_MAC_INVALID`
 (`0xFFFF3071`) for a tampered blob. A TA release without SEAL answers it as
 it answers any command it does not define. SEAL's plaintext is at most 8192
-bytes (`TFW_TA_SEAL_MAX`); the `KeyProtector` accepts a sealed blob of at most
-4096 bytes.
+bytes (`TFW_TA_SEAL_MAX`); the `KeyProtector` returns and accepts a
+sealed blob of at most 8238 bytes (`TFW_TA_SEAL_BLOB_MAX`), the blob of a
+plaintext that long.
 
 The client accepts only interface version 1 with flags 0, at `Connect` and in
 `Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
@@ -404,9 +405,10 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
   client never opens as a go-enclave key.
 - **SEAL's output.** The output buffer starts at `len(key) + 64` bytes. On
   `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
-  and refused above 4096 bytes. Any other failure of the command is a
-  `*CommandError` (`ErrCommandFailed`). A reported size of zero or above the
-  buffer matches `ErrCommandFailed` but is not a `*CommandError`.
+  and refused above 8238 bytes. Any other failure of the command is a
+  `*CommandError` (`ErrCommandFailed`). When SEAL succeeds, a reported size of
+  zero, above the buffer or above 8238 bytes matches `ErrCommandFailed` but is
+  not a `*CommandError`.
 - **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
   registers `key`'s pages, the TA writes into the caller's `key` directly.
   Otherwise, a registration the driver refuses included, the plaintext lands
@@ -415,7 +417,7 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
 - **Error mapping.** On UNSEAL, `TEE_ERROR_MAC_INVALID`,
   `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`), `TEE_ERROR_SHORT_BUFFER` and a
   plaintext of a length other than `len(key)` all match
-  `enclave.ErrSealedAuthentication`. So do an empty blob, a blob above 4096
+  `enclave.ErrSealedAuthentication`. So do an empty blob, a blob above 8238
   bytes and an empty `key`, which are refused before the TA is called. Any
   other result, `TEE_ERROR_BAD_PARAMETERS` among them, is a `*CommandError`.
   Driver failures are a `*DeviceError`, and a closed backend is
