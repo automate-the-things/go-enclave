@@ -89,10 +89,19 @@ type surfaceSource struct {
 	fetch func(modPath, version string) (string, error)
 }
 
-// goEnv is the environment every go command here runs in: no workspace, and
-// no GOFLAGS from the caller steering module resolution.
-func goEnv() []string {
-	return append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+// goEnv is the environment every go command here runs in: no workspace, no
+// GOFLAGS from the caller steering module resolution, and a GOPATH of its own.
+// The go command keeps the checksum database's state in GOPATH/pkg/sumdb,
+// which the caller may not be able to write. The module cache stays the
+// caller's: its default lies in GOPATH, so it is named.
+func goEnv(tb testing.TB) ([]string, error) {
+	tb.Helper()
+	out, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env GOMODCACHE: %w", err)
+	}
+	return append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod",
+		"GOPATH="+tb.TempDir(), "GOMODCACHE="+strings.TrimSpace(string(out))), nil
 }
 
 // previousRelease returns the version to compare with: the last listed one,
@@ -144,14 +153,19 @@ func retry(attempts int, sleep func(time.Duration), f func() ([]byte, error)) ([
 // proxySource asks the go command, run outside any module, as a consumer
 // would. release is the root version being released, or "".
 func proxySource(t *testing.T, release string) surfaceSource {
+	t.Helper()
 	work := t.TempDir()
+	env, err := goEnv(t)
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(attempts int, args ...string) ([]byte, error) {
 		return retry(attempts, time.Sleep, func() ([]byte, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), surfaceAttemptTimeout)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "go", args...)
 			cmd.Dir = work
-			cmd.Env = goEnv()
+			cmd.Env = env
 			cmd.WaitDelay = 5 * time.Second // a child may still hold the pipes
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -225,13 +239,13 @@ func goModPath(dir string) (string, error) {
 }
 
 // loadSurface type-checks the module in dir and returns its public packages:
-// every package but internal and main ones.
-func loadSurface(dir string) ([]*types.Package, error) {
+// every package but internal and main ones. env is goEnv's.
+func loadSurface(dir string, env []string) ([]*types.Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedTypes |
 			packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
 		Dir: dir,
-		Env: goEnv(),
+		Env: env,
 	}
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {
@@ -285,12 +299,17 @@ func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir strin
 		tb.Errorf("public surface: %s: cannot fetch %s: %v", modPath, prev, err)
 		return 0
 	}
-	oldPkgs, err := loadSurface(oldDir)
+	env, err := goEnv(tb)
+	if err != nil {
+		tb.Errorf("public surface: %s: %v", modPath, err)
+		return 0
+	}
+	oldPkgs, err := loadSurface(oldDir, env)
 	if err != nil {
 		tb.Errorf("public surface: %s@%s: cannot load: %v", modPath, prev, err)
 		return 0
 	}
-	newPkgs, err := loadSurface(dir)
+	newPkgs, err := loadSurface(dir, env)
 	if err != nil {
 		tb.Errorf("public surface: %s working tree: cannot load: %v", modPath, err)
 		return 0
@@ -593,12 +612,11 @@ func TestPublicSurfaceAPIDiff_Retries(t *testing.T) {
 	}
 }
 
-// TestPublicSurfaceAPIDiff_AgainstAPublishedTree runs the whole path offline:
-// this tree, served as a release by a local module proxy, is listed, fetched,
-// loaded and compared with itself. It sets the environment, so it is not
-// parallel.
-func TestPublicSurfaceAPIDiff_AgainstAPublishedTree(t *testing.T) {
-	root := repoRoot(t)
+// servePublishedTree serves the tree at root as a release from a local module
+// proxy and points the environment at it, with an empty module cache, whose
+// path it returns.
+func servePublishedTree(t *testing.T, root string) string {
+	t.Helper()
 	// consumerEnv reads the real module cache, so GOMODCACHE changes after it.
 	for k, v := range consumerEnv(t, writeModuleProxy(t, root, fakeModuleVer)) {
 		t.Setenv(k, v)
@@ -613,10 +631,94 @@ func TestPublicSurfaceAPIDiff_AgainstAPublishedTree(t *testing.T) {
 			t.Errorf("go clean -modcache: %v\n%s", err, out)
 		}
 	})
+	return modcache
+}
+
+// TestPublicSurfaceAPIDiff_AgainstAPublishedTree runs the whole path offline:
+// this tree, served as a release by a local module proxy, is listed, fetched,
+// loaded and compared with itself. It sets the environment, so it is not
+// parallel.
+func TestPublicSurfaceAPIDiff_AgainstAPublishedTree(t *testing.T) {
+	root := repoRoot(t)
+	servePublishedTree(t, root)
 	r := &surfaceRecorder{TB: t}
 	checkSurfaceModule(r, true, proxySource(t, ""), root)
 	if r.errors != 0 || !containsLog(r.logs, "against "+fakeModuleVer+": 0 change(s), 0 incompatible") {
 		t.Errorf("this tree against itself: %d error(s): %q", r.errors, r.logs)
+	}
+}
+
+// TestPublicSurfaceAPIDiff_OwnGOPATH records the environment of every go
+// command of a whole comparison, through a go command placed first in PATH:
+// none may use the caller's GOPATH, and all use the caller's module cache.
+func TestPublicSurfaceAPIDiff_OwnGOPATH(t *testing.T) {
+	root := repoRoot(t)
+	modcache := servePublishedTree(t, root)
+	caller := t.TempDir()
+	t.Setenv("GOPATH", caller)
+
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	record := filepath.Join(bin, "record")
+	shim := "#!/bin/sh\nprintf '%s\\t%s\\t%s\\n' \"$GOPATH\" \"$GOMODCACHE\" \"$*\" >>\"$SURFACE_TEST_RECORD\"\nexec \"$SURFACE_TEST_GO\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SURFACE_TEST_RECORD", record)
+	t.Setenv("SURFACE_TEST_GO", realGo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	r := &surfaceRecorder{TB: t}
+	checkSurfaceModule(r, true, proxySource(t, ""), root)
+	if r.errors != 0 {
+		t.Errorf("this tree against itself: %q", r.logs)
+	}
+
+	lists, downloads, loads := 0, 0, 0
+	for _, line := range strings.Split(strings.TrimSpace(readFile(t, record)), "\n") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 {
+			continue // the rest of an argument that holds a newline
+		}
+		args := f[2]
+		switch {
+		case args == "env GOMODCACHE":
+			continue // asks for the caller's own setting
+		case strings.HasPrefix(args, "list -m "):
+			lists++
+		case strings.HasPrefix(args, "mod download "):
+			downloads++
+		case strings.HasPrefix(args, "list ") && strings.HasSuffix(args, " ./..."):
+			loads++
+		}
+		if f[0] == "" || f[0] == caller {
+			t.Errorf("go %s: runs with the caller's GOPATH %q", args, f[0])
+		}
+		if f[1] != modcache {
+			t.Errorf("go %s: GOMODCACHE is %q, want the caller's %q", args, f[1], modcache)
+		}
+	}
+	if lists != 1 || downloads != 1 || loads != 2 {
+		t.Errorf("recorded %d list(s), %d download(s) and %d load(s), want 1, 1 and 2", lists, downloads, loads)
+	}
+}
+
+// TestPublicSurfaceAPIDiff_CallersModuleCache shows a module cache that is
+// only GOPATH's default is still named when GOPATH changes.
+func TestPublicSurfaceAPIDiff_CallersModuleCache(t *testing.T) {
+	caller := t.TempDir()
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOPATH", caller)
+	t.Setenv("GOMODCACHE", "")
+	env, err := goEnv(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "GOMODCACHE=" + filepath.Join(caller, "pkg", "mod"); !slices.Contains(env, want) {
+		t.Errorf("the environment does not hold %q", want)
 	}
 }
 

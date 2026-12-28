@@ -28,6 +28,9 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
    download is tried three times, 10 and then 20 seconds apart, and each
    attempt ends after 60 seconds.
 
+Its go commands use the caller's module cache and a temporary `GOPATH`,
+because the go command writes the checksum database's state under `GOPATH`.
+
 `make check-public-surface` runs the gate, verbosely, so the log shows every
 change it found. It needs the module proxy, and `make lint-gates` runs with no
 network, so it is not part of that target, of `make ci-lint` or of
@@ -55,6 +58,7 @@ and run in `make check-buildgates`:
 | `_Unpublished` | Only a module in `surfaceUnpublished` may have no version |
 | `_Retries` | Three attempts, their waits, and the last error returned |
 | `_AgainstAPublishedTree` | The whole path, offline: this tree, served by a local module proxy, has no change against itself |
+| `_OwnGOPATH`, `_CallersModuleCache` | No go command of the diff uses the caller's `GOPATH`, and all use the caller's module cache |
 | `_FreezeSetting`, `_ReleaseSetting` | The values the two settings accept |
 | `_ModuleDirs` | A working tree with no module fails, and the module list holds the root and the backend modules |
 | `_MakeTarget`, `_ReleaseGateStep` | The target runs the gate alone, outside the offline gates, and the release workflow's step passes the tag; `TestCIGateTiersMatchTheJobs` holds the step in `ci.yml` |
