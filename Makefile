@@ -810,7 +810,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.10 to v5.24.0 suites and its not-code list
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -833,6 +833,7 @@ check-ci-python-suites:
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
 	@python3 -I testdata/spec-roadmap-check-tests.py
+	@python3 -I -B testdata/code-review-v51210-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
