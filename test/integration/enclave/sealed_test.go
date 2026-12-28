@@ -140,6 +140,25 @@ func TestLockedMemoryBudget_OpenInAdmitsAgainstTheBudget(t *testing.T) {
 		if err := o.WithBytes(func(b []byte) error { ok = n.equals(b); return nil }); err != nil || !ok {
 			t.Fatalf("OpenIn opened to the wrong material: ok %t, err %v", ok, err)
 		}
+
+		// The budget is spent again. A provider that counts its calls shows the
+		// refusal comes before the data key is recovered.
+		dev := newDevice()
+		perOp, err := enclave.NewSealer(enclave.WithKeyProtector(dev))
+		if err != nil {
+			t.Fatalf("NewSealer(WithKeyProtector): %v", err)
+		}
+		counted := sealNeedle(t, ctx, perOp, n)
+		_, err = openInAllocator(t, ctx, counted, a)
+		requireBudgetError(t, "OpenIn of a provider-protected value past the budget", err, page, page, page)
+		if got := dev.unprotects.Load(); got != 0 {
+			t.Errorf("the refused OpenIn called Unprotect %d times, want 0", got)
+		}
+		requireOpensTo(t, ctx, counted, n)
+		if got := dev.unprotects.Load(); got != 1 {
+			t.Errorf("Unprotect calls after one admitted open = %d, want 1", got)
+		}
+
 		if n, err := enclave.WipeAll(ctx); n != 0 || err != nil {
 			t.Fatalf("WipeAll = (%d, %v), want (0, nil)", n, err)
 		}
@@ -164,8 +183,13 @@ func TestSealing_DestroyedSealedValuesAnswerSafely(t *testing.T) {
 		if s := fmt.Sprint(v); s == "" || strings.Contains(s, "a value to destroy") {
 			t.Errorf("Sealed.String() = %q: empty, or it prints the material", s)
 		}
-		v.Destroy()
-		v.Destroy() // idempotent
+		params := v.Parameters()
+		if err := v.Destroy(); err != nil {
+			t.Errorf("Destroy = %v, want nil", err)
+		}
+		if err := v.Destroy(); err != nil { // idempotent
+			t.Errorf("a second Destroy = %v, want nil", err)
+		}
 		if v.IsAlive() {
 			t.Error("a destroyed sealed value reports itself alive")
 		}
@@ -177,6 +201,12 @@ func TestSealing_DestroyedSealedValuesAnswerSafely(t *testing.T) {
 		}
 		if _, err := v.OpenIn(ctx, enclave.DefaultBackend()); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
 			t.Errorf("OpenIn after Destroy = %v, want ErrEnclaveDestroyed", err)
+		}
+		if _, err := v.OpenIn(ctx, newDeviceBackend()); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
+			t.Errorf("OpenIn into an importing backend after Destroy = %v, want ErrEnclaveDestroyed", err)
+		}
+		if got := v.Parameters(); got != params {
+			t.Errorf("Parameters after Destroy = %+v, want %+v", got, params)
 		}
 		if s := fmt.Sprint(v); !strings.Contains(strings.ToLower(s), "destroyed") {
 			t.Errorf("Sealed.String() after Destroy = %q, want it to say so", s)
