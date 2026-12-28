@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -66,13 +66,13 @@ type MemfdSecretError struct {
 | `ErrMemfdSecretUnavailable`, bare | This build has no `memfd_secret`. | — |
 | `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. For a refused call, `Cause` names the call and errno: `ENOSYS` disabled, too old or filtered, `EPERM` filtered, `EAGAIN` from `mmap` no `RLIMIT_MEMLOCK` headroom (kernels without the CVE-2026-93243 fix), `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. For a fault, `Cause` is a `runtime.Error` with no call or errno: no memory, a direct map that cannot be split or, on kernels with the fix, no `RLIMIT_MEMLOCK` headroom. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
 | `*ProbeError` | `Detect` passed the backend over. It wraps what `Probe` returned: a `*MemfdSecretError`, a `*CleanupError` or `ctx.Err()`. | `ErrBackendUnavailable` and what it wraps. |
-| `*OpenError` | `OpenIn` could not allocate its destination: it wraps the `*MemfdSecretError`, `*BudgetError` or `*LockedMemoryError`. | `ErrOpenFailed` and what it wraps. |
+| `*OpenError` | `OpenIn` could not allocate its destination: it wraps the `*MemfdSecretError` or `*BudgetError`, never a `*LockedMemoryError` from the destination or the data key's lock. A context that has ended when `OpenIn` starts is an `*OpenError` too, carrying `ctx.Err()`, before anything is allocated. | `ErrOpenFailed` and what it wraps. |
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
-| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. At `OpenIn` it also reports a refused lock for the data key, which is in ordinary locked memory outside the `Allocator`'s budget. | `ErrLockedMemoryUnavailable`. |
+| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. At `OpenIn` it also reports a refused lock for the data key, which is in ordinary locked memory outside the `Allocator`'s budget. `OpenIn` returns each of these as it is, not in an `*OpenError`, and does not check the context again first. | `ErrLockedMemoryUnavailable`; not `ErrOpenFailed`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
 | `ErrSourceReadOnly` | `Import` got material this process cannot write. Nothing is admitted and the material is left as it was. | — |
 | `ErrNilAllocator`, `ErrAllocatorNotConstructed` | `NewSecretMemory` got a nil `Allocator`, or one this package did not build. | — |
-| `*CleanupError` | An operation failed and releasing what it had mapped or opened failed too. | `ErrCleanupFailed` and each error it holds. |
+| `*CleanupError` | An operation failed and releasing what it had mapped or opened failed too. When `OpenIn` could not allocate its destination, an `*OpenError` wraps it, unless it holds a `*LockedMemoryError`, as after a refused `munmap` of the destination: then it is returned as it is, even where the first failure was a `*MemfdSecretError`. | `ErrCleanupFailed` and each error it holds. |
 
 Texts are the sentinel's, then the cause's text. Match with `errors.Is` and
 `errors.As`, never the text.
