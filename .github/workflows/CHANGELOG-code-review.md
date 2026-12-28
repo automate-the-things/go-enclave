@@ -9,6 +9,17 @@ workflow. The workflow's own header keeps only the current version and what a
 reader needs to act. The text of each entry is as it was in the header.
 
 ```text
+# v5.24.1 (the default blocking set): ONLY A P0
+# REQUESTS CHANGES BY DEFAULT. With REVIEW_BLOCKING unset the set is `P0`, not
+# `P0 P1`: a round with no P0 posts APPROVED, lists its P1 findings in full and
+# carries the line <!-- codex-review:tracked p1=<n> -->. A set that names P1 is
+# still honored; a malformed one is still `P0 P1` (fail closed). A verdict
+# posted before the change stands until its head moves or it is dismissed.
+# code-review-claude.yml v1.3.10: the same default, and Claude is told to write
+# its findings in the form above and the same tracked line in an approval.
+# Tests: code-review-v5206-tests.py, code-review-v5220-tests.py (K11 to K13),
+# code-review-v5240-tests.py.
+#
 # v5.24.0 (owner order 2026-12-26 19:54Z; Tenant Agent orders 20:15Z, 21:51Z):
 # A SCOPED ROUND KEEPS ITS BASE. The verdict's marker carries base=<sha> and
 # base_ref=<branch>. A second round is scoped only when the earlier verdict
