@@ -1136,16 +1136,20 @@ func TestSealing_SealerReportsItsConfiguration(t *testing.T) {
 		if s.Mode() != enclave.ModePerOperation {
 			t.Fatalf("Mode() = %v, want ModePerOperation", s.Mode())
 		}
-		for _, m := range []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation, enclave.Mode(250)} {
-			if m.String() == "" {
-				t.Errorf("Mode(%d).String() is empty", uint8(m))
+		for m, want := range map[enclave.Mode]string{
+			enclave.ModeRootKey:      "ModeRootKey",
+			enclave.ModePerOperation: "ModePerOperation",
+			enclave.Mode(250):        "Mode(250)",
+		} {
+			if got := m.String(); got != want {
+				t.Errorf("Mode(%d).String() = %q, want %q", uint8(m), got, want)
 			}
 		}
 		n := newNeedle(t)
 		v := sealNeedle(t, ctx, s, n)
 		defer v.Destroy()
-		if str := fmt.Sprint(v); str == "" {
-			t.Error("Sealed.String() is empty")
+		if str := fmt.Sprint(v); str != "Sealed(sealed)" {
+			t.Errorf("Sealed.String() = %q, want Sealed(sealed)", str)
 		}
 
 		// After a sweep the sealer asks the provider; it believes the answer.
