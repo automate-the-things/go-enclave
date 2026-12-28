@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -114,8 +115,15 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 		if isFailureIssueCall(name, job.Uses) && job.RunsOn == nil {
 			continue
 		}
-		if want := wantRunsOn(runners, name); fmt.Sprint(job.RunsOn) != want {
-			bad = append(bad, fmt.Sprintf("job %s: runs-on %v, want %s", name, job.RunsOn, want))
+		want := wantRunsOn(runners, name)
+		ok := fmt.Sprint(job.RunsOn) == want
+		if strings.HasPrefix(want, "[") {
+			// A string, or a label that holds a space, prints as the list does.
+			labels, isList := job.RunsOn.([]any)
+			ok = ok && isList && len(labels) == len(strings.Fields(want))
+		}
+		if !ok {
+			bad = append(bad, fmt.Sprintf("job %s: runs-on %#v, want %s", name, job.RunsOn, want))
 		}
 	}
 	if len(wf.Jobs) == 0 {
@@ -137,6 +145,15 @@ func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
 		}
 		for _, b := range bad {
 			t.Errorf("%s: %s", f, b)
+		}
+		var wf proxyWorkflow
+		if err := yaml.Unmarshal(src, &wf); err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		for job := range templateRunners[f] {
+			if _, ok := wf.Jobs[job]; !ok {
+				t.Errorf("%s: templateRunners allows job %s a runner of its own, and the workflow has no such job", f, job)
+			}
 		}
 	}
 }
@@ -206,6 +223,46 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 			}
 			if len(bad) == 0 {
 				t.Fatal("no violation; want a refusal")
+			}
+		})
+	}
+
+	// Each exception allows its job one runner: with every other job on its
+	// own, the job on any other runner is the one violation.
+	runners := templateRunners[ciWorkflowFile]
+	releaseLabels := []any{"self-hosted", "linux", "x64", "release"}
+	allowed := func(job string) any {
+		if runners[job] == releaseRunner {
+			return releaseLabels
+		}
+		return runners[job]
+	}
+	for job := range runners {
+		t.Run("only "+job+" off its runner", func(t *testing.T) {
+			for _, runsOn := range []any{
+				allowed(job), hostedRunner, "self-hosted", poolRunner, dockerRunner, gateRunner, templateHarnessRunner,
+				releaseLabels, releaseRunner, []any{"self-hosted", "linux x64", "release"}, []any{"self-hosted", "linux", "x64"},
+			} {
+				jobs := map[string]any{}
+				for name := range runners {
+					jobs[name] = map[string]any{"runs-on": allowed(name)}
+				}
+				jobs[job] = map[string]any{"runs-on": runsOn}
+				src, err := yaml.Marshal(map[string]any{"jobs": jobs})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				bad, err := hostedRunnerViolations(src, runners)
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+				if reflect.DeepEqual(runsOn, allowed(job)) {
+					if len(bad) != 0 {
+						t.Errorf("runs-on %#v: violations %q, want none", runsOn, bad)
+					}
+				} else if len(bad) != 1 || !strings.HasPrefix(bad[0], "job "+job+":") {
+					t.Errorf("runs-on %#v: violations %q, want one, of job %s", runsOn, bad, job)
+				}
 			}
 		})
 	}
