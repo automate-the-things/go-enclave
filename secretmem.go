@@ -26,10 +26,10 @@ type secretMemory struct {
 
 // NewSecretMemory returns the secretmem backend: an [Importer] and [Prober]
 // whose handles are memory enclaves, a [ByteAccess] and [Freezer] each, with
-// their material pages in memfd_secret(2) memory, which is locked, out of core
-// dumps and the kernel's direct map, and refused to /proc/<pid>/mem, ptrace
-// and process_vm_readv. Each handle keeps the memory enclave's guard pages,
-// canary, wipe, freeze and release rules, and [WipeAll] sweeps it.
+// their material pages in memfd_secret(2) memory, which is never swapped, out
+// of core dumps and the kernel's direct map, and refused to /proc/<pid>/mem,
+// ptrace and process_vm_readv. Each handle keeps the memory enclave's guard
+// pages, canary, wipe, freeze and release rules, and [WipeAll] sweeps it.
 //
 // a admits every handle against its budget, so one budget covers this backend
 // and locked memory; a nil or zero Allocator is [ErrNilAllocator] or
@@ -61,9 +61,10 @@ func (s *secretMemory) Rank() int { return secretMemoryRank }
 // releases it, leaving nothing behind. A refusal is a [*MemfdSecretError]
 // naming the call and its errno: ENOSYS (disabled or too old a kernel), EPERM
 // (filtered), EAGAIN or ENOMEM (no memory or no lock headroom). A fault on
-// the first touch (SIGBUS where the page cannot be allocated) is a
-// [*MemfdSecretError] that names no call or errno: its Cause is the
-// recovered runtime error.
+// the first touch (SIGBUS where the page cannot be allocated or, on kernels
+// that charge RLIMIT_MEMLOCK per page at the fault and not at mmap, where it
+// is over the limit) is a [*MemfdSecretError] that names no call or errno:
+// its Cause is the recovered runtime error.
 func (s *secretMemory) Probe(ctx context.Context) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
