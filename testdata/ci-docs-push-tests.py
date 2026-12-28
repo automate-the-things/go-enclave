@@ -40,6 +40,9 @@ def step(text, name):
 
 CI = read("ci.yml")
 PATTERN = re.search(r"^  DOCS_ONLY_PATTERN: '(.*)'$", CI, re.M).group(1)
+# CUSTOMIZE (go-enclave): the files under docs/ that a gate reads as its input.
+GATE_INPUT = re.search(r"^  DOCS_GATE_INPUT_PATTERN: '(.*)'$", CI, re.M)
+GATE_INPUT = GATE_INPUT.group(1) if GATE_INPUT else ""
 HEAD_ENV, DIFF = step(CI, "Is every changed file docs or markdown?")
 
 # ---- D: the diff step ----------------------------------------------------------
@@ -86,7 +89,7 @@ with tempfile.TemporaryDirectory() as root:
         p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", DIFF], cwd=repo, capture_output=True, text=True,
                            env={**env, "EVENT": event, "REF": ref, "BEFORE": before, "PUSH_SHA": sha, "READ_TOKEN": "tok",
                                 "GITHUB_SERVER_URL": "https://github.com", "GITHUB_OUTPUT": out, "BASE": "", "HEAD": "",
-                                "CI_FULL_LABEL": "false", "MERGE_QUEUE": "true", "DOCS_ONLY_PATTERN": PATTERN,
+                                "CI_FULL_LABEL": "false", "MERGE_QUEUE": "true", "DOCS_ONLY_PATTERN": PATTERN, "DOCS_GATE_INPUT_PATTERN": GATE_INPUT,
                                 "INTEGRATION_PATTERN": ".", "CODE_PATTERN": ".", "LINT_GATES_PATTERN": ".",
                                 "CI_COMPONENTS": "", "CI_AFFECTED_ALL_PATTERN": "", **extra})
         return p.returncode, dict(x.split("=", 1) for x in open(out).read().splitlines()), p.stdout + p.stderr
@@ -137,8 +140,12 @@ with tempfile.TemporaryDirectory() as root:
         f.write("x\n")
     after_code = commit("a.go")
     check(everything(run(before, after_code)), "D14 a large push whose first path is code runs everything")
-    # CUSTOMIZE (go-enclave): a quoted name, a commit already held.
+    # CUSTOMIZE (go-enclave): a gate's input, a quoted name, a commit already held.
     prev = after_code
+    for path in ("docs/licence-allowlist", "docs/SPEC.md"):
+        sha = commit(path)
+        check(everything(run(prev, sha)), f"D15 a push that changes only {path} runs everything")
+        prev = sha
     cafe = commit("docs/café.md")
     check(docs(run(prev, cafe)), "D16 a push that changes only docs/café.md is a documentation push")
     prev, cafe = cafe, commit("café.go")
@@ -229,6 +236,8 @@ for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
     # changed files, so a filter could skip a push that has code in it.
     push = re.search(r"^  push:\n((?:    .*\n)+)", read(name).split("\non:\n")[1], re.M).group(1)
     check("branches: [main]" in push and not re.search(r"^ *[^#\n]*\bpaths", push, re.M), f"P2 {name}: its push to main has no path filter")
+for path in ("docs/licence-allowlist", "docs/SPEC.md"):
+    check(re.search(GATE_INPUT or "$^", path) is not None and os.path.isfile(os.path.join(os.path.dirname(HERE), path)), f"P4 {path} is a gate's input, and exists")
 # CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh.
 check(f"\n          DOCS_ONLY_PATTERN='{PATTERN}'\n" in read("release-on-push.yml"), "P3 release-on-push.yml has the same pattern")
 

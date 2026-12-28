@@ -190,6 +190,11 @@ env:
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
+  # CUSTOMIZE: the files under docs/ that a gate reads as its input and the docs
+  # checks do not cover: `make licence-check` reads the licence list, and the
+  # changelog check in lint-gates reads SPEC.md's feature names. A push to main
+  # that changes one is not documentation only.
+  DOCS_GATE_INPUT_PATTERN: '^docs/(licence-allowlist|SPEC\.md)$'
   # v1.84.0 (Tenant Agent order, ruling 1894: pull requests held hosted slots
   # for diffs no code job reads): under the merge queue (CI_MERGE_QUEUE
   # `true`) a pull request runs the `code` jobs (image, template-harness, the
@@ -1212,10 +1217,12 @@ jobs:
             # name a line; a newline inside a name becomes `?`.
             if files=$(set -o pipefail; git diff -z --name-only --no-renames "$BEFORE" "$PUSH_SHA" | tr '\n\0' '?\n') && [ -n "$files" ]; then
               # CUSTOMIZE: no pipe, whose early end pipefail reads as "no
-              # other path"; only grep's exit 1 says that every path matched.
-              other=0
+              # other path"; only grep's exit 1 says that every path matched,
+              # and that no path is a gate's input.
+              other=0 input=0
               grep -qvE "$DOCS_ONLY_PATTERN" <<< "$files" || other=$?
-              if [ "$other" = 1 ]; then
+              grep -qE "$DOCS_GATE_INPUT_PATTERN" <<< "$files" || input=$?   # CUSTOMIZE
+              if [ "$other" = 1 ] && [ "$input" = 1 ]; then   # CUSTOMIZE: input
                 docs_push=true docs_only=true lint_gates=false
                 printf '%s\n' "$files"
               fi
