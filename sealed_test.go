@@ -941,6 +941,34 @@ func TestSealed_OpenableSplitsByMode(t *testing.T) {
 			t.Errorf("Open after the sweep = %v, want ErrSealerWiped", err)
 		}
 	})
+
+	t.Run("rootKeyHierarchyDoesNot", func(t *testing.T) {
+		// ModeRootKey: the provider still holds its root, but the wrapping key
+		// and the KEK are in-process enclaves, so the sweep ends the value.
+		s, err := newEnvelopeSealer(WithRootUnsealer(&gatedRootUnsealer{}))
+		if err != nil {
+			t.Fatalf("NewSealer: %v", err)
+		}
+		v, err := s.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
+		if err != nil {
+			t.Fatalf("Seal: %v", err)
+		}
+		defer v.Destroy()
+
+		if err := v.Openable(); err != nil {
+			t.Fatalf("Openable before the sweep = %v, want nil", err)
+		}
+
+		sweepForOpenableTest(t)
+
+		if err := v.Openable(); !errors.Is(err, ErrSealerWiped) {
+			t.Errorf("Openable after the sweep in ModeRootKey = %v, want ErrSealerWiped: the sweep "+
+				"destroyed the hierarchy the value opens through", err)
+		}
+		if _, err := v.Open(t.Context()); !errors.Is(err, ErrSealerWiped) {
+			t.Errorf("Open after the sweep in ModeRootKey = %v, want ErrSealerWiped", err)
+		}
+	})
 }
 
 // TestWipeAll_DoesNotSweepSealeds pins that WipeAll's count excludes
@@ -2011,6 +2039,15 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 		"Seal":      true, // (*envelopeSealer), explicit sealer
 	}
 
+	// The concrete types behind Sealed and Sealer, and the state a sealer
+	// embeds, whose methods are promoted. The value records that a method was
+	// seen; sealedState has none today, so it is only named in the check.
+	sealedTypes := map[string]bool{
+		"sealedValue":    false,
+		"envelopeSealer": false,
+		"sealerState":    false,
+	}
+
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("reading package directory: %v", err)
@@ -2031,12 +2068,20 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || !fn.Name.IsExported() {
+			if !ok {
+				continue
+			}
+			recv := receiverTypeName(fn)
+			_, onSealedType := sealedTypes[recv]
+			if onSealedType {
+				sealedTypes[recv] = true
+			}
+			if !fn.Name.IsExported() {
 				continue
 			}
 
 			// Decoder-shaped methods on the sealed types are refused by name.
-			if recv := receiverTypeName(fn); recv == "sealedValue" || recv == "Sealer" {
+			if onSealedType || recv == "sealedState" {
 				switch fn.Name.Name {
 				case "UnmarshalBinary", "UnmarshalText", "UnmarshalJSON", "GobDecode", "DecodeMsgpack", "UnmarshalCBOR":
 					flagged++
@@ -2067,6 +2112,11 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 	// allowlist entry matching nothing and the guard checking nothing.
 	if checkedFiles == 0 {
 		t.Fatal("the guard parsed no files; it is checking nothing")
+	}
+	for name, seen := range sealedTypes {
+		if !seen {
+			t.Errorf("no method has the receiver %q; update the receiver list with the rename", name)
+		}
 	}
 	if flagged == 0 {
 		for name := range allowed {
