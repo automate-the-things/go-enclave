@@ -15,8 +15,8 @@ import (
 // shipped (scripts/golden-blobs.sh, testdata/golden-blobs/RECORD.md).
 const goldenBlobsDir = "testdata/golden-blobs"
 
-// goldenVectors returns every vector under goldenBlobsDir, named
-// <release>/<vector>.
+// goldenVectors returns every vector in the release directories under dir,
+// named <release>/<vector>.
 func goldenVectors(dir string) (map[string]contractVector, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -152,7 +152,7 @@ func openGoldenSealed(v contractVector, dek *lockedRegion) error {
 const goldenVectorsPerRelease = 4
 
 // TestGoldenBlobs_Open is the golden sealed-blob guard: the current code opens
-// every sealed value an earlier release produced to its plaintext. A blob it
+// every sealed value recorded under goldenBlobsDir to its plaintext. A blob it
 // cannot open fails the test whatever SURFACE_FREEZE says: the freeze setting
 // governs only the exported-API diff gate.
 func TestGoldenBlobs_Open(t *testing.T) {
@@ -191,8 +191,8 @@ func TestGoldenBlobs_Open(t *testing.T) {
 	t.Logf("opened %d of %d golden blobs across %d release(s)", opened, len(vectors), releases)
 }
 
-// TestGoldenBlobs_TamperedBlob shows the guard catches a blob the current code
-// cannot open.
+// TestGoldenBlobs_TamperedBlob shows the guard catches a sealed value that does
+// not authenticate and an envelope version the current code does not know.
 func TestGoldenBlobs_TamperedBlob(t *testing.T) {
 	vectors, err := goldenVectors(goldenBlobsDir)
 	if err != nil {
