@@ -336,8 +336,10 @@ var erasesKeySchedules = keyScheduleErasure
 // With no options it is the pure-software default ([SoftwareProvider],
 // [ModeRootKey]) and cannot fail. It returns [ErrInvalidProvider] for a nil
 // provider or for two providers, [ErrInvalidRotationLimit] for a rotation
-// limit it cannot honor, [ErrInvalidSealerOption] for a nil option, the
-// refusals [WithBackend] lists, and a [*KeyScheduleExposedError] under
+// limit it cannot honor, [ErrInvalidSealerOption] for a nil option or for
+// [WithKEKDerivation] in [ModePerOperation], an [*AlgorithmError] for an
+// identifier [WithAEAD] or [WithKEKDerivation] refuses, the refusals
+// [WithBackend] lists, and a [*KeyScheduleExposedError] under
 // [WithRequireKeyScheduleErasure].
 //
 // The returned Sealer performs no crypto, touches no locked memory and does
