@@ -23,7 +23,8 @@ var (
 // TestFIPSTargets_RunThePinnedModuleAndLatest holds the FIPS runs to one list
 // of modules: the Makefile's FIPS_MODULES is exactly fipsModules, both FIPS
 // targets run what it lists, the devcontainer image is pre-warmed for the same
-// modules, and no file that builds names another pinned module.
+// modules, and neither the Makefile, the image's Dockerfile nor a workflow
+// names another pinned module.
 func TestFIPSTargets_RunThePinnedModuleAndLatest(t *testing.T) {
 	makefile := readRepoFile(t, "Makefile")
 	dockerfile := readRepoFile(t, devcontainerDockerfile)
