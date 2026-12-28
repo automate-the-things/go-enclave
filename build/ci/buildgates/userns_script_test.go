@@ -62,7 +62,8 @@ func newUsernsRig(t *testing.T) *usernsRig {
 		}
 		writeExecutable(t, filepath.Join(scripts, name), body)
 	}
-	fakeTool(t, scripts, "integration-image.sh", "integration-image.sh stub ran")
+	writeExecutable(t, filepath.Join(scripts, "integration-image.sh"),
+		[]byte("#!/bin/sh\necho \"integration-image.sh stub ran: $*\"\n"))
 
 	composeDir := filepath.Join(root, "devcontainer")
 	if err := os.MkdirAll(composeDir, 0o755); err != nil {
@@ -237,7 +238,7 @@ func TestUsernsScript_Refusals(t *testing.T) {
 func TestUsernsScript_ReexecsThroughIntegrationImageWithoutAnImage(t *testing.T) {
 	r := newUsernsRig(t)
 	out, ok := r.run(t, map[string]string{"GO_ENCLAVE_IT_IMAGE": ""})
-	wantOutput(t, out, ok, true, "integration-image.sh stub ran")
+	wantOutput(t, out, ok, true, "integration-image.sh stub ran", "stub ran: sh "+r.script+"\n")
 	if calls := r.dockerCalls(t); strings.Contains(calls, "image inspect") || strings.Contains(calls, " run ") {
 		t.Fatalf("the script went on past the re-exec:\n%s", calls)
 	}
@@ -293,6 +294,13 @@ func TestUsernsScript_Runs(t *testing.T) {
 			} {
 				if !strings.Contains(calls, w) {
 					t.Fatalf("docker calls lack %q:\n%s", w, calls)
+				}
+			}
+			_, rest, _ := strings.Cut(out, "compose project: ")
+			project, _, _ := strings.Cut(rest, "\n")
+			for _, w := range []string{" run --rm ", " down --volumes "} {
+				if !strings.Contains(calls, " -p "+project+w) {
+					t.Fatalf("no%scall for project %q:\n%s", w, project, calls)
 				}
 			}
 		})
