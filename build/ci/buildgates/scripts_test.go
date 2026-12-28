@@ -2556,6 +2556,53 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 	}
 }
 
+// TestScriptsMakeCoverage_RefusedFloorStartsNoSuite pins that a refused
+// coverage floor stops `make coverage` before any suite starts, also under -j,
+// where make runs independent prerequisites together. test-backend-modules on
+// its own has no floor to check: there the same value is ignored and the
+// suites run, which also shows that the stub go records them.
+func TestScriptsMakeCoverage_RefusedFloorStartsNoSuite(t *testing.T) {
+	for _, sel := range []struct{ name, pkgs string }{
+		{"every package", ""},
+		{"GO_TEST_PKGS", "./providertest ./backends/tpm/..."},
+	} {
+		for _, tc := range []struct {
+			target   string
+			runsTest bool
+		}{
+			{"coverage", false},
+			{"test-backend-modules", true},
+		} {
+			t.Run(tc.target+" "+sel.name, func(t *testing.T) {
+				bin := t.TempDir()
+				calls := filepath.Join(t.TempDir(), "calls")
+				// `go list` must print something, or GO_TEST_PKGS matches no package.
+				writeExecutable(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\necho \"$*\" >> \"$GO_CALLS\"\necho stub\n"))
+				env := map[string]string{
+					"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+					"GOCMD":    "go",
+					"GO_CALLS": calls,
+				}
+				out, ok := runMake(t, env, tc.target, "-j4", "COVERAGE_THRESHOLD=ninety", "GO_TEST_PKGS="+sel.pkgs)
+				if ok != tc.runsTest {
+					t.Errorf("make -j4 %s COVERAGE_THRESHOLD=ninety: succeeded = %t, want %t:\n%s", tc.target, ok, tc.runsTest, out)
+				}
+				refused := strings.Contains(out, "the coverage floor must be a number")
+				if refused == tc.runsTest {
+					t.Errorf("make -j4 %s: refused the floor = %t, want %t:\n%s", tc.target, refused, !tc.runsTest, out)
+				}
+				log, err := os.ReadFile(calls)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("read the recorded go calls: %v", err)
+				}
+				if ran := regexp.MustCompile(`(?m)^test `).Match(log); ran != tc.runsTest {
+					t.Errorf("make -j4 %s: started go test = %t, want %t; go calls:\n%s", tc.target, ran, tc.runsTest, log)
+				}
+			})
+		}
+	}
+}
+
 // TestScriptsMakeEntryPoints_ValidatorsSeeTheRawValue pins that the value a
 // script validates is the text that was passed, not what a shell or make made
 // of it (for TAG=v`id`, not the output of id).
