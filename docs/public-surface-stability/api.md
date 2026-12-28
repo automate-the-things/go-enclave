@@ -25,7 +25,7 @@ see [Envelope version](../sealing/engineering.md#envelope-version).
 
 | Target or setting | Effect |
 |---|---|
-| `make check-public-surface [SURFACE_RELEASE=vX.Y.Z[-pre]]` | Runs the exported-API diff of every module against its previous release and prints what it finds; needs the module proxy. A release it cannot list, fetch or load fails it. `SURFACE_RELEASE` is the root release being cut: the root module is then compared with the version before it. The release workflow sets it; a value that does not start with `v` fails the target |
+| `make check-public-surface [SURFACE_RELEASE=vX.Y.Z[-pre]]` | Runs the exported-API diff of every module against its previous release and prints what it finds; needs the module proxy. A release it cannot list, fetch or load fails it. `SURFACE_RELEASE` is the root release being cut: the root module is then compared with the version before it. The release workflow sets it. It must be a full version, `vX.Y.Z` with an optional pre-release part (`v0.13.0-alpha`); empty means that no release is being cut, and any other value, such as `v1` or `0.13.0`, fails the target |
 | `SURFACE_FREEZE=1` | Arms the exported-API diff, the only guard it controls: an incompatible change fails `make check-public-surface`. Empty (as on `main`) or `0`, the diff only logs the change; any other value fails it. The golden sealed blobs and the consumer check fail whatever its value |
 | `make lint-gates` | Runs the diff's own tests, offline, with the other repository gates; it does not compare the modules with their releases |
 | `make test-enclave` | Runs the golden sealed-blob test with the root package's unit tests |
