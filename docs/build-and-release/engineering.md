@@ -433,7 +433,8 @@ Before it tags, it refuses:
   being tagged, or a set of them that is already complete;
 - a `backends/<module>/VERSION` tag on `dev` at that commit that is not an
   annotated tag with a valid SSH signature by a key `.github/allowed_signers`
-  registers at HEAD, or that it cannot fetch to check;
+  registers at HEAD, whose tag object names another tag, or that it cannot
+  fetch to check;
 - a `backends/<module>/VERSION` tag that exists locally, unless `dev` has the
   same tag object;
 - a HEAD the forge does not name as the merge commit of a merged pull request

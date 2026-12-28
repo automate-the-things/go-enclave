@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing at most three tags at a time, each push atomic with the release lock; a rerun on the same commit pushes the tags dev lacks, and accepts one dev has only when it is annotated and signed by a key .github/allowed_signers registers at HEAD (make release-tag-modules VERSION=vX.Y.Z-alpha).
+# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing at most three tags at a time, each push atomic with the release lock; a rerun on the same commit pushes the tags dev lacks, and accepts one dev has only when it is annotated, names itself in its tag object and is signed by a key .github/allowed_signers registers at HEAD (make release-tag-modules VERSION=vX.Y.Z-alpha).
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -71,8 +71,8 @@ remote_object() {
 }
 
 # check_signature TAG OBJECT: refuse TAG unless dev still has it as OBJECT, a
-# tag object signed by a key HEAD's .github/allowed_signers registers. The
-# fetch writes FETCH_HEAD and no local tag. git picks the verifier from the
+# tag object that names TAG in its header and is signed by a key HEAD's
+# .github/allowed_signers registers. The fetch writes FETCH_HEAD and no local tag. git picks the verifier from the
 # signature's own format, so the gpg programs are set to one that always fails:
 # only an ssh signature is checked against the registry.
 check_signature() {
@@ -82,6 +82,9 @@ check_signature() {
   git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
     -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false \
     verify-tag "$2" >/dev/null 2>&1 || die "tag $1 on dev has no valid signature by a key .github/allowed_signers registers"
+  object=$(git cat-file tag "$2") || die "could not read the tag object $2 of tag $1"
+  named=$(printf '%s\n' "$object" | awk '/^$/ { exit } /^tag / { print substr($0, 5) }')
+  [ "$named" = "$1" ] || die "tag $1 on dev is a tag object that names ${named:-no tag}"
 }
 
 signers=$(mktemp) || die "could not create a temporary file"
