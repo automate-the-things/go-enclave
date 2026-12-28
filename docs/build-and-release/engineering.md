@@ -577,7 +577,7 @@ from the `publish` job of `release.yml`.
 
 ## CI
 
-`ci.yml` is the handbook's CI template v1.86.3, named on its first line. Where
+`ci.yml` is the handbook's CI template v1.89.2, named on its first line. Where
 the repository departs from the template, the line carries a `CUSTOMIZE`
 comment: the FIPS, TPM swtpm and OP-TEE jobs and their CI Gate check lines;
 the cross-build, runtimesecret and coverage stages as jobs of their own, in
@@ -588,6 +588,9 @@ an older setup-go v7 commit, upload-artifact v6.0.0 and download-artifact
 v7.0.0, and an action is never moved to an older release);
 image builds that take no module credential; and `TEMPLATE_HARNESS_TEST`
 set to `none`, so the Template Harness job runs no wrapper (below).
+GitHub runs no workflow file larger than 500 KB (512,000 bytes), so the gate
+`TestWorkflowFilesFitGitHubLimit` in `build/ci/buildgates` fails on one, and
+the version history of `ci.yml` lives in `.github/workflows/CHANGELOG-ci.md`.
 
 The Preflight job runs on `ubuntu-latest` on every event; no variable moves it.
 Preflight then picks the runner for every job that builds or runs images
