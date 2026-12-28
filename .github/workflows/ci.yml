@@ -4211,15 +4211,15 @@ jobs:
       # or go.sum (preflight output `gomod`, true too when the diff cannot be
       # read), so a requirement change is checked before it merges; a finding
       # exits non-zero and fails this job. It reads the vulnerability
-      # database, so the stage gets the network. The tag list takes commas
-      # (devops.md §8).
+      # database, so the stage gets the network. CUSTOMIZE (go-enclave): the
+      # template scans `./...`, the root module; `make govulncheck` scans every
+      # module.
       - name: govulncheck (go.mod or go.sum changed, v1.81)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}
         env:
           IN_IMAGE_NETWORK: bridge
         run: |
-          tags=$(printf '%s' "$GO_BUILD_TAGS" | tr -s ' ' ',')
-          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck -tags '$tags' ./..."
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make govulncheck"
 
       # v1.85.0: the save, on main only (a push or a schedule; a pull request
       # or merge_group run never saves). The entry keeps only what this job

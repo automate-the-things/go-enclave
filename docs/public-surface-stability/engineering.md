@@ -116,6 +116,12 @@ builds every package of that backend module at its tag and checks that it
 selects the root release it requires. `MODULE` must be one of
 `BACKEND_MODULES`, so the check reaches every backend module.
 
+The root module's consumer, `scripts/testdata/consumer`, runs both conformance
+suites: `providertest.TestProvider` against the software provider and
+`backendtest.TestBackend` against the default backend.
+`TestScriptsConsumerCheck_ProgramUsesEverySDKPackage` in `build/ci/buildgates`
+fails when a public package of the root module is missing from that program.
+
 The release workflow (`.github/workflows/release.yml`) runs it on every
 release tag, and its failure fails that release:
 

@@ -305,7 +305,13 @@ const (
 	// govulncheckStep is v1.81's one govulncheck step in the lint job, run
 	// only on a pull request whose diff changes a go.mod or go.sum.
 	govulncheckStep = "govulncheck (go.mod or go.sum changed, v1.81)"
+	// govulncheckRun is that step's whole script: every module, one scan.
+	govulncheckRun  = `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make govulncheck"`
 	govulncheckTerm = "github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true'"
+	// govulncheckHead is the step's text up to the value of IN_IMAGE_NETWORK.
+	govulncheckHead = "      - name: " + govulncheckStep + "\n" +
+		"        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && " + govulncheckTerm + " }}\n" + //nolint:misspell // the Actions cancelled() function
+		"        env:\n          IN_IMAGE_NETWORK: "
 )
 
 // isFailureIssueCall reports whether job name is v1.81's failure-issue job,
@@ -619,14 +625,24 @@ func ciTierViolations(src []byte) ([]string, error) {
 	// make security, trivy image); scans.yml runs them on main. v1.80: gosec
 	// and govulncheck left the lint job too; scans.yml runs them nightly, so
 	// no ci.yml step runs either. v1.81: but one, the lint job's govulncheck
-	// step on a pull request whose diff changes a go.mod or go.sum. The second
-	// exception is the lint-gates job's `make check-public-surface` step, on a
-	// pull request only: it reads the module's releases from the proxy.
+	// step on a pull request whose diff changes a go.mod or go.sum. It scans
+	// every module: `./...` stops at a nested go.mod, and the nested modules
+	// hold nearly every dependency. The second exception is the lint-gates
+	// job's `make check-public-surface` step, on a pull request only: it reads
+	// the module's releases from the proxy.
+	hasGovulncheck := false
+	for _, st := range wf.Jobs[lintJob].Steps {
+		hasGovulncheck = hasGovulncheck || st.Name == govulncheckStep
+	}
+	if !hasGovulncheck {
+		bad = append(bad, fmt.Sprintf("job %s has no step %q; a dependency change would merge unscanned", lintJob, govulncheckStep))
+	}
 	for _, name := range jobs {
 		for _, st := range wf.Jobs[name].Steps {
 			for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
 				gomodStep := advisory == "govulncheck" && name == lintJob && st.Name == govulncheckStep &&
-					strings.Contains(fmt.Sprint(st.If), govulncheckTerm) && !strings.Contains(st.Run, "make ")
+					strings.Contains(fmt.Sprint(st.If), govulncheckTerm) &&
+					strings.TrimSpace(st.Run) == govulncheckRun && st.Env["IN_IMAGE_NETWORK"] == "bridge"
 				if strings.Contains(st.Run, advisory) && !gomodStep {
 					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.80 runs it in scans.yml only", name, advisory))
 				}
@@ -1322,6 +1338,10 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"failure-issue on every event", "    if: " + failureIssueIf + "\n", "    if: ${{ always() }}\n"},
 		{"govulncheck step on every pull request", " && needs.preflight.outputs.gomod == 'true' }}", " }}"},
 		{"govulncheck step renamed", "      - name: " + govulncheckStep + "\n", "      - name: govulncheck\n"},
+		{"govulncheck step scans the root module only", govulncheckRun, `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck ./..."`},
+		{"govulncheck step runs a second scan", govulncheckRun, `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make govulncheck govulncheck-runtimesecret"`},
+		{"govulncheck step without a network", govulncheckHead + "bridge\n", govulncheckHead + "none\n"},
+		{"govulncheck step removed", govulncheckHead + "bridge\n        run: |\n          " + govulncheckRun + "\n", "      - name: nothing\n        run: |\n          true\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(ci, tc.old) {
