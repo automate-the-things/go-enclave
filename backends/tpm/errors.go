@@ -180,8 +180,9 @@ const (
 )
 
 // classify maps a command's result to an outcome, per the "TPM error mapping"
-// table in docs/sealing/engineering.md. A format-one code is compared with its handle, session or
-// parameter number masked out, except where the table names a parameter.
+// table in docs/sealing/engineering.md. A format-one code is compared with its
+// handle, session or parameter number masked out, except where the table names
+// a parameter.
 func classify(cmd command, err error) outcome {
 	if err == nil {
 		return outcomeSuccess
