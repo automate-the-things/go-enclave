@@ -12,13 +12,13 @@
 // test/integration/enclave calls Refuse, except in a re-executed child and in
 // the optee build, which has its own TestMain. Refuse exits unless the process
 // is running in build/docker/devcontainer as a non-root user with empty
-// effective, permitted, bounding and ambient capability sets, no-new-privileges
-// and the RLIMIT_MEMLOCK and FIPS mode the environment declares, and, when that
-// mode is "only", the FIPS module version it declares. It does not check
-// compose.yaml's other settings, such as the read-only root, the absent network
-// and the core limit in force. A suite that
-// passes only on a workstation is measuring the workstation, and one that
-// passes under CAP_IPC_LOCK is measuring a ceiling that does not bind.
+// effective, permitted, bounding, ambient and inheritable capability sets,
+// no-new-privileges and the RLIMIT_MEMLOCK and FIPS mode the environment
+// declares, and, when that mode is "only", the FIPS module version it declares.
+// It does not check compose.yaml's other settings, such as the read-only root,
+// the absent network and the core limit in force. A suite that passes only on a
+// workstation is measuring the workstation, and one that passes under
+// CAP_IPC_LOCK is measuring a ceiling that does not bind.
 package devcontainer
 
 import (
