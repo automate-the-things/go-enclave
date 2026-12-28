@@ -1301,6 +1301,14 @@ jobs:
           echo "tpm paths: $tpm"
           echo "tpm=$tpm" >> "$GITHUB_OUTPUT"
 
+      # CUSTOMIZE (go-enclave): release-on-push.yml reads this step's conclusion
+      # by its name: success is a documentation-only push, which gets no alpha
+      # tag, and skipped is any other. The diff step runs on a push the merge
+      # queue proved as well, so the answer does not depend on the proof.
+      - name: Documentation-only push
+        if: ${{ steps.guard.outputs.verdict != 'held' && steps.diff.outputs.docs_push == 'true' }}
+        run: echo "This push changes documentation only, so it gets no alpha tag."
+
       # v1.80: the merge queue runs
       # the heavy jobs only for what the pull request run did not test. A
       # pull_request run records the tree it tests (the merge of the PR into

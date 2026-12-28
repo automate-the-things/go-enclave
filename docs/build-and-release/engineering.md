@@ -93,14 +93,15 @@ conclusion is `success` and its event is `push`. It checks out the run's
 1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
 2. If the commit's `VERSION` names a release with no tag yet, it stops: the
    release pull request has merged and `make release-tag` is still due.
-3. It reads every page of the job list of the `CI` run that started it, and
-   goes on only when that run's unit test job, `Unit tests [runtimesecret]`,
-   ran and succeeded. When the job was skipped, it prints a notice and stops.
-   `ci.yml` skips it on a push whose whole diff is
-   documentation ([CI](#ci)), and on a push whose commit a merge queue run already
-   proved. A job list that cannot be read or that lacks the job, or any other
-   result, fails the run, and nothing is tagged. No diff is read, so a push that
-   brings a code commit and then a documentation commit counts as code.
+3. It reads every page of the job list of the `CI` run that started it, and in
+   the Preflight job the conclusion of the step `Documentation-only push`.
+   `ci.yml` runs that step only on a push whose whole diff is documentation
+   ([CI](#ci)), so `success` prints a notice and stops, and `skipped` goes on.
+   A push whose commit a merge queue run already proved is judged the same way:
+   code is tagged, documentation is not. A job list that cannot be read or that
+   lacks the job or the step, or any other conclusion, fails the run, and
+   nothing is tagged. The diff is that of the whole push, so a push that brings
+   a code commit and then a documentation commit counts as code.
 4. Otherwise it takes the highest `v*` tag
    (`git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname`), drops
    any pre-release suffix, adds one to PATCH and appends `-alpha`:
@@ -842,7 +843,7 @@ pull request, and a run the schedule guard refused.
 | `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
-| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push whose `CI` run ran its unit test job, then `release.yml` on it |
+| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push that changes more than documentation, then `release.yml` on it |
 | `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |

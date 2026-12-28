@@ -8,11 +8,12 @@
 #     already names is not tagged again (a hand release tagged it first).
 #     A commit whose VERSION names a release not yet tagged is left alone:
 #     the release is cut and its hand tag (make release-tag) is still due.
-#     The jobs of the CI run that started this one decide the rest: the push
-#     is tagged only when the run's unit test job ran and succeeded. ci.yml
-#     skips that job on a push that changes documentation only, and on a
-#     commit a merge queue run already proved; such a push is not tagged. A
-#     job list that cannot be read, or that lacks the job, fails the run.
+#     The CI run that started this one says whether the push changes
+#     documentation only: the step `Documentation-only push` of its preflight
+#     job succeeded on such a push, which is not tagged, and was skipped on
+#     any other, which is. A commit a merge queue run already proved is tagged
+#     like any other. A job list that cannot be read, or that lacks the job or
+#     the step, and any other conclusion fail the run, and nothing is tagged.
 #   - Otherwise the next version is the highest v* tag
 #     (versionsort.suffix=-, so v1.2.0-alpha sorts below v1.2.0) with any
 #     pre-release suffix dropped, PATCH plus one and `-alpha` appended:
@@ -88,20 +89,26 @@ jobs:
             exit 0
           fi
 
-          # The name is ci.yml's runtimesecret job; testdata/ci-docs-push-tests.py P3.
-          UNIT_JOB='Unit tests [runtimesecret]'
+          # Both names are ci.yml's; testdata/ci-docs-push-tests.py P3 compares them.
+          PREFLIGHT_JOB='Preflight [changed files, schedule guard, architecture gates]'
+          DOCS_STEP='Documentation-only push'
           [[ $RUN_ID =~ ^[1-9][0-9]*$ ]] || die "the workflow_run id '$RUN_ID' is not a run id"
           jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100") ||
             die "could not read the jobs of CI run $RUN_ID; $HEAD_SHA is not tagged"
-          unit=$(jq -r --arg job "$UNIT_JOB" '.jobs[] | select(.name == $job) | .conclusion' <<< "$jobs") ||
+          # One word: the step's conclusion, or no-job or no-step.
+          docs=$(jq -rs --arg job "$PREFLIGHT_JOB" --arg step "$DOCS_STEP" '
+            [.[].jobs[] | select(.name == $job)] as $j
+            | [$j[].steps[]? | select(.name == $step) | .conclusion // "none"] as $c
+            | if $j == [] then "no-job" elif $c == [] then "no-step" else $c | join(" ") end' <<< "$jobs") ||
             die "the job list of CI run $RUN_ID is not one; $HEAD_SHA is not tagged"
-          case $unit in
-            success) ;;
-            skipped)
-              echo "::notice::CI run $RUN_ID skipped its job '$UNIT_JOB' (the push changes documentation only, or a merge queue run already proved the commit), so $HEAD_SHA is not tagged."
+          case $docs in
+            skipped) ;;
+            success)
+              echo "::notice::CI run $RUN_ID found that the push changes documentation only, so $HEAD_SHA is not tagged."
               exit 0;;
-            '') die "CI run $RUN_ID lists no job '$UNIT_JOB'; $HEAD_SHA is not tagged";;
-            *) die "the job '$UNIT_JOB' of CI run $RUN_ID ended '${unit//$'\n'/ }', not success; $HEAD_SHA is not tagged";;
+            no-job) die "CI run $RUN_ID lists no job '$PREFLIGHT_JOB'; $HEAD_SHA is not tagged";;
+            no-step) die "the job '$PREFLIGHT_JOB' of CI run $RUN_ID has no step '$DOCS_STEP'; $HEAD_SHA is not tagged";;
+            *) die "the step '$DOCS_STEP' of CI run $RUN_ID ended '$docs', not success or skipped; $HEAD_SHA is not tagged";;
           esac
 
           top=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | sed -n 1p)

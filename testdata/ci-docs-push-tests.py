@@ -5,6 +5,7 @@ everything.
   D  the diff step of ci.yml, under bash in real git repositories
   G  the CI Gate step on such a push, and without one
   I  the job and step conditions of ci.yml
+  M  the step that marks such a push for release-on-push.yml
   P  the pinned pattern, and no path filter on the push of signatures,
      codeql and toolchain-image
 
@@ -44,6 +45,28 @@ PATTERN = re.search(r"^  DOCS_ONLY_PATTERN: '(.*)'$", CI, re.M).group(1)
 GATE_INPUT = re.search(r"^  DOCS_GATE_INPUT_PATTERN: '(.*)'$", CI, re.M)
 GATE_INPUT = GATE_INPUT.group(1) if GATE_INPUT else ""
 HEAD_ENV, DIFF = step(CI, "Is every changed file docs or markdown?")
+# CUSTOMIZE (go-enclave): release-on-push.yml reads one step of ci.yml's preflight
+# job, and names both.
+RELEASE = read("release-on-push.yml")
+MARKER, PREFLIGHT = (m.group(1) if m else "" for m in (
+    re.search(r"^          " + var + r"='(.*)'$", RELEASE, re.M) for var in ("DOCS_STEP", "PREFLIGHT_JOB")))
+PREFLIGHT_STEPS = re.split(r"^      - ", re.search(r"^  preflight:\n(.*?)^  toolchain:\n", CI, re.M | re.S).group(1), flags=re.M)[1:]
+
+
+def runs(name, verdict, docs_push=""):
+    """Whether the preflight step called name runs, by its `if:`, after a guard
+    step with this verdict and a diff step with this docs_push."""
+    found = [x for x in PREFLIGHT_STEPS if x.startswith(f"name: {name}\n")]
+    m = re.search(r"^        if: \$\{\{ (.*?) \}\}", found[0], re.M) if len(found) == 1 else None
+    if not m:
+        return None
+    c = m.group(1).replace("steps.guard.outputs.verdict", repr(verdict)).replace("steps.diff.outputs.docs_push", repr(docs_push))
+    return eval(c.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+
+def marked(r, verdict):
+    """Whether a push whose diff step ended as r gets the marker step."""
+    return runs("Is every changed file docs or markdown?", verdict) and runs(MARKER, verdict, r[1].get("docs_push", ""))
 
 # ---- D: the diff step ----------------------------------------------------------
 with tempfile.TemporaryDirectory() as root:
@@ -115,6 +138,10 @@ with tempfile.TemporaryDirectory() as root:
     check(docs(r), f"D1 a docs-only push runs the docs checks: {r[1]}")
     check("tok" not in r[2].replace("x-access-token", ""), "D1 the token is not printed")
     check(docs(run(a, c)), "D2 a push of two docs-only commits")
+    code = run(b, d)
+    for verdict in ("run", "proven"):   # proven: a merge queue run proved the commit
+        check(marked(r, verdict) is True, f"M1 the marker step runs on a docs-only push, verdict {verdict}")
+        check(marked(code, verdict) is False, f"M2 the marker step is skipped on a code push, verdict {verdict}")
     check(everything(run(b, d)), "D3 a push with one code file runs everything")
     check(everything(run(b, e)), "D4 a push whose last commit is docs and an earlier one is code runs everything")
     check(everything(run(f, g)), "D5 a code file moved into docs/ is a code change (--no-renames)")
@@ -256,10 +283,10 @@ for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
 for path in ("docs/licence-allowlist", "docs/SPEC.md"):
     check(re.search(GATE_INPUT or "$^", path) is not None and os.path.isfile(os.path.join(os.path.dirname(HERE), path)), f"P4 {path} is a gate's input, and exists")
 # CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh. It
-# reads the CI run's unit test job by name, and a docs-only push skips that job.
-unit = re.search(r"^          UNIT_JOB='(.*)'$", read("release-on-push.yml"), re.M)
-check(unit is not None and f"    name: {unit.group(1)}\n" in jobs["runtimesecret"], "P3 release-on-push.yml reads the unit test job by its name in ci.yml")
-check("git diff" not in read("release-on-push.yml"), "P3 release-on-push.yml decides from no diff")
+# reads the marker step (M) of the CI run's preflight job, both by name.
+check(PREFLIGHT != "" and f"    name: {PREFLIGHT}\n" in jobs["preflight"], f"P3 release-on-push.yml reads the preflight job by its name in ci.yml: {PREFLIGHT!r}")
+check(MARKER != "" and sum(x.startswith(f"name: {MARKER}\n") for x in PREFLIGHT_STEPS) == 1, f"P3 release-on-push.yml reads the marker step by its name in ci.yml: {MARKER!r}")
+check("git diff" not in RELEASE, "P3 release-on-push.yml decides from no diff")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
