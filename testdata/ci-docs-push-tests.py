@@ -70,15 +70,18 @@ with tempfile.TemporaryDirectory() as root:
 
     n = 0
 
-    def run(before, sha, event="push", ref="refs/heads/main", **extra):
-        """The step in a fresh one-commit checkout of sha, as on a push."""
+    def run(before, sha, event="push", ref="refs/heads/main", held=False, **extra):
+        """The step in a fresh checkout of sha: one commit, or, when held, the
+        whole history and a remote that no longer answers."""
         global n
         n += 1
         repo, out = os.path.join(root, f"c{n}"), os.path.join(root, f"out{n}")
         subprocess.run(["git", "init", "-q", repo], check=True, env=env)
         git("remote", "add", "origin", "file://" + bare, cwd=repo)
-        git("fetch", "-q", "--depth=1", "origin", sha, cwd=repo)
+        git("fetch", "-q", *([] if held else ["--depth=1"]), "origin", sha, cwd=repo)
         git("checkout", "-q", sha, cwd=repo)
+        if held:
+            git("remote", "set-url", "origin", "file://" + os.path.join(root, "gone.git"), cwd=repo)
         open(out, "w").close()
         p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", DIFF], cwd=repo, capture_output=True, text=True,
                            env={**env, "EVENT": event, "REF": ref, "BEFORE": before, "PUSH_SHA": sha, "READ_TOKEN": "tok",
@@ -98,7 +101,7 @@ with tempfile.TemporaryDirectory() as root:
                             o["code_paths"], o["go_paths"], o["components"]) == ("false", "false", "true", "true", "true", "true", ",all,")
 
     a = commit("main.go", "README.md")
-    b = commit("README.md", "docs/SPEC.md", "docs/a.png", "sdk/go/NOTES.md")
+    b = commit("README.md", "docs/README.md", "docs/a.png", "sdk/go/NOTES.md")
     c = commit("docs/b.md")
     d = commit("main.go", "docs/b.md")
     e = commit("docs/c.md")
@@ -134,6 +137,14 @@ with tempfile.TemporaryDirectory() as root:
         f.write("x\n")
     after_code = commit("a.go")
     check(everything(run(before, after_code)), "D14 a large push whose first path is code runs everything")
+    # CUSTOMIZE (go-enclave): a quoted name, a commit already held.
+    prev = after_code
+    cafe = commit("docs/café.md")
+    check(docs(run(prev, cafe)), "D16 a push that changes only docs/café.md is a documentation push")
+    prev, cafe = cafe, commit("café.go")
+    check(everything(run(prev, cafe)), "D16 a push that changes only café.go runs everything")
+    check(docs(run(a, b, held=True)), "D17 a previous commit the checkout holds is not fetched")
+    check(everything(run("1" * 40, b, held=True)), "D17 one it lacks and cannot fetch runs everything")
 for line in ("REF: ${{ github.ref }}", "BEFORE: ${{ github.event.before }}", "PUSH_SHA: ${{ github.sha }}"):
     check(line in HEAD_ENV, f"D13 the step reads {line}")
 

@@ -1107,7 +1107,7 @@ jobs:
           REF: ${{ github.ref }}                    # v1.87.0
           BEFORE: ${{ github.event.before }}        # v1.87.0
           PUSH_SHA: ${{ github.sha }}               # v1.87.0
-          READ_TOKEN: ${{ github.token }}           # v1.87.0: contents: read, for the one fetch below
+          READ_TOKEN: ${{ github.token }}           # v1.87.0: contents: read, for the fetch below
         run: |
           # v1.30: lint_gates is false only on a PR whose changed files all
           # miss LINT_GATES_PATTERN; any doubt runs the job. v1.41: a ci:full
@@ -1192,19 +1192,25 @@ jobs:
             fi
           fi
           # v1.87.0: docs_push is true only on a push to main whose whole diff
-          # from the previous main commit is documentation. The checkout holds
-          # one commit, so the previous one is fetched here; the token goes to
-          # git through the environment. No previous commit, a failed fetch, a
-          # failed or an empty diff leaves it false, and everything runs.
+          # from the previous main commit is documentation. CUSTOMIZE: the
+          # checkout normally holds the previous commit; one it does not hold is
+          # fetched, and the token goes to git through the environment. No
+          # previous commit, a failed fetch, a failed or an empty diff leaves it
+          # false, and everything runs.
           docs_push=false
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] &&
              [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && ! [[ "$BEFORE" =~ ^0+$ ]]; then
-            auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
-            echo "::add-mask::$auth"
-            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
-               GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-               timeout 120 git fetch -q --no-tags --depth=1 origin "$BEFORE" &&
-               files=$(git diff --name-only --no-renames "$BEFORE" "$PUSH_SHA") && [ -n "$files" ]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then   # CUSTOMIZE: fetch only a commit the checkout lacks
+              auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+              echo "::add-mask::$auth"
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
+                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                timeout 120 git fetch -q --no-tags --depth=1 origin "$BEFORE" || true   # CUSTOMIZE: the diff below fails without it
+            fi
+            # CUSTOMIZE: -z, because git quotes a name with non-ASCII characters
+            # and the pattern misses the quotes. tr reads the whole list, one
+            # name a line; a newline inside a name becomes `?`.
+            if files=$(set -o pipefail; git diff -z --name-only --no-renames "$BEFORE" "$PUSH_SHA" | tr '\n\0' '?\n') && [ -n "$files" ]; then
               # CUSTOMIZE: no pipe, whose early end pipefail reads as "no
               # other path"; only grep's exit 1 says that every path matched.
               other=0

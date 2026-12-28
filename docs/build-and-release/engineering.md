@@ -701,7 +701,9 @@ built, every build, test, FIPS, TPM, OP-TEE and integration job skips, and CI
 Gate accepts those skips. `signatures.yml`, `codeql.yml` and
 `toolchain-image.yml` have no path filter and run on every push to `main`: GitHub
 matches a path filter against at most 300 changed files, so a large push with
-code could match one. A previous commit that is missing or cannot
+code could match one. Preflight reads the file names unquoted, so a name with
+non-ASCII characters counts like any other, and fetches the previous commit only
+when its checkout does not hold it. A previous commit that is missing or cannot
 be fetched, or an empty diff, runs everything.
 
 **Runners.** Preflight picks the runner of every later job. On github.com the
