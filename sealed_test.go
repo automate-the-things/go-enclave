@@ -2218,7 +2218,7 @@ func holdsType(expr ast.Expr, match func(leaf ast.Expr) bool) bool {
 }
 
 // TestSealed_ForeignBytesGuardShapes pins what the two helpers of
-// TestSealed_NoForeignBytesConstructor recognise, one signature per shape.
+// TestSealed_NoForeignBytesConstructor recognize, one signature per shape.
 func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
 	check := func(t *testing.T, helper string, report func(*ast.FuncDecl) bool, signature string, want bool) {
 		t.Helper()
