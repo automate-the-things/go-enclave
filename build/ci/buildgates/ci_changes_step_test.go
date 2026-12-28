@@ -12,7 +12,7 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// The changed-files step (ci.yml, job changes, step `diff`) decides what a
+// The changed-files step (ci.yml, job preflight, step `diff`) decides what a
 // pull request may skip: docs_only=true skips the build and test steps of the
 // PR tier, lint_gates=false skips the lint-gates job (CI Gate reads that skip
 // as passed) and tpm=false skips the TPM suite. Each answer is a search of
@@ -128,7 +128,7 @@ type changesRun struct {
 // so a ci:full row off these paths must answer integration_paths=false.
 const changesIntegrationPattern = `^(backends/|test/integration/)`
 
-// v1.76Answers are the answers v1.75 and v1.76 added, worked out from the
+// v176Answers are the answers v1.75 and v1.76 added, worked out from the
 // row: integration_paths is false only on a ci:full pull request whose diff
 // was read, is not empty and has no file matching changesIntegrationPattern;
 // workflows is false only on a pull request whose diff was read, is not

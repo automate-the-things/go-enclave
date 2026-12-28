@@ -35,7 +35,7 @@ func dockerPruneLine(line string) bool {
 	return dockerPruneRe.MatchString(code)
 }
 
-// ciRunPaths returns every file a CI job can run: the workflows under
+// ciRunPaths returns the files the scan reads: the workflows under
 // .github/workflows/, the Makefile and every file under scripts/.
 func ciRunPaths(t *testing.T, root string) []string {
 	t.Helper()
@@ -58,7 +58,7 @@ func ciRunPaths(t *testing.T, root string) []string {
 }
 
 // TestNoDockerPruneInCI fails when a workflow, the Makefile or a script runs
-// any form of docker prune. A job removes only what it created, by name.
+// any form of docker prune on one line. A job removes only what it created, by name.
 func TestNoDockerPruneInCI(t *testing.T) {
 	root := repoRoot(t)
 	var found []string

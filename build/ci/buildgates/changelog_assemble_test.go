@@ -383,8 +383,8 @@ func TestChangelogAssemble_GateAcceptsTheTreeAssemblyProduces(t *testing.T) {
 // assembleRepo is the repository URL the footer fixtures link to.
 const assembleRepo = "https://github.com/o/r"
 
-// TestChangelogAssemble_FinalReleaseFoldsItsPreReleases pins rule 5's first
-// half: a final vX.Y.Z absorbs its own -alpha and -rc sections, keeps an entry
+// TestChangelogAssemble_FinalReleaseFoldsItsPreReleases pins the fold of a
+// final release: a final vX.Y.Z absorbs its own -alpha and -rc sections, keeps an entry
 // repeated verbatim once, places one feature's entries together, and drops the
 // folded versions from the footer. Older releases are untouched.
 func TestChangelogAssemble_FinalReleaseFoldsItsPreReleases(t *testing.T) {
@@ -466,8 +466,8 @@ func TestChangelogAssemble_FinalReleaseWithNothingNewStillFolds(t *testing.T) {
 	}
 }
 
-// TestChangelogAssemble_NewMajorCollapsesThePreviousOne pins rule 5's second
-// half: the final of a new major turns every section of an earlier major into
+// TestChangelogAssemble_NewMajorCollapsesThePreviousOne pins the fold of an
+// earlier major: the final of a new major turns every section of an earlier major into
 // one vN.x summary listing its features, linked to the tag range.
 func TestChangelogAssemble_NewMajorCollapsesThePreviousOne(t *testing.T) {
 	changelog := assembleHeader + `
@@ -566,7 +566,7 @@ func TestChangelogAssemble_RefusesACollapseItCannotWrite(t *testing.T) {
 const checkSpec = "# spec\n\n## Features\n\n| Feature | Status | Requirements | Detail |\n|---|---|---|---|\n" +
 	"| sealing | shipped | x | y |\n| backends | shipped | x | y |\n\n## Interfaces\n\n| Name | Kind |\n|---|---|\n| notafeature | x |\n"
 
-// TestChangelogAssemble_CheckEnforcesTheEntryForm pins rule 7: --check accepts
+// TestChangelogAssemble_CheckEnforcesTheEntryForm pins the entry form: --check accepts
 // a queue in the entry form and names every fragment or entry that breaks it.
 func TestChangelogAssemble_CheckEnforcesTheEntryForm(t *testing.T) {
 	good := "### Added\n\n- **sealing**: Sealed carries a version. ([#274](https://github.com/o/r/issues/274))\n"

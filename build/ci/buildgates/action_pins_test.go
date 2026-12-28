@@ -12,9 +12,10 @@ import (
 	"github.com/goccy/go-yaml/parser"
 )
 
-// Every workflow `uses:` must name a 40-hex commit with the tag in a trailing comment; the YAML is parsed, not grepped.
+// Every workflow `uses:` except a local action must name a 40-hex commit and
+// carry a trailing comment for the version; the YAML is parsed, not grepped.
 
-// pinnedRef is anything up to the last `@`, then exactly 40 lowercase hex.
+// pinnedRef is a name without an `@`, one `@`, then exactly 40 lowercase hex.
 // Lowercase is required so one commit has one spelling in a diff.
 var pinnedRef = regexp.MustCompile(`^[^@]+@[0-9a-f]{40}$`)
 
@@ -27,8 +28,8 @@ const (
 	minActionRefs    = 12
 )
 
-// workflowDirs covers both forges the repository is mirrored to. A missing
-// directory is not an error; the floors notice if both are missing.
+// workflowDirs lists the GitHub and the Gitea workflow directory. One missing
+// directory is not an error; repoRoot fails the test if both are missing.
 var workflowDirs = []string{
 	filepath.Join(".github", "workflows"),
 	filepath.Join(".gitea", "workflows"),
@@ -184,7 +185,7 @@ func workflowFiles(t *testing.T, root string) []string {
 		entries, err := os.ReadDir(abs)
 		if err != nil {
 			if os.IsNotExist(err) {
-				continue // the floors catch "neither exists"
+				continue // repoRoot has already failed if neither exists
 			}
 			t.Fatalf("read %s: %v", wd, err)
 		}
@@ -270,8 +271,8 @@ func (v *usesVisitor) Visit(n ast.Node) ast.Visitor {
 const maxAliasDepth = 10
 
 // resolveRef reduces a `uses:` value node to the string Actions would see.
-// Every scalar-carrying shape is handled; anything else returns an error, so
-// an unrecognized value fails the gate instead of vanishing from its results.
+// Strings, block scalars, anchors and aliases are handled; anything else, a
+// tagged value included, returns an error, so an unrecognized value fails the gate instead of vanishing from its results.
 func resolveRef(n ast.Node, anchors map[string]ast.Node, depth int) (string, error) {
 	if depth > maxAliasDepth {
 		return "", fmt.Errorf("alias chain deeper than %d — cyclic anchor?", maxAliasDepth)
@@ -308,10 +309,10 @@ func resolveRef(n ast.Node, anchors map[string]ast.Node, depth int) (string, err
 	return "", fmt.Errorf("unsupported `uses:` value of type %T (%s)", n, n.Type())
 }
 
-// commentFor recovers the trailing `# v6`. The parser attaches it to the value
-// or mapping node, except for a flow mapping (`- {uses: x@sha} # v6`), where
-// it goes to the enclosing sequence entry; there it falls back to reading the
-// value's source line for a `#`.
+// commentFor recovers the trailing `# v6`. The parser attaches it to a plain,
+// quoted or block scalar value, but not to an anchor, an alias or the value of
+// a flow mapping (`- {uses: x@sha} # v6`); for those it falls back to reading
+// the value's source line for a `#`.
 func (v *usesVisitor) commentFor(mv *ast.MappingValueNode) string {
 	if c := mv.Value.GetComment(); c != nil {
 		if s := strings.TrimSpace(c.GetToken().Value); s != "" {
@@ -332,7 +333,7 @@ func (v *usesVisitor) commentFor(mv *ast.MappingValueNode) string {
 	return ""
 }
 
-// Each spelling Actions accepts must yield exactly one ref, fail when mutable,
+// Each spelling in spellings must yield exactly one ref, fail when mutable,
 // and pass when pinned. The pinned control keeps a gate that rejects the
 // spelling outright from satisfying the mutable test; the exactly-one check
 // catches a spelling that is silently dropped.
