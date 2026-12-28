@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// Tests for the Makefile and scripts fixes of #136 (T3b).
+// Tests for the Makefile's recipes and flags and for the changelog and
+// dependency scripts.
 
 func TestChangelogAssemble_FoldsFragmentsInNameOrder(t *testing.T) {
 	dir := assembleTree(t, assembleHeader+"\n"+assemblePrevious, map[string]string{
@@ -328,8 +329,9 @@ func TestScriptsMakefile_BackendModulesTargetIsItsOwn(t *testing.T) {
 
 // TestScriptsMakefile_DepsCheckCoversEveryModule holds make deps-check to
 // every module of the repository: the root, build/ci/buildgates and each of
-// the Makefile's BACKEND_MODULES, so a stale requirement in any of them fails
-// the gate.
+// the Makefile's BACKEND_MODULES. A requirement of any of them that is behind
+// its latest release then fails the gate, unless a `// held: <reason>` comment
+// holds it or that release is under 7 days old.
 func TestScriptsMakefile_DepsCheckCoversEveryModule(t *testing.T) {
 	root := repoRoot(t)
 	mk := readFile(t, filepath.Join(root, "Makefile"))
