@@ -147,10 +147,13 @@ func TestScriptsReleaseFoldsPrereleaseUpgradingSteps(t *testing.T) {
 			r.fragment("backends.md", "### Changed\n\n- **BREAKING** backends: Register returns an error. See [Upgrading](docs/README.md#upgrading).\n")
 			r.cut("alpha", "v0.13.0-alpha")
 			stamped := upgradingReadme("### v0.13.0-alpha (from v0.12)")
+			previous := "v0.13.0-alpha"
 			for _, kv := range tc.later {
 				kind, version, _ := strings.Cut(kv, ":")
 				r.fragment("later.md", "### Added\n\n- something after the alpha\n")
+				r.recordGoldenBlobs(previous)
 				r.cut(kind, version)
+				previous = version
 				if got := r.git(r.dir, "show", "HEAD:docs/README.md") + "\n"; got != stamped {
 					t.Fatalf("%s changed docs/README.md:\n%s", version, got)
 				}
