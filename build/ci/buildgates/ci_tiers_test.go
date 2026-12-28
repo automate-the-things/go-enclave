@@ -263,8 +263,14 @@ var ciJobTimeouts = map[string]int{
 var lintSteps = []string{"make lint GO_BUILD_TAGS", privatePatternSearch, "$RELEASABILITY_TEST", "make tidy-check lint-runtimesecret lint-integration", "scripts/assert-build-tags.sh"}
 
 // lintGatesTargets are the make targets `make lint-gates` runs (Makefile): no
-// job but lint-gates runs one, so each gate runs once per PR.
-var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasability", "check-changelog-assembly", "check-scripts"}
+// job but lint-gates runs one, so each gate runs once per PR. The last,
+// check-public-surface, is not part of `make lint-gates`: it needs a network,
+// so it is a step of its own beside that one.
+var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasability", "check-changelog-assembly", "check-scripts", publicSurfaceTarget}
+
+// publicSurfaceTarget is the exported-API diff, the lint-gates job's one step
+// with a network.
+const publicSurfaceTarget = "check-public-surface"
 
 // ciPullRequestTypes are ci.yml's pull_request activity types. `labeled` is
 // absent (DS-2281): Gitea maps every label add and remove to it, so each label
@@ -320,6 +326,8 @@ type tieredJob struct {
 		Uses string            `yaml:"uses"`
 		Env  map[string]string `yaml:"env"`
 		Run  string            `yaml:"run"`
+
+		ContinueOnError any `yaml:"continue-on-error"`
 	} `yaml:"steps"`
 }
 
@@ -552,6 +560,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 	for _, name := range jobs {
 		job := wf.Jobs[name]
 		runsLintGates := false
+		publicSurfaceSteps := 0
 		for _, st := range job.Steps {
 			for _, target := range lintGatesTargets {
 				if name != lintGatesJob && runsMakeTarget(st.Run, target) {
@@ -561,6 +570,23 @@ func ciTierViolations(src []byte) ([]string, error) {
 			// v1.29.1: no -k, so the first failing gate ends the step.
 			if name == lintGatesJob && strings.Contains(st.Run, "make lint-gates") {
 				runsLintGates = true
+				if got := st.Env["IN_IMAGE_NETWORK"]; got != "none" {
+					bad = append(bad, fmt.Sprintf("job %s: `make lint-gates` runs with network %q, want none", name, got))
+				}
+			}
+			// The exported-API diff: with a network, on a pull request only,
+			// and its failure fails the job.
+			if name == lintGatesJob && runsMakeTarget(st.Run, publicSurfaceTarget) {
+				publicSurfaceSteps++
+				if got := st.Env["IN_IMAGE_NETWORK"]; got != "bridge" {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s` runs with network %q, want bridge: it reads the module proxy", name, publicSurfaceTarget, got))
+				}
+				if !strings.Contains(fmt.Sprint(st.If), "github.event_name == 'pull_request'") {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s` has if (%v), want pull requests only: a merge queue run depends on nothing outside the tree", name, publicSurfaceTarget, st.If))
+				}
+				if strings.Contains(st.Run, "|| true") || st.ContinueOnError != nil {
+					bad = append(bad, fmt.Sprintf("job %s: the failure of `make %s` is ignored", name, publicSurfaceTarget))
+				}
 			}
 			if strings.Contains(st.Run, "make -k lint-gates") {
 				bad = append(bad, fmt.Sprintf("job %s runs `make -k lint-gates`; v1.29.1 runs it without -k, so the first failing gate ends the step", name))
@@ -572,6 +598,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name == lintGatesJob {
 			if !runsLintGates {
 				bad = append(bad, fmt.Sprintf("job %s: no step runs `make lint-gates`", name))
+			}
+			if publicSurfaceSteps != 1 {
+				bad = append(bad, fmt.Sprintf("job %s: %d steps run `make %s`, want 1", name, publicSurfaceSteps, publicSurfaceTarget))
 			}
 			if tier[name] != "scoped" {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %q, want scoped (v1.30)", name, tier[name]))
@@ -587,7 +616,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 	// make security, trivy image); scans.yml runs them on main. v1.80: gosec
 	// and govulncheck left the lint job too; scans.yml runs them nightly, so
 	// no ci.yml step runs either. v1.81: but one, the lint job's govulncheck
-	// step on a pull request whose diff changes a go.mod or go.sum.
+	// step on a pull request whose diff changes a go.mod or go.sum. The second
+	// exception is the lint-gates job's `make check-public-surface` step, on a
+	// pull request only: it reads the module's releases from the proxy.
 	for _, name := range jobs {
 		for _, st := range wf.Jobs[name].Steps {
 			for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
@@ -1165,6 +1196,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const lintNeeds = lintName + lintRunsOn + "    needs: [preflight, toolchain]   # v1.34; v1.85.0\n"
 	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n    # v1.85.0: it waits for the toolchain job, which skips on a hit.\n" + lintIf
 	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " && !" + cancelFunc + " && needs.preflight.result == 'success' && " + termIntegrationImageOK + " }}\n"
+	// surfaceHead opens the exported-API diff's step, up to its if.
+	const surfaceHead = "      - name: make check-public-surface\n        if: ${{ !" + cancelFunc + " && "
+	const surfaceEvent = "github.event_name == 'pull_request' && "
+	const surfaceRest = "steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}\n        env:\n"
+	const surfaceRun = "        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make check-public-surface"
+	const surfaceStep = surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: bridge\n" + surfaceRun
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
@@ -1236,6 +1273,13 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate drops gitleaks's check", `needs.gitleaks.result }}" diff`, `needs.gitleaks.result }}" nightly`},
 		{"gosec back in the lint job", "      - name: make build\n", "      - name: make gosec\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make gosec\n      - name: make build\n"},
 		{"govulncheck back in the lint job", "      - name: make build\n", "      - name: make govulncheck\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make govulncheck govulncheck-runtimesecret\n      - name: make build\n"},
+		{"the API diff's step removed", surfaceStep + "\n", ""},
+		{"the API diff without a network", surfaceStep, surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: none\n" + surfaceRun},
+		{"the API diff on every event", surfaceHead + surfaceEvent, surfaceHead},
+		{"the API diff's failure ignored", surfaceStep, surfaceStep + " || true"},
+		{"the API diff continues on error", surfaceStep, surfaceStep + "\n        continue-on-error: true"},
+		{"the API diff in another job too", "      - name: make build\n", surfaceStep + "\n      - name: make build\n"},
+		{"lint-gates with a network", "          IN_IMAGE_NETWORK: none   # CUSTOMIZE: bridge when", "          IN_IMAGE_NETWORK: bridge   # CUSTOMIZE: bridge when"},
 		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
 		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},

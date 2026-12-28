@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -49,7 +49,8 @@ make release-alpha|release-candidate|release VERSION=…
                       └─ release.yml on the tag (a concurrency group of its own, never cancelled)
                            verify       make release-verify; resolves the tag to its commit (build/ci/release-tag.sh);
                                         release-version-check.sh --merged: the v* tags its commit descends from
-                           gate         needs verify: ci-lint, ci-build, ci-security trivy, ci-test test-fips,
+                           gate         needs verify: ci-lint, check-public-surface, ci-build, ci-security trivy,
+                                        ci-test test-fips,
                                         make sbom-bundle at the tag's version → artifact sbom
                            integration  needs verify and gate: make ci-integration
                            consumer     needs verify: make consumer-check
@@ -431,8 +432,8 @@ on the lock it read ([release order](#release-order-the-release-lock)). When
 ## Gates
 
 The repository's own checks are Go tests in `build/ci/buildgates`, a module of
-its own. `check-buildgates`, `check-releasability`, `check-changelog-assembly`
-and `check-scripts` run `vet-buildgates` first and select tests by prefix; the
+its own. `check-buildgates`, `check-releasability`, `check-changelog-assembly`,
+`check-scripts` and `check-public-surface` run `vet-buildgates` first and select tests by name; the
 other `check-` targets run shell or python suites and do not depend on it.
 
 | Target | Tests | What it protects |
@@ -441,11 +442,12 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-changelog-assembly` | `^TestChangelogAssemble` | `changelog-assemble.sh` folds fragments into the shape `release-check-tag.sh` accepts |
 | `make check-scripts` | `^TestScripts` | The release, publish, tool-resolution, feature and devcontainer scripts and the Makefile entry points, driven on scratch inputs, refuse what they must; needs `jq` |
 | `make check-buildgates` | every other test | Actions pinned to commit SHAs and images to digests; least-privilege workflow permissions; checkouts that write do not persist credentials; publish waits on every gate; the CI Gate's tiers match the jobs; every source file, integration test and docs folder belongs to one feature in `scripts/features.map`; the toolchain image's Go matches `go.mod`; shipped source cites no issue numbers; the root module requires only `golang.org/x/sys`, no module has a `replace` and no `go.work` is tracked; the integration image is scanned before any suite runs on it; every relative Markdown link resolves |
+| `make check-public-surface` | `^TestPublicSurfaceAPIDiff$` | Every module's exported API against its previous release: a release that cannot be listed, fetched or loaded fails it, and so does an incompatible change once `SURFACE_FREEZE=1` ([engineering](../public-surface-stability/engineering.md#exported-api-diff)). It needs the module proxy, so `make lint-gates`, `ci-lint`, `ci-fast` and `ci` leave it out; CI runs it on a pull request in the Lint Gates job, and the release workflow in its `gate` job |
 | `make check-project-scripts` | `scripts/project-scripts_test.sh` | `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `lint-integration.sh`, `release-verify.sh` and `verify-pr.sh` refuse bad input, make exactly their calls and report every failure; stub tools on PATH, offline |
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, the artifact download limit and retry, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow, with this repository's own list of files no model reviews (documentation, changelog and licence texts only); offline |
-| `make lint-gates` | the rows above | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make lint-gates` | the rows above but `check-public-surface` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
 | `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](../licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
@@ -622,7 +624,7 @@ repository's volumes on that host exceed `CI_CACHE_MAX_GIB` (32).
 | Cross-build | PR | `make cross-build` in the toolchain image, built alone (`make docker-build-toolchain`), in parallel with the image job. It skips on a docs-only pull request |
 | Unit tests [runtimesecret] | PR | `make test-runtimesecret` in the toolchain image, built alone, in parallel with the image job. It skips on a docs-only pull request |
 | Coverage | PR | The test stage as a matrix of shards, one runner each, `fail-fast` off so every shard reports: `make coverage-enclave`, `make coverage-providertest`, `make coverage-backendtest`, `make coverage-memscan` and `make test-backend-modules`, each in the toolchain image with `make test`'s flags, each `coverage-<pkg>` holding its package to `COVERAGE_THRESHOLD`. On a pull request whose selection is scoped, a shard runs `make test` on its own selected packages instead, without the coverage floor, and runs no test when none of its packages is selected; the merge queue then runs every shard, with the floor on each `coverage-<pkg>`. `make coverage` is unchanged for local use. It skips on a docs-only pull request |
-| Lint Gates | PR | `make lint-gates` in the toolchain image on the runner Preflight selects, beside the Lint job, so lint's wall time is the longer of the two. No `-k`: the first failing gate ends the step. It builds the toolchain image alone, and only when the Makefile defines the target; the gates get no network. On a pull request off the full tier it runs only when a changed file matches `LINT_GATES_PATTERN`. Here the pattern is `.`, which every path matches, so it runs on every pull request. A pattern that cannot be searched skips nothing |
+| Lint Gates | PR | `make lint-gates` in the toolchain image on the runner Preflight selects, beside the Lint job, so lint's wall time is the longer of the two. No `-k`: the first failing gate ends the step. It builds the toolchain image alone, and only when the Makefile defines the target; the gates get no network. One step beside it has one: `make check-public-surface`, on a pull request only, which reads each module's previous release from the module proxy. On a pull request off the full tier it runs only when a changed file matches `LINT_GATES_PATTERN`. Here the pattern is `.`, which every path matches, so it runs on every pull request. A pattern that cannot be searched skips nothing |
 | Template Harness [hosted, python3] | PR | The template's harness scripts (`testdata/*-tests.py`) through the repository's Go wrappers, on a hosted `ubuntu-latest` runner. It installs Go from `go.mod` with `setup-go` and runs `go test -count=1 -v $TEMPLATE_HARNESS_TEST` with `CI_REQUIRE_PYTHON3=1`, under which a wrapper that finds no python3 fails instead of skipping; it also fails when python3 is missing, when a wrapper still reports a python3 skip, or when the pattern matches no test. An empty `TEMPLATE_HARNESS_TEST` fails the job; here it is `none`, so the job prints that and passes. `make lint-gates` runs the same scripts with python3 (`check-ci-python-suites`). It skips on a docs-only pull request |
 | Gitleaks [pull request diff] | diff | `gitleaks` at a pinned release, its SHA-256 checked, on a hosted `ubuntu-latest` runner (`batch` off github.com) with a read-only token. It scans only the commits the pull request adds, or on `merge_group` the queue's base to head, and fails on a finding. It runs on `pull_request` and `merge_group` only; CI Gate requires it there and accepts its skip on any other event |
 | FIPS | full | `make test-fips` in the toolchain image |

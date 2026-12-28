@@ -2,6 +2,7 @@ package buildgates
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/goccy/go-yaml"
 	"golang.org/x/exp/apidiff"
 	"golang.org/x/tools/go/packages"
 )
@@ -21,10 +25,29 @@ import (
 // the exported API of the working tree is compared with the module's previous
 // release and each change is classified compatible or incompatible. Before
 // the version 1 release-candidate freeze (SURFACE_FREEZE unset or 0) an
-// incompatible change is reported; from it (SURFACE_FREEZE=1) it fails.
+// incompatible change is reported; from it (SURFACE_FREEZE=1) it fails. A
+// release that cannot be listed, fetched or loaded fails in both states, so
+// the gate never passes without a comparison. It needs the module proxy:
+// `make check-public-surface` runs it, and `make lint-gates` does not.
 // See docs/public-surface-stability/engineering.md.
 
 const surfaceFreezeEnv = "SURFACE_FREEZE"
+
+// surfaceReleaseEnv names the root release being cut, on a release tag's run.
+const surfaceReleaseEnv = "SURFACE_RELEASE"
+
+const (
+	// surfaceAttempts and surfaceRetryWait bound the retries of a proxy
+	// request: the wait grows by surfaceRetryWait after each failure.
+	surfaceAttempts  = 3
+	surfaceRetryWait = 10 * time.Second
+	// surfaceAttemptTimeout ends one attempt, so a proxy that hangs fails.
+	surfaceAttemptTimeout = 60 * time.Second
+)
+
+// surfaceUnpublished are the modules with no release yet: add a new module
+// here, and remove it once its first tag exists.
+var surfaceUnpublished = []string{}
 
 // surfaceFreeze parses the freeze setting. Any value but "", "0" and "1" is
 // refused, so a typo cannot disarm the gate.
@@ -38,7 +61,16 @@ func surfaceFreeze(v string) (bool, error) {
 	return false, fmt.Errorf("%s=%q: want empty, 0 or 1", surfaceFreezeEnv, v)
 }
 
-// surfaceReport records a finding: an error when frozen, a log line otherwise.
+// surfaceRelease parses the release being cut: empty, or a version.
+func surfaceRelease(v string) (string, error) {
+	if v != "" && !strings.HasPrefix(v, "v") {
+		return "", fmt.Errorf("%s=%q: want empty or a version that starts with v", surfaceReleaseEnv, v)
+	}
+	return v, nil
+}
+
+// surfaceReport records an incompatible change: an error when frozen, a log
+// line otherwise.
 func surfaceReport(tb testing.TB, frozen bool, format string, args ...any) {
 	tb.Helper()
 	msg := fmt.Sprintf(format, args...)
@@ -51,7 +83,7 @@ func surfaceReport(tb testing.TB, frozen bool, format string, args ...any) {
 
 // surfaceSource finds and fetches a module's previous release.
 type surfaceSource struct {
-	// previous returns the highest released version, or "" when none exists.
+	// previous returns the version to compare with, or "" when none exists.
 	previous func(modPath string) (string, error)
 	// fetch returns the directory holding modPath at version.
 	fetch func(modPath, version string) (string, error)
@@ -63,36 +95,99 @@ func goEnv() []string {
 	return append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
 }
 
-// proxySource asks the go command, run outside any module, as a consumer would.
-func proxySource(t *testing.T) surfaceSource {
-	work := t.TempDir()
-	run := func(args ...string) ([]byte, error) {
-		cmd := exec.Command("go", args...)
-		cmd.Dir = work
-		cmd.Env = goEnv()
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+// previousRelease returns the version to compare with: the last listed one,
+// or, when release is the tag being released, the one before it. A release
+// the proxy does not list yet compares with the last listed one. "" means
+// there is no earlier release.
+func previousRelease(versions []string, release string) string {
+	last := len(versions) - 1
+	if i := slices.Index(versions, release); i >= 0 {
+		last = i - 1
+	}
+	if last < 0 {
+		return ""
+	}
+	return versions[last]
+}
+
+// surfaceVersions judges the proxy's answer for modPath. A module in
+// unpublished may have no version; for any other, an error or an empty list
+// is a failure.
+func surfaceVersions(unpublished []string, modPath string, versions []string, err error) ([]string, error) {
+	if slices.Contains(unpublished, modPath) {
 		if err != nil {
-			return nil, fmt.Errorf("go %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+			return nil, nil
 		}
-		return out, nil
+		return versions, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(versions) == 0 {
+		return nil, fmt.Errorf("the module proxy lists no version of %s; add a module with no tag yet to surfaceUnpublished", modPath)
+	}
+	return versions, nil
+}
+
+// retry runs f until it succeeds, at most attempts times, and returns its
+// last error. It sleeps between attempts, longer each time.
+func retry(attempts int, sleep func(time.Duration), f func() ([]byte, error)) ([]byte, error) {
+	for i := 1; ; i++ {
+		out, err := f()
+		if err == nil || i >= attempts {
+			return out, err
+		}
+		sleep(time.Duration(i) * surfaceRetryWait)
+	}
+}
+
+// proxySource asks the go command, run outside any module, as a consumer
+// would. release is the root version being released, or "".
+func proxySource(t *testing.T, release string) surfaceSource {
+	work := t.TempDir()
+	run := func(attempts int, args ...string) ([]byte, error) {
+		return retry(attempts, time.Sleep, func() ([]byte, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), surfaceAttemptTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "go", args...)
+			cmd.Dir = work
+			cmd.Env = goEnv()
+			cmd.WaitDelay = 5 * time.Second // a child may still hold the pipes
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if ctx.Err() != nil {
+				err = fmt.Errorf("no answer in %s: %w", surfaceAttemptTimeout, ctx.Err())
+			}
+			if err != nil {
+				return nil, fmt.Errorf("go %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+			}
+			return out, nil
+		})
 	}
 	return surfaceSource{
 		previous: func(modPath string) (string, error) {
-			out, err := run("list", "-m", "-versions", modPath)
+			attempts := surfaceAttempts
+			if slices.Contains(surfaceUnpublished, modPath) {
+				attempts = 1
+			}
+			out, err := run(attempts, "list", "-m", "-versions", modPath)
+			// "path v1 v2 ...", ascending in semver order.
+			var versions []string
+			if fields := strings.Fields(string(out)); len(fields) > 1 {
+				versions = fields[1:]
+			}
+			versions, err = surfaceVersions(surfaceUnpublished, modPath, versions, err)
 			if err != nil {
 				return "", err
 			}
-			// "path v1 v2 ...", ascending in semver order.
-			fields := strings.Fields(string(out))
-			if len(fields) < 2 {
-				return "", nil
+			if modPath != modulePath {
+				return previousRelease(versions, ""), nil // the release is a root tag
 			}
-			return fields[len(fields)-1], nil
+			return previousRelease(versions, release), nil
 		},
 		fetch: func(modPath, version string) (string, error) {
-			out, err := run("mod", "download", "-json", modPath+"@"+version)
+			out, err := run(surfaceAttempts, "mod", "download", "-json", modPath+"@"+version)
 			if err != nil {
 				return "", err
 			}
@@ -103,7 +198,13 @@ func proxySource(t *testing.T) surfaceSource {
 			if m.Error != "" || m.Dir == "" {
 				return "", fmt.Errorf("go mod download %s@%s: %s", modPath, version, m.Error)
 			}
-			return m.Dir, nil
+			// The module cache is read-only, and loading with -mod=mod may
+			// write go.sum: load a writable copy.
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, os.DirFS(m.Dir)); err != nil {
+				return "", err
+			}
+			return dir, nil
 		},
 	}
 }
@@ -160,8 +261,9 @@ func isInternal(pkgPath string) bool {
 }
 
 // checkSurfaceModule compares the working-tree module in dir with its
-// previous release and reports what changed. It returns the number of
-// incompatible changes found.
+// previous release and reports what changed. A comparison it cannot make is an
+// error whatever frozen is. It returns the number of incompatible changes
+// found.
 func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir string) int {
 	tb.Helper()
 	modPath, err := goModPath(dir)
@@ -171,7 +273,7 @@ func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir strin
 	}
 	prev, err := src.previous(modPath)
 	if err != nil {
-		surfaceReport(tb, frozen, "%s: cannot list its releases: %v", modPath, err)
+		tb.Errorf("public surface: %s: cannot list its releases: %v", modPath, err)
 		return 0
 	}
 	if prev == "" {
@@ -180,12 +282,12 @@ func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir strin
 	}
 	oldDir, err := src.fetch(modPath, prev)
 	if err != nil {
-		surfaceReport(tb, frozen, "%s: cannot fetch %s: %v", modPath, prev, err)
+		tb.Errorf("public surface: %s: cannot fetch %s: %v", modPath, prev, err)
 		return 0
 	}
 	oldPkgs, err := loadSurface(oldDir)
 	if err != nil {
-		surfaceReport(tb, frozen, "%s@%s: cannot load: %v", modPath, prev, err)
+		tb.Errorf("public surface: %s@%s: cannot load: %v", modPath, prev, err)
 		return 0
 	}
 	newPkgs, err := loadSurface(dir)
@@ -236,8 +338,12 @@ func TestPublicSurfaceAPIDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	release, err := surfaceRelease(os.Getenv(surfaceReleaseEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := repoRoot(t)
-	src := proxySource(t)
+	src := proxySource(t, release)
 	for _, dir := range surfaceModuleDirs(t, root) {
 		rel, _ := filepath.Rel(root, dir)
 		t.Run(rel, func(t *testing.T) {
@@ -356,8 +462,8 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 	}
 }
 
-// TestPublicSurfaceAPIDiff_Unreachable shows a release that cannot be listed
-// or fetched is reported when unset and fails when set.
+// TestPublicSurfaceAPIDiff_Unreachable shows a release that cannot be listed,
+// fetched or loaded fails, whether the freeze is unset or set.
 func TestPublicSurfaceAPIDiff_Unreachable(t *testing.T) {
 	mod := writeSurfaceModule(t, "func A() {}\n")
 	broken := errors.New("proxy unreachable")
@@ -369,17 +475,230 @@ func TestPublicSurfaceAPIDiff_Unreachable(t *testing.T) {
 		},
 		"load": fixedRelease(t.TempDir()),
 	} {
-		t.Run(name, func(t *testing.T) {
-			unset, set := &surfaceRecorder{TB: t}, &surfaceRecorder{TB: t}
-			checkSurfaceModule(unset, false, src, mod)
-			checkSurfaceModule(set, true, src, mod)
-			if unset.errors != 0 || !containsLog(unset.logs, "reported only") {
-				t.Errorf("unset: %q", unset.logs)
+		for _, frozen := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/frozen=%v", name, frozen), func(t *testing.T) {
+				r := &surfaceRecorder{TB: t}
+				checkSurfaceModule(r, frozen, src, mod)
+				if r.errors != 1 {
+					t.Errorf("%d error(s), want 1: %q", r.errors, r.logs)
+				}
+				if containsLog(r.logs, "reported only") {
+					t.Errorf("a comparison that was not made is only reported: %q", r.logs)
+				}
+			})
+		}
+	}
+}
+
+func TestPublicSurfaceAPIDiff_PreviousRelease(t *testing.T) {
+	two := []string{"v0.1.0", "v0.2.0"}
+	for _, tc := range []struct {
+		name     string
+		versions []string
+		release  string
+		want     string
+	}{
+		{"no versions", nil, "", ""},
+		{"no versions, a release", nil, "v0.1.0", ""},
+		{"no release", two, "", "v0.2.0"},
+		{"the last listed", two, "v0.2.0", "v0.1.0"},
+		{"the first", two, "v0.1.0", ""},
+		{"the only one", two[:1], "v0.1.0", ""},
+		{"not listed yet", two, "v0.3.0", "v0.2.0"},
+		{"pre-releases", []string{"v0.2.0-alpha", "v0.2.1-alpha"}, "v0.2.1-alpha", "v0.2.0-alpha"},
+	} {
+		if got := previousRelease(tc.versions, tc.release); got != tc.want {
+			t.Errorf("%s: previousRelease(%q, %q) = %q, want %q", tc.name, tc.versions, tc.release, got, tc.want)
+		}
+	}
+}
+
+func TestPublicSurfaceAPIDiff_ReleaseSetting(t *testing.T) {
+	for v, refused := range map[string]bool{"": false, "v0.1.0-alpha": false, "0.1.0": true, " v0.1.0": true, "backends/tpm/v0.1.0": true} {
+		got, err := surfaceRelease(v)
+		if (err != nil) != refused || (!refused && got != v) {
+			t.Errorf("surfaceRelease(%q) = %q, %v", v, got, err)
+		}
+	}
+}
+
+func TestPublicSurfaceAPIDiff_Unpublished(t *testing.T) {
+	const mod = "example.com/surface"
+	broken := errors.New("proxy unreachable")
+	one := []string{"v0.1.0"}
+	for _, tc := range []struct {
+		name     string
+		listed   bool
+		versions []string
+		err      error
+		want     []string
+		wantErr  string
+	}{
+		{"published, error", false, nil, broken, nil, broken.Error()},
+		{"published, empty", false, nil, nil, nil, "surfaceUnpublished"},
+		{"published, one version", false, one, nil, one, ""},
+		{"unpublished, error", true, nil, broken, nil, ""},
+		{"unpublished, empty", true, nil, nil, nil, ""},
+		{"unpublished, one version", true, one, nil, one, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unpublished := []string{"example.com/other"}
+			if tc.listed {
+				unpublished = append(unpublished, mod)
 			}
-			if set.errors != 1 {
-				t.Errorf("set: %d error(s), want 1: %q", set.errors, set.logs)
+			got, err := surfaceVersions(unpublished, mod, tc.versions, tc.err)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("versions %q, want %q", got, tc.want)
+			}
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("error %v, want none", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("error %v, want one that says %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestPublicSurfaceAPIDiff_Retries(t *testing.T) {
+	waits := []time.Duration{10 * time.Second, 20 * time.Second}
+	for _, tc := range []struct {
+		name     string
+		failures int
+	}{
+		{"two failures, then a success", 2},
+		{"three failures", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			var slept []time.Duration
+			out, err := retry(surfaceAttempts, func(d time.Duration) { slept = append(slept, d) }, func() ([]byte, error) {
+				calls++
+				if calls <= tc.failures {
+					return nil, fmt.Errorf("failure %d", calls)
+				}
+				return []byte("answer"), nil
+			})
+			if calls != 3 || !slices.Equal(slept, waits) {
+				t.Errorf("%d attempt(s) with waits %v, want 3 with %v", calls, slept, waits)
+			}
+			if tc.failures < 3 {
+				if err != nil || string(out) != "answer" {
+					t.Errorf("got %q, %v, want the success", out, err)
+				}
+			} else if err == nil || err.Error() != "failure 3" {
+				t.Errorf("error %v, want the last one", err)
+			}
+		})
+	}
+}
+
+// TestPublicSurfaceAPIDiff_AgainstAPublishedTree runs the whole path offline:
+// this tree, served as a release by a local module proxy, is listed, fetched,
+// loaded and compared with itself. It sets the environment, so it is not
+// parallel.
+func TestPublicSurfaceAPIDiff_AgainstAPublishedTree(t *testing.T) {
+	root := repoRoot(t)
+	// consumerEnv reads the real module cache, so GOMODCACHE changes after it.
+	for k, v := range consumerEnv(t, writeModuleProxy(t, root, fakeModuleVer)) {
+		t.Setenv(k, v)
+	}
+	modcache := t.TempDir()
+	t.Setenv("GOMODCACHE", modcache)
+	t.Cleanup(func() {
+		// The cache's files are read-only, which t.TempDir cannot remove.
+		cmd := exec.Command("go", "clean", "-modcache")
+		cmd.Env = append(os.Environ(), "GOMODCACHE="+modcache)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("go clean -modcache: %v\n%s", err, out)
+		}
+	})
+	r := &surfaceRecorder{TB: t}
+	checkSurfaceModule(r, true, proxySource(t, ""), root)
+	if r.errors != 0 || !containsLog(r.logs, "against "+fakeModuleVer+": 0 change(s), 0 incompatible") {
+		t.Errorf("this tree against itself: %d error(s): %q", r.errors, r.logs)
+	}
+}
+
+var buildgatesOtherLine = regexp.MustCompile(`(?m)^BUILDGATES_OTHER := (.+)$`)
+
+// TestPublicSurfaceAPIDiff_MakeTarget holds the diff to its own target: the
+// offline gates neither run it nor list the target.
+func TestPublicSurfaceAPIDiff_MakeTarget(t *testing.T) {
+	const target = "check-public-surface"
+	mk := readFile(t, filepath.Join(repoRoot(t), "Makefile"))
+	_, recipe, ok := makeRule(mk, target)
+	if !ok {
+		t.Fatalf("Makefile: no %s rule", target)
+	}
+	if want := "\t@$(call gates,-v -run '^TestPublicSurfaceAPIDiff$$')"; recipe != want {
+		t.Errorf("%s runs %q, want %q", target, recipe, want)
+	}
+	for _, offline := range []string{"lint-gates", "ci-lint"} {
+		prereqs, _, ok := makeRule(mk, offline)
+		if !ok {
+			t.Fatalf("Makefile: no %s rule", offline)
+		}
+		if slices.Contains(prereqs, target) {
+			t.Errorf("%s lists %s, which needs a network", offline, target)
+		}
+	}
+	m := buildgatesOtherLine.FindStringSubmatch(mk)
+	if m == nil {
+		t.Fatal("Makefile: no BUILDGATES_OTHER line")
+	}
+	other, err := regexp.Compile(strings.ReplaceAll(m[1], "$$", "$"))
+	if err != nil {
+		t.Fatalf("BUILDGATES_OTHER: %v", err)
+	}
+	for name, skipped := range map[string]bool{
+		"TestPublicSurfaceAPIDiff":          true,
+		"TestPublicSurfaceAPIDiff_Classify": false,
+		"TestCIGateTiersMatchTheJobs":       false,
+	} {
+		if other.MatchString(name) != skipped {
+			t.Errorf("check-buildgates skips %s: %v, want %v", name, !skipped, skipped)
+		}
+	}
+}
+
+// TestPublicSurfaceAPIDiff_ReleaseGateStep requires release.yml's gate job to
+// run the diff once, with a network, against the release before the tag.
+func TestPublicSurfaceAPIDiff_ReleaseGateStep(t *testing.T) {
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Env             map[string]string `yaml:"env"`
+				Run             string            `yaml:"run"`
+				ContinueOnError any               `yaml:"continue-on-error"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	raw := readFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatalf("parse release.yml: %v", err)
+	}
+	found := 0
+	for _, st := range wf.Jobs["gate"].Steps {
+		if !runsMakeTarget(st.Run, "check-public-surface") {
+			continue
+		}
+		found++
+		if got := st.Env["IN_IMAGE_NETWORK"]; got != "bridge" {
+			t.Errorf("the step's network is %q, want bridge", got)
+		}
+		if !strings.Contains(st.Run, `SURFACE_RELEASE="$RELEASE_TAG"`) {
+			t.Errorf("the step does not name the release: %q", st.Run)
+		}
+		if got := st.Env["RELEASE_TAG"]; got != "${{ needs.verify.outputs.tag }}" {
+			t.Errorf("RELEASE_TAG is %q, want the tag Verify resolved", got)
+		}
+		if strings.Contains(st.Run, "|| true") || st.ContinueOnError != nil {
+			t.Errorf("the step's failure is ignored: %q, continue-on-error %v", st.Run, st.ContinueOnError)
+		}
+	}
+	if found != 1 {
+		t.Errorf("job gate has %d steps that run check-public-surface, want 1", found)
 	}
 }
 

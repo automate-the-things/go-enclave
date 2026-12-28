@@ -5730,6 +5730,15 @@ jobs:
           IN_IMAGE_NETWORK: none   # CUSTOMIZE: bridge when a gate needs the module proxy or a network
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
+      # CUSTOMIZE (go-enclave): the exported-API diff needs the module proxy, so
+      # it is its own step. On a pull request only: a merge queue run and main
+      # depend on nothing outside the tree.
+      - name: make check-public-surface
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make check-public-surface
+
       # The builder Create the CI image builder made, removed whatever the
       # job's result (always(): after a failed step or a cancel too); on a
       # hosted runner there is none. The guard reads BUILDX_BUILDER, which

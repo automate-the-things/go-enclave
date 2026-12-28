@@ -1,6 +1,6 @@
 # Public surface stability — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## The freeze setting
@@ -25,12 +25,14 @@ test fails on any blob it cannot open in both states.
 The guard's own tests hand it each state as an argument, so they exercise the
 frozen one whatever the setting is. Any
 value other than empty, `0` or `1` fails the guard: a typo must not disarm it.
+A comparison the gate cannot make fails it in both states, so a pass always
+means that the APIs were compared.
 
 ## The guards
 
-| Guard | Where | What makes it fail when frozen |
+| Guard | Where | What makes it fail |
 |---|---|---|
-| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make lint-gates` | An incompatible change against the highest published version of the root module or of a module in the `Makefile`'s `BACKEND_MODULES`; releases that cannot be listed, fetched or loaded. Frozen or not: a working tree that cannot be loaded. A module with no published version is skipped |
+| Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make check-public-surface` | Always: a release that cannot be listed, fetched or loaded, an empty release list for a module not marked as unpublished, or a working tree that cannot be loaded. Only when frozen: an incompatible change against the previous release of the root module or of a module in the `Makefile`'s `BACKEND_MODULES`. The previous release is the highest published version, or, on a root release tag, the one before the tag |
 | Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, frozen or not |
 | Consumer check | `make consumer-check`, run by the release workflow on each root tag `vX.Y.Z` once its Verify job passes (job `consumer`) and, with `MODULE=backends/<m>`, on each backend module tag `backends/<m>/vX.Y.Z` (job `module-consumer`) | For the root: the throwaway consumer program does not build or run at the tag. For a backend module: any of its packages does not build, or it does not select the root release it requires |
 

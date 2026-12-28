@@ -1,6 +1,6 @@
 # Public surface stability — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This feature adds no exported identifier. Its interface is the version of
@@ -25,8 +25,9 @@ see [Envelope version](../sealing/engineering.md#envelope-version).
 
 | Target or setting | Effect |
 |---|---|
-| `SURFACE_FREEZE=1` | Arms the exported-API diff, the only guard it controls: an incompatible change, or a release it cannot list, fetch or load, fails `make lint-gates`. Empty (as on `main`) or `0`, the diff only logs them; any other value fails it. The golden sealed blobs and the consumer check fail whatever its value |
-| `make lint-gates` | Runs the exported-API diff of every module, with the other repository gates |
+| `make check-public-surface [SURFACE_RELEASE=vX.Y.Z[-pre]]` | Runs the exported-API diff of every module against its previous release and prints what it finds; needs the module proxy. A release it cannot list, fetch or load fails it. `SURFACE_RELEASE` is the root release being cut: the root module is then compared with the version before it. The release workflow sets it; a value that does not start with `v` fails the target |
+| `SURFACE_FREEZE=1` | Arms the exported-API diff, the only guard it controls: an incompatible change fails `make check-public-surface`. Empty (as on `main`) or `0`, the diff only logs the change; any other value fails it. The golden sealed blobs and the consumer check fail whatever its value |
+| `make lint-gates` | Runs the diff's own tests, offline, with the other repository gates; it does not compare the modules with their releases |
 | `make test-enclave` | Runs the golden sealed-blob test with the root package's unit tests |
 | `make golden-blobs TAG=vX.Y.Z[-pre]` | Copies the contract vectors that the release `TAG` shipped into `testdata/golden-blobs/TAG/`, less any `derived_key`, and adds the release to `testdata/golden-blobs/RECORD.md`. Refuses a release that ships no vectors |
 | `make integration-test-public-surface-stability` | Checks that `RECORD.md` and the release directories beside it name the same releases, and that each directory holds its vectors |
