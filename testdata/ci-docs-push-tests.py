@@ -5,8 +5,9 @@ everything.
   D  the diff step of ci.yml, under bash in real git repositories
   G  the CI Gate step on such a push, and without one
   I  the job and step conditions of ci.yml
-  P  the push filters of signatures, codeql and toolchain-image, and the
-     pattern in release-on-push.yml, against DOCS_ONLY_PATTERN
+  M  the step that marks such a push for release-on-push.yml
+  P  the pinned pattern, and no path filter on the push of signatures,
+     codeql and toolchain-image
 
   python3 -I testdata/ci-docs-push-tests.py
 """
@@ -40,7 +41,32 @@ def step(text, name):
 
 CI = read("ci.yml")
 PATTERN = re.search(r"^  DOCS_ONLY_PATTERN: '(.*)'$", CI, re.M).group(1)
+# CUSTOMIZE (go-enclave): the files under docs/ that a gate reads as its input.
+GATE_INPUT = re.search(r"^  DOCS_GATE_INPUT_PATTERN: '(.*)'$", CI, re.M)
+GATE_INPUT = GATE_INPUT.group(1) if GATE_INPUT else ""
 HEAD_ENV, DIFF = step(CI, "Is every changed file docs or markdown?")
+# CUSTOMIZE (go-enclave): release-on-push.yml reads one step of ci.yml's preflight
+# job, and names both.
+RELEASE = read("release-on-push.yml")
+MARKER, PREFLIGHT = (m.group(1) if m else "" for m in (
+    re.search(r"^          " + var + r"='(.*)'$", RELEASE, re.M) for var in ("DOCS_STEP", "PREFLIGHT_JOB")))
+PREFLIGHT_STEPS = re.split(r"^      - ", re.search(r"^  preflight:\n(.*?)^  toolchain:\n", CI, re.M | re.S).group(1), flags=re.M)[1:]
+
+
+def runs(name, verdict, docs_push=""):
+    """Whether the preflight step called name runs, by its `if:`, after a guard
+    step with this verdict and a diff step with this docs_push."""
+    found = [x for x in PREFLIGHT_STEPS if x.startswith(f"name: {name}\n")]
+    m = re.search(r"^        if: \$\{\{ (.*?) \}\}", found[0], re.M) if len(found) == 1 else None
+    if not m:
+        return None
+    c = m.group(1).replace("steps.guard.outputs.verdict", repr(verdict)).replace("steps.diff.outputs.docs_push", repr(docs_push))
+    return eval(c.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+
+def marked(r, verdict):
+    """Whether a push whose diff step ended as r gets the marker step."""
+    return runs("Is every changed file docs or markdown?", verdict) and runs(MARKER, verdict, r[1].get("docs_push", ""))
 
 # ---- D: the diff step ----------------------------------------------------------
 with tempfile.TemporaryDirectory() as root:
@@ -70,20 +96,23 @@ with tempfile.TemporaryDirectory() as root:
 
     n = 0
 
-    def run(before, sha, event="push", ref="refs/heads/main", **extra):
-        """The step in a fresh one-commit checkout of sha, as on a push."""
+    def run(before, sha, event="push", ref="refs/heads/main", held=False, **extra):
+        """The step in a fresh checkout of sha: one commit, or, when held, the
+        whole history and a remote that no longer answers."""
         global n
         n += 1
         repo, out = os.path.join(root, f"c{n}"), os.path.join(root, f"out{n}")
         subprocess.run(["git", "init", "-q", repo], check=True, env=env)
         git("remote", "add", "origin", "file://" + bare, cwd=repo)
-        git("fetch", "-q", "--depth=1", "origin", sha, cwd=repo)
+        git("fetch", "-q", *([] if held else ["--depth=1"]), "origin", sha, cwd=repo)
         git("checkout", "-q", sha, cwd=repo)
+        if held:
+            git("remote", "set-url", "origin", "file://" + os.path.join(root, "gone.git"), cwd=repo)
         open(out, "w").close()
         p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", DIFF], cwd=repo, capture_output=True, text=True,
                            env={**env, "EVENT": event, "REF": ref, "BEFORE": before, "PUSH_SHA": sha, "READ_TOKEN": "tok",
                                 "GITHUB_SERVER_URL": "https://github.com", "GITHUB_OUTPUT": out, "BASE": "", "HEAD": "",
-                                "CI_FULL_LABEL": "false", "MERGE_QUEUE": "true", "DOCS_ONLY_PATTERN": PATTERN,
+                                "CI_FULL_LABEL": "false", "MERGE_QUEUE": "true", "DOCS_ONLY_PATTERN": PATTERN, "DOCS_GATE_INPUT_PATTERN": GATE_INPUT,
                                 "INTEGRATION_PATTERN": ".", "CODE_PATTERN": ".", "LINT_GATES_PATTERN": ".",
                                 "CI_COMPONENTS": "", "CI_AFFECTED_ALL_PATTERN": "", **extra})
         return p.returncode, dict(x.split("=", 1) for x in open(out).read().splitlines()), p.stdout + p.stderr
@@ -98,7 +127,7 @@ with tempfile.TemporaryDirectory() as root:
                             o["code_paths"], o["go_paths"], o["components"]) == ("false", "false", "true", "true", "true", "true", ",all,")
 
     a = commit("main.go", "README.md")
-    b = commit("README.md", "docs/SPEC.md", "docs/a.png", "sdk/go/NOTES.md")
+    b = commit("README.md", "docs/README.md", "docs/a.png", "sdk/go/NOTES.md")
     c = commit("docs/b.md")
     d = commit("main.go", "docs/b.md")
     e = commit("docs/c.md")
@@ -109,10 +138,15 @@ with tempfile.TemporaryDirectory() as root:
     check(docs(r), f"D1 a docs-only push runs the docs checks: {r[1]}")
     check("tok" not in r[2].replace("x-access-token", ""), "D1 the token is not printed")
     check(docs(run(a, c)), "D2 a push of two docs-only commits")
+    code = run(b, d)
+    for verdict in ("run", "proven"):   # proven: a merge queue run proved the commit
+        check(marked(r, verdict) is True, f"M1 the marker step runs on a docs-only push, verdict {verdict}")
+        check(marked(code, verdict) is False, f"M2 the marker step is skipped on a code push, verdict {verdict}")
     check(everything(run(b, d)), "D3 a push with one code file runs everything")
     check(everything(run(b, e)), "D4 a push whose last commit is docs and an earlier one is code runs everything")
     check(everything(run(f, g)), "D5 a code file moved into docs/ is a code change (--no-renames)")
     check(everything(run(e, f)), "D6 an empty diff runs everything")
+    check(docs(run(d, f)), "D18 a docs commit followed by an empty commit is a documentation push")
     check(everything(run("0" * 40, b)), "D7 no previous commit runs everything")
     check(everything(run("", b)), "D8 an empty event.before runs everything")
     check(everything(run("1" * 40, b)), "D9 a previous commit that cannot be fetched runs everything")
@@ -134,6 +168,19 @@ with tempfile.TemporaryDirectory() as root:
         f.write("x\n")
     after_code = commit("a.go")
     check(everything(run(before, after_code)), "D14 a large push whose first path is code runs everything")
+    # CUSTOMIZE (go-enclave): a gate's input, a quoted name, a commit already held.
+    prev = after_code
+    for path in ("docs/licence-allowlist", "docs/SPEC.md"):
+        sha = commit(path)
+        check(everything(run(prev, sha)), f"D15 a push that changes only {path} runs everything")
+        prev = sha
+    cafe = commit("docs/café.md")
+    check(docs(run(prev, cafe)), "D16 a push that changes only docs/café.md is a documentation push")
+    prev, cafe = cafe, commit("café.go")
+    check(everything(run(prev, cafe)), "D16 a push that changes only café.go runs everything")
+    r = run(a, b, held=True)
+    check(docs(r) and "fatal:" not in r[2], "D17 a previous commit the checkout holds is not fetched")
+    check(everything(run("1" * 40, b, held=True)), "D17 one it lacks and cannot fetch runs everything")
 for line in ("REF: ${{ github.ref }}", "BEFORE: ${{ github.event.before }}", "PUSH_SHA: ${{ github.sha }}"):
     check(line in HEAD_ENV, f"D13 the step reads {line}")
 
@@ -211,15 +258,35 @@ for name in ("SPEC and ROADMAP agree (roadmap.md §2a)", "Releasability (private
     m = re.search(r"^        if: (.*)$", steps[name], re.M)
     check(not m or "TOOLCHAIN_IMAGE" not in m.group(1), f"I7 the docs check runs: {name}")
 
+# CUSTOMIZE (go-enclave): the two docs checks need no Docker, and nothing is
+# published for documentation. A term is a whole `&&` part of the condition.
+def terms(c):
+    c = re.sub(r"\s+#.*$", "", c)
+    return [] if "||" in c else [x.strip() for x in re.sub(r"^\$\{\{|\}\}$", "", c).split("&&")]
+
+
+for name in ("Reap stale CI image builders", "Create the CI image builder", "Remove the CI image builder"):
+    m = re.search(r"^        if: (.*)$", steps[name], re.M)
+    check(bool(m) and "needs.preflight.outputs.docs_push != 'true'" in terms(m.group(1)), f"I10 Lint skips the builder step: {name}")
+pub = terms(cond("publish-images"))
+check("needs.preflight.outputs.docs_push != 'true'" in pub, "I11 publish-images skips")
+check(re.search(r"^    needs: preflight\b", jobs["publish-images"], re.M) is not None and "needs.preflight.result == 'success'" in pub
+      and not any(f in cond("publish-images") for f in ("always()", "cancelled()", "failure()")), "I12 publish-images runs only after a preflight that succeeded")
+
 # ---- P: one rule everywhere ----------------------------------------------------
 check(PATTERN == r"(\.md$|^docs/)", f"P1 the pinned pattern: {PATTERN}")
 for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
-    on = read(name).split("\non:\n")[1].split("\nconcurrency:")[0]
-    check(re.findall(r"paths-ignore: (.*)", on) == ["['**.md', 'docs/**']"], f"P2 {name} ignores the same paths, once")
-    push = re.search(r"^  push:\n((?:    .*\n)+)", on, re.M).group(1)
-    check("paths-ignore" in push and "branches: [main]" in push, f"P2 {name}: on its push only")
-# CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh.
-check(f"\n          DOCS_ONLY_PATTERN='{PATTERN}'\n" in read("release-on-push.yml"), "P3 release-on-push.yml has the same pattern")
+    # CUSTOMIZE (go-enclave): GitHub matches a path filter against at most 300
+    # changed files, so a filter could skip a push that has code in it.
+    push = re.search(r"^  push:\n((?:    .*\n)+)", read(name).split("\non:\n")[1], re.M).group(1)
+    check("branches: [main]" in push and not re.search(r"^ *[^#\n]*\bpaths", push, re.M), f"P2 {name}: its push to main has no path filter")
+for path in ("docs/licence-allowlist", "docs/SPEC.md"):
+    check(re.search(GATE_INPUT or "$^", path) is not None and os.path.isfile(os.path.join(os.path.dirname(HERE), path)), f"P4 {path} is a gate's input, and exists")
+# CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh. It
+# reads the marker step (M) of the CI run's preflight job, both by name.
+check(PREFLIGHT != "" and f"    name: {PREFLIGHT}\n" in jobs["preflight"], f"P3 release-on-push.yml reads the preflight job by its name in ci.yml: {PREFLIGHT!r}")
+check(MARKER != "" and sum(x.startswith(f"name: {MARKER}\n") for x in PREFLIGHT_STEPS) == 1, f"P3 release-on-push.yml reads the marker step by its name in ci.yml: {MARKER!r}")
+check("git diff" not in RELEASE, "P3 release-on-push.yml decides from no diff")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

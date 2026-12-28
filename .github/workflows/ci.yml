@@ -190,6 +190,11 @@ env:
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
+  # CUSTOMIZE: the files under docs/ that a gate reads as its input and the docs
+  # checks do not cover: `make licence-check` reads the licence list, and the
+  # changelog check in lint-gates reads SPEC.md's feature names. A push to main
+  # that changes one is not documentation only.
+  DOCS_GATE_INPUT_PATTERN: '^docs/(licence-allowlist|SPEC\.md)$'
   # v1.84.0 (Tenant Agent order, ruling 1894: pull requests held hosted slots
   # for diffs no code job reads): under the merge queue (CI_MERGE_QUEUE
   # `true`) a pull request runs the `code` jobs (image, template-harness, the
@@ -1107,7 +1112,7 @@ jobs:
           REF: ${{ github.ref }}                    # v1.87.0
           BEFORE: ${{ github.event.before }}        # v1.87.0
           PUSH_SHA: ${{ github.sha }}               # v1.87.0
-          READ_TOKEN: ${{ github.token }}           # v1.87.0: contents: read, for the one fetch below
+          READ_TOKEN: ${{ github.token }}           # v1.87.0: contents: read, for the fetch below
         run: |
           # v1.30: lint_gates is false only on a PR whose changed files all
           # miss LINT_GATES_PATTERN; any doubt runs the job. v1.41: a ci:full
@@ -1192,24 +1197,32 @@ jobs:
             fi
           fi
           # v1.87.0: docs_push is true only on a push to main whose whole diff
-          # from the previous main commit is documentation. The checkout holds
-          # one commit, so the previous one is fetched here; the token goes to
-          # git through the environment. No previous commit, a failed fetch, a
-          # failed or an empty diff leaves it false, and everything runs.
+          # from the previous main commit is documentation. CUSTOMIZE: the
+          # checkout normally holds the previous commit; one it does not hold is
+          # fetched, and the token goes to git through the environment. No
+          # previous commit, a failed fetch, a failed or an empty diff leaves it
+          # false, and everything runs.
           docs_push=false
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] &&
              [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && ! [[ "$BEFORE" =~ ^0+$ ]]; then
-            auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
-            echo "::add-mask::$auth"
-            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
-               GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-               timeout 120 git fetch -q --no-tags --depth=1 origin "$BEFORE" &&
-               files=$(git diff --name-only --no-renames "$BEFORE" "$PUSH_SHA") && [ -n "$files" ]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then   # CUSTOMIZE: fetch only a commit the checkout lacks
+              auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+              echo "::add-mask::$auth"
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
+                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                timeout 120 git fetch -q --no-tags --depth=1 origin "$BEFORE" || true   # CUSTOMIZE: the diff below fails without it
+            fi
+            # CUSTOMIZE: -z, because git quotes a name with non-ASCII characters
+            # and the pattern misses the quotes. tr reads the whole list, one
+            # name a line; a newline inside a name becomes `?`.
+            if files=$(set -o pipefail; git diff -z --name-only --no-renames "$BEFORE" "$PUSH_SHA" | tr '\n\0' '?\n') && [ -n "$files" ]; then
               # CUSTOMIZE: no pipe, whose early end pipefail reads as "no
-              # other path"; only grep's exit 1 says that every path matched.
-              other=0
+              # other path"; only grep's exit 1 says that every path matched,
+              # and that no path is a gate's input.
+              other=0 input=0
               grep -qvE "$DOCS_ONLY_PATTERN" <<< "$files" || other=$?
-              if [ "$other" = 1 ]; then
+              grep -qE "$DOCS_GATE_INPUT_PATTERN" <<< "$files" || input=$?   # CUSTOMIZE
+              if [ "$other" = 1 ] && [ "$input" = 1 ]; then   # CUSTOMIZE: input
                 docs_push=true docs_only=true lint_gates=false
                 printf '%s\n' "$files"
               fi
@@ -1287,6 +1300,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "tpm paths: $tpm"
           echo "tpm=$tpm" >> "$GITHUB_OUTPUT"
+
+      # CUSTOMIZE (go-enclave): release-on-push.yml reads this step's conclusion
+      # by its name: success is a documentation-only push, which gets no alpha
+      # tag, and skipped is any other. The diff step runs on a push the merge
+      # queue proved as well, so the answer does not depend on the proof.
+      - name: Documentation-only push
+        if: ${{ steps.guard.outputs.verdict != 'held' && steps.diff.outputs.docs_push == 'true' }}
+        run: echo "This push changes documentation only, so it gets no alpha tag."
 
       # v1.80: the merge queue runs
       # the heavy jobs only for what the pull request run did not test. A
@@ -2271,7 +2292,9 @@ jobs:
     runs-on: [self-hosted, linux, x64, release]
     # v1.77: on github.com toolchain-image.yml publishes to ghcr.io instead, so
     # this job runs on a Gitea forge only.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.server_url != 'https://github.com' }}
+    needs: preflight   # CUSTOMIZE: for docs_push; a preflight that failed or was skipped runs no publish
+    # CUSTOMIZE: not on a push that changes documentation only.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.preflight.outputs.docs_push != 'true' && github.server_url != 'https://github.com' }}
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a cold toolchain build's p95)
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # m2101: a repository variable; ci-standard.md §9 (ruling 217(4))
@@ -2414,7 +2437,7 @@ jobs:
       # timeout (the stack reaper's bound) before this job makes its own; the
       # host is shared, and other repositories' builders are never touched.
       - name: Reap stale CI image builders
-        if: runner.environment != 'github-hosted'
+        if: runner.environment != 'github-hosted' && needs.preflight.outputs.docs_push != 'true'   # CUSTOMIZE: the docs checks need no Docker
         run: sh scripts/devcontainer.sh builder-reap
 
       # Self-hosted only: this job's image builds run in its own buildx
@@ -2425,7 +2448,7 @@ jobs:
       # scripts/devcontainer.sh loads each result into the image store. The
       # job's last step removes it, whatever the result.
       - name: Create the CI image builder
-        if: runner.environment != 'github-hosted'
+        if: runner.environment != 'github-hosted' && needs.preflight.outputs.docs_push != 'true'   # CUSTOMIZE: the docs checks need no Docker
         env:
           CI_BUILDER: go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
         run: |
@@ -2833,7 +2856,7 @@ jobs:
       # the create step writes before builder-create runs, never a step
       # output, so a create that fails half way is still removed.
       - name: Remove the CI image builder
-        if: ${{ always() && env.BUILDX_BUILDER != '' }}
+        if: ${{ always() && env.BUILDX_BUILDER != '' && needs.preflight.outputs.docs_push != 'true' }}   # CUSTOMIZE: as the create step
         run: sh scripts/devcontainer.sh builder-rm "$BUILDX_BUILDER"
 
   # v1.21: every stage runs in the project's own devcontainer image and no

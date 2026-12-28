@@ -27,7 +27,7 @@ const (
 	// publishIf: publishJob, on its own self-hosted label, runs on a push to
 	// main only, never on a pull request, and (v1.77) on a Gitea forge only:
 	// on github.com toolchain-image.yml publishes to ghcr.io instead.
-	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.server_url != 'https://github.com' }}`
+	publishIf     = `${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.preflight.outputs.docs_push != 'true' && github.server_url != 'https://github.com' }}`
 	hostedRunsOn  = "ubuntu-latest"
 	hostedDefault = `"ubuntu-latest"`
 )

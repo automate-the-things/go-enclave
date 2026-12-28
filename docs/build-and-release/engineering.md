@@ -95,13 +95,15 @@ conclusion is `success` and its event is `push`. It checks out the run's
 1. If a `v*` tag already names the commit, it stops: a hand release tagged it.
 2. If the commit's `VERSION` names a release with no tag yet, it stops: the
    release pull request has merged and `make release-tag` is still due.
-3. If the commit's own diff from its first parent is documentation only
-   (every path is markdown or under `docs/`, `ci.yml`'s `DOCS_ONLY_PATTERN`),
-   it prints a notice and stops: the commit publishes no code. A commit with
-   no parent, or a diff that is empty or cannot be read, does not count as
-   documentation only. Only the head commit is read: when one push brings a
-   code commit and then a documentation commit, the next code push's tag
-   publishes the code.
+3. It reads every page of the job list of the `CI` run that started it, and in
+   the Preflight job the conclusion of the step `Documentation-only push`.
+   `ci.yml` runs that step only on a push whose whole diff is documentation
+   ([CI](#ci)), so `success` prints a notice and stops, and `skipped` goes on.
+   A push whose commit a merge queue run already proved is judged the same way:
+   code is tagged, documentation is not. A job list that cannot be read or that
+   lacks the job or the step, or any other conclusion, fails the run, and
+   nothing is tagged. The diff is that of the whole push, so a push that brings
+   a code commit and then a documentation commit counts as code.
 4. Otherwise it takes the highest `v*` tag
    (`git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname`), drops
    any pre-release suffix, adds one to PATCH and appends `-alpha`:
@@ -120,7 +122,7 @@ workflow has one concurrency group, `release-on-push`, and a running job is
 never cancelled, so two pushes are tagged one after the other and never take
 the same version. GitHub keeps one waiting run per group: a newer run replaces
 it, and the replaced run's commit gets no tag of its own. When the newer run
-is for a documentation-only commit, neither gets a tag until the next code push.
+stops at step 3, neither gets a tag until the next push that is tagged.
 
 On a dispatch, Verify reads the tag from `GITHUB_REF` as on a push. A tag
 `VERSION` names gets the full `make release-verify`; any other must be
@@ -700,9 +702,18 @@ A push to `main` whose whole diff from the previous `main` commit is
 documentation (the same pattern) runs only the docs checks: Preflight, and in
 Lint the SPEC and ROADMAP agreement and the releasability patterns. No image is
 built, every build, test, FIPS, TPM, OP-TEE and integration job skips, and CI
-Gate accepts those skips; `signatures.yml`, `codeql.yml` and
-`toolchain-image.yml` do not start. A previous commit that is missing or cannot
-be fetched, or an empty diff, runs everything.
+Gate accepts those skips. `publish-images` does not run, and neither do the steps of
+Lint that reap, create and remove an image builder: the docs checks need no
+Docker. `publish-images` also needs a Preflight that succeeded. `signatures.yml`, `codeql.yml` and
+`toolchain-image.yml` have no path filter and run on every push to `main`: GitHub
+matches a path filter against at most 300 changed files, so a large push with
+code could match one. Preflight reads the file names unquoted, so a name with
+non-ASCII characters counts like any other, and fetches the previous commit only
+when its checkout does not hold it. A previous commit that is missing or cannot
+be fetched, or an empty diff, runs everything. So does a change to a file under
+`docs/` that a gate reads as its input and the docs checks do not cover
+(`DOCS_GATE_INPUT_PATTERN`): `docs/licence-allowlist`, which `make licence-check`
+reads, and `docs/SPEC.md`, whose feature names the changelog check reads.
 
 **Runners.** Preflight picks the runner of every later job. On github.com the
 repository variable `CI_RUNNER_POOL` decides, and a repository administrator
@@ -827,15 +838,15 @@ pull request, and a run the schedule guard refused.
 | Workflow | Trigger | Runs |
 |---|---|---|
 | `ci.yml` | push to `main`, pull request to `main`, merge queue, weekly schedule, dispatch on `main` or `ci/deps-bump` | The three tiers and the CI Gate; the one CI schedule |
-| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main` that is not documentation only, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
+| `signatures.yml` | pull request to `main` (`pull_request_target`), push to `main`, merge queue | The commit signature gate: every commit of the pull request or queue entry is signed by a key the registry at its base names |
 | `code-review.yml` | pull request (`pull_request_target`) events and label changes, merge queue | The code review of a pull request that changes code. On github.com it needs no label: a label can ask for a round earlier or choose the model. On another forge the pull request must carry `code-review` and `task:ready`; the handbook's code-review template, named on its first line |
-| `codeql.yml` | push to `main` that is not documentation only, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
+| `codeql.yml` | push to `main`, merge queue, weekly schedule (Tuesday 04:17 UTC), dispatch; never a pull request | CodeQL analysis; a finding goes to the repository's code scanning alerts. Not in CI Gate and not a required check. The handbook's codeql template, named on its first line |
 | `code-review-claude.yml` | `workflow_dispatch` with a pull request number and its head commit | Claude reviews the pull request's head when the review route chooses Claude, or when Codex could not review it. The handbook's code-review-claude template |
 | `code-review-on-ci.yml` | `workflow_run` of `CI`, completed; github.com only | Once CI Gate is green on a pull request's head, re-runs that pull request's Code Review run that waited for it. API calls only: it checks out nothing and runs no repository code. The handbook's code-review-on-ci template |
 | `automerge.yml` | a label removed from a pull request (`pull_request_target`), a completed `CI` run | Restarts a pull request's CI run that Preflight held once the hold has cleared; it merges nothing |
 | `release.yml` | a `v*` tag; a `backends/*/v*` tag; `workflow_dispatch` on a tag (from `release-on-push.yml`) | The [release flow](#release-flow); for a backend module tag, `make consumer-check` of that module |
-| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push whose head commit is not documentation only, then `release.yml` on it |
-| `toolchain-image.yml` | push to `main` that is not documentation only, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
+| `release-on-push.yml` | `workflow_run` of `CI`, completed on `main` | [Publish on push](#publish-on-push): the next PATCH `-alpha` tag on a green push that changes more than documentation, then `release.yml` on it |
+| `toolchain-image.yml` | push to `main`, dispatch | Builds the toolchain image once per content hash (`make -s toolchain-image`), scans it, and publishes it to the repository's container registry for `ci.yml` to pull by digest. Not a required check |
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. On hosted runners, `amd-sev-snp-cloud-config` decides whether `amd-sev-snp-cloud` (`make integration-test-amd-sev-cloud`) runs: with neither `AMD_SEV_CLOUD_ACCOUNT` nor `AMD_SEV_CLOUD_COST_CEILING` set it is skipped with a notice, with one set the configuration job fails, and with both set it runs and fails until a provider is supported. A fork's pull request never runs it |
