@@ -1,6 +1,6 @@
 # Backend conformance — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Check that a backend you wrote honors the [backend seam](../backends/user.md)
@@ -11,7 +11,9 @@ and runs in your own test binary ([architecture](architecture.md)).
 
 - A backend type that implements `enclave.Backend` and a factory that returns a
   fresh one. The suite calls the factory many times in a run, because each check
-  makes its own backends, and never closes the backends it returns.
+  makes its own backends, and never closes the backends it returns. If yours
+  holds something to close, such as a device or a session, close it yourself
+  once the run is over, for example with `t.Cleanup` inside the factory.
 - Linux, for the residue sweep. Elsewhere the sweep cannot run; see
   [Skip the residue sweep](#skip-the-residue-sweep).
 - `go test -race`: the concurrency check is only complete under the race
@@ -94,6 +96,11 @@ implement:
   made by importing random material with the options you give. Not both.
   Material from `New` should be random too: the residue sweep cannot tell one
   repeated byte, such as a zeroed region, from the rest of the process.
+  The suite ends each handle `New` returns, with `Destroy` or your backend's
+  `Sweep`, so do not destroy it yourself. When `New` returns an error, the suite
+  drops any handle returned with it: destroy what `New` made before you return
+  the error. A check cut short by a panic, a timeout or an ended context can
+  leave its handle live.
 
 `ExampleTestBackend` in [`backendtest/example_test.go`](../../backendtest/example_test.go)
 is a complete run you can copy: it certifies the shipped locked-memory backend
@@ -188,7 +195,7 @@ config that claims what the suite cannot exercise, and inside a
 | `ErrUncheckedCapability` | The suite cannot exercise a capability you declared: an unknown one, `CapabilityFreeze` without `CapabilityBytes`, `CapabilityImport` with no imported case, a signing key that is not ECDSA, RSA or Ed25519, a decryption key that is not RSA, a derived key it cannot compare, an imported `AEAD` handle without `CapabilityBytes` that is not an AES-256-GCM key with a 12-byte nonce, or an `Attester` without `VerifyEvidence`. `Reason` says which; add what it names or stop claiming the capability. |
 | `ErrNotMeasured` | The residue sweep could not run, or the material is under 16 bytes or one repeated byte. Fix the host, give the case random material, or set `SkipResidueSweep` with a reason. |
 | `ErrAborted` | The context ended first. Give the run a longer deadline; findings reported with it are real. |
-| `*PropertyError` | The backend broke the seam. `Property` names the check and `Detail` says what was observed; the list is in [engineering.md](engineering.md#what-it-checks). |
+| `*PropertyError` | The backend broke the seam. `Property` names the check and `Detail` says what was observed; the list is in [engineering.md](engineering.md#what-it-checks). For `residue` it can also mean the sweep did not run because the backend or handle could not be made, or `WithBytes` failed or lent a view whose length is not `Size()`: return a view of exactly `Size()` bytes. If `Detail` names the locked import source, raise `RLIMIT_MEMLOCK`. |
 
 ## Test the suite itself
 
