@@ -55,8 +55,9 @@ const (
 // errDevice is the generic failure a fake device reports.
 var errDevice = errors.New("fake device: call failed")
 
-// errCallerNonceRefused wraps the error cipher.NewGCM returns when a
-// shapeCallerNonceAEAD key cannot be built.
+// errCallerNonceRefused is in the error Import returns when a
+// shapeCallerNonceAEAD key cannot be built, beside the one cipher.NewGCM
+// returned.
 var errCallerNonceRefused = errors.New("fake device: AES-GCM with a caller-chosen nonce refused")
 
 // importCall records one Import.
@@ -76,7 +77,8 @@ type deviceFaults struct {
 }
 
 // deviceBackend is an Importer whose key handles implement AEAD and whose
-// material handles implement ByteAccess.
+// material handles implement ByteAccess, unless setShapes selects shapeOpaque
+// or shapeNil.
 type deviceBackend struct {
 	name string
 
@@ -185,8 +187,8 @@ func (b *deviceBackend) newHandle(spec enclave.ImportSpec, material []byte, keys
 // fipsOnly reports whether the process runs with GODEBUG=fips140=only.
 func fipsOnly() bool { return fips140.Enforced() }
 
-// setHook installs fn, called with the 1-based number of each Import before it
-// does anything; a non-nil result fails that Import.
+// setHook installs fn, called by each Import whose options are valid, with its
+// 1-based number, before it makes a handle; a non-nil result fails that Import.
 func (b *deviceBackend) setHook(fn func(call int, spec enclave.ImportSpec) error) {
 	b.mu.Lock()
 	b.hook = fn
@@ -221,7 +223,7 @@ func (b *deviceBackend) currentFaults() deviceFaults {
 	return b.faults
 }
 
-// imports returns the Imports so far, in order.
+// imports returns the Imports so far whose options were valid, in order.
 func (b *deviceBackend) imports() []importCall {
 	b.mu.Lock()
 	defer b.mu.Unlock()
