@@ -11,6 +11,7 @@ package buildgates
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ import (
 const (
 	releaseOnPushFile = ".github/workflows/release-on-push.yml"
 	releaseOnPushStep = "Tag head_sha and dispatch the release"
-	docsOnlyNotice    = "changes documentation only"
+	skippedNotice     = "skipped its job 'Unit tests [runtimesecret]'"
 )
 
 // releaseOnPushScript returns the shell script of release-on-push.yml's tag step.
@@ -52,80 +53,98 @@ func writeScratch(t *testing.T, dir, name, text string, mode os.FileMode) {
 	}
 }
 
-// TestReleaseOnPushTagsNoDocsOnlyCommit runs the tag step in a scratch
-// repository, with a gh that records its arguments, and reads which commits it
-// tags. Only a commit whose own diff is all documentation is left untagged;
-// where that diff is empty or cannot be read, the commit is tagged.
-func TestReleaseOnPushTagsNoDocsOnlyCommit(t *testing.T) {
+// fakeGH records its arguments in $GH_CALLS. For the job list it prints
+// $GH_JOBS/1, and $GH_JOBS/2 as well when it is asked for every page; it fails
+// when there is no first page, as gh does on a reply that is not 200.
+const fakeGH = `#!/bin/sh
+case "$*" in
+*"repos/example/repo/actions/runs/42/jobs"*)
+	cat "$GH_JOBS/1" || exit 1
+	case "$*" in *--paginate*) if [ -e "$GH_JOBS/2" ]; then cat "$GH_JOBS/2"; fi ;; esac
+	exit 0 ;;
+esac
+echo "$*" >> "$GH_CALLS"
+`
+
+// TestReleaseOnPushReadsTheRunsJobs runs the tag step in a scratch repository,
+// with a gh that serves a job list and records every other call. The push is
+// tagged only when the CI run's unit test job succeeded, whatever its head
+// commit changes.
+func TestReleaseOnPushReadsTheRunsJobs(t *testing.T) {
 	requireTool(t, "bash")
+	requireTool(t, "jq")
 	script := releaseOnPushScript(t)
+
+	page := func(conclusion string) string {
+		return `{"total_count":101,"jobs":[{"name":"CI Gate","conclusion":"success"},` +
+			`{"name":"Unit tests [runtimesecret]","conclusion":"` + conclusion + `"}]}`
+	}
+	const other = `{"total_count":101,"jobs":[{"name":"Unit tests","conclusion":"success"}]}`
+	code := func(t *testing.T, dir string) { writeScratch(t, dir, "main.go", "package main // changed\n", 0o600) }
+	docs := func(t *testing.T, dir string) { writeScratch(t, dir, "docs/a.md", "x", 0o600) }
+	empty := func(*testing.T, string) {}
 
 	for _, tc := range []struct {
 		name string
-		// change edits the tree of the commit under test; nil commits the
-		// base tree again with no parent.
-		change  func(t *testing.T, dir string)
-		wantTag bool
+		// commits are the commits of the push, each an edit of the tree.
+		commits []func(t *testing.T, dir string)
+		// pages are the pages of the job list; none is a list that cannot be read.
+		pages []string
+		// want is "tag", "notice" or the text of the error.
+		want string
 	}{
-		{name: "docs only", change: func(t *testing.T, dir string) {
-			writeScratch(t, dir, "docs/a.png", "x", 0o600)
-			writeScratch(t, dir, "sub/NOTES.md", "x", 0o600)
-		}},
-		{name: "code", wantTag: true, change: func(t *testing.T, dir string) {
-			writeScratch(t, dir, "main.go", "package main // changed\n", 0o600)
-		}},
-		{name: "docs and code", wantTag: true, change: func(t *testing.T, dir string) {
-			writeScratch(t, dir, "docs/a.md", "x", 0o600)
-			writeScratch(t, dir, "main.go", "package main // changed\n", 0o600)
-		}},
-		{name: "code moved into docs", wantTag: true, change: func(t *testing.T, dir string) {
-			writeScratch(t, dir, "docs/a.md", "x", 0o600)
-			gitIn(t, dir, "mv", "main.go", "docs/main.go")
-		}},
-		{name: "empty diff", wantTag: true, change: func(*testing.T, string) {}},
-		{name: "no parent", wantTag: true},
+		{"code", []func(*testing.T, string){code}, []string{page("success")}, "tag"},
+		{"code then docs", []func(*testing.T, string){code, docs}, []string{page("success")}, "tag"},
+		{"docs then an empty commit", []func(*testing.T, string){docs, empty}, []string{page("skipped")}, "notice"},
+		{"the job is on the second page", []func(*testing.T, string){code}, []string{other, page("success")}, "tag"},
+		{"the jobs cannot be read", []func(*testing.T, string){code}, nil, "could not read the jobs of CI run 42"},
+		{"the reply is no job list", []func(*testing.T, string){code}, []string{`{"message":"x"}`}, "the job list of CI run 42 is not one"},
+		{"the job is not in the list", []func(*testing.T, string){code}, []string{other}, "lists no job"},
+		{"the job did not succeed", []func(*testing.T, string){code}, []string{page("cancelled")}, "ended 'cancelled', not success"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, bin := t.TempDir(), t.TempDir()
+			dir, bin, jobs := t.TempDir(), t.TempDir(), t.TempDir()
 			calls := filepath.Join(bin, "calls")
-			writeScratch(t, bin, "gh", "#!/bin/sh\necho \"$*\" >> \"$GH_CALLS\"\n", 0o700)
+			writeScratch(t, bin, "gh", fakeGH, 0o700)
+			for i, p := range tc.pages {
+				writeScratch(t, jobs, strconv.Itoa(i+1), p, 0o600)
+			}
 			gitIn(t, dir, "init", "-q", "-b", "main")
 			writeScratch(t, dir, "VERSION", "0.13.0-alpha\n", 0o600)
 			writeScratch(t, dir, "main.go", "package main\n", 0o600)
 			gitIn(t, dir, "add", "-A")
 			gitIn(t, dir, "commit", "-q", "-m", "base")
 			gitIn(t, dir, "tag", "v0.13.0-alpha")
-			if tc.change == nil {
-				gitIn(t, dir, "checkout", "-q", "--orphan", "root")
-			} else {
-				tc.change(t, dir)
+			for _, change := range tc.commits {
+				change(t, dir)
 				gitIn(t, dir, "add", "-A")
+				gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "change")
 			}
-			gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "head")
 			head := gitIn(t, dir, "rev-parse", "HEAD")
 			gitIn(t, dir, "update-ref", "refs/remotes/origin/main", head)
 
 			out, failed := runStepScript(t, script, dir, layerEnv(os.Environ(), map[string]string{
-				"HEAD_SHA": head, "GH_REPO": "example/repo", "GH_CALLS": calls,
+				"HEAD_SHA": head, "RUN_ID": "42", "GH_REPO": "example/repo", "GH_CALLS": calls, "GH_JOBS": jobs,
 				"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 			}))
-			if failed {
-				t.Fatalf("the tag step failed:\n%s", out)
-			}
 			got, err := os.ReadFile(calls)
 			if err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
+			wantTag, wantNotice := tc.want == "tag", tc.want == "notice"
+			if wantFail := !wantTag && !wantNotice; failed != wantFail || wantFail && !strings.Contains(out, tc.want) {
+				t.Errorf("the tag step failed: %v, want %v (%s); output:\n%s", failed, wantFail, tc.want, out)
+			}
 			tagged := strings.Contains(string(got), "ref=refs/tags/v0.13.1-alpha -f sha="+head)
 			dispatched := strings.Contains(string(got), "workflow run release.yml --ref v0.13.1-alpha")
-			if tagged != tc.wantTag || dispatched != tc.wantTag {
-				t.Errorf("tagged %v, dispatched %v, want both %v; output:\n%s", tagged, dispatched, tc.wantTag, out)
+			if tagged != wantTag || dispatched != wantTag {
+				t.Errorf("tagged %v, dispatched %v, want both %v; output:\n%s", tagged, dispatched, wantTag, out)
 			}
-			if !tc.wantTag && len(got) != 0 {
-				t.Errorf("gh was called for a commit that gets no tag:\n%s", got)
+			if !wantTag && len(got) != 0 {
+				t.Errorf("gh wrote for a push that gets no tag:\n%s", got)
 			}
-			if said := strings.Contains(out, "::notice::"+head+" "+docsOnlyNotice); said == tc.wantTag {
-				t.Errorf("the documentation-only notice printed: %v, want %v; output:\n%s", said, !tc.wantTag, out)
+			if said := strings.Contains(out, "::notice::CI run 42 "+skippedNotice); said != wantNotice {
+				t.Errorf("the notice printed: %v, want %v; output:\n%s", said, wantNotice, out)
 			}
 		})
 	}

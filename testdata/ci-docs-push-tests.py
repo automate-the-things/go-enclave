@@ -119,6 +119,7 @@ with tempfile.TemporaryDirectory() as root:
     check(everything(run(b, e)), "D4 a push whose last commit is docs and an earlier one is code runs everything")
     check(everything(run(f, g)), "D5 a code file moved into docs/ is a code change (--no-renames)")
     check(everything(run(e, f)), "D6 an empty diff runs everything")
+    check(docs(run(d, f)), "D18 a docs commit followed by an empty commit is a documentation push")
     check(everything(run("0" * 40, b)), "D7 no previous commit runs everything")
     check(everything(run("", b)), "D8 an empty event.before runs everything")
     check(everything(run("1" * 40, b)), "D9 a previous commit that cannot be fetched runs everything")
@@ -150,7 +151,8 @@ with tempfile.TemporaryDirectory() as root:
     check(docs(run(prev, cafe)), "D16 a push that changes only docs/café.md is a documentation push")
     prev, cafe = cafe, commit("café.go")
     check(everything(run(prev, cafe)), "D16 a push that changes only café.go runs everything")
-    check(docs(run(a, b, held=True)), "D17 a previous commit the checkout holds is not fetched")
+    r = run(a, b, held=True)
+    check(docs(r) and "fatal:" not in r[2], "D17 a previous commit the checkout holds is not fetched")
     check(everything(run("1" * 40, b, held=True)), "D17 one it lacks and cannot fetch runs everything")
 for line in ("REF: ${{ github.ref }}", "BEFORE: ${{ github.event.before }}", "PUSH_SHA: ${{ github.sha }}"):
     check(line in HEAD_ENV, f"D13 the step reads {line}")
@@ -253,8 +255,11 @@ for name in ("signatures.yml", "codeql.yml", "toolchain-image.yml"):
     check("branches: [main]" in push and not re.search(r"^ *[^#\n]*\bpaths", push, re.M), f"P2 {name}: its push to main has no path filter")
 for path in ("docs/licence-allowlist", "docs/SPEC.md"):
     check(re.search(GATE_INPUT or "$^", path) is not None and os.path.isfile(os.path.join(os.path.dirname(HERE), path)), f"P4 {path} is a gate's input, and exists")
-# CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh.
-check(f"\n          DOCS_ONLY_PATTERN='{PATTERN}'\n" in read("release-on-push.yml"), "P3 release-on-push.yml has the same pattern")
+# CUSTOMIZE (go-enclave): release-on-push.yml tags here, not release-publish.sh. It
+# reads the CI run's unit test job by name, and a docs-only push skips that job.
+unit = re.search(r"^          UNIT_JOB='(.*)'$", read("release-on-push.yml"), re.M)
+check(unit is not None and f"    name: {unit.group(1)}\n" in jobs["runtimesecret"], "P3 release-on-push.yml reads the unit test job by its name in ci.yml")
+check("git diff" not in read("release-on-push.yml"), "P3 release-on-push.yml decides from no diff")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
