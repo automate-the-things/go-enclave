@@ -85,14 +85,15 @@ func checkCaseResidue(r *report, property string, cfg Config, hc HandleCase, who
 	if !ok {
 		return
 	}
-	if h.Size() < residueNeedleMin {
+	size := h.Size()
+	if size < residueNeedleMin {
 		r.unmeasured(property, "%s: residue sweep not run: the material is %d bytes, under the %d a sweep can tell from chance",
-			who, h.Size(), residueNeedleMin)
+			who, size, residueNeedleMin)
 		return
 	}
 
 	// The needle is a locked copy: a heap copy would be found by the sweep.
-	needle, err := enclave.NewMemorySized(h.Size())
+	needle, err := enclave.NewMemorySized(size)
 	if err != nil {
 		r.unmeasured(property, "%s: residue sweep not run: locked memory is unavailable (%v)", who, err)
 		return
@@ -100,18 +101,26 @@ func checkCaseResidue(r *report, property string, cfg Config, hc HandleCase, who
 	defer release(r, "needle", needle)
 	var home uintptr
 	uniform := false
+	viewLen := size
 	if err := needle.WithBytes(func(n []byte) error {
 		var aerr error
 		if home, aerr = memscan.Addr(n); aerr != nil {
 			return aerr
 		}
 		return ba.WithBytes(func(m []byte) error {
+			if viewLen = len(m); viewLen != size {
+				return nil
+			}
 			copyByByte(n, m)
 			uniform = isUniform(n)
 			return nil
 		})
 	}); err != nil {
 		r.fail(property, "%s: copying the material into the needle: %v", who, err)
+		return
+	}
+	if viewLen != size {
+		r.fail(property, "%s: residue sweep not run: WithBytes lent a view of %d bytes, but Size is %d", who, viewLen, size)
 		return
 	}
 	// One repeated byte, such as a fresh zeroed region, is everywhere in a
