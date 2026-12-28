@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -577,6 +582,101 @@ func TestScriptsConsumerCheck_TheWorkingTreeServesAWorkingConsumer(t *testing.T)
 	}
 	if len(left) != 0 {
 		t.Fatalf("the scratch consumer was not removed: %v", left)
+	}
+}
+
+// publicPackages lists the import paths of the root module's public packages:
+// the directories of its tracked non-test Go files whose package is not main,
+// outside the nested modules and the directories that publish nothing.
+func publicPackages(t *testing.T, root string) []string {
+	t.Helper()
+	files, err := trackedFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nested []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "/go.mod") {
+			nested = append(nested, strings.TrimSuffix(f, "go.mod"))
+		}
+	}
+	unpublished := []string{"internal", "testdata", "test", "scripts", "docs", "build"}
+	var pkgs []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		dirs := strings.Split(path.Dir(f), "/")
+		if slices.Contains(unpublished, dirs[0]) || slices.Contains(dirs, "internal") || slices.Contains(dirs, "testdata") {
+			continue
+		}
+		if slices.ContainsFunc(nested, func(n string) bool { return strings.HasPrefix(f, n) }) {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(f)), nil, parser.PackageClauseOnly)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted in the working tree, not yet in the index
+		}
+		if err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		if file.Name.Name != "main" {
+			pkgs = append(pkgs, path.Join(modulePath, path.Dir(f)))
+		}
+	}
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs)
+}
+
+// TestScriptsConsumerCheck_ProgramUsesEverySDKPackage keeps the consumer
+// program importing every public package of the root module and running both
+// conformance suites. A new public package is added to want on purpose, and to
+// the program with it.
+func TestScriptsConsumerCheck_ProgramUsesEverySDKPackage(t *testing.T) {
+	root := repoRoot(t)
+	want := []string{modulePath, modulePath + "/backendtest", modulePath + "/providertest"}
+	if got := publicPackages(t, root); !slices.Equal(got, want) {
+		t.Fatalf("the root module's public packages are %q, want %q; add a new one here and to scripts/testdata/consumer/main.go", got, want)
+	}
+
+	prog, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "scripts", "testdata", "consumer", "main.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse the consumer program: %v", err)
+	}
+	imported := map[string]string{} // the name the program uses, by import path
+	for _, spec := range prog.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatalf("import %s: %v", spec.Path.Value, err)
+		}
+		imported[p] = path.Base(p)
+		if spec.Name != nil {
+			imported[p] = spec.Name.Name
+		}
+	}
+	for _, p := range want {
+		if name, ok := imported[p]; !ok || name == "_" {
+			t.Errorf("the consumer program does not use %s", p)
+		}
+	}
+	called := map[string]bool{}
+	ast.Inspect(prog, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok {
+					called[x.Name+"."+sel.Sel.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	for _, suite := range []struct{ pkg, fn string }{
+		{modulePath + "/backendtest", "TestBackend"},
+		{modulePath + "/providertest", "TestProvider"},
+	} {
+		if !called[imported[suite.pkg]+"."+suite.fn] {
+			t.Errorf("the consumer program does not call %s.%s", suite.pkg, suite.fn)
+		}
 	}
 }
 
@@ -2844,7 +2944,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
-	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
+	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/cloud-config.sh>\n<scripts/amd-sev-snp/cloud-run.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
 		t.Fatalf("lint-scripts (ok=%v) passed shellcheck:\n%s\noutput:\n%s", ok, logged, out)
 	}
 

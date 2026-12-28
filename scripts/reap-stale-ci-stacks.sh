@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# reap-stale-ci-stacks.sh <prefix> [min-age-seconds]: remove this repo's stale CI stacks, containers and unleased images on the runner host; REAP_DRY_RUN=1 only prints.
+# reap-stale-ci-stacks.sh <prefix> [min-age-seconds]: remove this repo's stale CI stacks, containers and unused <prefix>it images on the runner host; REAP_DRY_RUN=1 only prints.
 set -u
 # Every script shares scripts/lib.sh.
 # shellcheck source=lib.sh
@@ -54,7 +54,8 @@ run() {
   if [ "${REAP_DRY_RUN:-0}" = 1 ]; then echo "dry   $*"; else timeout -k 5 "$cmd_timeout" "$@" >/dev/null; fi
 }
 
-# stale <container>: 0 when the container is stale (as above), 1 otherwise.
+# stale <container>: 0 when the container stopped, or was created and never
+# started, at least min-age-seconds ago; 1 otherwise.
 stale() {
   local out state finished created t
   if ! out=$(dk inspect -f '{{.State.Status}} {{.State.FinishedAt}} {{.Created}}' "$1" 2>/dev/null); then
@@ -71,8 +72,9 @@ stale() {
   [ $((now - t)) -ge "$min_age" ]
 }
 
-# image_lock: take the daemon's image lock (v5, above), waiting up to
-# REAP_LOCK_WAIT seconds; 1 when it is not taken. image_unlock drops it.
+# image_lock: take the daemon's image lock, the container <prefix>image-lock, in
+# up to REAP_LOCK_WAIT tries a second or more apart and within REAP_BUDGET; 1
+# when it is not taken. A lock 600 s old is removed as stale. image_unlock drops it.
 lock="${prefix}image-lock"
 lock_id=
 image_lock() {
@@ -140,7 +142,7 @@ while read -r id name project; do
 done < <(dk ps -a --filter "name=^$prefix" \
   --format '{{.ID}} {{.Names}} {{.Label "com.docker.compose.project"}}')
 
-# Content-addressed integration images (v2, above), under the image lock (v5).
+# Content-addressed integration images, under the image lock (a dry run takes none).
 images=0
 refs=
 if [ "${REAP_DRY_RUN:-0}" = 1 ] || image_lock; then

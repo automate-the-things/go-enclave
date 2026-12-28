@@ -11,8 +11,8 @@ import (
 	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
-// errFake is the error the fakes' factories fail with.
-var errFake = errors.New("fake: factory failure")
+// errFake is the fakes' general failure, one no contract documents.
+var errFake = errors.New("fake: planted failure")
 
 // TestBackendConformance_Fake pins that the fake every broken fake is built
 // from passes, so each finding below is its fault's alone.
@@ -123,14 +123,16 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 			{Property: "concurrent use", Detail: "after a Destroy racing concurrent operations returned nil, Size is"},
 		}, cfg: fakeConfig(faults{racingDestroyKeepsWorking: true})},
 		{name: "Size racing Destroy is neither live nor destroyed", property: "concurrent use", detail: "neither the live size", cfg: fakeConfig(faults{sizeRacesDestroy: true})},
-		{name: "Freeze racing Destroy fails", property: "concurrent use", detail: "concurrent operation returned fake: factory failure", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
+		{name: "Freeze racing Destroy fails", property: "concurrent use", detail: "concurrent operation returned fake: planted failure", cfg: fakeConfig(faults{freezeRacesDestroy: true})},
 		{name: "handle of another backend", property: "handle lifecycle", detail: "not the backend under test", cfg: fakeConfig(faults{foreignBackend: true})},
 		{name: "byte access lies", property: "ByteAccess", detail: "WithBytes view does not hold the imported material", also: []PropertyError{
 			{Property: "ByteAccess", Detail: "EqualTo(altered material)"},
 			{Property: "ByteAccess", Detail: "EqualTo(wrong length)"},
 			{Property: "concurrent use", Detail: "saw bytes other than the handle's material"},
 		}, cfg: fakeConfig(faults{byteAccessLies: true})},
-		{name: "view length is not Size", property: "ByteAccess", detail: "WithBytes view length is", cfg: fakeConfig(faults{sizeLies: true})},
+		{name: "view length is not Size", property: "ByteAccess", detail: "WithBytes view length is", also: []PropertyError{
+			{Property: "handle lifecycle", Detail: "want imported material size"},
+		}, cfg: fakeConfig(faults{sizeLies: true})},
 		{name: "WithBytes drops fn's error", property: "ByteAccess", detail: "it returns fn's error", cfg: fakeConfig(faults{withBytesDropsErr: true})},
 		{name: "Freeze is a no-op", property: "Freezer", detail: "still writable after Freeze returned nil", cfg: fakeConfig(faults{freezeNoop: true})},
 		{name: "Freeze refuses", property: "Freezer", detail: "Freeze of a fresh live handle returned", cfg: fakeConfig(faults{freezeRefuses: true})},
@@ -220,7 +222,7 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		}, cfg: fakeConfig(faults{neverAlive: true})},
 		{name: "Size is always 0", property: "handle lifecycle", detail: "new handle size is 0", cfg: fakeConfig(faults{sizeZero: true})},
 		{name: "Destroy is always refused", property: "handle lifecycle", detail: "on each of", cfg: fakeConfig(faults{destroyAlwaysRefused: true})},
-		{name: "Destroy fails and leaves live", property: "handle lifecycle", detail: "returned fake: factory failure and left the handle alive", cfg: fakeConfig(faults{destroyFails: true})},
+		{name: "Destroy fails and leaves live", property: "handle lifecycle", detail: "returned fake: planted failure and left the handle alive", cfg: fakeConfig(faults{destroyFails: true})},
 		{name: "Derive returns nil and nil", property: "Deriver", detail: "Derive returned a nil handle and a nil error", cfg: fakeConfig(faults{deriveNil: true})},
 		{name: "Open ignores dst", property: "AEAD", detail: "Open round trip appended to dst", cfg: fakeConfig(faults{aeadOpenIgnoresDst: true})},
 		{name: "Attest refuses the longest nonce", property: "Attester", detail: "Attest refused a 64-byte nonce", cfg: fakeConfig(faults{attestRefusesMax: true})},
@@ -228,13 +230,13 @@ func TestBackendConformance_BrokenFakesFail(t *testing.T) {
 		{name: "Sweep alters borrowed material", property: "Sweeper", detail: "the material changed while the borrow was open", cfg: fakeConfig(faults{sweepAltersHeld: true})},
 		{name: "Probe fails under a nil context", property: "Prober", detail: "Probe(nil) =", cfg: fakeConfig(faults{probeNilFails: true})},
 		{name: "Probe fails under concurrent use", property: "Prober", detail: "a concurrent Probe", cfg: fakeConfig(faults{probeConcurrentFails: true})},
-		{name: "Config.New fails", property: "backend identity", detail: "Config.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "Config.New fails", property: "backend identity", detail: "Config.New: fake: planted failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return nil, errFake }
 		})},
 		{name: "Config.New returns a typed nil", property: "backend identity", detail: "Config.New returned a nil backend", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.New = func() (enclave.Backend, error) { return (*fakeBackend)(nil), nil }
 		})},
-		{name: "case New fails", property: "handle lifecycle", detail: "signer.New: fake: factory failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
+		{name: "case New fails", property: "handle lifecycle", detail: "signer.New: fake: planted failure", cfg: edit(fakeConfig(faults{}), func(c *Config) {
 			c.Handles[2].New = func(context.Context, enclave.Backend) (enclave.Handle, error) { return nil, errFake }
 		})},
 		{name: "case New returns a typed nil", property: "handle lifecycle", detail: "signer.New returned a nil handle", cfg: edit(fakeConfig(faults{}), func(c *Config) {
@@ -475,6 +477,46 @@ func TestBackendConformance_UniformMaterialUnmeasured(t *testing.T) {
 				t.Errorf("zeroed material failed a property: %v", pe)
 			}
 		}
+	}
+}
+
+// TestBackendConformance_NameRuleIsTheRootPackages holds validBackendName, a
+// copy, to the root package's rule, which NewImportSpec applies to the
+// algorithm name of a key purpose.
+func TestBackendConformance_NameRuleIsTheRootPackages(t *testing.T) {
+	tests := []struct {
+		name, in string
+		want     bool
+	}{
+		{name: "empty", in: ""},
+		{name: "one letter", in: "a", want: true},
+		{name: "one digit", in: "7", want: true},
+		{name: "inner separators", in: "aes-256.gcm", want: true},
+		{name: "64 bytes", in: strings.Repeat("a", 64), want: true},
+		{name: "65 bytes", in: strings.Repeat("a", 65)},
+		{name: "leading dash", in: "-a"},
+		{name: "leading dot", in: ".a"},
+		{name: "trailing dash", in: "a-"},
+		{name: "trailing dot", in: "a."},
+		{name: "separator alone", in: "-"},
+		{name: "upper case", in: "aBc"},
+		{name: "underscore", in: "a_b"},
+		{name: "non-ASCII byte", in: "a\xffb"},
+		{name: "non-ASCII letter", in: "a\u00e9b"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := enclave.NewImportSpec(enclave.WithPurpose(enclave.PurposeDataKey), enclave.WithAlgorithm(enclave.Algorithm(tc.in)))
+			if err != nil && !errors.Is(err, enclave.ErrInvalidImport) {
+				t.Fatalf("NewImportSpec(%q) = %v, want nil or ErrInvalidImport", tc.in, err)
+			}
+			if root := err == nil; root != tc.want {
+				t.Errorf("the root package accepts %q: %v, want %v", tc.in, root, tc.want)
+			}
+			if got := validBackendName(tc.in); got != tc.want {
+				t.Errorf("validBackendName(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
 	}
 }
 

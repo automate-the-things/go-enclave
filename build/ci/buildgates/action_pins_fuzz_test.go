@@ -18,6 +18,11 @@ func FuzzExtractRefs(f *testing.F) {
 		f.Add(sp.render(pinned))
 		f.Add(sp.render(mutable))
 	}
+	const twoDocs = "---\nsteps:\n  - uses: " + pinned + " # v6\n---\nsteps:\n  - uses: " + mutable + "\n"
+	// A ref that is not returned is unchecked too: the second document counts.
+	if refs, err := extractRefs("fixture.yml", []byte(twoDocs)); err != nil || len(refs) != 2 {
+		f.Fatalf("two documents with one ref each: got %d ref(s), err %v, want 2", len(refs), err)
+	}
 	for _, seed := range []string{
 		"steps:\n  - uses: *nosuch # v6\n",
 		"steps:\n  - uses: [a, b] # v6\n",
@@ -28,7 +33,7 @@ func FuzzExtractRefs(f *testing.F) {
 		"steps:\n  - uses: docker://alpine:latest # v1\n",
 		"steps:\n  - uses: \"\" # v6\n",
 		"a: &a *a\nsteps:\n  - uses: *a # v6\n",
-		"---\nsteps:\n  - uses: " + pinned + " # v6\n---\nsteps:\n  - uses: " + mutable + "\n",
+		twoDocs,
 		"",
 	} {
 		f.Add(seed)
@@ -122,8 +127,12 @@ func TestResolveRefAliasDepthBound(t *testing.T) {
 	})
 	t.Run("self cycle fails", func(t *testing.T) {
 		anchors := map[string]ast.Node{"a": aliasTo("a")}
-		if _, err := resolveRef(aliasTo("a"), anchors, 0); err == nil {
+		_, err := resolveRef(aliasTo("a"), anchors, 0)
+		if err == nil {
 			t.Fatal("a self-referencing alias resolved; want the depth error")
+		}
+		if !strings.Contains(err.Error(), "alias chain deeper than") {
+			t.Errorf("failed for the wrong reason: %v", err)
 		}
 	})
 }

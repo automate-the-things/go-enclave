@@ -23,8 +23,8 @@ func squash(v any) string {
 	return strings.Join(strings.Fields(fmt.Sprint(v)), " ")
 }
 
-// failsOnCancel reports whether a step runs only in a canceled run and
-// fails there.
+// failsOnCancel reports whether a step's `if:` names cancelFunc without a `!`,
+// its script holds `exit 1` and it sets no continue-on-error.
 func failsOnCancel(step map[string]any) bool {
 	cond := squash(step["if"])
 	if !strings.Contains(strings.ReplaceAll(cond, "!"+cancelFunc, ""), cancelFunc) {

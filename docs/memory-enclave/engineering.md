@@ -186,8 +186,9 @@ Linux is the only platform whose tests run. The BSDs (freebsd, openbsd, netbsd,
 dragonfly) and Windows are **build-only**: `make cross-build` compiles and vets
 them and links their test binaries, and nothing executes, so their rows above describe what the code does,
 not behavior a test has observed. darwin, iOS, illumos, Solaris, AIX and Android are likewise
-compiled, not run (iOS is not in the matrix; it builds through the darwin
-files). Runtime testing on the BSDs and Windows is not planned; those
+compiled, not run. iOS builds through the darwin files: `make cross-build`
+builds and vets the root module for `ios/arm64` but links no test binary,
+because Go links iOS binaries externally, which needs Apple's toolchain. Runtime testing on the BSDs and Windows is not planned; those
 platforms stay build-only.
 
 **Why `MADV_DONTFORK`, not `MADV_WIPEONFORK`.** Both keep the material out of a
@@ -237,7 +238,9 @@ the limit is 0/0. So
 `mapping.go` owns every step's order and failure policy and the release path
 has a single unmap. `VirtualUnlock` refuses pages that are not locked (unlike
 `munlock`), so release never repeats a successful unlock; a refused one is retried. An unsupported GOOS
-(js, wasip1, plan9) fails to compile with an error naming the reason.
+(js, wasip1, plan9) fails to compile with an error naming the reason;
+`make cross-build` checks that each of the three fails with
+`undefined: go_enclave_does_not_support_this_GOOS` and no other compiler error.
 
 **One implementation per concern per GOOS.** The platform layer is five
 concerns, each a set of files named `<concern>_<platform>.go`. A build compiles
@@ -343,8 +346,13 @@ None. Enclaves live and die with the process.
   shutdown ledger must return to their starting values.
 - **Cross-compilation** of the `CROSS_TARGETS` matrix in the Makefile
   (`make cross-build`; it includes `android/arm64`, which builds through the
-  linux files; iOS, which builds through the darwin files, is not in it);
-  only Linux executes tests.
+  linux files). `ios/arm64` is built and vetted beside the matrix, with no test
+  binary linked, and `js/wasm`, `wasip1/wasm` and `plan9/amd64` must fail with
+  the named error (`scripts/platform-build.sh`). Only Linux executes tests.
+- **Constructor results**: `TestPublicSurface_ConstructorsReturnInterfaces`
+  parses every non-test file of the package, whatever its build constraint, and
+  fails when an exported function returns anything but an interface, a function
+  type, a predeclared type, a listed plain-data struct, or a slice of these.
 - **FIPS strict-mode compatibility** (`make test-fips`): the package builds and
   passes under `GODEBUG=fips140=only`, with `GOFIPS140=v1.26.0` and with
   `GOFIPS140=latest`. That is not a

@@ -14,7 +14,7 @@ import (
 // TestAmdSev_ConformanceConfigIsValid needs no hardware: backendtest checks
 // its configuration before it constructs a backend, so a capability declared
 // on the wrong side of the seam fails here, not first inside an SEV-SNP guest.
-// The declarations match the backend module's own conformance test: the
+// The declarations match the amdsev package's own conformance test: the
 // backend confines and imports, and its handle gives bytes and freezes.
 func TestAmdSev_ConformanceConfigIsValid(t *testing.T) {
 	cfg := conformance(t.Logf)
@@ -38,9 +38,9 @@ func TestAmdSev_ConformanceConfigIsValid(t *testing.T) {
 }
 
 // TestAmdSev_NewBackendIsTheAmdsevBackend needs no hardware: wherever it runs,
-// newBackend is the amdsev constructor. Off SEV-SNP it refuses with the
-// backend's typed error and returns no backend; inside an SEV-SNP guest it
-// returns the amdsev backend.
+// newBackend is the amdsev constructor. It either refuses with the backend's
+// typed error and returns no backend, as it does off SEV-SNP, or returns the
+// amdsev backend. The test does not check which one the machine calls for.
 func TestAmdSev_NewBackendIsTheAmdsevBackend(t *testing.T) {
 	b, err := newBackend()
 	if err != nil {

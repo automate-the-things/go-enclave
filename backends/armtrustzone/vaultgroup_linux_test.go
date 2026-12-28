@@ -72,7 +72,8 @@ func TestConnect_ConfiguredGIDReachesGroupLogin(t *testing.T) {
 		t.Errorf("vault logins = %+v; want GROUP as the configured gid only", got)
 	}
 
-	// A gid other than the effective one is what reaches the login.
+	// A configured gid other than the effective one is what the vault
+	// session's opener is given.
 	other := egid() + 1
 	var asked []uint32
 	open := fakeOpener(f)

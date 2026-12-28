@@ -10,14 +10,17 @@ import (
 
 const goPkgsBackends = "backends/amdsev backends/armtrustzone backends/inteltdx backends/tpm"
 
-// goPkgs runs scripts/go-pkgs.sh with the selection in GO_TEST_PKGS.
-func goPkgs(t *testing.T, sel string, args ...string) (string, error) {
+// goPkgs runs scripts/go-pkgs.sh with the selection in GO_TEST_PKGS and
+// returns its stdout, which the Makefile splices into a recipe, and its stderr.
+func goPkgs(t *testing.T, sel string, args ...string) (string, string, error) {
 	t.Helper()
 	cmd := exec.Command("sh", append([]string{filepath.Join(repoRoot(t), "scripts", "go-pkgs.sh"), "GO_TEST_PKGS"}, args...)...)
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "GO_TEST_PKGS="+sel)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 func TestGoPkgsMapsEachPatternToItsModule(t *testing.T) {
@@ -30,27 +33,24 @@ func TestGoPkgsMapsEachPatternToItsModule(t *testing.T) {
 		{"./...", "backends/amdsev:./...\nbackends/armtrustzone:./...\nbackends/inteltdx:./...\nbackends/tpm:./...\n.:./...\n"},
 		{"./build/ci/buildgates/...", ""},
 	} {
-		out, err := goPkgs(t, tc.sel, goPkgsBackends, "build/ci/buildgates")
+		got, note, err := goPkgs(t, tc.sel, goPkgsBackends, "build/ci/buildgates")
 		if err != nil {
-			t.Errorf("GO_TEST_PKGS=%q: %v\n%s", tc.sel, err, out)
+			t.Errorf("GO_TEST_PKGS=%q: %v\n%s%s", tc.sel, err, got, note)
 			continue
 		}
-		// A pattern in a module the target does not run is reported on stderr.
-		lines := []string{}
-		for _, l := range strings.SplitAfter(out, "\n") {
-			if l != "" && !strings.HasPrefix(l, "GO_TEST_PKGS:") {
-				lines = append(lines, l)
-			}
-		}
-		if got := strings.Join(lines, ""); got != tc.want {
+		if got != tc.want {
 			t.Errorf("GO_TEST_PKGS=%q: got\n%s\nwant\n%s", tc.sel, got, tc.want)
+		}
+		// A pattern in a module the target does not run is reported on stderr.
+		if reported := strings.Contains(note, tc.sel+" is in build/ci/buildgates, which this target does not run"); reported != (tc.want == "") {
+			t.Errorf("GO_TEST_PKGS=%q: stderr reports a module the target does not run: %v, want %v:\n%s", tc.sel, reported, tc.want == "", note)
 		}
 	}
 }
 
 func TestGoPkgsRefusesWhatItCannotPlace(t *testing.T) {
-	for _, sel := range []string{"./nope", "./backends/nope/...", "providertest", "./x;rm", "./../x", "./a/../b", "$(shell true)", "./.git"} {
-		out, err := goPkgs(t, sel, goPkgsBackends)
+	for _, sel := range []string{"./nope", "./backends/nope/...", "providertest", "./x;rm", "./../x", "./a/../b", "$(shell true)", "./.git", "./backends/tpm/x;rm", "./backends/tpm/../../x"} {
+		out, _, err := goPkgs(t, sel, goPkgsBackends)
 		if err == nil {
 			t.Errorf("GO_TEST_PKGS=%q was accepted:\n%s", sel, out)
 		}
@@ -89,7 +89,7 @@ func TestMakeUnsetSelectionRunsEveryPackage(t *testing.T) {
 	requireIn(t, "make coverage", makeN(t, "coverage"),
 		append(every, "coverage-enclave.out", "coverage-memscan.out"), []string{"coverage-selected"})
 	requireIn(t, "make lint-go", makeN(t, "lint-go"),
-		[]string{"cd build/ci/buildgates", "for m in " + goPkgsBackends + ";", "./..."}, nil)
+		[]string{"&& \"$bin\" run --allow-serial-runners --timeout=5m ./... && \\\n(cd build/ci/buildgates", "for m in " + goPkgsBackends + ";", "./..."}, nil)
 }
 
 func TestMakeSelectionRunsOnlyTheNamedPackages(t *testing.T) {
@@ -97,24 +97,30 @@ func TestMakeSelectionRunsOnlyTheNamedPackages(t *testing.T) {
 	others := []string{"./backendtest", "./internal/memscan", "backends/amdsev", "backends/armtrustzone", "backends/inteltdx", "for m in"}
 	requireIn(t, "make test "+sel, makeN(t, "test", sel),
 		[]string{"-race -count=1 -cpu=1,2,8 -timeout=900s ./providertest", "(cd backends/tpm && \"$GOCMD\" test -race -count=1 -cpu=1,2,8 -timeout=900s ./...)"},
-		others)
+		append(others, " .\n"))
 	requireIn(t, "make coverage "+sel, makeN(t, "coverage", sel),
 		[]string{"-coverprofile=coverage-selected.out ./providertest", "scripts/coverage-gate.sh \"$COVERAGE_THRESHOLD\" coverage-selected.out", "cd backends/tpm"},
 		append(others, "coverage-enclave.out"))
 	requireIn(t, "make lint-go GO_LINT_PKGS=./providertest", makeN(t, "lint-go", "GO_LINT_PKGS=./providertest"),
 		[]string{"run --allow-serial-runners --timeout=5m ./providertest"},
 		[]string{"cd ", "./...", "for m in"})
+	sel = "GO_LINT_PKGS=./backends/tpm/... ./build/ci/buildgates/..."
+	requireIn(t, "make lint-go "+sel, makeN(t, "lint-go", sel),
+		[]string{"(cd backends/tpm && \"$bin\" run --allow-serial-runners --timeout=5m ./...)", "(cd build/ci/buildgates && \"$bin\" run --allow-serial-runners --timeout=5m ./...)"},
+		[]string{"backends/amdsev", "backends/armtrustzone", "backends/inteltdx", "for m in"})
 }
 
 func TestMakeSelectionValueNeverReachesMake(t *testing.T) {
-	mark := filepath.Join(t.TempDir(), "ran")
-	cmd := exec.Command("make", "-n", "--no-print-directory", "test", "GO_TEST_PKGS=$(shell touch "+mark+")")
-	cmd.Dir = repoRoot(t)
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Errorf("make test accepted a GO_TEST_PKGS that is no package pattern:\n%s", out)
-	}
-	if _, serr := os.Stat(mark); serr == nil {
-		t.Errorf("make expanded the GO_TEST_PKGS value as make source")
+	for _, tc := range []struct{ target, name string }{{"test", "GO_TEST_PKGS"}, {"lint-go", "GO_LINT_PKGS"}} {
+		mark := filepath.Join(t.TempDir(), "ran")
+		cmd := exec.Command("make", "-n", "--no-print-directory", tc.target, tc.name+"=$(shell touch "+mark+")")
+		cmd.Dir = repoRoot(t)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("make %s accepted a %s that is no package pattern:\n%s", tc.target, tc.name, out)
+		}
+		if _, serr := os.Stat(mark); serr == nil {
+			t.Errorf("make expanded the %s value as make source", tc.name)
+		}
 	}
 }

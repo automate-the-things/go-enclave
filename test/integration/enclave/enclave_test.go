@@ -22,12 +22,12 @@ import (
 )
 
 // Where a memory enclave's material lives, and that it is gone after Destroy,
-// measured by sweeping every readable mapping (procfs_test.go). Each absence
-// check is preceded by a control that finds the material where it is known to
-// be, so a blind sweep cannot pass.
+// measured by sweeping every readable mapping but the kernel's own, such as
+// [vvar] (procfs_test.go). Each absence check is preceded by a control that
+// finds the material where it is known to be, so a blind sweep cannot pass.
 
-// TestMemoryEnclave_EnclaveMaterialLivesOnlyInItsEnclaveAndIsGoneAfterDestroy follows one
-// secret through every memory enclave constructor a consumer has.
+// TestMemoryEnclave_EnclaveMaterialLivesOnlyInItsEnclaveAndIsGoneAfterDestroy follows a
+// fresh secret through each memory enclave constructor a consumer has.
 func TestMemoryEnclave_EnclaveMaterialLivesOnlyInItsEnclaveAndIsGoneAfterDestroy(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		alloc, err := enclave.NewAllocator(16 * enclave.LockedSize(1))
@@ -132,7 +132,7 @@ func TestMemoryEnclave_EnclaveMaterialLivesOnlyInItsEnclaveAndIsGoneAfterDestroy
 }
 
 // destroyAndRequireGone destroys e and requires the material to be absent
-// from every readable mapping of the process afterwards.
+// from every mapping sweep reads afterwards.
 func destroyAndRequireGone(t *testing.T, e enclave.ByteAccess, n needle) {
 	t.Helper()
 	if err := e.Destroy(); err != nil {
@@ -146,9 +146,9 @@ func destroyAndRequireGone(t *testing.T, e enclave.ByteAccess, n needle) {
 }
 
 // TestMemoryEnclave_EnclaveAccessorsTellTheTruth exercises the accessors a consumer reads an
-// enclave through, against real locked memory: every constructor, the
-// comparisons, the redacted String, the scoped borrow, and what each
-// reports once the enclave is destroyed.
+// enclave through, against real locked memory from NewMemory and NewMemoryCopy:
+// the size, the comparisons, the redacted String, the scoped borrow, and what
+// all but the size report once the enclave is destroyed.
 func TestMemoryEnclave_EnclaveAccessorsTellTheTruth(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		const secret = "accessor material, 32 bytes long"
@@ -233,9 +233,10 @@ func TestSealing_KeyScheduleErasureReportsThisBuild(t *testing.T) {
 	}
 }
 
-// TestMemoryEnclave_EnclaveErrorTypesRenderEveryValue pins that every value of the exported
-// release and allocation error types, including the zero value, renders and
-// unwraps to nothing it does not carry.
+// TestMemoryEnclave_EnclaveErrorTypesRenderEveryValue pins that the zero value of
+// each error type listed renders, that a LockedMemoryError with no cause
+// unwraps to nothing, and that a MemfdSecretError unwraps to its cause and
+// matches its sentinel.
 func TestMemoryEnclave_EnclaveErrorTypesRenderEveryValue(t *testing.T) {
 	for _, e := range []error{&enclave.UnwipedReleaseError{}, &enclave.LockedMemoryError{}, &enclave.OpenError{},
 		&enclave.SealerWipedError{}, &enclave.BackendNotRegisteredError{}, &enclave.BackendExistsError{},
@@ -256,9 +257,10 @@ func TestMemoryEnclave_EnclaveErrorTypesRenderEveryValue(t *testing.T) {
 	}
 }
 
-// TestMemoryEnclave_DestroyedEnclavesAnswerSafely pins that every accessor of
-// a destroyed enclave, its Freezer reached through As included, returns its
-// documented sentinel or zero value without touching unmapped memory.
+// TestMemoryEnclave_DestroyedEnclavesAnswerSafely pins that Size, WithBytes, a
+// second Destroy and Freeze, reached through As, each return the documented
+// sentinel or zero value for a destroyed enclave without touching unmapped
+// memory.
 func TestMemoryEnclave_DestroyedEnclavesAnswerSafely(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		e, err := enclave.NewMemorySized(32)

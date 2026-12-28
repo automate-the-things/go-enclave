@@ -21,8 +21,8 @@ const (
 )
 
 var (
-	proxyBuildArgDecl = regexp.MustCompile(`(?m)^\s*ARG\s+GO_BUILD_PROXY\b`)
-	proxyBuildArgFlag = regexp.MustCompile(`--build-arg\s+"?GO_BUILD_PROXY`)
+	proxyBuildArgDecl = regexp.MustCompile(`(?m)^\s*ARG\s+(GO_BUILD_PROXY|GOPROXY)\b`)
+	proxyBuildArgFlag = regexp.MustCompile(`--build-arg(=|\s+)["']?(GO_BUILD_PROXY|GOPROXY)\b`)
 )
 
 // dockerfileInstructions joins each instruction's continuation lines and
@@ -53,7 +53,7 @@ func dockerfileInstructions(src string) []string {
 func dockerfileProxyViolations(src string) []string {
 	var bad []string
 	if proxyBuildArgDecl.MatchString(src) {
-		bad = append(bad, "declares ARG GO_BUILD_PROXY; the proxy is the goproxy BuildKit secret")
+		bad = append(bad, "declares the module proxy as an ARG; the proxy is the goproxy BuildKit secret")
 	}
 	mounts := 0
 	for _, ins := range dockerfileInstructions(src) {
@@ -83,7 +83,7 @@ func dockerfileProxyViolations(src string) []string {
 func buildScriptProxyViolations(src string) []string {
 	var bad []string
 	if proxyBuildArgFlag.MatchString(src) {
-		bad = append(bad, "passes GO_BUILD_PROXY as --build-arg; Docker records it in the image history")
+		bad = append(bad, "passes the module proxy as --build-arg; Docker records it in the image history")
 	}
 	if !strings.Contains(src, proxySecretFlag) {
 		bad = append(bad, "does not pass GO_BUILD_PROXY as the BuildKit secret ("+proxySecretFlag+")")
@@ -148,7 +148,7 @@ func composeBuildArgs(src string) string {
 func proxyTextViolations(ci, compose string) []string {
 	var bad []string
 	if proxyBuildArgFlag.MatchString(ci) {
-		bad = append(bad, ".github/workflows/ci.yml says the image build takes GO_BUILD_PROXY as --build-arg; it is the goproxy BuildKit secret")
+		bad = append(bad, ".github/workflows/ci.yml says the image build takes the module proxy as --build-arg; it is the goproxy BuildKit secret")
 	}
 	if composeBuildArgProxy.MatchString(composeBuildArgs(compose)) {
 		bad = append(bad, "build/docker/devcontainer/compose.yaml passes a module proxy as a build argument; Docker records it in the image history")
@@ -174,6 +174,7 @@ func TestNoBuildTakesTheProxyAsABuildArg_RefusesWhatItMustRefuse(t *testing.T) {
 	}
 	for _, c := range []struct{ name, ci, compose string }{
 		{"comment names the build arg", "# (`--build-arg \"GO_BUILD_PROXY=$(GO_BUILD_PROXY)\"`)\n", good},
+		{"build arg under the go command's name", "run: docker build --build-arg GOPROXY=x .\n", good},
 		{"compose map arg", "", strings.Replace(good, "        APK", "        GO_BUILD_PROXY: ${GO_BUILD_PROXY:-}\n        APK", 1)},
 		{"compose list arg", "", strings.Replace(good, "        APK_INDEX_SUM: ${APK_INDEX_SUM:-}", "        - GOPROXY=${GOPROXY}", 1)},
 	} {
@@ -209,6 +210,9 @@ ENV GOPROXY=off
 	}
 	for _, tc := range []struct{ name, src string }{
 		{"argument declared", "ARG GO_BUILD_PROXY\n" + df},
+		{"argument declared under the go command's name", "ARG GOPROXY\n" + df},
+		{"second RUN without the mount", df + "RUN GOPROXY=\"$proxy\" go build ./...\n"},
+		{"no RUN takes the proxy", "FROM x AS tools\nRUN go build ./...\n"},
 		{"argument read", strings.Replace(df, `"$proxy"`, `"$GO_BUILD_PROXY"`, 1)},
 		{"secret not mounted", strings.Replace(df, proxySecretRun+" ", "", 1)},
 		{"other secret", strings.Replace(df, "id="+proxySecretID, "id=other", 1)},
@@ -224,6 +228,8 @@ ENV GOPROXY=off
 	for _, tc := range []struct{ name, src string }{
 		{"build argument", sh + "\nset -- \"$@\" --build-arg \"GO_BUILD_PROXY=$GO_BUILD_PROXY\""},
 		{"bare build argument", sh + "\nset -- \"$@\" --build-arg GO_BUILD_PROXY"},
+		{"build argument joined with =", sh + "\nset -- \"$@\" --build-arg=GO_BUILD_PROXY"},
+		{"build argument under the go command's name", sh + "\nset -- \"$@\" --build-arg \"GOPROXY=$GO_BUILD_PROXY\""},
 		{"secret dropped", strings.Replace(sh, proxySecretFlag, "--label x=y", 1)},
 	} {
 		if len(buildScriptProxyViolations(tc.src)) == 0 {
@@ -290,6 +296,7 @@ RUN go build ./...
 		{"build argument", strings.Replace(df, `"$proxy"`, `"$GO_BUILD_PROXY"`, 1)},
 		{"braced build argument", strings.Replace(df, `"$proxy"`, `"${GO_BUILD_PROXY}"`, 1)},
 		{"build argument outside a download", df + "RUN echo \"$GO_BUILD_PROXY\"\n"},
+		{"braced build argument outside a download", df + "RUN echo \"${GO_BUILD_PROXY}\"\n"},
 		{"secret not mounted", strings.Replace(df, proxySecretRun+" ", "", 1)},
 		{"no default proxy", strings.Replace(df, "proxy=https://proxy.golang.org; ", "", 1)},
 		{"secret not read", strings.Replace(df, "[ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); ", "", 1)},

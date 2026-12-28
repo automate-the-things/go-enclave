@@ -8,7 +8,10 @@
 
 package memscan
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+)
 
 func TestAllZero(t *testing.T) {
 	for _, tc := range []struct {
@@ -20,6 +23,7 @@ func TestAllZero(t *testing.T) {
 		{"zeros", make([]byte, 33), true},
 		{"a non-zero first byte", []byte{1, 0, 0}, false},
 		{"a non-zero last byte", []byte{0, 0, 0x80}, false},
+		{"a non-zero middle byte", []byte{0, 1, 0}, false},
 	} {
 		if got := AllZero(tc.b); got != tc.want {
 			t.Errorf("AllZero(%s) = %v, want %v", tc.name, got, tc.want)
@@ -33,6 +37,9 @@ func TestAddrLandsOnTheFirstElement(t *testing.T) {
 	if _, err := Addr(nil); err == nil {
 		t.Error("Addr(nil) = nil error; an empty slice has no first element")
 	}
+	if _, err := Addr([]byte{}); err == nil {
+		t.Error("Addr([]byte{}) = nil error; an empty slice has no first element")
+	}
 	b := make([]byte, 64)
 	base, err := Addr(b)
 	if err != nil {
@@ -40,6 +47,9 @@ func TestAddrLandsOnTheFirstElement(t *testing.T) {
 	}
 	if base == 0 {
 		t.Error("Addr returned 0 for a live slice")
+	}
+	if want := uintptr(unsafe.Pointer(&b[0])); base != want {
+		t.Errorf("Addr(b) = %#x, want the address of b[0], %#x", base, want)
 	}
 	next, err := Addr(b[1:])
 	if err != nil {

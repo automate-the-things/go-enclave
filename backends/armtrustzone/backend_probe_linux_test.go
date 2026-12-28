@@ -8,7 +8,6 @@ import (
 	"unsafe"
 )
 
-// openFDs counts the file descriptors this process holds open.
 // infoTEE is the fake TEE with GET_INFO answering version and flags in
 // place of the interface the fake's TA reports.
 type infoTEE struct {

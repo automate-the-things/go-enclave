@@ -389,6 +389,60 @@ func TestSealer_RetiredGenerationsAreDropped(t *testing.T) {
 	}
 }
 
+// TestSealer_ADroppedGenerationsBlobIsWiped pins that a retired generation's
+// wrapped KEK stays intact while a value needs it and is zeroed, not only
+// forgotten, when its last value is destroyed.
+func TestSealer_ADroppedGenerationsBlobIsWiped(t *testing.T) {
+	ctx := t.Context()
+	s, err := newEnvelopeSealer(WithKEKRotationLimit(2))
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	defer s.Destroy()
+
+	// Two values under the first generation; the third retires it.
+	var values []*sealedValue
+	for i := range 3 {
+		v, err := s.sealData(ctx, fmt.Appendf(nil, "value-%d", i))
+		if err != nil {
+			t.Fatalf("Seal %d: %v", i, err)
+		}
+		defer v.Destroy()
+		values = append(values, v)
+	}
+	const retired = 1
+	entry := func() (blob []byte, gen uint32) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.kekBlobs[retired], s.kekGen
+	}
+	blob, gen := entry()
+	if gen != retired+1 {
+		t.Fatalf("generation %d after 3 seals at two wraps each, want %d", gen, retired+1)
+	}
+	zero := make([]byte, len(blob))
+	if bytes.Equal(blob, zero) {
+		t.Fatalf("the retired generation's blob (%d bytes) is empty or all zero before the drop", len(blob))
+	}
+	before := bytes.Clone(blob)
+
+	if err := values[0].Destroy(); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if !bytes.Equal(blob, before) {
+		t.Fatal("the retired generation's blob changed while a value still needs it")
+	}
+	if err := values[1].Destroy(); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if kept, _ := entry(); kept != nil {
+		t.Error("the retired generation is still held after its last value was destroyed")
+	}
+	if !bytes.Equal(blob, zero) {
+		t.Error("the dropped generation's blob was not wiped")
+	}
+}
+
 // TestSealer_AnOpenInFlightKeepsItsGeneration pins M2's other half: a value
 // destroyed while an open is in flight keeps its generation until the open
 // ends.

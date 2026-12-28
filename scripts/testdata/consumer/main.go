@@ -13,18 +13,21 @@
 // with EqualTo, Destroy releases it, and a destroyed enclave returns
 // ErrEnclaveDestroyed. It then seals the marker through a typed provider option
 // and opens it again. The value is a fixed, non-secret marker. Last, it runs
-// the provider-author suite, providertest.TestProvider, against the software
-// provider, so the SDK a provider author imports works from outside too.
+// both conformance suites, so the SDK a provider or backend author imports
+// works from outside too: providertest.TestProvider against the software
+// provider, and backendtest.TestBackend against the default backend.
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 
 	enclave "github.com/jeremyhahn/go-enclave"
+	"github.com/jeremyhahn/go-enclave/backendtest"
 	"github.com/jeremyhahn/go-enclave/providertest"
 )
 
@@ -43,7 +46,10 @@ func run() error {
 	if err := sealing(); err != nil {
 		return err
 	}
-	return conformance()
+	if err := conformance(); err != nil {
+		return err
+	}
+	return backendConformance()
 }
 
 func lifecycle() error {
@@ -143,6 +149,38 @@ func conformance() error {
 	})
 	if err != nil {
 		return fmt.Errorf("consumer: providertest.TestProvider(software provider): %w", err)
+	}
+	return nil
+}
+
+// backendConformance runs the backend-author suite against the default
+// backend, as an out-of-tree backend's own tests would.
+func backendConformance() error {
+	err := backendtest.TestBackend(context.Background(), backendtest.Config{
+		New:                 func() (enclave.Backend, error) { return enclave.DefaultBackend(), nil },
+		BackendCapabilities: []enclave.Capability{enclave.CapabilityProbe},
+		Handles: []backendtest.HandleCase{{
+			Name: "locked-region",
+			New: func(context.Context, enclave.Backend) (enclave.Handle, error) {
+				m, err := enclave.NewMemorySized(32)
+				if err != nil {
+					return nil, err
+				}
+				if err := m.WithBytes(func(b []byte) error {
+					_, err := rand.Read(b)
+					return err
+				}); err != nil {
+					_ = m.Destroy()
+					return nil, err
+				}
+				return m, nil
+			},
+			Capabilities: []enclave.Capability{enclave.CapabilityBytes, enclave.CapabilityFreeze},
+		}},
+		SkipResidueSweep: "measured by backendtest's own tests; this check covers the published SDK surface",
+	})
+	if err != nil {
+		return fmt.Errorf("consumer: backendtest.TestBackend(default backend): %w", err)
 	}
 	return nil
 }

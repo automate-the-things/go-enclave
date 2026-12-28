@@ -203,6 +203,8 @@ if step:
         check(evaluate(cond, dict(base, **{"github.event_name": ev})) is False, f"V4 {ev}: skipped")
     check(evaluate(cond, dict(base, **{"cancelled()": True})) is False, "V4 a cancelled run: skipped")
     script = run_script(step)
+    # Local: this repository has nested modules, so the step runs
+    # make govulncheck, not govulncheck ./...
     for rc_want, gv_rc, label in ((True, 3, "V5 a finding (govulncheck exit 3) fails the step"),
                                   (False, 0, "V6 no finding passes the step")):
         with tempfile.TemporaryDirectory() as d:
@@ -210,16 +212,17 @@ if step:
             os.makedirs(os.path.join(d, "bin"))
             itc = os.path.join(d, "scripts", "in-toolchain-image.sh")
             open(itc, "w").write('#!/bin/bash\nshift\nexec bash -c "$1"\n')
-            gv = os.path.join(d, "bin", "govulncheck")
-            open(gv, "w").write(f'#!/bin/bash\necho "$@" > "{d}/args"\nexit {gv_rc}\n')
-            for f in (itc, gv):
+            mk = os.path.join(d, "bin", "make")
+            open(mk, "w").write(f'#!/bin/bash\necho "$@" > "{d}/args"\nexit {gv_rc}\n')
+            for f in (itc, mk):
                 os.chmod(f, 0o755)
             env = dict(os.environ, PATH=os.path.join(d, "bin") + ":" + os.environ["PATH"],
                        GO_BUILD_TAGS="fips  pkcs11", TOOLCHAIN_IMAGE="img")
             r = subprocess.run(["bash", "-e", "-c", script], cwd=d, env=env, capture_output=True, text=True)
             check((r.returncode != 0) == rc_want, label + f" (rc {r.returncode})")
             args = open(os.path.join(d, "args")).read().strip() if os.path.exists(os.path.join(d, "args")) else ""
-            check(args == "-tags fips,pkcs11 ./...", f"V7 the tags pass with commas, got {args!r}")
+            check(args == "govulncheck",
+                  f"V7 the step runs make govulncheck, which scans every module, got {args!r}")
 
 # --- C: ci.yml concurrency ------------------------------------------------------
 group, cancel = concurrency(CI)
@@ -295,8 +298,8 @@ check(re.match(r"# signatures-template: v(2(\.\d+)*|[3-9]\d*(\.\d+)*|[1-9]\d+(\.
 check('if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || [ -z "$PR" ]; then' in read("signatures.yml")
       and '[ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] && [ -n "$PR" ] ||' not in read("signatures.yml"),
       "K4 signatures.yml v2.1 checks its inputs with if/then")
-check("needs.analyze.result != 'skipped'" in read("codeql.yml") and read("codeql.yml").startswith("# codeql-template: v1.3 "),
-      "K4 codeql.yml v1.3: the failure-issue job skips when analyze was skipped")
+check("needs.analyze.result != 'skipped'" in read("codeql.yml") and read("codeql.yml").startswith("# codeql-template: v1.4 "),
+      "K4 codeql.yml v1.4: the failure-issue job skips when analyze was skipped")
 check(re.search(r'^run-name: "Code Review: PR #\$\{\{ github\.event\.pull_request\.number \}\} ', read("code-review.yml"), re.M) is not None,
       "K4 code-review.yml's run-name names the PR number (pr-closed.yml matches it)")
 

@@ -122,8 +122,10 @@ func TestDockerignoreMatches_DocumentedRules(t *testing.T) {
 	}
 }
 
-// TestMatchSegments_BadPattern pins that a malformed pattern is an error,
-// not a silent mismatch, so dockerignoreAdmits fails the gate on it.
+// TestMatchSegments_BadPattern pins that a malformed pattern segment is
+// an error, not a silent mismatch, when the matcher reaches it, so
+// dockerignoreAdmits fails the gate on it. A segment after one that does not
+// match is not read.
 func TestMatchSegments_BadPattern(t *testing.T) {
 	for _, line := range []string{"[", "a/[", "**/[", "a/[b-"} {
 		_, err := dockerignoreMatches(line, "a/b")

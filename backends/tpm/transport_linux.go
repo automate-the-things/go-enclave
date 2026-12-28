@@ -57,7 +57,7 @@ func dialDevice(ctx context.Context, path string) (io.ReadWriteCloser, error) {
 }
 
 // openCharDevice opens path read-write only if it is absolute and names a
-// character device, so that a TPM path never reaches a regular file.
+// character device, so that no TPM command is written to a regular file.
 func openCharDevice(path string) (*os.File, error) {
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {

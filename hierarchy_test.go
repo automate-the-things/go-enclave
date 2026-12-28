@@ -1633,11 +1633,25 @@ func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 	if remaining := sweepAbandoningBorrow(t); remaining == 0 {
 		t.Fatal("the sweep reclaimed the borrowed root; the premise of this test no longer holds")
 	}
-	failNthLock(t, 1) // the KEK mint is refused, if it is ever attempted
+	// The KEK mint is refused, if it is ever attempted, and every attempt is
+	// counted: the mint is the only locked allocation left on this path.
+	mints := 0
+	refuseMint := func() {
+		failNthLock(t, 1)
+		refuse := lockMemory
+		swapSeam(t, &lockMemory, func(b []byte) error {
+			mints++
+			return refuse(b)
+		})
+	}
+	refuseMint()
 	close(u.release)
 
 	if err := <-first; !errors.Is(err, ErrSealerWiped) {
 		t.Fatalf("Seal whose unseal overlapped a sweep, with the mint refused = %v, want ErrSealerWiped", err)
+	}
+	if mints != 0 {
+		t.Errorf("the seal attempted %d KEK mints under a swept root, want 0: the overlap is checked first", mints)
 	}
 	if s.pendingRoot == nil || s.pendingRoot.IsAlive() {
 		t.Fatal("the root delivered across the sweep is still alive")
@@ -1646,10 +1660,13 @@ func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 	// at the hierarchy directly: a whole Seal allocates its DEK first, and
 	// that refusal would answer before the hierarchy was ever consulted.
 	for range 2 {
-		failNthLock(t, 1)
+		refuseMint()
 		if err := s.initHierarchy(t.Context()); !errors.Is(err, ErrSealerWiped) {
 			t.Errorf("a later initialization under continued allocation failure = %v, want ErrSealerWiped", err)
 		}
+	}
+	if mints != 0 {
+		t.Errorf("%d KEK mints were attempted after the sweep, want 0", mints)
 	}
 	if got := u.callCount(); got != 1 {
 		t.Errorf("UnsealRoot was called %d times, want 1", got)

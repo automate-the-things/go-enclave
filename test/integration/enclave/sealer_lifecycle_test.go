@@ -99,7 +99,8 @@ func TestSealing_DestroyedSealersReturnTheirLockedMemory(t *testing.T) {
 
 // TestSealing_SealerDestroyLeavesAnInjectedProviderToItsOwner: an injected
 // SoftwareProvider survives the sealer's Destroy, and its own Destroy then
-// fails every sealer that uses it closed.
+// fails closed a per-operation sealer over it and a root-key sealer that has
+// not unsealed its root yet.
 func TestSealing_SealerDestroyLeavesAnInjectedProviderToItsOwner(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		ctx := context.Background()
