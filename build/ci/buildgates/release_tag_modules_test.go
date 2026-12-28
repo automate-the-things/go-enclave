@@ -147,9 +147,13 @@ func (r *releaseRepo) beforeTagFetch(script string) {
 }
 
 // tagModulesFakeGPG stands in for a gpg whose keyring trusts every signature.
+// It reads all of its standard input before it answers: git pipes the payload
+// to it, and takes a pipe closed early for a failed verification.
 const tagModulesFakeGPG = `#!/bin/sh
 case "$*" in
-  *--verify*) printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF t\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n' ;;
+  *--verify*)
+    cat >/dev/null
+    printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF t\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n' ;;
   *)
     cat >/dev/null
     printf '[GNUPG:] SIG_CREATED \n' >&2
