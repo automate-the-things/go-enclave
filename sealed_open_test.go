@@ -97,7 +97,8 @@ func (h *fakeOpaqueHandle) IsAlive() bool    { return !h.destroyed.Load() }
 func (h *fakeOpaqueHandle) Destroy() error   { h.destroyed.Store(true); return nil }
 func (h *fakeOpaqueHandle) Backend() Backend { return h.backend }
 
-// openTestImporter answers Import with do, after wiping the material.
+// openTestImporter answers Import with do, keeping a copy of the material in
+// seen and wiping the material once do returns.
 type openTestImporter struct {
 	do   func(ctx context.Context, material []byte) (Handle, error)
 	seen []byte

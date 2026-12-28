@@ -309,8 +309,8 @@ func checkSentinels(t *testing.T, what string, err error, want []error) {
 	}
 }
 
-// hasStringField reports whether t, or a struct in a slice it holds, has a
-// string-kinded field.
+// hasStringField reports whether t, or a struct it holds directly or in a
+// slice, has a field of string kind or a slice of them.
 func hasStringField(t reflect.Type) bool {
 	for f := range t.Fields() {
 		ft := f.Type

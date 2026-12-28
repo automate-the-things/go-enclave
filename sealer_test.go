@@ -17,9 +17,9 @@ import (
 	"testing"
 )
 
-// TestSealer_ProviderOptionSelectsTheMode pins that the provider option fixes
-// the mode, and that two provider options are refused rather than resolved by
-// order.
+// TestNewSealer_ReturnsTheInterface pins that NewSealer returns a [Sealer]
+// backed by this package's implementation, in the mode its options select,
+// and a nil interface on failure.
 func TestNewSealer_ReturnsTheInterface(t *testing.T) {
 	ctx := t.Context()
 	p := newSoftwareProvider()
@@ -80,6 +80,9 @@ func TestNewSealer_ReturnsTheInterface(t *testing.T) {
 	}
 }
 
+// TestSealer_ProviderOptionSelectsTheMode pins that the provider option fixes
+// the mode, and that two provider options are refused rather than resolved by
+// order.
 func TestSealer_ProviderOptionSelectsTheMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -117,9 +120,9 @@ func TestSealer_ProviderOptionSelectsTheMode(t *testing.T) {
 	}
 }
 
-// TestSealer_DefaultIsSoftwareRootKey pins that no options means the
-// pure-software provider in ModeRootKey, that it round trips, and that the
-// process default NewSealed installs has the same shape.
+// TestSealer_DefaultIsSoftwareRootKey pins that no options means ModeRootKey,
+// that the sealer round trips, and that the process default NewSealed installs
+// has the same mode.
 func TestSealer_DefaultIsSoftwareRootKey(t *testing.T) {
 	freshProcessSealer(t)
 	s, err := newEnvelopeSealer()
@@ -227,8 +230,9 @@ func TestSealer_RefusesForeignProvider(t *testing.T) {
 
 // TestSealer_EnvelopeBindsBlobToCiphertext pins the AAD binding end to end.
 // The map provider files an alias blob that recovers the exact DEK the value
-// was sealed with, so the envelope differs only in the blob bytes; without
-// the AAD binding it would open.
+// was sealed with, so the refusal comes from the AAD and not from the key. The
+// rebuilt value also lacks the version, so its AAD differs in the header as
+// well as in the blob bytes.
 func TestSealer_EnvelopeBindsBlobToCiphertext(t *testing.T) {
 	kp := newMapKeyProtector(t)
 	s, err := newEnvelopeSealer(WithKeyProtector(kp))
@@ -592,8 +596,7 @@ func TestSealer_NilProvidersAreRefusedAtConstruction(t *testing.T) {
 	}
 
 	// Control: the refusal is about nil, not about the option — the same
-	// call with live providers still constructs (the mismatch test covers
-	// the wrong-interface cases).
+	// call with a live provider still constructs.
 	if _, err := newEnvelopeSealer(WithRootUnsealer(newSoftwareProvider())); err != nil {
 		t.Errorf("NewSealer(live provider): %v", err)
 	}

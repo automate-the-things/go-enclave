@@ -43,7 +43,7 @@ func freshProcessSealer(t *testing.T) {
 
 // TestSealed_RoundTrip covers the contract in one pass: the material
 // survives sealing and opening, the caller's slice is wiped on the way in, and
-// the opened enclave is an independent one the caller owns.
+// the opened enclave has the material's exact size.
 func TestSealed_RoundTrip(t *testing.T) {
 	freshProcessSealer(t)
 	src := append([]byte(nil), sealedMaterial...)
@@ -288,9 +288,10 @@ func TestNewSealed_ReturnsTheInterface(t *testing.T) {
 	}
 }
 
-// TestSealed_SealIsNonDeterministic pins the nonce: sealing the same
-// material twice must produce different bytes, since a repeated GCM nonce is a
-// break. A zeroed-nonce mutant passes every other test in this file.
+// TestSealed_SealIsNonDeterministic pins that sealing the same material twice
+// produces different bytes and different wrapped DEKs. Each value has its own
+// DEK, so the bytes would differ under a constant nonce too: this test does
+// not show that the nonce is fresh.
 func TestSealed_SealIsNonDeterministic(t *testing.T) {
 	freshProcessSealer(t)
 	first, err := newSealed(t.Context(), append([]byte(nil), sealedMaterial...))
@@ -561,8 +562,9 @@ func TestSealed_Sizes(t *testing.T) {
 			if !holds(e, want) {
 				t.Errorf("round trip failed at %d bytes", n)
 			}
-			// Skip needles short enough to occur by chance in the 28 bytes of nonce
-			// and tag; TestSealed_NoPlaintextAtRest covers residency.
+			// Skip needles short enough to occur by chance in the nonce,
+			// ciphertext and tag; TestSealed_NoPlaintextInProcessMemory covers
+			// residency.
 			if n >= 8 && bytes.Contains(s.sealed, want) {
 				t.Errorf("plaintext of %d bytes found in the sealed value", n)
 			}
@@ -646,7 +648,7 @@ func TestSealed_SizeMismatchIsRejected(t *testing.T) {
 
 // TestSealed_OversizedMaterialIsRefusedNotPanicked pins that AES-GCM's
 // per-message bound, which crypto/cipher enforces by panicking, arrives as
-// ErrMaterialTooLarge. It passes lengths to sealableLength rather than
+// ErrMaterialTooLarge. It passes lengths to sealableWithin rather than
 // allocating 64 GiB.
 func TestSealed_OversizedMaterialIsRefusedNotPanicked(t *testing.T) {
 	if maxSealedPlaintext != (1<<32-2)*16 {
@@ -882,7 +884,8 @@ func TestSealed_OpenableOnDestroyedAndNilValues(t *testing.T) {
 func TestSealed_OpenableSplitsByMode(t *testing.T) {
 	t.Run("deviceHeldKeySurvivesTheSweep", func(t *testing.T) {
 		// The provider reports its health, so its answer overrides the
-		// sweep-generation fallback; compare reportsNothingAfterASweep below.
+		// sweep-generation fallback; compare
+		// TestSealed_OpenableClosesTheExternalProviderFailOpen below.
 		s, err := newEnvelopeSealer(
 			WithKeyProtector(healthyProtector{newMapKeyProtector(t)}),
 		)
@@ -1162,7 +1165,7 @@ func TestSealed_OpenableUnknownOnlyAfterASweep(t *testing.T) {
 
 // TestSealed_OpenableGenerationDoesNotAffectModeRootKey pins that the unknown fallback applies only to ModePerOperation.
 func TestSealed_OpenableGenerationDoesNotAffectModeRootKey(t *testing.T) {
-	// Bump the generation before sealing so a value exists that was sealed
+	// Seal, then bump the generation, so a value exists that was sealed
 	// under an older generation than the current one — the precondition the
 	// fallback triggers on — without wiping this sealer's own hierarchy.
 	s, err := newEnvelopeSealer()
@@ -1332,7 +1335,7 @@ func TestSealed_OpenableSuspectsASealThatOverlappedASweep(t *testing.T) {
 	}
 
 	// And it still reports unknown once the sweep has completed, where the
-	// changed count is what carries it.
+	// changed count shows the sweep as well.
 	if got := v.Openable(); !errors.Is(got, ErrOpenabilityUnknown) {
 		t.Errorf("Openable for a value sealed mid-sweep = %v, want ErrOpenabilityUnknown: the "+
 			"sequence reads equal at both ends, and only its parity records that a sweep "+
@@ -1427,9 +1430,9 @@ func TestWipeAll_ConcurrentSweepsKeepTheParityInvariant(t *testing.T) {
 	}
 }
 
-// openBudget is a budget generous enough for one open of sealedMaterial —
-// destination plus the transient key page, with slack — expressed in pages so
-// it is correct on any page size.
+// openBudget is a budget of the given number of pages, so it is correct on any
+// page size. An open of sealedMaterial is charged one page, its destination;
+// the transient key page is not charged.
 func openBudget(pages int64) int64 {
 	return LockedSize(1) * pages
 }
@@ -1505,8 +1508,9 @@ func TestSealed_OpenInReturnsTheReservationOnDestroy(t *testing.T) {
 		t.Fatalf("NewAllocator: %v", err)
 	}
 
-	// Several sequential opens, each destroyed: a budget that leaked one
-	// reservation per open would be exhausted well before the last of these.
+	// Several sequential opens, each destroyed. The budget holds more pages
+	// than there are rounds, so a leaked reservation shows in the InUse check
+	// after each Destroy, not as a refused open.
 	const rounds = 6
 	for i := 0; i < rounds; i++ {
 		e, err := openInAllocator(t.Context(), v, a)
@@ -1725,7 +1729,7 @@ func TestSealed_OpenInGatesOnTheDestination(t *testing.T) {
 }
 
 // TestSealed_OpenInConcurrentCallersDoNotStarveEachOther pins that
-// goroutines sharing a budget sized for one open let exactly one succeed.
+// of goroutines sharing a budget sized for one open, at least one succeeds.
 // Charging the transient key page as a second reservation would let callers
 // fragment the budget so none succeeds.
 func TestSealed_OpenInConcurrentCallersDoNotStarveEachOther(t *testing.T) {
@@ -1910,8 +1914,8 @@ func TestSealed_OpenInOnADestroyedValue(t *testing.T) {
 
 // TestSealed_OpenInPerOperationMode pins that the budget reaches the
 // other mode too. ModePerOperation's unprotect allocates nothing itself, so
-// what this proves is that the DEK and the destination are still admitted when
-// a device — not an in-process hierarchy — supplies the key.
+// what this proves is that the destination, and only the destination, is still
+// admitted when a device — not an in-process hierarchy — supplies the key.
 func TestSealed_OpenInPerOperationMode(t *testing.T) {
 	s, err := newEnvelopeSealer(WithKeyProtector(newMapKeyProtector(t)))
 	if err != nil {
@@ -2031,7 +2035,7 @@ func TestSealed_NilContextNeverEnds(t *testing.T) {
 	}
 }
 
-// TestSealed_NoForeignBytesConstructor pins that no exported API turns caller bytes into a *sealedValue.
+// TestSealed_NoForeignBytesConstructor pins that no exported function or method outside its allowlist takes a []byte, string or io.Reader and returns a Sealed.
 func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 	// The sanctioned constructors take plaintext.
 	allowed := map[string]bool{
@@ -2142,8 +2146,7 @@ func receiverTypeName(fn *ast.FuncDecl) string {
 	return ""
 }
 
-// returnsSealed reports whether any result is *sealedValue or
-// Sealed.
+// returnsSealed reports whether any result is Sealed or *Sealed.
 func returnsSealed(fn *ast.FuncDecl) bool {
 	if fn.Type.Results == nil {
 		return false
