@@ -8,6 +8,10 @@
 #     already names is not tagged again (a hand release tagged it first).
 #     A commit whose VERSION names a release not yet tagged is left alone:
 #     the release is cut and its hand tag (make release-tag) is still due.
+#     A commit whose own diff from its first parent is documentation only,
+#     by ci.yml's DOCS_ONLY_PATTERN, is not tagged: it publishes no code. A
+#     commit with no parent, or a diff that is empty or cannot be read, does
+#     not count as documentation only.
 #   - Otherwise the next version is the highest v* tag
 #     (versionsort.suffix=-, so v1.2.0-alpha sorts below v1.2.0) with any
 #     pre-release suffix dropped, PATCH plus one and `-alpha` appended:
@@ -80,6 +84,18 @@ jobs:
           if ! git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then
             echo "::notice::VERSION on $HEAD_SHA reads $version, which has no tag yet: a release is cut and its tag is still due, so this push is not tagged."
             exit 0
+          fi
+
+          # The pattern is ci.yml's DOCS_ONLY_PATTERN; testdata/ci-docs-push-tests.py P3.
+          DOCS_ONLY_PATTERN='(\.md$|^docs/)'
+          changed=$(git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA") || changed=""
+          if [ -n "$changed" ]; then
+            other=0
+            grep -qvE "$DOCS_ONLY_PATTERN" <<< "$changed" || other=$?   # 1: no other path
+            if [ "$other" = 1 ]; then
+              echo "::notice::$HEAD_SHA changes documentation only, so this push is not tagged."
+              exit 0
+            fi
           fi
 
           top=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | sed -n 1p)
