@@ -7,3 +7,4 @@
 ### Fixed
 
 - **backends**: the SEV-SNP and TDX backends' `Import` now refuses a read-only source with `ErrSourceReadOnly` and leaves it as it was, instead of crashing the process.
+- **backends**: the text of arm-trustzone's `ErrShortRandom` now says that the trusted application did not return the number of random bytes asked for, which is true when it reports more bytes as well as fewer. ([#551](https://github.com/jeremyhahn/go-enclave/issues/551))
