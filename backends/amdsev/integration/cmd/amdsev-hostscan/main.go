@@ -1,5 +1,5 @@
 // Command amdsev-hostscan scans another process's readable memory for a
-// needle: the SEV-SNP kit's host scan, run as root against a guest's QEMU
+// needle: the AMD SEV kit's host scan, run as root against a guest's QEMU
 // process by scripts/amd-sev-snp/host-scan.sh.
 //
 // Usage: amdsev-hostscan <pid> <hex-needle>
@@ -7,8 +7,8 @@
 // It exits 0 when the needle is not found, 1 when it is (naming each mapping
 // that holds it, even when another mapping could not be read), and 2 on an
 // error, including when no mapping could be read or when a mapping could not
-// be read and the needle was not found. A mapping that could not be read is
-// named on stderr.
+// be read and the needle was not found. A mapping the scan tried and could not
+// read is named on stderr.
 package main
 
 import (
