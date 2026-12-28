@@ -894,7 +894,7 @@ sbom-bundle: licence-check
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
 # does not list it. tidy-check, lint-runtimesecret and lint-integration stay
-# in the image job.
+# in the image job. ci-lint runs it for the release gate and the local gate.
 .PHONY: lint-gates
 lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites licence-check
 	@echo "lint-gates completed successfully"
@@ -910,13 +910,14 @@ verify-pr:
 	GOLANGCI="$$bin" GOLANGCI_FLAGS='$(GOLANGCI_FLAGS)' MAKE='$(MAKE)' sh scripts/verify-pr.sh
 
 # CI AGGREGATES. ci.yml and release.yml each call these, one per job, so a job
-# is one `make` line and the two workflows cannot drift apart. Each target runs
+# is one `make` line and the two workflows cannot drift apart; only release.yml
+# calls ci-lint, and ci.yml runs its parts as separate jobs. Each target runs
 # once per invocation, however many others depend on it: lint-go carries vet,
 # staticcheck and gosec for lint and security alike.
 
-## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, the build gates, releasability, changelog assembly, the scripts
+## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, lint-gates
 .PHONY: ci-lint
-ci-lint: tidy-check lint lint-runtimesecret lint-integration check-buildgates check-releasability check-changelog-assembly check-scripts
+ci-lint: tidy-check lint lint-runtimesecret lint-integration lint-gates
 	@echo "ci-lint completed successfully"
 
 ## ci-build: compile all packages, then for every supported GOOS/GOARCH
