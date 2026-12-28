@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing at most three tags at a time, each push atomic with the release lock; a rerun on the same commit pushes the tags dev lacks (make release-tag-modules VERSION=vX.Y.Z-alpha).
+# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing at most three tags at a time, each push atomic with the release lock; a rerun on the same commit pushes the tags dev lacks, and accepts one dev has only when it is annotated and signed by a key .github/allowed_signers registers at HEAD (make release-tag-modules VERSION=vX.Y.Z-alpha).
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -70,8 +70,27 @@ remote_object() {
   printf '%s\n' "$found" | awk -v r="$1" '$2 == r { print $1 }'
 }
 
-# A module tag that is on dev must be on this commit: an earlier run pushed it
-# before a later push was refused. A local tag must be the one on dev.
+# check_signature TAG OBJECT: refuse TAG unless dev still has it as OBJECT, a
+# tag object signed by a key HEAD's .github/allowed_signers registers. The
+# fetch writes FETCH_HEAD and no local tag. git picks the verifier from the
+# signature's own format, so the gpg programs are set to one that always fails:
+# only an ssh signature is checked against the registry.
+check_signature() {
+  "$agent_git" "$repo_name" fetch --quiet --no-tags --refmap= dev "refs/tags/$1" || die "could not fetch tag $1 from dev; refusing to accept it unchecked"
+  fetched=$(git rev-parse -q --verify FETCH_HEAD) || die "dev answered the fetch of tag $1 with no object"
+  [ "$fetched" = "$2" ] || die "tag $1 on dev changed from $2 to $fetched since it was listed"
+  git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+    -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false \
+    verify-tag "$2" >/dev/null 2>&1 || die "tag $1 on dev has no valid signature by a key .github/allowed_signers registers"
+}
+
+signers=$(mktemp) || die "could not create a temporary file"
+trap 'rm -f -- "${signers:?}"' EXIT
+git show HEAD:.github/allowed_signers > "${signers:?}" || die "main has no .github/allowed_signers to check the module tags against"
+
+# A module tag that is on dev must be on this commit, annotated and signed by a
+# registered key: an earlier run pushed it before a later push was refused. A
+# local tag must be the same object as dev's; one dev lacks is refused.
 on_dev=
 missing=
 elsewhere=
@@ -88,6 +107,10 @@ for t in $tags; do
     elsewhere="$elsewhere${elsewhere:+, }$t"
   elif [ -n "$ours" ] && [ "$ours" != "$theirs" ]; then
     die "tag $t exists locally and is not dev's"
+  elif [ -z "$commit" ]; then
+    die "tag $t on dev is lightweight; a module tag is annotated and signed"
+  else
+    check_signature "$t" "$theirs"
   fi
   on_dev="$on_dev $t"
 done
@@ -116,9 +139,9 @@ for t in $missing; do
 done
 
 # GitHub creates no event for tags when a push carries more than three, and
-# release.yml would then run for none of them. The first push moves the lock
-# from the value read above; each later one confirms it is still where the
-# first put it.
+# release.yml would then run for none of them. The first push is leased on the
+# lock value read above and leaves the lock on this commit; each later push is
+# leased on this commit, so it is refused once the lock has moved.
 wrote=
 # shellcheck disable=SC2086 # missing is a list of tags, none holding a space
 set -- $missing

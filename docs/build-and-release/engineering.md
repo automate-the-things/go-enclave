@@ -431,6 +431,9 @@ Before it tags, it refuses:
   `VERSION`;
 - a `backends/<module>/VERSION` tag on `dev` that does not peel to the commit
   being tagged, or a set of them that is already complete;
+- a `backends/<module>/VERSION` tag on `dev` at that commit that is not an
+  annotated tag with a valid SSH signature by a key `.github/allowed_signers`
+  registers at HEAD, or that it cannot fetch to check;
 - a `backends/<module>/VERSION` tag that exists locally, unless `dev` has the
   same tag object;
 - a HEAD the forge does not name as the merge commit of a merged pull request
@@ -450,8 +453,8 @@ When `dev` refuses the first push, the script deletes the local tags it made;
 nothing was written. When `dev` refuses a later push, the earlier groups stay
 on `dev`: the script fails, names the tags that are pushed and those that are
 not, and deletes only the local tags that are not pushed. A rerun while `main`
-is still at that commit accepts the tags already on `dev` and pushes only the
-missing ones.
+is still at that commit accepts the tags already on `dev` that pass the checks
+above and pushes only the missing ones.
 
 ## Gates
 
