@@ -8,12 +8,16 @@
 `build/ci/buildgates/public_surface_apidiff_test.go` holds the gate. For the
 root module and each module in the `Makefile`'s `BACKEND_MODULES`:
 
-1. It lists the module's published versions (`go list -m -versions`) and
-   takes the highest as the previous release. An empty list is a failure,
-   except for a module named in the test's `surfaceUnpublished`: that one has
-   no release yet, so it is skipped, and the log says why. A new module is
+1. It lists the module's published versions (`go list -m -versions`) from
+   `https://proxy.golang.org`, whatever `GOPROXY` the caller has, and takes
+   the highest as the previous release: a module cache served as a proxy
+   lists only the versions it holds. An empty list is a failure, except for a
+   module named in the test's `surfaceUnpublished`: that one has no release
+   yet, so it is skipped, and the log says why. For it, an empty list and the
+   proxy's 404 or 410 both say that there is no release; any other error, or
+   a 404 that reports a lookup that timed out, is a failure. A new module is
    added there and removed once its first tag exists.
-2. It fetches that release from the module proxy (`go mod download`), copies
+2. It fetches that release with the caller's `GOPROXY` (`go mod download`), copies
    it out of the read-only module cache, loads
    every non-`internal`, non-`main` package of the release and of the working
    tree with `golang.org/x/tools/go/packages`, and compares each pair with
@@ -24,9 +28,10 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
    the gate passes. With `SURFACE_FREEZE=1` it fails. Any other value of
    `SURFACE_FREEZE` fails it.
 5. A comparison it cannot make fails it in both states: a release it cannot
-   list, fetch or load, or a working tree it cannot load. A list or a
-   download is tried three times, 10 and then 20 seconds apart, and each
-   attempt ends after 60 seconds.
+   list, fetch or load, or a working tree it cannot load. A list, a download
+   and the load of either tree, which may fetch dependencies, are each tried
+   three times, 10 and then 20 seconds apart, and each attempt ends after 60
+   seconds. An empty list that step 1 calls a failure is tried again too.
 
 Its go commands use the caller's module cache and a temporary `GOPATH`,
 because the go command writes the checksum database's state under `GOPATH`.
@@ -40,12 +45,18 @@ network, so it is not part of that target, of `make ci-lint` or of
   merge queue run and a run on `main` depend on nothing outside the tree;
 - the `gate` job of `.github/workflows/release.yml`, on a root release tag.
 
+The comparison reads public modules, so the step passes no forge settings:
+both steps set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`
+and `GOPRIVATE` to the empty string, and `scripts/in-toolchain-image.sh`
+forwards only values that are not empty.
+
 At a release tag the proxy may already list the tag itself, and comparing it
 with itself finds nothing. The release workflow therefore passes the tag as
-`SURFACE_RELEASE`, and the root module is compared with the version listed
-before it; a tag the proxy does not list yet is compared with the highest
-listed one. The setting applies to the root module only. A value that does
-not start with `v` fails the gate; empty means that no release is being cut.
+`SURFACE_RELEASE`, and the root module is compared with the greatest listed
+version below it in semantic-version order, whether or not the proxy lists
+the tag yet. The setting applies to the root module only. A value that is not
+a version `vX.Y.Z[-pre]` fails the gate; empty means that no release is being
+cut.
 
 The gate's own tests are named `TestPublicSurfaceAPIDiff_*`, need no network
 and run in `make check-buildgates`:
@@ -55,13 +66,15 @@ and run in `make check-buildgates`:
 | `_Classify` | On two throwaway modules, in both states: a compatible change passes, an incompatible one is reported when unset and fails when set, and a module with no release is skipped with its reason |
 | `_Unreachable` | A release that cannot be listed, fetched or loaded fails in both states |
 | `_PreviousRelease` | Which listed version is the previous release, with and without `SURFACE_RELEASE` |
-| `_Unpublished` | Only a module in `surfaceUnpublished` may have no version |
+| `_Unpublished`, `_ListAnswers` | Only a module in `surfaceUnpublished` may have no version, and only on an answer that says so; a failed list and an unexpected empty one are tried again. `_ListAnswers` runs the real go command against a local proxy that gives each answer |
 | `_Retries` | Three attempts, their waits, and the last error returned |
-| `_AgainstAPublishedTree` | The whole path, offline: this tree, served by a local module proxy, has no change against itself |
-| `_OwnGOPATH`, `_CallersModuleCache` | No go command of the diff uses the caller's `GOPATH`, and all use the caller's module cache |
+| `_AgainstAPublishedTree` | The whole path, offline: this tree, served by a local module proxy, has no change against itself. No go command uses the caller's `GOPATH`, all use the caller's module cache, and only the list is sent to the public proxy |
+| `_SurvivesOneFailureEach` | The same comparison passes when the first list, the first download and the first load of each tree fail |
+| `_CallersModuleCache` | A module cache that is only `GOPATH`'s default is still the one used |
 | `_FreezeSetting`, `_ReleaseSetting` | The values the two settings accept |
 | `_ModuleDirs` | A working tree with no module fails, and the module list holds the root and the backend modules |
-| `_MakeTarget`, `_ReleaseGateStep` | The target runs the gate alone, outside the offline gates, and the release workflow's step passes the tag; `TestCIGateTiersMatchTheJobs` holds the step in `ci.yml` |
+| `_MakeTarget`, `_ReleaseGateStep` | The target runs the gate alone, outside the offline gates, and the release workflow's step passes the tag, runs on its exact condition and sets the four forge settings empty; `TestCIGateTiersMatchTheJobs` holds the step in `ci.yml` |
+| `_GitTakesEmptySettings` | git reads an empty `GIT_CONFIG_COUNT` as no setting |
 
 The `golang.org/x/exp` and `golang.org/x/tools` requirements are in the gates
 module only; the root module still requires only `golang.org/x/sys`.

@@ -5732,11 +5732,16 @@ jobs:
 
       # CUSTOMIZE (go-enclave): the exported-API diff needs the module proxy, so
       # it is its own step. On a pull request only: a merge queue run and main
-      # depend on nothing outside the tree.
+      # depend on nothing outside the tree. The comparison reads public modules,
+      # so the step passes no forge settings.
       - name: make check-public-surface
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
+          GIT_CONFIG_COUNT: ''
+          GIT_CONFIG_KEY_0: ''
+          GIT_CONFIG_VALUE_0: ''
+          GOPRIVATE: ''
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make check-public-surface
 
       # The builder Create the CI image builder made, removed whatever the

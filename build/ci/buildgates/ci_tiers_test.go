@@ -584,6 +584,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 				if !strings.Contains(fmt.Sprint(st.If), "github.event_name == 'pull_request'") {
 					bad = append(bad, fmt.Sprintf("job %s: `make %s` has if (%v), want pull requests only: a merge queue run depends on nothing outside the tree", name, publicSurfaceTarget, st.If))
 				}
+				for _, v := range surfaceForgeViolations(st.Env) {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s`: %s", name, publicSurfaceTarget, v))
+				}
 				if strings.Contains(st.Run, "|| true") || st.ContinueOnError != nil {
 					bad = append(bad, fmt.Sprintf("job %s: the failure of `make %s` is ignored", name, publicSurfaceTarget))
 				}
@@ -1201,7 +1204,8 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const surfaceEvent = "github.event_name == 'pull_request' && "
 	const surfaceRest = "steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}\n        env:\n"
 	const surfaceRun = "        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make check-public-surface"
-	const surfaceStep = surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: bridge\n" + surfaceRun
+	const surfaceForge = "          GIT_CONFIG_COUNT: ''\n          GIT_CONFIG_KEY_0: ''\n          GIT_CONFIG_VALUE_0: ''\n          GOPRIVATE: ''\n"
+	const surfaceStep = surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: bridge\n" + surfaceForge + surfaceRun
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
@@ -1274,7 +1278,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gosec back in the lint job", "      - name: make build\n", "      - name: make gosec\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make gosec\n      - name: make build\n"},
 		{"govulncheck back in the lint job", "      - name: make build\n", "      - name: make govulncheck\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make govulncheck govulncheck-runtimesecret\n      - name: make build\n"},
 		{"the API diff's step removed", surfaceStep + "\n", ""},
-		{"the API diff without a network", surfaceStep, surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: none\n" + surfaceRun},
+		{"the API diff without a network", surfaceStep, surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: none\n" + surfaceForge + surfaceRun},
+		{"the API diff with the runner's GIT_CONFIG_COUNT", "          GIT_CONFIG_COUNT: ''\n", ""},
+		{"the API diff with the runner's GIT_CONFIG_KEY_0", "          GIT_CONFIG_KEY_0: ''\n", ""},
+		{"the API diff with the runner's GIT_CONFIG_VALUE_0", "          GIT_CONFIG_VALUE_0: ''\n", ""},
+		{"the API diff with the runner's GOPRIVATE", "          GOPRIVATE: ''\n", ""},
+		{"the API diff with a GOPRIVATE", "          GOPRIVATE: ''\n", "          GOPRIVATE: forge.example\n"},
 		{"the API diff on every event", surfaceHead + surfaceEvent, surfaceHead},
 		{"the API diff's failure ignored", surfaceStep, surfaceStep + " || true"},
 		{"the API diff continues on error", surfaceStep, surfaceStep + "\n        continue-on-error: true"},
