@@ -233,7 +233,8 @@ func edit(cfg Config, fn func(*Config)) Config {
 
 type fakeBackend struct {
 	faults
-	// self is the backend handles report: the fake, or the wrapper hiding Sweep.
+	// self is the backend handles report: the fake itself, or the wrapper
+	// around it that the factory returned.
 	self enclave.Backend
 
 	mu       sync.Mutex

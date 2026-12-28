@@ -37,7 +37,7 @@
 //     happen, so no assertion is vacuous.
 //   - The residue sweep (Linux only). After Unprotect returns and the caller
 //     wipes its destination, it searches the process's memory for a whole copy
-//     of the key. It first proves it can find the key while a legitimate copy
+//     of the key or either half of it. It first proves it can find the key while a legitimate copy
 //     is resident; a sweep that cannot run or is blind makes the run return an
 //     error matching [ErrNotMeasured], unless [Config.SkipResidueSweep] accepts
 //     that. It is the only instrument that sees a retained copy, but a copy
