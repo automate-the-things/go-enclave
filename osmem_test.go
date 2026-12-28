@@ -63,8 +63,8 @@ func TestSysProtect_RefusesAnUnknownProtection(t *testing.T) {
 func TestSysPrimitives_ReportTheirSyscall(t *testing.T) {
 	b := mapPagesForTest(t, 2*int(pageSize))
 
-	// Not the mapping's base: munmap and VirtualFree(MEM_RELEASE) both
-	// refuse it.
+	// Not the mapping's base: x/sys, which unmaps only exact extents, refuses
+	// it before munmap(2), and VirtualFree(MEM_RELEASE) refuses it too.
 	err := sysUnmap(b[int(pageSize):])
 	var sys *os.SyscallError
 	if !errors.As(err, &sys) {

@@ -186,13 +186,16 @@ type Importer interface {
 
 	// Import moves material into a new handle for the purpose and algorithm
 	// opts name, and wipes the caller's slice on every return path, as
-	// [NewMemory] does. The backend resolves opts with [NewImportSpec]
-	// and returns its error; the handle then follows the contract of the
-	// spec's [Purpose]. A backend that cannot hold that purpose and algorithm
-	// refuses with a [*CapabilityError] naming [CapabilityImport], and a
-	// material length the algorithm does not take is [ErrInvalidImport], both
-	// before any device work. ctx bounds the device work as [RootUnsealer]
-	// describes.
+	// [NewMemory] does. Material this process cannot write, such as a
+	// frozen enclave's view inside its WithBytes, cannot be wiped: this
+	// module's importers refuse it with [ErrSourceReadOnly] before anything
+	// else and leave it as it was. The backend resolves opts with
+	// [NewImportSpec] and returns its error; the handle then follows the
+	// contract of the spec's [Purpose]. A backend that cannot hold that
+	// purpose and algorithm refuses with a [*CapabilityError] naming
+	// [CapabilityImport], and a material length the algorithm does not take
+	// is [ErrInvalidImport], both before any device work. ctx bounds the
+	// device work as [RootUnsealer] describes.
 	Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error)
 }
 

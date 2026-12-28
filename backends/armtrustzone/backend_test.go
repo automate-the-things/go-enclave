@@ -51,6 +51,8 @@ func TestCheckInfo(t *testing.T) {
 		{0, 0}, {2, 0}, {0xffffffff, 0},
 		{1, 1}, {1, 0x80000000}, {1, 0xffffffff},
 		{2, 1},
+		// GET_INFO's values are 64 bits wide: the high half counts too.
+		{1<<32 | 1, 0}, {1, 1 << 32},
 	} {
 		err := checkInfo(c.version, c.flags)
 		var ie *InterfaceError

@@ -258,8 +258,8 @@ func TestSealing_ADeviceHoldsTheKeyHierarchy(t *testing.T) {
 				defer sealed[i].Destroy()
 			}
 
-			// The wrapping key first, then a KEK per generation: two seals a
-			// generation makes four, and the first generation's import.
+			// The wrapping key first, then a KEK per generation: seven seals at
+			// two a generation make four KEKs.
 			calls := dev.imports()
 			if len(calls) < 5 {
 				t.Fatalf("%d imports for %d seals at a limit of 2, want at least 5 (wrapping key and 4 KEKs)", len(calls), values)

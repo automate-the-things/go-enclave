@@ -111,8 +111,10 @@ func TestApkIndexSumParsesFromLines(t *testing.T) {
 	df := writeDockerfile(t, `# syntax=docker/dockerfile:1
 ARG X=img:1
 ARG Q="img:4" UNUSED
+ARG TAG=7
 FROM $X
 FROM ${X}
+FROM ${X:-img:unused-default}
 FROM ${Y:-img:2}
 FROM --platform=$BUILDPLATFORM img:3 AS build
 FROM build
@@ -127,12 +129,13 @@ FROM $X
 FROM ${Q}
 from img:8 as Base
 FROM base
+FROM img:${TAG}
 `)
 	r := runApkIndexSum(t, t.TempDir(), "", nil, df)
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
 	}
-	want := []string{"img:1", "img:2", "img:3", "img:5", "img:4", "img:8"}
+	want := []string{"img:1", "img:2", "img:3", "img:5", "img:4", "img:8", "img:7"}
 	if got := r.images(t); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("probed %q, want %q", got, want)
 	}
@@ -279,5 +282,11 @@ func TestApkIndexSumDockerRunFlags(t *testing.T) {
 		if !strings.Contains(args, flag) {
 			t.Errorf("docker run lacks %q: %q", flag, args)
 		}
+	}
+	const want = "run --rm --pull missing --network bridge --user 0 " +
+		"--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER " +
+		"--security-opt no-new-privileges --entrypoint /bin/sh img:x -c "
+	if !strings.HasPrefix(args, want) {
+		t.Errorf("docker run flags = %q, want exactly %q", args, want)
 	}
 }

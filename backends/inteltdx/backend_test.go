@@ -131,10 +131,10 @@ func TestNewRefusesNilAllocator(t *testing.T) {
 	}
 }
 
-// TestNewOnThisHost runs New against the real kernel. It holds the error
-// contract wherever it runs: a backend that confines the process inside a TD
-// the host cannot debug, an error matching ErrTDXGuestUnavailable everywhere
-// else.
+// TestNewOnThisHost runs New against the real kernel. It accepts either
+// outcome of the contract, without checking which one the machine calls for:
+// a backend that confines the process, or an error matching
+// ErrTDXGuestUnavailable.
 func TestNewOnThisHost(t *testing.T) {
 	b, err := New(newAllocator(t))
 	if err != nil {

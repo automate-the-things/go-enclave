@@ -16,8 +16,7 @@ import (
 	"testing"
 )
 
-// The test-only KeyProtector and RootUnsealer fakes of the package, one
-// declaration each.
+// The KeyProtector and RootUnsealer fakes the package's tests share.
 
 // mapKeyProtector is a KeyProtector whose "device" is a map of locked
 // mappings outside the package ledger. Its key store survives a WipeAll, as a
@@ -205,8 +204,8 @@ type blockingProvider struct {
 	release chan struct{}
 	honor   bool
 
-	// beforeReturn runs after the provider has done its work and before it
-	// returns success — the seam for "the caller's context ended while the
+	// beforeReturn runs after the inner provider's call, whether or not it
+	// succeeded, and before the operation returns — the seam for "the caller's context ended while the
 	// device was working".
 	beforeReturn func()
 
@@ -387,7 +386,8 @@ func (c *countingRootUnsealer) UnsealRoot(ctx context.Context, dst []byte) error
 	return nil
 }
 
-// gatedRootUnsealer fills dst with a fixed byte once the test releases it.
+// gatedRootUnsealer fills dst with a fixed byte once the test releases it, or
+// at once when entered is nil.
 // It allocates nothing, so an armed failNthLock is consumed by the sealer's
 // own next mlock — the KEK mint — and not by the provider.
 type gatedRootUnsealer struct {

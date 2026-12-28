@@ -654,8 +654,9 @@ built for SNP.
 ### Running the amd-sev-snp suite
 
 The suite is `backends/amdsev/integration`, in the `backends/amdsev` module
-behind the `amdsev` build tag, so neither the root module nor
-`make test-backend-modules` builds a test that needs the hardware.
+behind the `amdsev` build tag. No target of the root module builds it;
+`make test-backend-modules` compiles and vets it (the `kittest` package) and
+never runs a test that needs the hardware.
 `make integration-test-amd-sev` runs it through `scripts/amd-sev-snp/run.sh`
 on the host. `AMDSEV_GUESTS` lists the encrypted guests to boot, from `sev`,
 `sev-es` and `snp` (default `sev sev-es`); the plain KVM control always boots
@@ -678,6 +679,20 @@ It starts only while the repository variable `AMD_SEV_SNP_RUNNER` is
 annotation, unless `kvm_amd` reports `sev_snp` as `Y` or `1`: a green run of
 it is an SNP run.
 
+Two more jobs, on hosted runners, carry the cloud acceptance.
+`amd-sev-snp-cloud-config` runs `scripts/amd-sev-snp/cloud-config.sh`, which
+reads the repository variables `AMD_SEV_CLOUD_ACCOUNT` and
+`AMD_SEV_CLOUD_COST_CEILING` and decides whether `amd-sev-snp-cloud` runs:
+
+| Variables set | Outcome |
+|---|---|
+| Neither | `amd-sev-snp-cloud` is skipped; a notice and the job summary say that the cloud acceptance did not run |
+| One | `amd-sev-snp-cloud-config` fails, naming the missing variable |
+| Both | `amd-sev-snp-cloud` runs `make integration-test-amd-sev-cloud`, which today fails because no provider is supported |
+
+The test entry for a provider's guest is `TestAmdSev_CloudGuestConformance`.
+No job runs it yet.
+
 **Acceptance.** The [SPEC row](../SPEC.md#features) names three
 acceptances. Hardware acceptance, SEV and SEV-ES, is what the `amd-sev` job
 checks: the refusal cases (item 5) on the host and in an SEV and an SEV-ES
@@ -688,9 +703,9 @@ with the plain KVM control. It runs once an SEV-SNP host is registered as that
 runner and the variable is set. Cloud acceptance is `backendtest.TestBackend`
 inside a provider's SEV-SNP guest, in a separately named job that runs only
 when an account and a cost ceiling are configured; with none configured it
-skips and says so, and neither fails nor passes. No such job is in
-`.github/workflows/amd-sev.yml` yet. There is no fixture acceptance: the
-backend returns no evidence.
+skips and says so, and neither fails nor passes. That job is
+`amd-sev-snp-cloud`; its acceptance is still open. There is no fixture
+acceptance: the backend returns no evidence.
 
 ### amd-sev-snp references
 

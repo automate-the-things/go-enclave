@@ -169,7 +169,7 @@ func TestDetectRefusesDebugTD(t *testing.T) {
 
 // TestDetectRefusesNonTDXReportType checks that a TDREPORT whose
 // REPORTMACSTRUCT.REPORTTYPE.TYPE is not 0x81 (TDX) is refused at the
-// "reporttype" step, before its attributes are read.
+// "reporttype" step.
 func TestDetectRefusesNonTDXReportType(t *testing.T) {
 	for _, typ := range []byte{0x00, 0x80, 0x82, 0xFF} {
 		f := &fakeGuest{reportType: &typ}

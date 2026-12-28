@@ -106,9 +106,9 @@ func newBumpModulesRepo(t *testing.T) *releaseRepo {
 	return r
 }
 
-func (r *releaseRepo) bumpModules(version string) (string, bool) {
+func (r *releaseRepo) bumpModules(version string, args ...string) (string, bool) {
 	r.t.Helper()
-	return runScript(r.t, r.dir, mergeEnv(r.env, map[string]string{"VERSION": version}), "release-bump-modules.sh")
+	return runScript(r.t, r.dir, mergeEnv(r.env, map[string]string{"VERSION": version}), "release-bump-modules.sh", args...)
 }
 
 func TestScriptsReleaseBumpModules_MovesEveryBackendModuleToTheRootRelease(t *testing.T) {
@@ -175,6 +175,12 @@ func TestScriptsReleaseBumpModules_RefusesBeforeItEdits(t *testing.T) {
 		{"a backend module without a go.mod", tagModulesVersion, func(r *releaseRepo) {
 			r.env["BACKEND_MODULES"] = "backends/amdsev backends/absent"
 		}, "backends/absent/go.mod does not exist"},
+		{"the root among the backend modules", tagModulesVersion, func(r *releaseRepo) {
+			r.env["BACKEND_MODULES"] = "backends/amdsev ."
+		}, "'.' in BACKEND_MODULES is not backends/<m>"},
+		{"no repository name", tagModulesVersion, func(r *releaseRepo) {
+			r.env["REPO_NAME"] = ""
+		}, "REPO_NAME is empty"},
 		{"a dirty tree", tagModulesVersion, func(r *releaseRepo) {
 			r.write(map[string]string{"stray": "x\n"})
 		}, "working tree not clean"},
@@ -210,4 +216,14 @@ func TestScriptsReleaseBumpModules_RefusesBeforeItEdits(t *testing.T) {
 			}
 		})
 	}
+	t.Run("an argument", func(t *testing.T) {
+		r := newBumpModulesRepo(t)
+		out, ok := r.bumpModules(tagModulesVersion, bumpModulesModules[0])
+		if ok || !strings.Contains(out, "release-bump-modules: usage: ") {
+			t.Fatalf("ok=%v, want the usage refusal:\n%s", ok, out)
+		}
+		if got := r.git(r.dir, "status", "--porcelain", "--untracked-files=all"); got != "" {
+			t.Fatalf("a refused run edited the working tree: %q", got)
+		}
+	})
 }

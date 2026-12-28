@@ -19,9 +19,34 @@ import (
 	"testing"
 )
 
-// shippedSourceDirs are the published packages whose comments render on
-// pkg.go.dev, relative to the repository root. Not recursive.
-var shippedSourceDirs = []string{".", "providertest"}
+// shippedSourceDirs are the published places the gate must have read: the root
+// package, the conformance suites and every backend module.
+var shippedSourceDirs = append([]string{".", "providertest/", "backendtest/"}, registrationBackendDirs...)
+
+// isShippedSource reports whether name, a slash-separated path from the
+// repository root, is a Go file that ships in a module of this repository: any
+// non-test file outside the build, test and script trees.
+func isShippedSource(name string) bool {
+	if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		return false
+	}
+	for _, dir := range []string{"build/", "test/", "scripts/"} {
+		if strings.HasPrefix(name, dir) {
+			return false
+		}
+	}
+	return true
+}
+
+// inShippedDir reports whether name lies in dir, an entry of
+// shippedSourceDirs. "." holds only the root package's own files; any other
+// entry holds its whole tree.
+func inShippedDir(name, dir string) bool {
+	if dir == "." {
+		return !strings.Contains(name, "/")
+	}
+	return strings.HasPrefix(name, dir)
+}
 
 // issueRefPattern matches a tracker citation: a bare "#123" (not "PKCS#11"),
 // "go-enclave#123", or an issue/pull URL path.
@@ -55,29 +80,54 @@ func issueRefsIn(t *testing.T, name string, src []byte) []string {
 // in commits and CHANGELOG.md, rationale in docs/.
 func TestShippedSourceCitesNoIssues(t *testing.T) {
 	root := repoRoot(t)
-	checked := 0
-	for _, dir := range shippedSourceDirs {
-		matches, err := filepath.Glob(filepath.Join(root, dir, "*.go"))
-		if err != nil {
-			t.Fatalf("glob %s: %v", dir, err)
+	files, err := trackedFiles(root)
+	if err != nil {
+		t.Fatalf("list tracked files: %v", err)
+	}
+	read := map[string]int{}
+	for _, name := range files {
+		if !isShippedSource(name) {
+			continue
 		}
-		for _, path := range matches {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, hit := range issueRefsIn(t, name, src) {
+			t.Errorf("%s cites the issue tracker in a comment: %s", name, hit)
+		}
+		for _, dir := range shippedSourceDirs {
+			if inShippedDir(name, dir) {
+				read[dir]++
 			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read %s: %v", path, err)
-			}
-			rel, _ := filepath.Rel(root, path)
-			for _, hit := range issueRefsIn(t, rel, src) {
-				t.Errorf("%s cites the issue tracker in a comment: %s", rel, hit)
-			}
-			checked++
 		}
 	}
-	if checked == 0 {
-		t.Fatal("no shipped Go files found; the gate checked nothing")
+	for _, dir := range shippedSourceDirs {
+		if read[dir] == 0 {
+			t.Errorf("no shipped Go file read from %s; the gate did not check it", dir)
+		}
+	}
+}
+
+// TestIsShippedSource pins which files the gate reads.
+func TestIsShippedSource(t *testing.T) {
+	for name, want := range map[string]bool{
+		"enclave.go":                     true,
+		"providertest/doc.go":            true,
+		"backendtest/doc.go":             true,
+		"backends/tpm/doc.go":            true,
+		"backends/new/sub/pkg.go":        true,
+		"internal/memscan/memscan.go":    true,
+		"enclave_test.go":                false,
+		"backends/tpm/protector_test.go": false,
+		"build/ci/tool.go":               false,
+		"test/integration/helper.go":     false,
+		"scripts/tool.go":                false,
+		"backends/tpm/README.md":         false,
+	} {
+		if got := isShippedSource(name); got != want {
+			t.Errorf("isShippedSource(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
 

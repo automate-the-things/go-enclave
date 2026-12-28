@@ -249,7 +249,9 @@ type sweepScanned struct {
 	bytes    int64
 }
 
-// sweep returns every address in readable mappings where the material is found; an unreadable mapping fails it.
+// sweep returns every address in readable mappings where the material is found,
+// skipping its own buffer and the kernel's vvar and vsyscall mappings; any other
+// readable mapping it cannot read fails the test.
 func sweep(t *testing.T, n needle) ([]residueHit, sweepScanned) {
 	t.Helper()
 	maps, err := os.ReadFile("/proc/self/maps")

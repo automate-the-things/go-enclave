@@ -77,7 +77,8 @@ type syscallRule struct {
 
 // faultInjector is a running supervisor. Its rules are read on every
 // notification, so a test changes the kernel's answers mid-run by calling
-// set; refused and allowed count what it actually answered.
+// set; refused and allowed count the answers the kernel accepted, except for a
+// parked call, which release resumes uncounted.
 type faultInjector struct {
 	mu      sync.Mutex
 	rules   map[int32]syscallRule
@@ -111,13 +112,13 @@ func auditArch() (uint32, error) {
 	return 0, fmt.Errorf("no seccomp audit arch for GOARCH=%s", runtime.GOARCH)
 }
 
-// installFaultInjector installs the filter and starts the supervisor. It must
-// run inside an isolated child: the filter is permanent for the process.
-// munmapLen is the one munmap length routed to the supervisor (0 routes none).
 // maxRoutedMprotect is well above any enclave region these tests create and
 // below any thread stack, so the runtime's thread creation is never routed.
 const maxRoutedMprotect = 64 << 10
 
+// installFaultInjector installs the filter and starts the supervisor. It must
+// run inside an isolated child: the filter is permanent for the process.
+// munmapLen is the one munmap length routed to the supervisor (0 routes none).
 func installFaultInjector(t *testing.T, munmapLen uint64) *faultInjector {
 	t.Helper()
 	if !isChild() {
@@ -202,8 +203,9 @@ func installFaultInjector(t *testing.T, munmapLen uint64) *faultInjector {
 	go f.supervise(started)
 	<-started
 	// The filter outlives the test, but no refusal may: the child still runs
-	// teardown and the runtime's exit path, and a stale mprotect refusal there
-	// fails cgo's pthread_create. Every rule is lifted at cleanup.
+	// teardown and the runtime's exit path, and a stale refusal there would
+	// fail a routed call no test meant to refuse. Every rule is lifted at
+	// cleanup.
 	t.Cleanup(func() {
 		for nr := range f.refused {
 			f.allow(nr)
@@ -219,8 +221,10 @@ func (f *faultInjector) set(nr int32, r syscallRule) {
 	f.mu.Unlock()
 }
 
-// refuse makes every call of nr fail with errno (addr 0) or only the call on
-// addr; allow lifts any refusal for nr.
+// refuse makes every routed call of nr fail with errno (addr 0) or only the
+// calls on addr; allow lifts any refusal for nr. The filter routes every mlock
+// and munlock, mprotect up to maxRoutedMprotect bytes, and munmap of munmapLen
+// bytes; the kernel performs any other call.
 func (f *faultInjector) refuse(nr int32, errno unix.Errno, addr uintptr) {
 	f.set(nr, syscallRule{Refuse: true, Errno: errno, Addr: addr})
 }
@@ -276,7 +280,8 @@ func (f *faultInjector) release(t *testing.T, id uint64) {
 func (f *faultInjector) refusals(nr int32) int64 { return f.refused[nr].Load() }
 
 // respond decides the answer to one notification, sends it, and only once
-// the kernel has accepted it commits what the answer consumed. A withdrawn
+// the kernel has accepted it commits what the answer consumed. A call a Hold
+// rule matches gets no answer here: its ID goes to awaitHeld. A withdrawn
 // notification (ENOENT: the target was killed) consumes nothing, so it cannot
 // shift which call of a sequence is refused. f.mu is held throughout.
 func (f *faultInjector) respond(n *seccompNotif) error {

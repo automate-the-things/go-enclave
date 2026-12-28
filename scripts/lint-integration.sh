@@ -1,5 +1,5 @@
 #!/bin/sh
-# lint-integration.sh <package>...: proves the integration tag selects each suite's files and nothing there builds without it.
+# lint-integration.sh <package>...: proves the integration tag selects test files in each suite and no test file there builds without it.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

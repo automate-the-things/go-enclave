@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for run-integration-tests.sh against a stub go, under every available sh; run with make check-it-runner.
+# Tests for run-integration-tests.sh against a stub go: the refusals under sh and, where it is installed, bash, the runs under sh; run with make check-it-runner.
 set -eu
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)

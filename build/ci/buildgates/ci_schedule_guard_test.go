@@ -40,7 +40,8 @@ var scheduleGuardEnv = [][2]string{
 	{"SERVER", "${{ github.server_url }}"},
 	{"REF", "${{ github.ref }}"},
 	{"HEAD_REF", "${{ github.head_ref }}"},
-	// v1.67: the hold step's reason; a pull request run that has one is held.
+	// v1.67: the hold step's reason; a pull request run that has one is held,
+	// unless it is refused.
 	{"HOLD", "${{ steps.hold.outputs.reason }}"},
 	// v1.72: github.com's REST API, for the merge_group proof of a push to main.
 	{"GH_RUNS_API", "${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/ci.yml/runs"},
@@ -102,7 +103,7 @@ func scheduleGuardViolations(src []byte) (script string, bad []string, err error
 }
 
 // scheduleGuardRun is one run of the guard's script: the run the runner
-// describes to it, the verdict it must write, whether it may call an API,
+// describes to it, the verdict it must write, whether it calls an API,
 // and the hold step's reason (v1.67; empty when the run is not held).
 type scheduleGuardRun struct {
 	name                        string
@@ -130,7 +131,7 @@ var scheduleGuardRuns = []scheduleGuardRun{
 	{"a schedule run on another server that gets no count is unreadable", "schedule", otherServer, mainRef, "", "unreadable", true, ""},
 	{"a push to main on another server that gets no proof runs", "push", otherServer, mainRef, "", "run", true, ""},
 	// v1.67: a pull request the hold step held is held, with no ::error::
-	// (CI Gate passes it as HELD); a push is never held.
+	// (CI Gate passes it only under the merge queue); a push is never held.
 	{"a held pull request is held", "pull_request", githubServer, pullRef, "ci/some-branch", "held", false, "draft"},
 	{"a push to main with a hold reason runs", "push", githubServer, mainRef, "", "run", true, "draft"},
 }

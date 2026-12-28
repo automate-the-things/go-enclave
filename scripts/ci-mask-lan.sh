@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci-mask-lan.sh: prints ::add-mask:: for every internal host in the runner's cache, proxy and *_REGISTRY variables; a host is classified case-insensitively and without a terminal dot.
+# ci-mask-lan.sh: prints ::add-mask:: for every internal host in the DEVCACHE_*, GOPROXY, *_REGISTRY and GITHUB_SERVER_URL variables, with the value and the host:port that hold it; a host is classified case-insensitively and without a terminal dot.
 set -euo pipefail
 
 private() {

@@ -46,10 +46,10 @@ var allocatorIDs atomic.Uint64
 type Allocator interface {
 	// Import is New behind the [Importer] contract: it resolves opts with
 	// [NewImportSpec] and admits material into a new frozen enclave, wiping
-	// material on every path except a read-only one. Locked memory holds every purpose, since the
-	// enclave's [ByteAccess] meets each purpose's contract; a key for
-	// [AlgorithmAES256GCM] must be 32 bytes. Nothing is admitted once ctx has
-	// ended; a nil ctx never ends.
+	// material on every path except a read-only one. Locked memory holds
+	// every purpose, since the enclave's [ByteAccess] meets each purpose's
+	// contract; a key for [AlgorithmAES256GCM] must be 32 bytes. Nothing is
+	// admitted once ctx has ended; a nil ctx never ends.
 	//
 	// It returns [ErrSourceReadOnly] for material this process cannot write,
 	// leaving it as it was, [ErrInvalidImport] for options NewImportSpec

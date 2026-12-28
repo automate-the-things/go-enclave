@@ -33,7 +33,7 @@ var ErrDeviceUnavailable = errors.New("tpm: the TPM device is unavailable")
 
 // DeviceError is the error behind [ErrDeviceUnavailable].
 type DeviceError struct {
-	// Path is the device or socket the provider opened.
+	// Path is the path given to Open, or DefaultPath if that was empty.
 	Path string
 	// Op is the operation that failed: "open", "read" or "write".
 	Op string
@@ -58,15 +58,19 @@ func (e *DeviceError) Unwrap() error { return e.Err }
 
 // ErrCommandFailed reports a TPM command that failed for a reason other than
 // the blob: the device, the provider's own parent or session, a lockout, or
-// retries that ran out.
+// retries that ran out. If the device failed during the command, the error also
+// matches [ErrDeviceUnavailable].
 var ErrCommandFailed = errors.New("tpm: a TPM command failed")
 
-// CommandError is the error behind [ErrCommandFailed]. It wraps the go-tpm
-// error, so errors.Is and errors.As still reach the TPM response code.
+// CommandError is the error behind [ErrCommandFailed]. It wraps the command's
+// error, so errors.Is and errors.As still reach the TPM response code, if the
+// TPM returned one.
 type CommandError struct {
 	// Command names the TPM command, such as "TPM2_CreatePrimary".
 	Command string
-	// Err is the go-tpm or transport error.
+	// Err is the cause: a go-tpm error, a [*DeviceError], an error matching
+	// [ErrLockedMemory], a context error, or the provider's own refusal of the
+	// response.
 	Err error
 }
 
@@ -103,14 +107,16 @@ func (e *KeySizeError) Error() string {
 // Is reports whether target is [ErrKeySize].
 func (e *KeySizeError) Is(target error) bool { return target == ErrKeySize }
 
-// ErrLockedMemory reports that the provider could not map or lock memory for
-// a key transient. The error joins it with the system call's error.
+// ErrLockedMemory reports that the provider could not map memory for a key
+// transient or the response buffer, lock it, or exclude it from core dumps and
+// forked children. The error joins it with the system call's error.
 var ErrLockedMemory = errors.New("tpm: no locked memory for a key transient")
 
-// ErrClosed reports a call on a provider after Close.
+// ErrClosed reports a Protect or Unprotect called after Close, or still waiting
+// for the provider when Close starts.
 var ErrClosed = errors.New("tpm: the provider is closed")
 
-// authError refuses a blob this provider did not produce. It matches
+// authError refuses a blob, or a destination of the wrong length. It matches
 // [enclave.ErrSealedAuthentication] and wraps the TPM error, if any.
 type authError struct {
 	reason string
@@ -173,9 +179,10 @@ const (
 	outcomeFail
 )
 
-// classify maps a command's result to an outcome, per the design's "Error
-// mapping" table. A format-one code is compared with its handle, session or
-// parameter number masked out, except where the table names a parameter.
+// classify maps a command's result to an outcome, per the "TPM error mapping"
+// table in docs/sealing/engineering.md. A format-one code is compared with its
+// handle, session or parameter number masked out, except where the table names
+// a parameter.
 func classify(cmd command, err error) outcome {
 	if err == nil {
 		return outcomeSuccess

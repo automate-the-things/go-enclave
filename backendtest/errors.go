@@ -8,16 +8,16 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// ErrInvalidConfig matches every error [TestBackend] returns because the
-// [Config] it was handed cannot be run at all. No backend was tested: the
-// mistake is in the test harness, not the backend.
+// ErrInvalidConfig matches every error [TestBackend] or [CheckRefusal] returns
+// because the [Config] or [RefusalConfig] it was handed cannot be run at all.
+// No backend was tested: the mistake is in the test harness, not the backend.
 var ErrInvalidConfig = errors.New("backendtest: invalid Config")
 
-// ConfigError is the concrete error behind [ErrInvalidConfig]: which Config
-// field could not be used, and why. It matches ErrInvalidConfig under
-// errors.Is.
+// ConfigError is the concrete error behind [ErrInvalidConfig]: which [Config]
+// or [RefusalConfig] field could not be used, and why. It matches
+// ErrInvalidConfig under errors.Is.
 type ConfigError struct {
-	// Field is the Config field at fault, e.g. "New" or "Handles".
+	// Field is the field at fault, e.g. "New", "Handles" or "Step".
 	Field string
 	// Reason says what is wrong with it and what the suite needs instead.
 	Reason string
@@ -29,11 +29,17 @@ func (e *ConfigError) Error() string { return "backendtest: Config." + e.Field +
 // Is reports whether target is [ErrInvalidConfig].
 func (e *ConfigError) Is(target error) bool { return target == ErrInvalidConfig }
 
-// ErrAborted matches the error [TestBackend] returns when its context ended
-// before the run finished. The run is incomplete: it is neither a pass nor, by
-// itself, a finding against the backend. Properties that had already failed
-// while the context was live are reported alongside it and are real; a
-// failure observed after it ended is not reported.
+// ErrAborted matches the error [TestBackend] or [CheckRefusal] returns when its
+// context ended before the run finished. The run is incomplete: it is neither a
+// pass nor, by itself, a finding against the backend. Findings reported
+// alongside it are real.
+//
+// Once its context has ended, TestBackend starts no further check and reports
+// no failure it then observes, except a panic. CheckRefusal calls neither New
+// nor Probe once its context has ended. When the context ends during a call,
+// CheckRefusal still judges what New returned, but not what Probe returned; it
+// still reports a panic in either, a budget they changed and a backend they
+// registered.
 var ErrAborted = errors.New("backendtest: run aborted because its context ended")
 
 // AbortedError is the concrete error behind [ErrAborted]. Its Cause is the
@@ -66,8 +72,8 @@ func (e *AbortedError) Unwrap() error { return e.Cause }
 var ErrBudgetNotMeasured = errors.New("backendtest: locked-memory budget not measured")
 
 // BudgetNotMeasuredError is the concrete error behind [ErrBudgetNotMeasured].
-// When names the snapshot that could not be read: "before New" or "after the
-// refusal".
+// When names the snapshot that could not be read: "before New", "after New" or
+// "after Probe".
 type BudgetNotMeasuredError struct {
 	When string
 }
@@ -80,13 +86,15 @@ func (e *BudgetNotMeasuredError) Error() string {
 // Is reports whether target is [ErrBudgetNotMeasured].
 func (e *BudgetNotMeasuredError) Is(target error) bool { return target == ErrBudgetNotMeasured }
 
-// FindingsError is what [TestBackend] returns when its run found anything:
-// every [*PropertyError], [*NotMeasuredError], [*UncheckedCapabilityError] and
-// [*AbortedError] of the run, in the order they were found. errors.Is and
-// errors.As reach each one through Unwrap.
+// FindingsError is what [TestBackend] and [CheckRefusal] return when a run
+// found anything: every finding of the run, in the order they were found. Both
+// report a [*PropertyError] and an [*AbortedError]; only TestBackend reports a
+// [*NotMeasuredError] or an [*UncheckedCapabilityError], and only CheckRefusal
+// a [*BudgetNotMeasuredError]. errors.Is and errors.As reach each one through
+// Unwrap.
 type FindingsError struct {
 	// Findings holds the run's findings, never empty in an error TestBackend
-	// returns.
+	// or CheckRefusal returns.
 	Findings []error
 }
 
@@ -110,13 +118,14 @@ func (e *FindingsError) Error() string {
 // Unwrap returns the findings.
 func (e *FindingsError) Unwrap() []error { return e.Findings }
 
-// PropertyError is one property of the seam that the backend under test did
-// not honor. [TestBackend] reports every one it found in a [*FindingsError].
-// Several may share a Property.
+// PropertyError is one property that the backend under test did not honor: of
+// the seam for [TestBackend], or of a refusal for [CheckRefusal]. Each reports
+// every one it found in a [*FindingsError]. Several may share a Property.
 type PropertyError struct {
-	// Property names the property, as the suite's documentation does.
+	// Property names the property, as the suite's documentation does. For
+	// CheckRefusal it is one of the PropertyRefusal constants.
 	Property string
-	// Detail is what was observed and what the seam requires.
+	// Detail is what was observed, and for most properties what is required.
 	Detail string
 }
 

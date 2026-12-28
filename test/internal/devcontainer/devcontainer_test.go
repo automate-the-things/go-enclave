@@ -254,7 +254,8 @@ func TestProblemsFrom(t *testing.T) {
 			want: []string{"GO_ENCLAVE_IT_FIPS_MODE=off but FIPS 140-3 mode is enabled: the default run must use Go's defaults"}},
 		{name: "every refusal at once", change: func(env map[string]string, in *inputs) {
 			in.euid = 0
-			in.status = withStatus("CapEff", "0000000000004000")
+			in.status = "CapPrm:\t0000000000000001\nCapEff:\t0000000000004000\n" +
+				"CapBnd:\t0000000000000002\nCapAmb:\t0000000000000004\nNoNewPrivs:\t0\n"
 			in.memlock.Cur = 1
 			env[EnvCoreBytes] = "-1"
 			env[EnvFIPSMode] = "on"
@@ -262,6 +263,10 @@ func TestProblemsFrom(t *testing.T) {
 			"running as root: the devcontainer runs as an unprivileged user",
 			"CapEff = 0x4000, want 0 (compose.yaml drops ALL capabilities)",
 			"CapEff holds CAP_IPC_LOCK: RLIMIT_MEMLOCK would not bind and the admission tests would be vacuous",
+			"CapPrm = 0x1, want 0 (compose.yaml drops ALL capabilities)",
+			"CapBnd = 0x2, want 0 (compose.yaml drops ALL capabilities)",
+			"CapAmb = 0x4, want 0 (compose.yaml drops ALL capabilities)",
+			"NoNewPrivs is not set (compose.yaml: no-new-privileges)",
 			"RLIMIT_MEMLOCK is 1/67108864, want 67108864/67108864 (compose.yaml ulimits.memlock)",
 			`GO_ENCLAVE_IT_CORE_BYTES="-1": want a positive integer (set by compose.yaml)`,
 			`GO_ENCLAVE_IT_FIPS_MODE="on": want "off" or "only" (set by compose.yaml and the Makefile)`,

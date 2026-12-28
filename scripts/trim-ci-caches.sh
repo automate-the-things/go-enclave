@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trim-ci-caches.sh <prefix> <image> [max-gib]: remove the largest unused CI cache volume while the total exceeds max-gib; never fails the job.
+# trim-ci-caches.sh <prefix> <image> [max-gib]: remove unused CI cache volumes, largest first, while the total exceeds max-gib; a volume it cannot read or remove does not fail the job, a bad argument exits 2.
 set -u
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"

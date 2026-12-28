@@ -238,11 +238,12 @@ func sweepInFlight(g uint64) bool { return g%2 == 1 }
 // WipeAll; a failing Sweep does not stop the rest.
 //
 // The count is how many locked-memory entries are still held at return, read
-// from the ledgers under their lock, plus every held count a Sweep returned.
-// The error is nil, [ErrSweepInProgress] if the call was never admitted (it
-// swept nothing), or a [*SweepError] with what the sweep found, each failed
-// Sweep included. A ctx ending during an admitted sweep is not an error. It is
-// safe to call repeatedly. See docs/shutdown-sweep/engineering.md.
+// from the ledgers under their lock, plus every positive held count a Sweep
+// returned; a negative one adds nothing. The error is nil, [ErrSweepInProgress]
+// if the call was never admitted (it swept nothing, and its count is the
+// locked-memory entries alone), or a [*SweepError] with what the sweep found,
+// each failed Sweep included. A ctx ending during an admitted sweep is not an
+// error. It is safe to call repeatedly. See docs/shutdown-sweep/engineering.md.
 func WipeAll(ctx context.Context) (int, error) {
 	if !admitSweep(ctx) {
 		return ledgerCount(), ErrSweepInProgress

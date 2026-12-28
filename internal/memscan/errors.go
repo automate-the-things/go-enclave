@@ -15,7 +15,8 @@ import (
 )
 
 // ErrUnreadableMapping is matched by the error Find returns when a mapping the
-// sweep must read could not be read in full. A mapping that cannot be read is
+// sweep must read could not be read in full on its last attempt (see resweep)
+// and no attempt found a hit. A mapping that cannot be read is
 // not a mapping that is clean, so the sweep fails closed. The only mappings
 // excused are the kernel-provided regions that never hold process data (see
 // kernelMapping), and the only pages excused inside a mapping are guard
@@ -40,12 +41,14 @@ type UnreadablePage struct {
 }
 
 // UnreadableMappingError carries the /proc/self/maps line of the mapping that
-// could not be read and the read failure, if the reader reported one. When the
-// reader is /proc/self/mem it also carries the evidence of a page-by-page probe
-// of the whole mapping: the first pages that failed and are not guard pages
-// (at most 16, with their pagemap entries; never their contents), how many
-// such pages there are, how many failing pages the pagemap marks as guard
-// pages, and the release of the running kernel.
+// could not be read, the release of the running kernel, and in Err why the scan
+// stopped: the read failure, joined with the pagemap failure if the pagemap
+// could not be consulted, or this package's own error when the read made no
+// progress or the address is out of range. When the reader is /proc/self/mem it
+// also carries the evidence of a page-by-page probe of the whole mapping, made
+// after the failure: the first pages that failed and are not guard pages (at
+// most 16, with their pagemap entries; never their contents), how many such
+// pages there are, and how many failing pages the pagemap marks as guard pages.
 type UnreadableMappingError struct {
 	Mapping         string
 	Err             error
@@ -84,7 +87,7 @@ func (e *UnreadableMappingError) Error() string {
 	return b.String()
 }
 
-// Unwrap returns the read failure.
+// Unwrap returns Err.
 func (e *UnreadableMappingError) Unwrap() error { return e.Err }
 
 // Is matches ErrUnreadableMapping.
