@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -704,11 +705,11 @@ func TestPublicSurfaceAPIDiff_ListAnswers(t *testing.T) {
 		{"unpublished, a lookup that timed out", true, []answer{{404, "not found: list timed out"}}, nil, all, "timed out"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			attempt := 0
+			var attempt atomic.Int32 // the handler reads it on another goroutine
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/" + mod + "/@v/list":
-					a := tc.answers[min(attempt, len(tc.answers))-1]
+					a := tc.answers[min(int(attempt.Load()), len(tc.answers))-1]
 					w.WriteHeader(a.status)
 					fmt.Fprint(w, a.body)
 				case "/" + mod + "/@v/v0.1.0.info":
@@ -735,7 +736,7 @@ func TestPublicSurfaceAPIDiff_ListAnswers(t *testing.T) {
 			work := t.TempDir()
 			var slept []time.Duration
 			got, err := listReleases(unpublished, mod, func(d time.Duration) { slept = append(slept, d) }, func() ([]byte, error) {
-				attempt++
+				attempt.Add(1)
 				return runGo(work, env, "list", "-m", "-versions", mod)
 			})
 			if !slices.Equal(got, tc.want) || !slices.Equal(slept, tc.slept) {
