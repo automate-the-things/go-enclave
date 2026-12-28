@@ -1,6 +1,6 @@
 # Locked-memory enclaves — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -16,8 +16,9 @@ allocation*, never another caller's live key.
 One memory enclave owns one guarded mapping, built by this package over
 `golang.org/x/sys` with one system call per primitive (the one exception,
 `sysDisableCoreDumps` on Unix, reads the core limit back after setting it). There is no global
-coordinator on the access path: an enclave's own `sync.RWMutex` is the whole of
-its concurrency story, and a shutdown ledger (see
+lock on the access path: a borrow takes the enclave's own `sync.RWMutex` and
+counts itself in the enclave's holder count, and the last holder to leave wakes
+a `WipeAll` that is waiting. The shutdown ledger (see
 [shutdown-sweep](../shutdown-sweep/architecture.md)) is touched only on
 construction, destruction and `WipeAll`.
 
@@ -40,6 +41,22 @@ flowchart LR
   ([mapping.go](../../mapping.go), `newMapping`).
 - Both guard pages carry a copy of the canary before they are made
   inaccessible, so release can also tell that the guards were not remapped.
+
+### Construction sequence
+
+`mapBacked` in [mapping.go](../../mapping.go) builds the mapping, in this order:
+
+1. `mmap` the inner region and both guard pages, zero-filled.
+2. `mlock` the inner region, before anything sensitive is written to it.
+3. Exclude the inner region from core dumps and the whole mapping from `fork`,
+   where the platform has the control.
+4. Fill the canary with random bytes and copy it into both guards.
+5. Make both guards `PROT_NONE`.
+
+`NewMemory` and `NewMemoryCopy` then copy the material in and make the inner
+region read-only. The enclave enters the shutdown ledger last. A refused step
+fails the construction and rolls the mapping back; a mapping whose rollback
+`munmap` is also refused goes to an orphan ledger, which `WipeAll` retries.
 
 ### Release sequence
 
@@ -108,8 +125,9 @@ first.
   that backend's protection is relative to the process, so dumps and same-uid
   readers are its threat. See [backends](../backends/architecture.md).
 
-The per-process cost of each step, and what it does not bind, is in
-[engineering.md](engineering.md#configuration).
+The per-process cost of each step is in
+[engineering.md](engineering.md#configuration), and what `RLIMIT_CORE` does not
+bind is in its [platform contract](engineering.md#platform-contract).
 
 ## Rejected alternatives
 
@@ -138,8 +156,10 @@ The per-process cost of each step, and what it does not bind, is in
 | `Wipe` and the constant-time copy and compare | [constanttime.go](../../constanttime.go) |
 | `KeyScheduleErasure` (in enclave.go) and the build switch behind it | [secret_erase.go](../../secret_erase.go), [secret_noerase.go](../../secret_noerase.go) |
 | `noCopy`, so `go vet` (copylocks) flags a copied `lockedRegion` | [nocopy.go](../../nocopy.go) |
-| OS primitives, one syscall each | [osmem.go](../../osmem.go), [osmem_unix.go](../../osmem_unix.go), [osmem_windows.go](../../osmem_windows.go), [osmem_unsupported.go](../../osmem_unsupported.go) |
+| OS primitives, one syscall each (`sysDisableCoreDumps` on Unix makes two) | [osmem.go](../../osmem.go), [osmem_unix.go](../../osmem_unix.go), [osmem_windows.go](../../osmem_windows.go), [osmem_unsupported.go](../../osmem_unsupported.go) |
 | Per-mapping core-dump and fork exclusion | [madvise_unix.go](../../madvise_unix.go), [madvise_linux.go](../../madvise_linux.go), [madvise_bsd.go](../../madvise_bsd.go), [madvise_openbsd.go](../../madvise_openbsd.go), [madvise_unsupported.go](../../madvise_unsupported.go) |
+| Sentinel errors and error types | [errors.go](../../errors.go) |
+| Process-memory scan the residue tests share (Linux) | [internal/memscan](../../internal/memscan/) |
 | Shutdown ledger, the holder-counting locks the sweep waits on, and `settleRelease`, the one bookkeeping step after every release | [registry.go](../../registry.go) — see [shutdown-sweep](../shutdown-sweep/architecture.md) |
 
 go-enclave is a bottom-layer module: the root module's only dependency is
@@ -191,7 +211,7 @@ flowchart TD
    [release sequence](#release-sequence): wipe, canary and guard check, `munlock`,
    `munmap`, then the ledger and any `Allocator` reservation are settled. `Destroy` and
    the shutdown sweep, which runs the same release sequence, are the only ways
-   the pages return to the kernel.
+   a built enclave's pages return to the kernel before the process exits.
 
 ## Trust boundaries
 
@@ -207,8 +227,8 @@ an exact page multiple has no canary, though an underflow past its first byte
 still faults on the pre-guard page.
 
 **Does not protect against:** anything that can read this process's live
-memory — `ptrace` or `/proc/<pid>/mem` at the same uid (unless the binary opts
-in to `HardenProcess`), a debugger, a cold-boot capture. While an enclave exists its plaintext is readable by such an adversary.
+memory — `ptrace` or `/proc/<pid>/mem` at the same uid (unless, on Linux, the binary
+opts in to `HardenProcess`), a privileged process, a debugger, a cold-boot capture. While an enclave exists its plaintext is readable by such an adversary.
 `mlock` keeps pages out of swap, not out of a hibernation (suspend-to-disk)
 image or a virtual-machine snapshot, which capture locked memory too.
 Nor does it cover copies the caller makes: the `[]byte` handed to

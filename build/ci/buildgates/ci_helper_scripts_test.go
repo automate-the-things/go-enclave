@@ -11,17 +11,18 @@ import (
 )
 
 var (
-	// ciScriptRef is a scripts/*.sh path anywhere in a step's run script.
+	// ciScriptRef is a scripts/*.sh path in a step's run script, at its start
+	// or after white space, a quote, `=` or `(`.
 	ciScriptRef = regexp.MustCompile(`(?:^|[\s"'=(])(scripts/[A-Za-z0-9._/-]+\.sh)\b`)
 	// ciScriptExec is a scripts/*.sh path run as a command of its own (first
-	// word of a line, or after a shell list operator), which needs the
+	// word of a line, or after a shell list operator or a pipe), which needs the
 	// executable bit.
 	ciScriptExec = regexp.MustCompile(`(?m)(?:^|&&|\|\||;|\|)\s*(scripts/[A-Za-z0-9._/-]+\.sh)\b`)
 )
 
 // TestCIHelperScriptsShip checks that every scripts/*.sh a ci.yml step runs
 // is in the tree, and is executable where the step runs it as a command. A
-// missing helper fails its job with exit 127, on every runner.
+// missing helper run as a command exits 127.
 func TestCIHelperScriptsShip(t *testing.T) {
 	root := repoRoot(t)
 	src, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // opteeSealVar says whether the fixture's trusted application has SEAL:
@@ -135,6 +137,18 @@ func TestSealDecision(t *testing.T) {
 			}
 			if got != sealRun && why == "" {
 				t.Fatalf("%s=%q: decision %v gives no reason", opteeSealVar, tc.knob, got)
+			}
+		})
+	}
+	// Under the fixture's declaration, only SEAL's own answer skips: the
+	// same code from another command, or a driver failure, does not.
+	for name, err := range map[string]error{
+		"not supported from another command, legacy": &CommandError{Command: taCmdGetRandom, Code: fakeErrNotSupported, Origin: OriginTrustedApp},
+		"device error, legacy":                       &DeviceError{Endpoint: fakeEndpoint, Op: "invoke", Cause: unix.EIO},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, why := sealDecision(legacy, err); got != sealFail || why == "" {
+				t.Fatalf("%s=%q, error %v: decision %v (%s), want %v with a reason", opteeSealVar, legacy, err, got, why, sealFail)
 			}
 		})
 	}

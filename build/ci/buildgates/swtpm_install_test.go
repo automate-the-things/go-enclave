@@ -105,10 +105,10 @@ type swtpmRun struct {
 	swtpmRan          bool // the script reached swtpm --version
 }
 
-// runSwtpmInstall runs the step's script as GitHub runs a bash step, with
-// sudo, sleep and swtpm stubbed: apt-get update fails its first updateFails
-// calls and apt-get install its first installFails calls, and each succeeds
-// after.
+// runSwtpmInstall runs the step's script with the bash options GitHub gives a
+// step that sets shell: bash (the step itself sets no shell), with sudo, sleep
+// and swtpm stubbed: apt-get update fails its first updateFails calls and
+// apt-get install its first installFails calls, and each succeeds after.
 func runSwtpmInstall(t *testing.T, script string, updateFails, installFails int) (swtpmRun, error) {
 	t.Helper()
 	bin := t.TempDir()

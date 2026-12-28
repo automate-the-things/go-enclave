@@ -45,6 +45,10 @@ func TestWipeAllAccountsAnUnwipedRelease(t *testing.T) {
 			"swallows the mprotect denial hides it on the one path a shutdown "+
 			"actually runs", werr)
 	}
+	var se *SweepError
+	if !errors.As(werr, &se) || se.Unwiped != 1 {
+		t.Errorf("WipeAll error = %+v, want a *SweepError counting 1 unwiped release", werr)
+	}
 	if used := a.InUse(); used != 0 {
 		t.Errorf("allocator still holds %d bytes reserved after the sweep; the "+
 			"pages went back, so the reservation must have too", used)

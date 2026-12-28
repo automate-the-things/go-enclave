@@ -25,7 +25,7 @@ func shallowCopy[T any](p *T) *T {
 	return c
 }
 
-// TestMemory_DestroyThroughACopyReachesEveryCopy pins B3: a copied lockedRegion is
+// TestMemory_DestroyThroughACopyReachesEveryCopy pins that a copied lockedRegion is
 // the same enclave, so one Destroy releases it for every copy and settles its
 // one ledger entry.
 func TestMemory_DestroyThroughACopyReachesEveryCopy(t *testing.T) {
@@ -55,7 +55,7 @@ func TestMemory_DestroyThroughACopyReachesEveryCopy(t *testing.T) {
 	}
 }
 
-// TestAllocator_CopySharesTheBudget pins B3 for the budget: a copied Allocator
+// TestAllocator_CopySharesTheBudget pins that a copied Allocator
 // is the same budget, so the copy cannot admit what the original already
 // spent, and a release through either is seen by both.
 func TestAllocator_CopySharesTheBudget(t *testing.T) {
@@ -90,9 +90,9 @@ func TestAllocator_CopySharesTheBudget(t *testing.T) {
 	}
 }
 
-// TestAllocator_ZeroValueIsNotConstructed pins L2: every function that takes
-// an *budgetAllocator refuses the zero value with ErrAllocatorNotConstructed, changes
-// nothing, and still wipes the data it was handed.
+// TestAllocator_ZeroValueIsNotConstructed pins that each call in the table
+// refuses a zero budgetAllocator with ErrAllocatorNotConstructed and changes no
+// limit, and that New and Import still wipe the data they were handed.
 func TestAllocator_ZeroValueIsNotConstructed(t *testing.T) {
 	var zero budgetAllocator
 	z := &zero
@@ -152,7 +152,7 @@ func TestAllocator_ZeroValueIsNotConstructed(t *testing.T) {
 	}
 }
 
-// TestMemory_WithBytesRefusesANilFunc pins L6: a nil callback is a typed error
+// TestMemory_WithBytesRefusesANilFunc pins that a nil callback is a typed error
 // on a live enclave, and a nil or zero receiver stays ErrEnclaveDestroyed.
 func TestMemory_WithBytesRefusesANilFunc(t *testing.T) {
 	e, err := newMemory([]byte("unchanged by a nil func"))
@@ -255,7 +255,7 @@ func TestMemory_BackendIsTheAdmittingAllocator(t *testing.T) {
 
 // TestAllocator_Import pins the Importer contract for locked memory: it
 // resolves options with NewImportSpec, charges the budget, and wipes material
-// on every path.
+// in every case of the table, refusals included.
 func TestAllocator_Import(t *testing.T) {
 	key := func() []byte { return bytes.Repeat([]byte{0x5a}, aes256KeyBytes) }
 	cases := map[string]struct {

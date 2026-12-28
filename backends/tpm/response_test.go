@@ -387,9 +387,10 @@ func TestListType(t *testing.T) {
 	}
 }
 
-// TestBeginBaselineKeepsHandles checks that the ownership baseline taken
-// on an unmanaged transport never silently loses a pre-existing handle:
-// recovery would treat a dropped handle as created by the call and flush it.
+// TestBeginBaselineKeepsHandles checks that, on an unmanaged transport, begin
+// takes every handle of an ascending listing into the ownership baseline and
+// refuses a listing out of order: recovery would treat a dropped handle as
+// created by the call and flush it.
 func TestBeginBaselineKeepsHandles(t *testing.T) {
 	const tr = tpm2.TPMHandle(0x80000000)
 	for _, tc := range []struct {

@@ -53,8 +53,9 @@ type KeyProtector interface {
 
 // RootUnsealer yields the process root key for [ModeRootKey], selected with
 // [WithRootUnsealer]: the provider is consulted once, the root lands in
-// locked memory, and later operations are in-process software crypto under
-// keys derived from it (see [Mode]).
+// locked memory, and later operations use a key derived from it and the random
+// keys that one wraps, in this process or in the backend [WithBackend] names
+// (see [Mode]).
 //
 // UnsealRoot writes the root into dst, which is exactly [RootKeyBytes] long
 // and aliases locked pages. A provider that cannot produce the root (device

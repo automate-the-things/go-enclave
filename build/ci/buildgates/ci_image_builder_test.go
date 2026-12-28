@@ -91,8 +91,11 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 		if !strings.Contains(stepField(c, "if"), "runner.environment != 'github-hosted'") {
 			out = append(out, fmt.Sprintf("job %s creates its builder without `if: runner.environment != 'github-hosted'`; a hosted job builds as before", n))
 		}
-		if !strings.Contains(stepField(c, "run"), `BUILDX_BUILDER=`) || !strings.Contains(stepField(c, "run"), "GITHUB_ENV") {
+		if !strings.Contains(stepField(c, "run"), `"BUILDX_BUILDER=$CI_BUILDER"`) || !strings.Contains(stepField(c, "run"), "GITHUB_ENV") {
 			out = append(out, fmt.Sprintf("job %s creates a builder but does not select it with BUILDX_BUILDER in $GITHUB_ENV", n))
+		}
+		if !strings.Contains(stepField(c, "run"), `devcontainer.sh builder-create "$CI_BUILDER"`) {
+			out = append(out, fmt.Sprintf("job %s does not create the builder CI_BUILDER names", n))
 		}
 		if text := builderNameText(c); !hasAll(text, builderNameParts) {
 			out = append(out, fmt.Sprintf("job %s names its builder without all of %s; two jobs, matrix legs or attempts could share it", n, strings.Join(builderNameParts, " ")))
@@ -274,13 +277,21 @@ func TestImageBuilderViolations(t *testing.T) {
 		{"self-hosted without the builder", "[self-hosted, linux, x64, release]", buildStep, "no docker-container builder"},
 		{"expression without the builder", "${{ fromJSON(needs.preflight.outputs.runner_docker) }}", buildStep, "no docker-container builder"},
 		{"compose build without the builder", "bigdisk", "\n      - run: docker compose -f c.yaml -p p build integration\n", "no docker-container builder"},
+		{"cache publish without the builder", "bigdisk", "\n      - run: sh scripts/ci-image-cache.sh publish toolchain\n", "no docker-container builder"},
+		{"devcontainer build without the builder", "bigdisk", "\n      - run: sh scripts/devcontainer.sh build\n", "no docker-container builder"},
+		{"docker build without the builder", "bigdisk", "\n      - run: docker build -t x .\n", "no docker-container builder"},
 		{"builder made after the build", "bigdisk", buildStep + builderCreateStep + builderRmStep, "no docker-container builder"},
 		{"builder on hosted runners too", "bigdisk", strings.Replace(builderCreateStep, "        if: runner.environment != 'github-hosted'\n", "", 1) + buildStep + builderRmStep, "without `if: runner.environment"},
 		{"builder not selected", "bigdisk", strings.Replace(builderCreateStep, `BUILDX_BUILDER=$CI_BUILDER`, `NAME=$CI_BUILDER`, 1) + buildStep + builderRmStep, "does not select it"},
+		{"another builder selected", "bigdisk", strings.Replace(builderCreateStep, `BUILDX_BUILDER=$CI_BUILDER`, `BUILDX_BUILDER=default`, 1) + buildStep + builderRmStep, "does not select it"},
+		{"builder selected for its own step only", "bigdisk", strings.Replace(builderCreateStep, ` >> "$GITHUB_ENV"`, "", 1) + buildStep + builderRmStep, "does not select it"},
+		{"another builder created", "bigdisk", strings.Replace(builderCreateStep, `builder-create "$CI_BUILDER"`, `builder-create default`, 1) + buildStep + builderRmStep, "does not create the builder"},
 		{"fixed builder name", "bigdisk", strings.Replace(builderCreateStep, "go-enclave-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}", "go-enclave-ci-image", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"builder name another repository's reap could match", "bigdisk", strings.Replace(builderCreateStep, "CI_BUILDER: go-enclave-ci-", "CI_BUILDER: ci-", 1) + buildStep + builderRmStep, "without the prefix go-enclave-ci-"},
 		{"builder name shared by matrix legs", "bigdisk", strings.Replace(builderCreateStep, "-${{ strategy.job-index }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"builder name shared by attempts", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.run_attempt }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"builder name shared by runs", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.run_id }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
+		{"builder name shared by jobs", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.job }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"never removed", "bigdisk", builderCreateStep + buildStep, "does not remove its builder"},
 		{"removed before the last step", "bigdisk", builderCreateStep + buildStep + builderRmStep + "\n      - run: make lint\n", "does not remove its builder"},
 		{"removed only on success", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "always() && ", "", 1), "without `if: always()`"},
@@ -314,6 +325,7 @@ func TestImageBuilderViolations(t *testing.T) {
 		{"pinned and used", pins, script, ""},
 		{"no pin", "OPTEE_FIXTURE_IMAGE=ghcr.io/o/f@sha256:00\n", script, "no BUILDKIT_IMAGE= line"},
 		{"tag-only pin", strings.Replace(pins, image, "example.org/buildkit:v1.2.3", 1), script, "not pinned by digest"},
+		{"a later line unpinned", pins + "BUILDKIT_IMAGE=example.org/buildkit:v1.2.3\n", script, "not pinned by digest"},
 		{"digest-only pin", strings.Replace(pins, ":v1.2.3@", "@", 1), script, "not of the form"},
 		{"short digest", strings.Replace(pins, "0123456789abcdef\n", "\n", 1), script, "not of the form"},
 		{"upper-case digest", strings.Replace(pins, "@sha256:0123456789abcdef", "@sha256:0123456789ABCDEF", 1), script, "not of the form"},

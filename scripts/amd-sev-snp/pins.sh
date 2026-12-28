@@ -32,8 +32,8 @@ MODULES_SHA256=2d7cd11bf31f6b568d9245cbc5af3fb1c750e134abe931b7bdd9a00fe1a90586
 # Loaded by the guest's init in this order (each after what it depends on).
 MODULES_LOAD="kernel/drivers/virt/coco/guest/tsm_report.ko.zst kernel/drivers/virt/coco/sev-guest/sev-guest.ko.zst"
 
-# QEMU, built from the release tarball: sev-snp-guest with kernel-hashes needs
-# 9.1 or later; this is the newest release.
+# QEMU, built from the release tarball. The SNP guest uses sev-snp-guest with
+# kernel-hashes, which needs 9.1 or later; the pin fixes one such release.
 QEMU_VERSION=11.1.3
 QEMU_URL_DEFAULT=https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz
 QEMU_SHA256=5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22

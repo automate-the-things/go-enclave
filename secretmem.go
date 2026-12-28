@@ -35,11 +35,11 @@ type secretMemory struct {
 // and locked memory; a nil or zero Allocator is [ErrNilAllocator] or
 // [ErrAllocatorNotConstructed]. Construction makes no system call: whether the
 // host allows memfd_secret is [Detect]'s question, through Probe. In an
-// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch
-// is a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze
-// steps it shares with locked memory matches [ErrLockedMemoryUnavailable].
-// Neither returns a memory enclave in its place. On a platform without memfd_secret it returns
-// [ErrMemfdSecretUnavailable].
+// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch is
+// a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze steps
+// it shares with locked memory matches [ErrLockedMemoryUnavailable]. Neither
+// returns a memory enclave in its place. On a platform without memfd_secret it
+// returns [ErrMemfdSecretUnavailable].
 func NewSecretMemory(a Allocator) (Backend, error) {
 	if err := secretMemorySupported(); err != nil {
 		return nil, err
@@ -74,10 +74,10 @@ func (s *secretMemory) Probe(ctx context.Context) error {
 }
 
 // Import moves material into a new frozen handle in memfd_secret memory and
-// wipes the caller's slice on every return path, as the Allocator's Import
-// does. Material this process cannot write, such as a frozen enclave's view
-// inside its WithBytes, is refused with [ErrSourceReadOnly] before anything
-// is mapped, and is left as it was.
+// wipes the caller's slice on every return path but one, as the Allocator's
+// Import does: material this process cannot write, such as a frozen enclave's
+// view inside its WithBytes, is refused with [ErrSourceReadOnly] before
+// anything is mapped, and is left as it was.
 func (s *secretMemory) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
 	// First: every path below wipes material, and wiping a frozen view faults.
 	if readOnly(material) {

@@ -12,10 +12,11 @@ import (
 )
 
 // toolchainTrivyTree copies build/ci/toolchain-trivy.sh into a scratch tree
-// next to a scripts/tool-pins.sh pinning the SHA-256 of good for both
-// architectures, and puts a fake docker and make first on PATH: docker cp
-// writes served as the trivy binary. It returns the script and the PATH.
-func toolchainTrivyTree(t *testing.T, good, served string) (script, path string) {
+// next to a scripts/tool-pins.sh pinning the SHA-256 of amd64 and arm64
+// for their architectures, and puts a fake docker, make and uname first on
+// PATH: docker cp writes served as the trivy binary, and uname prints machine.
+// It returns the script and the PATH.
+func toolchainTrivyTree(t *testing.T, amd64, arm64, machine, served string) (script, path string) {
 	t.Helper()
 	root := t.TempDir()
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), "build", "ci", "toolchain-trivy.sh"))
@@ -23,9 +24,9 @@ func toolchainTrivyTree(t *testing.T, good, served string) (script, path string)
 		t.Fatalf("read toolchain-trivy.sh: %v", err)
 	}
 	script = filepath.Join(root, "build", "ci", "toolchain-trivy.sh")
-	sum := sha256.Sum256([]byte(good))
-	pins := "TRIVY_BIN_SHA256_LINUX_AMD64=" + hex.EncodeToString(sum[:]) + "\n" +
-		"TRIVY_BIN_SHA256_LINUX_ARM64=" + hex.EncodeToString(sum[:]) + "\n"
+	amd64Sum, arm64Sum := sha256.Sum256([]byte(amd64)), sha256.Sum256([]byte(arm64))
+	pins := "TRIVY_BIN_SHA256_LINUX_AMD64=" + hex.EncodeToString(amd64Sum[:]) + "\n" +
+		"TRIVY_BIN_SHA256_LINUX_ARM64=" + hex.EncodeToString(arm64Sum[:]) + "\n"
 	for p, body := range map[string]string{
 		script: string(src),
 		filepath.Join(root, "scripts", "tool-pins.sh"): pins,
@@ -50,7 +51,7 @@ func toolchainTrivyTree(t *testing.T, good, served string) (script, path string)
 		"  rm) exit 0 ;;\n" +
 		"esac\n"
 	fakeMake := "#!/bin/sh\necho go-enclave-toolchain:planted\n"
-	for name, body := range map[string]string{"docker": docker, "make": fakeMake} {
+	for name, body := range map[string]string{"docker": docker, "make": fakeMake, "uname": "#!/bin/sh\necho " + machine + "\n"} {
 		writeExecutable(t, filepath.Join(bin, name), []byte(body))
 	}
 	return script, bin + ":" + os.Getenv("PATH")
@@ -60,17 +61,22 @@ func toolchainTrivyTree(t *testing.T, good, served string) (script, path string)
 // daemon, so the trivy copied out of it must hash to the pin before it reaches
 // the directory the job puts on PATH.
 func TestToolchainTrivyVerifiesTheCopyAgainstThePinnedHash(t *testing.T) {
-	const genuine = "the reviewed trivy"
+	const (
+		genuine      = "the reviewed trivy"
+		genuineArm64 = "the reviewed arm64 trivy"
+	)
 	for _, tc := range []struct {
-		name, served string
-		wantOK       bool
+		name, machine, served string
+		wantOK                bool
 	}{
-		{"pinned binary", genuine, true},
-		{"planted binary", "#!/bin/sh\necho 'Version: 0.75.0'\n", false},
-		{"empty copy", "", false},
+		{"pinned binary", "x86_64", genuine, true},
+		{"pinned arm64 binary", "aarch64", genuineArm64, true},
+		{"the other architecture's binary", "x86_64", genuineArm64, false},
+		{"planted binary", "x86_64", "#!/bin/sh\necho 'Version: 0.75.0'\n", false},
+		{"empty copy", "x86_64", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script, path := toolchainTrivyTree(t, genuine, tc.served)
+			script, path := toolchainTrivyTree(t, genuine, genuineArm64, tc.machine, tc.served)
 			dest := filepath.Join(t.TempDir(), "bin")
 			cmd := exec.Command("sh", script, dest)
 			cmd.Env = layerEnv(os.Environ(), map[string]string{"PATH": path})

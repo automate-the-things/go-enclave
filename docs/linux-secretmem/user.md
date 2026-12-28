@@ -1,14 +1,19 @@
 # Linux secretmem backend — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.NewSecretMemory` is a software [backend](../backends/user.md) that
-holds material in `memfd_secret(2)` memory. That memory is locked and kept out
-of core dumps as the memory enclave's is. It is also removed from the kernel's
-direct map, and `/proc/<pid>/mem`, `ptrace` and `process_vm_readv` cannot read
-it. It ranks 1: [detection](../backend-detection/user.md) prefers it to locked
-memory and every hardware backend to it ([architecture](architecture.md)).
+holds material in `memfd_secret(2)` memory. That memory is never swapped,
+because every kernel version marks its pages unevictable, and it is kept out of
+core dumps, as the memory enclave's is. Kernels without the fix for
+CVE-2026-93243 also lock the mapping (`VM_LOCKED`); kernels with it do not, and
+the pages stay out of swap all the same. The memory is also removed from the
+kernel's direct map, and `/proc/<pid>/mem`, `ptrace` and `process_vm_readv`
+cannot read it. It ranks 1: [detection](../backend-detection/user.md) prefers
+it to locked memory, and prefers a usable hardware backend that reports a higher
+rank, such as arm-trustzone's 2, to it ([architecture](architecture.md)). The
+amd-sev and intel-tdx backends report no rank, so detection never selects them.
 
 ## Prerequisites
 
@@ -18,13 +23,19 @@ memory and every hardware backend to it ([architecture](architecture.md)).
 - A seccomp profile or LSM that allows `memfd_secret`. Docker's default
   profile allows it.
 - `RLIMIT_MEMLOCK` headroom for the material, as for locked memory
-  ([locked-memory budget](../locked-memory-budget/user.md)).
+  ([locked-memory budget](../locked-memory-budget/user.md)). Kernels with the
+  fix for CVE-2026-93243 count the secretmem pages of all the user's processes
+  together against it, and `CAP_IPC_LOCK` does not lift it. Older kernels count
+  each process alone, and `CAP_IPC_LOCK` lifts it
+  ([kernel requirements](architecture.md#kernel-requirements)).
 - A host that does not hibernate: the kernel refuses to hibernate while any
   secretmem mapping exists. On a laptop or VM host that hibernates, do not
   register the backend.
 
-Elsewhere the backend still builds: `NewSecretMemory` returns
-`enclave.ErrMemfdSecretUnavailable`, and detection keeps the memory enclave.
+On another operating system or Linux architecture the backend still builds, and
+`NewSecretMemory` returns `enclave.ErrMemfdSecretUnavailable`. On a Linux host
+that refuses `memfd_secret`, `NewSecretMemory` succeeds and the probe fails.
+Either way detection does not select it.
 
 ## Install
 
@@ -115,12 +126,14 @@ handle from linux-secretmem, 20 bytes
 
 Where the host refuses `memfd_secret`, `Detect` returns locked memory, the
 secretmem `ProbeResult.Err` says why, and the handle comes from
-`locked-memory`. Construction makes no system call; only the probe and
-`Import` do.
+`locked-memory`. Construction makes no system call; only the probe, `Import`
+and `OpenIn` do.
 
-`Import` needs a purpose. Without `enclave.WithPurpose(enclave.PurposeMaterial)`
-it returns `enclave.ErrInvalidImport`, and it still wipes `material` (unless
-`material` is read-only, below).
+`Import` needs a purpose. Without an `enclave.WithPurpose` option it returns
+`enclave.ErrInvalidImport`, and it still wipes `material` (unless `material` is
+read-only, below). `enclave.PurposeWrappingKey` and `enclave.PurposeDataKey`
+also need `enclave.WithAlgorithm`; a key for `enclave.AlgorithmAES256GCM` that
+is not 32 bytes is `enclave.ErrInvalidImport` too.
 
 ## Use its handles
 
@@ -164,10 +177,11 @@ and the sealed value stays intact; nothing falls back to locked memory.
 | Error | Cause and fix |
 |---|---|
 | `ErrMemfdSecretUnavailable` with no cause, from `NewSecretMemory` | Not Linux, or a Linux architecture without the syscall. Locked memory serves. |
-| `*MemfdSecretError`, cause `memfd_secret: function not implemented` | The kernel is older than 5.14, lacks `CONFIG_SECRETMEM`, or booted without `secretmem.enable=1` (before 6.5) or with `secretmem.enable=0`. |
+| `*MemfdSecretError`, cause `memfd_secret: function not implemented` | The kernel is older than 5.14, lacks `CONFIG_SECRETMEM`, or booted without `secretmem.enable=1` (before 6.5) or with `secretmem.enable=0`; or a seccomp filter answers `ENOSYS`. |
 | `*MemfdSecretError`, cause `memfd_secret: operation not permitted` | A seccomp profile or LSM filters the call. Allow `memfd_secret` in the profile. |
-| `*MemfdSecretError`, cause `mmap: resource temporarily unavailable` | `RLIMIT_MEMLOCK` is exhausted. Raise it, or grant `CAP_IPC_LOCK`. |
-| `*MemfdSecretError`, cause `cannot allocate memory`, or a recovered fault | The kernel could not allocate the page or split the direct map. |
+| `*MemfdSecretError`, cause `mmap: resource temporarily unavailable` | `RLIMIT_MEMLOCK` is exhausted, on a kernel without the CVE-2026-93243 fix. Raise it, or grant `CAP_IPC_LOCK`. |
+| `*MemfdSecretError`, cause `runtime error: invalid memory address or nil pointer dereference` | The first touch of a page faulted, and the backend recovered it; it is not a nil pointer in your program. On a kernel with the CVE-2026-93243 fix, the usual cause is that `RLIMIT_MEMLOCK` is exhausted, counting the user's other processes: raise it, or release secretmem in those processes. `CAP_IPC_LOCK` does not help. On any kernel, it can also mean that the page could not be allocated or the direct map could not be split. |
+| `*MemfdSecretError`, cause ending `cannot allocate memory` | The kernel is out of memory for the call the cause names. |
 | `*BudgetError` | The `Allocator`'s budget is spent, as for locked memory. |
 
 Each `*MemfdSecretError` matches `enclave.ErrMemfdSecretUnavailable`; inside

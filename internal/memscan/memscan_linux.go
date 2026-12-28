@@ -27,7 +27,8 @@ const Supported = true
 // UnsupportedReason is empty on Linux.
 const UnsupportedReason = ""
 
-// chunk is the most one read of /proc/self/mem asks for.
+// chunk is how far one full read advances the scan. A read asks for up to
+// len(needle)-1 bytes more, the overlap with the next one.
 const chunk = 1 << 20
 
 var errEmptyNeedle = errors.New("memscan: an empty needle matches everywhere")
@@ -38,15 +39,16 @@ var (
 )
 
 // Find returns the /proc/self/maps lines of every swept mapping (see
-// sweptMapping) that contains needle, excluding the one that contains home.
-// Pass 0 for home to exclude nothing. The scan buffer is wiped after every
+// sweptMapping) that contains needle, excluding the whole mapping that contains
+// home. Pass 0 for home to exclude nothing. Each mapping is scanned on its own,
+// so a needle split over two is not found. The scan buffer is wiped after every
 // mapping (see mappingScan).
 //
-// It fails closed: a swept mapping it cannot read returns an
-// *UnreadableMappingError (ErrUnreadableMapping), and a sweep that read nothing
-// returns ErrEmptySweep. Only the kernel's own [vvar], [vvar_vclock] and
-// [vsyscall] regions, and guard pages that /proc/self/pagemap reports as guard regions, are
-// excused. Callers must not discard these errors. A hit is never dropped:
+// It fails closed: a swept mapping it still cannot read after sweepAttempts
+// listings returns an *UnreadableMappingError (ErrUnreadableMapping), and a
+// sweep that read nothing returns ErrEmptySweep. Only the kernel's own [vvar],
+// [vvar_vclock] and [vsyscall] regions, and guard pages that /proc/self/pagemap
+// reports as guard regions, are excused. Callers must not discard these errors. A hit is never dropped:
 // one seen before an unreadable mapping is returned without error.
 //
 // It needs an unfiltered /proc that lets a process read its own
@@ -178,7 +180,9 @@ func sweep(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte
 	return r, nil
 }
 
-// kernelMapping reports whether a mapping is [vvar], [vvar_vclock] or [vsyscall], the only mappings left unread.
+// kernelMapping reports whether a mapping is [vvar], [vvar_vclock] or
+// [vsyscall], the only mappings sweptMapping can accept that sweep leaves
+// unread, apart from home.
 func kernelMapping(path string) bool {
 	switch path {
 	case "[vvar]", "[vvar_vclock]", "[vsyscall]":
@@ -189,7 +193,8 @@ func kernelMapping(path string) bool {
 
 // mappingScan reports whether [lo, hi) of mem contains needle, and how many
 // guard pages it skipped before it returned. It reads through buf in
-// overlapping chunks, and wipes the part of buf it used.
+// overlapping chunks, with no overlap across a guard page, and wipes the part of
+// buf it used.
 func mappingScan(mem io.ReaderAt, lo, hi uintptr, needle, buf []byte) (bool, int, error) {
 	used, guards := 0, 0
 	// clear is a memclr of memory buf still references, so it is not elided.
@@ -286,7 +291,9 @@ func (p procMem) pagemapEntry(addr uintptr) (uint64, error) {
 	return binary.NativeEndian.Uint64(entry[:]), nil
 }
 
-// probeMapping records which pages of an unreadable mapping fail and are not guard pages.
+// probeMapping reads one byte of each page of an unreadable mapping. It counts
+// the failing pages that are guard pages and those that are not, and records the
+// first maxUnreadablePages of the latter. It does nothing unless mem is a procMem.
 func probeMapping(mem io.ReaderAt, lo, hi uintptr, e *UnreadableMappingError) {
 	p, ok := mem.(procMem)
 	if !ok || p.pageSize == 0 {
@@ -340,7 +347,9 @@ func skipGuard(mem io.ReaderAt, addr uintptr, rerr error) (uintptr, error) {
 	return end, nil
 }
 
-// contains reports whether hay holds needle, never holding more than one needle byte in a register.
+// contains reports whether hay holds needle. It reads needle one byte at a time,
+// so it never loads the whole needle into a register from there;
+// bytes.IndexByte can still load several bytes of hay at once.
 func contains(hay, needle []byte) bool {
 	last := len(hay) - len(needle)
 	for i := 0; i <= last; i++ {
@@ -378,11 +387,11 @@ func readLen(off, hi uintptr, max int) int {
 }
 
 // sweptMapping reports whether a mapping with these /proc/self/maps
-// permissions and pathname can hold a runtime copy of key material, and so is
-// swept.
+// permissions and pathname is one the sweep looks in for a runtime copy of key
+// material: a readable one that is not a read-only view of a file on disk.
 func sweptMapping(perms, path string) bool {
 	if !strings.HasPrefix(perms, "r") {
-		return false // unreadable: /proc/self/mem refuses it
+		return false // no read permission: left out, although /proc/self/mem can read some of these
 	}
 	switch {
 	case path == "" || strings.HasPrefix(path, "["):
@@ -391,7 +400,7 @@ func sweptMapping(perms, path string) bool {
 		return true // any writable mapping: private file copy, shared file, /dev/zero
 	case strings.HasPrefix(path, "/memfd:"), strings.HasPrefix(path, "/dev/shm/"),
 		strings.HasPrefix(path, "/SYSV"), strings.HasSuffix(path, " (deleted)"):
-		return true // memory-backed or unlinked: written through a descriptor, whatever this mapping's permissions
+		return true // memory-backed or unlinked: can be written through a descriptor or another mapping, whatever this mapping's permissions
 	default:
 		return false // read-only view of a file on disk: program text and rodata, the file's own bytes
 	}

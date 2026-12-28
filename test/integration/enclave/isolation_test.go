@@ -43,7 +43,8 @@ type childOpts struct {
 // isChild reports whether this process is a re-exec'd child.
 func isChild() bool { return os.Getenv(envChild) != "" }
 
-// applyChildLimits runs in TestMain before m.Run, so no enclave exists yet.
+// applyChildLimits runs in main_test.go's TestMain before m.Run, so no enclave
+// exists yet. The optee build's TestMain does not call it.
 func applyChildLimits() error {
 	s := os.Getenv(envChildMemlock)
 	if s == "" {

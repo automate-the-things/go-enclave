@@ -21,7 +21,9 @@ bump, so upgrading to get a fix can require the steps in
 This covers the root module and the four modules in this repository under
 `backends/`: the TPM provider (`backends/tpm`), the arm-trustzone backend
 and provider (`backends/armtrustzone`), and the AMD SEV-SNP and Intel TDX
-guest backends (`backends/amdsev`, `backends/inteltdx`). Reports against the BSDs and Windows
+guest backends (`backends/amdsev`, `backends/inteltdx`). Each backend module has
+its own tags, `backends/<module>/vX.Y.Z-alpha`, and its latest release is its
+newest tag. Reports against the BSDs and Windows
 are in scope, though they are build-only
 ([test status](docs/memory-enclave/engineering.md#test-status)).
 
@@ -99,7 +101,7 @@ A report that shows the documentation understates one is in scope.
   `GOEXPERIMENT=runtimesecret` build on linux/amd64 or linux/arm64, not
   Android), a schedule that survives the garbage collection after its
   operation is in scope.
-- Core dumps on Windows, darwin, NetBSD, AIX, Solaris and illumos, where no
+- Core dumps on Windows, darwin, iOS, NetBSD, AIX, Solaris and illumos, where no
   per-mapping exclusion is available; and copies the caller makes itself
   (bytes taken out of a `WithBytes` borrow, and `NewMemoryCopy` sources).
 - `GOEXPERIMENT=boringcrypto` builds refusing to seal.
@@ -126,8 +128,9 @@ advisory unless you ask not to be.
 Coordinated disclosure. Please keep details private until a fixed release is
 published, or until 90 days after the report, whichever comes first. If a fix
 needs longer, we will ask before that date and explain why. The fix ships as a
-new release whose `CHANGELOG.md` entry describes the issue, and a GitHub
-security advisory is published once the release is available.
+new release whose changelog entry describes the issue: in `CHANGELOG.md` for a
+release cut by hand, or in `changelog.d/` until the next one for an alpha
+tagged from a push to `main`. A GitHub security advisory is published once the release is available.
 
 ## Threat model
 
