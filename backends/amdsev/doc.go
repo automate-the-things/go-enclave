@@ -16,9 +16,10 @@
 // /proc/cpuinfo flag is never taken as proof. On a host, a plain VM, an
 // SEV or SEV-ES guest without SNP, an SNP guest whose report's POLICY has the
 // DEBUG bit set, or a platform other than Linux, New returns an error matching
-// [ErrSNPGuestUnavailable]. So it does for a process that may use neither
-// interface: by default the device is open to root only, and creating the
-// configfs-tsm entry normally needs root.
+// [ErrSNPGuestUnavailable]. Inside an SNP guest, New also returns an error
+// matching [ErrSNPGuestUnavailable] to a process that may neither open the
+// device nor create the configfs-tsm entry: by default the device is open to
+// root only, and creating the entry normally needs root.
 //
 // Attestation and key protection are not in this module: the report is read
 // only for its size and policy, its signature is not verified, and it is not

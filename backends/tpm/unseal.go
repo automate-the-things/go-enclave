@@ -18,8 +18,8 @@ import (
 // in place in a heap buffer it never wipes, so a key passed through it would
 // outlive the call. Here the key is in clear only in the caller's buffer, the
 // call's locked transient, a locked parameter buffer, and the transport's
-// locked response buffer, and the session's exported Encrypt, Decrypt, Authorize and Validate work on
-// those buffers in place.
+// locked response buffer, and the session's exported Encrypt, Decrypt,
+// Authorize and Validate work on those buffers in place.
 
 const (
 	tagSessions   = 0x8002 // TPM_ST_SESSIONS
