@@ -203,6 +203,8 @@ if step:
         check(evaluate(cond, dict(base, **{"github.event_name": ev})) is False, f"V4 {ev}: skipped")
     check(evaluate(cond, dict(base, **{"cancelled()": True})) is False, "V4 a cancelled run: skipped")
     script = run_script(step)
+    # Local: this repository has nested modules, so the step runs
+    # make govulncheck, not govulncheck ./...
     for rc_want, gv_rc, label in ((True, 3, "V5 a finding (govulncheck exit 3) fails the step"),
                                   (False, 0, "V6 no finding passes the step")):
         with tempfile.TemporaryDirectory() as d:
@@ -210,16 +212,17 @@ if step:
             os.makedirs(os.path.join(d, "bin"))
             itc = os.path.join(d, "scripts", "in-toolchain-image.sh")
             open(itc, "w").write('#!/bin/bash\nshift\nexec bash -c "$1"\n')
-            gv = os.path.join(d, "bin", "govulncheck")
-            open(gv, "w").write(f'#!/bin/bash\necho "$@" > "{d}/args"\nexit {gv_rc}\n')
-            for f in (itc, gv):
+            mk = os.path.join(d, "bin", "make")
+            open(mk, "w").write(f'#!/bin/bash\necho "$@" > "{d}/args"\nexit {gv_rc}\n')
+            for f in (itc, mk):
                 os.chmod(f, 0o755)
             env = dict(os.environ, PATH=os.path.join(d, "bin") + ":" + os.environ["PATH"],
                        GO_BUILD_TAGS="fips  pkcs11", TOOLCHAIN_IMAGE="img")
             r = subprocess.run(["bash", "-e", "-c", script], cwd=d, env=env, capture_output=True, text=True)
             check((r.returncode != 0) == rc_want, label + f" (rc {r.returncode})")
             args = open(os.path.join(d, "args")).read().strip() if os.path.exists(os.path.join(d, "args")) else ""
-            check(args == "-tags fips,pkcs11 ./...", f"V7 the tags pass with commas, got {args!r}")
+            check(args == "govulncheck",
+                  f"V7 the step runs make govulncheck, which scans every module, got {args!r}")
 
 # --- C: ci.yml concurrency ------------------------------------------------------
 group, cancel = concurrency(CI)
