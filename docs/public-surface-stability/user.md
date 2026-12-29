@@ -50,10 +50,11 @@ and after it.
 
 1. **Exported-API diff.** Every module's exported API is compared with its
    previous release, and each change is classed compatible or incompatible.
-   It runs on every pull request that is not a draft and on every root release
-   tag. The diff reads the API as it builds on the platform it runs on, so a
-   name that exists only on another operating system or architecture is not
-   compared.
+   It runs on every root release tag and on every pull request, except while
+   the pull request is held: it is a draft, conflicts with its base, has
+   changes requested at its head or carries a hold label. The diff reads the
+   API as it builds on the platform it runs on, so a name that exists only on
+   another operating system or architecture is not compared.
 2. **Golden sealed blobs.** Sealed values produced by earlier releases are
    kept in the repository, and the current code must open each one to the
    expected plaintext. The releases held are those listed in

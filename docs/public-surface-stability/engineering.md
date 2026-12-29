@@ -42,8 +42,9 @@ network, so it is not part of that target, of `make ci-lint` or of
 `make ci-fast`. It runs in two places, each a step with a network:
 
 - the Lint Gates job of `.github/workflows/ci.yml`, on a pull request only, and
-  not while it is a draft. A merge queue run and a run on `main` depend on
-  nothing outside the tree;
+  not while it is held: it is a draft, conflicts with its base, has changes
+  requested at its head or carries a label in the workflow's `HOLD_LABELS`. A
+  merge queue run and a run on `main` depend on nothing outside the tree;
 - the `gate` job of `.github/workflows/release.yml`, on a root release tag.
 
 The comparison reads public modules, so the step passes no forge settings:
