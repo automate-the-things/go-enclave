@@ -1000,7 +1000,7 @@ release-candidate:
 release-alpha:
 	@sh scripts/release.sh alpha
 
-## release-tag: After the release pull request merged, tag main's HEAD and push only the tag (VERSION=vX.Y.Z[-alpha|-rc.N])
+## release-tag: After the release pull request merged, tag main's HEAD and push the tag and the release lock in one atomic push (VERSION=vX.Y.Z[-alpha|-rc.N])
 # See scripts/release-tag.sh: HEAD must be the merged release commit, and the
 # release pull request's head (not main's run) must have CI Gate success.
 .PHONY: release-tag
