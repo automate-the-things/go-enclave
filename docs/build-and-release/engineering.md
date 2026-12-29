@@ -786,8 +786,11 @@ that are in progress or queued: H on hosted runners, S1 on `bigdisk`, S2 on
 `bigdisk-docker`. The hosted pool is full when H reaches HS. The self-hosted
 pool is full when S1 reaches C1, when S2 plus this run's own `bigdisk-docker`
 jobs (`RUN_D`, 13) would pass C2, or when any of this repository's jobs is
-queued on it. Ahead of every other choice, a public repository applies the
-two-way overflow: the self-hosted pool is backlogged when one of this
+queued on it. A `merge_group` run with a valid `CI_QUEUE_RUNNER_LABEL` goes
+self-hosted whatever these counts say, unless a job of this repository that
+asks for that label has been queued for more than 90 seconds and longer than
+every queued hosted job; then it goes hosted. On any other run, ahead of every
+other choice, a public repository applies the two-way overflow: the self-hosted pool is backlogged when one of this
 repository's jobs has been queued on it for more than 90 seconds (`OW`), and
 the hosted pool when such a job has waited that long on it and the hosted pool
 is full. Self-hosted backlogged and hosted not, the run goes hosted, whatever
@@ -804,10 +807,12 @@ error, a reply it cannot read or a list short of its total picks
 On a `merge_group` run, a valid `CI_QUEUE_RUNNER_LABEL` is appended to every
 self-hosted label list, so a queue job runs only on a runner that carries both
 its pool label and the queue label; an invalid value gives a warning and is
-not used. One decision holds for every job of the run. Preflight itself runs
+not used. `CI_PR_RUNNER_LABEL` is appended the same way on a pull request and
+on a push to `main`, but not to the main-only labels. One decision holds for every job of the run. Preflight itself runs
 on `ubuntu-latest` for every event. TPM swtpm Conformance, OP-TEE, Template
 Harness and Gitleaks always run on `ubuntu-latest` (Template Harness and
-Gitleaks on `batch` off github.com); FIPS runs on the runner Preflight
+Gitleaks on `batch` off github.com), as do Toolchain image, Publish the
+integration image, Queue sweep and Selection audit; FIPS runs on the runner Preflight
 selects; Publish CI images runs on the self-hosted `release` runner. Off
 github.com the jobs keep the forge's labels (`bigdisk`, `ci-gate`).
 `make lint-gates` runs `testdata/runner-select-tests.py`, which runs
@@ -847,8 +852,8 @@ in `scans.yml`, not in `ci.yml`. `ci.yml` and `scans.yml` upload nothing to
 code scanning; `codeql.yml` and the Trivy job in `nightly.yml` do. The workflow
 passes the make variables `GO_BUILD_PROXY`, `IT_IMAGE`, `IT_PROJECT`,
 `GO_BUILD_TAGS`, `COVERAGE_THRESHOLD`, `GO_LINT_PKGS` and `GO_TEST_PKGS`, and writes no module credential file. `IT_IMAGE` is
-`make -s it-image`, `go-enclave-ci-it:<hash>`: a hash of the build context
-(the commit's tree, the checkout's diff and every untracked file `.gitignore`
+`make -s it-image`, `go-enclave-ci-it:<hash>`: a hash of the build arguments
+(`APK_INDEX_SUM`) and the build context (the commit's tree, the checkout's diff and every untracked file `.gitignore`
 does not exclude). Every job of one commit names the same image and builds it
 only when the runner's daemon lacks it; each job leases it, and
 `reap-stale-ci-stacks.sh` removes an old unleased one. The root module needs no
@@ -1029,8 +1034,10 @@ The Makefile's `raw_bind` stores each of `EXTERNAL_VARS` (`TAG SHA MAIN_REF REF
 VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD SURFACE_RELEASE`) unexpanded and exports it, as it does
 for paths (`GOCMD`, `AGENT_GIT`, `REPO_NAME`, `TOOLS_DIR`, `CMD`, ...).
 Recipes read only `"$$VAR"`, and the scripts validate the whole string. Only
-operator flag lists (`TESTFLAGS`, `GOSEC_FLAGS`, `TRIVY_FS_FLAGS`,
-`INTEGRATION_TESTFLAGS`, `CROSS_TARGETS`) are spliced into recipes. Never write
+operator flag and target lists (`TESTFLAGS`, `GOLANGCI_FLAGS`, `GOSEC_FLAGS`,
+`GOSEC_RUNTIMESECRET_FLAGS`, `TRIVY_FS_FLAGS`, `INTEGRATION_TESTFLAGS`,
+`CROSS_TARGETS`, `BUILD_ONLY_TARGETS`, `UNSUPPORTED_TARGETS`) are spliced into
+recipes. Never write
 `$(TAG)` or another external variable in a recipe. Tokens never reach a command
 line or a log: `curl` reads its `Authorization` header from stdin.
 
@@ -1122,8 +1129,9 @@ rules.
 | `spec-roadmap-check.py` | CI only: the Lint job's check that `docs/SPEC.md` and `ROADMAP.md` agree |
 | `ci-affected.py`, `ci-budget.py`, `ci-free-disk.sh`, `ci-image-history.sh`, `ci-mask-lan.sh`, `apk-mirror.sh` | CI only, from the CI template: the pull request package selection and its audit; the `ci-budget.yml` measure; free a hosted runner's disk when it is short; fail on an image whose history or config carries a private address; mask the runner's internal hosts; fetch Alpine packages through a package cache when the build has one |
 
-`build/ci/` holds what only a workflow runs: `release-tag.sh`, `summary.sh`, `forge-resolution.sh` and
-`toolchain-trivy.sh` (copies the pinned trivy out of the toolchain image).
+`build/ci/` holds what only a workflow runs: `release-tag.sh`, `forge-resolution.sh` and
+`toolchain-trivy.sh` (copies the pinned trivy out of the toolchain image). It also holds `summary.sh`, which no
+workflow runs: the CI Gate carries its own check inline, and a `buildgates` test runs the script.
 
 ## Troubleshooting
 
