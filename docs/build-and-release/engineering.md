@@ -490,6 +490,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, the artifact download limit and retry, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow, with this repository's own list of files no model reviews (documentation, changelog and licence texts only); offline |
 | `make lint-gates` | the rows above but `check-public-surface`, and also `check-in-toolchain-image` and `licence-check` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it. `make ci-lint` runs it, so the release gate does too |
 | `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](../licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
+| `make changelog-check` | `scripts/changelog-assemble.sh --check` | Each `changelog.d/` fragment is named for a feature of `docs/SPEC.md` and every queued entry keeps the entry form; it changes nothing. `make verify-pr` runs it |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
 ### Aggregates
@@ -556,7 +557,7 @@ gives its format: `licence <SPDX id>` lines (MIT, BSD-2-Clause, BSD-3-Clause,
 Apache-2.0, ISC, MPL-2.0) and `exception` lines, each naming one module,
 its licence, its scope, where it is linked and why, for a dependency outside
 them. A dependency is build/test only when `build/ci/buildgates` requires it
-or when its SBOM scope is `optional`; every other dependency ships, and a
+or when its SBOM scope is `optional` or `excluded`; every other dependency ships, and a
 `build-test` exception does not cover it. A module with no detected licence
 is recorded as `NOASSERTION`, which needs an exception. Each SBOM must be
 exactly one CycloneDX 1.6 JSON document, so an empty file fails. A licence
@@ -691,7 +692,8 @@ On a pull request, the Lint, Cross-build, Unit tests [runtimesecret] and
 Coverage jobs first run `scripts/ci-affected.py select`, which sets
 `GO_LINT_PKGS` or `GO_TEST_PKGS` to the packages the change can reach; the
 repository variable `CI_AFFECTED_SELECTION` set to `off` turns the selection
-off. The merge queue, a push to `main` and a schedule run always run every
+off. The selection applies only when `CI_MERGE_QUEUE` is `true`: without the
+merge queue a pull request runs every package. The merge queue, a push to `main` and a schedule run always run every
 package.
 
 The **PR tier** runs on every event. The **full tier** (`CI_FULL_TIER`) runs
@@ -707,7 +709,7 @@ refuses it). The full-tier jobs repeat `CI_FULL_TIER`'s condition in their
 the docs-only and Lint Gates path scopes, so every job runs whatever files
 changed. This holds when the repository variable `CI_MERGE_QUEUE` is not
 `true`. Under the merge queue the path scopes still apply, because the queue's
-run builds every job. A `ci:full` pull
+run does not read them. A `ci:full` pull
 request runs the Integration job only when a changed file matches
 `INTEGRATION_PATTERN`: a non-markdown file under `test/integration/`,
 `test/internal/`, `internal/`, `backendtest/`, `providertest/` or
@@ -728,7 +730,15 @@ A pull request without `ci:full` whose every changed file is markdown or
 under `docs/` (a docs-only pull request) runs the Lint job and the Lint
 Gates job; the Devcontainer image, Integration image, Cross-build, Unit
 tests [runtimesecret], Coverage and Template Harness jobs skip, and CI Gate
-accepts that skip. A push to `main` whose commit already has a successful
+accepts that skip. When `CI_MERGE_QUEUE` is `true`, the same jobs, and the
+Integration job of a `ci:full` pull request, also skip on a pull request in
+which no changed file matches `CODE_PATTERN` in `ci.yml`, for example one that
+changes only `changelog.d/` or a workflow other than `ci.yml`. A merge-queue
+run on github.com skips the Lint, Devcontainer image, Lint Gates, Template
+Harness, Integration, Integration image and Gitleaks jobs that a successful
+pull request run of the same tree already passed; it still runs a job whose
+pull request run tested only a package selection, and it runs every job when
+that proof cannot be read. A push to `main` whose commit already has a successful
 merge-queue run with a green CI Gate and Integration skips every later test
 job, and CI Gate passes on that proof. A proof that cannot be read runs the
 full tier.
@@ -859,14 +869,17 @@ The **CI Gate** is the one required check. It runs on Preflight's `runner`
 (`ci-gate` off github.com) with no checkout and no action: one shell step calls an inline
 `check <job> <result> <pr|code|scoped|full|nightly|diff|once>` once for each
 job it needs. A skipped job passes only for the reason its class names: a `full` job
-when the full tier is not selected; the `nightly` job (Soak) off the schedule
+when the full tier is not selected, or Integration when no changed file of a
+`ci:full` pull request matches `INTEGRATION_PATTERN`; the `nightly` job (Soak) off the schedule
 and dispatch; the `code` jobs (Devcontainer image, Integration image, Cross-build, Unit
 tests [runtimesecret], every Coverage shard, Template Harness) on a docs-only
-pull request; the `scoped` job (Lint Gates) when no changed file matches
+pull request, or on one with no changed file that matches `CODE_PATTERN`; the `scoped` job (Lint Gates) when no changed file matches
 `LINT_GATES_PATTERN`; the `code`, `scoped`, `full` and `once` jobs on a
 documentation-only push to `main`; the `diff` job (Gitleaks) off `pull_request` and
 `merge_group`; the `once` job (Toolchain image) when the registry holds the
-image or the jobs build it on their own hosts. A skipped `pr` job (Preflight
+image or the jobs build it on their own hosts. Any job also passes its skip
+when the merge-queue proof covers it, and any but Soak on a push to `main` that
+is already proven. Otherwise a skipped `pr` job (Preflight
 and Lint) fails the gate, as does any other skip, failure or cancellation, a draft
 pull request, and a run the schedule guard refused.
 
@@ -1013,7 +1026,7 @@ never rewritten, so the next batch can ship.
 
 A tag, a SHA or a command-line value is never parsed as shell or make source.
 The Makefile's `raw_bind` stores each of `EXTERNAL_VARS` (`TAG SHA MAIN_REF REF
-VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD`) unexpanded and exports it, as it does
+VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD SURFACE_RELEASE`) unexpanded and exports it, as it does
 for paths (`GOCMD`, `AGENT_GIT`, `REPO_NAME`, `TOOLS_DIR`, `CMD`, ...).
 Recipes read only `"$$VAR"`, and the scripts validate the whole string. Only
 operator flag lists (`TESTFLAGS`, `GOSEC_FLAGS`, `TRIVY_FS_FLAGS`,
@@ -1080,7 +1093,7 @@ rules.
 
 | Script | Purpose |
 |---|---|
-| `lib.sh` | Shared helpers (`die`, `matches`) every script sources |
+| `lib.sh` | Shared helpers (`die`, `matches` and others) that most scripts source |
 | `tool-pins.sh`, `tool.sh`, `install-tools.sh`, `clean-tools.sh` | Pinned tool versions and SHA-256s; resolve, install and remove them |
 | `fmt.sh`, `scan.sh` | gofmt from the module's toolchain; run a scanner and say whether it found something or was killed |
 | `cross-build.sh` | The `CROSS_TARGETS` build, vet and test link |
@@ -1093,7 +1106,7 @@ rules.
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `release-tree-check.sh`, `consumer-check.sh`, `golden-blobs.sh` | The [post-tag targets](#post-tag-targets) |
-| `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
+| `deps-check.sh`, `deps-latest.sh` | `make deps-check`: in the root, `build/ci/buildgates` and each `BACKEND_MODULES` module, fail on a module behind its latest release, unless its line carries `// held: <reason>` or that release is under 7 days old, which is only reported; `make deps-latest`: bump every direct `github.com/jeremyhahn/` dependency to its latest tag, then tidy |
 | `swtpm-fixture.sh` | `make integration-test-tpm`: a throwaway `swtpm` on loopback TCP for `backends/tpm`'s swtpm-tagged tests |
 | `optee-fixture.sh`, `optee-selected.sh` | `make optee-fixture-check` and `make integration-test-arm-trustzone`: the pinned trusted-firmware OP-TEE fixture; whether a change reaches it |
 | `ci-image-cache.sh`, `apk-index-sum.sh`, `in-toolchain-image_test.sh` | CI only: the toolchain image's registry cache; a checksum of the Alpine package indexes the integration image's tag hashes; the tests of `in-toolchain-image.sh` (`make check-in-toolchain-image`) |
