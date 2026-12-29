@@ -10,9 +10,10 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// The integration job scans the image it builds with the pinned trivy, taken
-// from the toolchain image rather than downloaded on every run, and scans it
-// once: the userns, default and FIPS runs share the one image that was scanned.
+// The integration jobs of ci.yml and release.yml take the pinned trivy from the
+// toolchain image rather than downloading it on every run. release.yml's job
+// scans the integration image once, before the userns, default and FIPS runs
+// that share it; ci.yml's sets IT_SCAN=0 and does not scan.
 
 func TestIntegrationJobsTakeTrivyFromTheToolchainImage(t *testing.T) {
 	type step struct {
@@ -57,8 +58,9 @@ func TestIntegrationJobsTakeTrivyFromTheToolchainImage(t *testing.T) {
 	}
 }
 
-// ci-integration hands both suite targets to the one script that builds and
-// scans the image, so nothing in the recipe builds, scans or skips a scan itself.
+// ci-integration hands both suite targets to the one script that builds the
+// image when the daemon lacks it and scans it unless IT_SCAN is 0, so nothing in
+// the recipe builds, scans or skips a scan itself.
 func TestMakeCIIntegrationRunsEverySuiteOnOneScannedImage(t *testing.T) {
 	cmd := exec.Command("make", "-n", "--no-print-directory", "ci-integration")
 	cmd.Dir = repoRoot(t)

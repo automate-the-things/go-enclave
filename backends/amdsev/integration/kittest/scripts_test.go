@@ -1,6 +1,7 @@
-// Package kittest drives the SEV-SNP kit's scripts (scripts/amd-sev-snp) on
-// their paths that need no SNP host: argument checks, the host record on fake
-// /proc, /sys and /dev trees, dry runs and pin checks. The hardware paths run
+// Package kittest drives the AMD SEV kit's scripts (scripts/amd-sev-snp) on
+// their paths that need no SEV host: argument checks, the host record on fake
+// /proc, /sys and /dev trees, dry runs, pin checks, the initrd build, runs with
+// stand-in tools, and the provider guest job's scripts. The hardware paths run
 // under make integration-test-amd-sev.
 package kittest
 
@@ -161,8 +162,8 @@ func TestAmdSev_HostRecordReadyHost(t *testing.T) {
 		want(t, 0, "guests: sev sev-es snp", "amd-sev: ready")
 }
 
-// A host whose firmware offers SEV and SEV-ES but not SNP runs the default
-// guests, and refuses an SNP guest naming what SNP lacks.
+// A host with SEV and SEV-ES but not SNP is ready for the default guests, and
+// is refused for an SNP guest, naming the kvm_amd parameter that is off.
 func TestAmdSev_HostRecordSEVOnlyHost(t *testing.T) {
 	root, klog := sevRoot(t)
 	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog}).
@@ -224,7 +225,7 @@ func TestAmdSev_GuestImageRefusesAnUnknownStep(t *testing.T) {
 }
 
 // TestAmdSev_GuestImageRefusesAMismatchedInput serves a file of the wrong
-// content where the pinned OVMF package should be.
+// content where each pinned package should be.
 func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Fatalf("curl: %v (the kit fetches with it)", err)
@@ -341,8 +342,9 @@ func TestAmdSev_GuestImageInputsKeepsTheKitOnFailure(t *testing.T) {
 
 // TestAmdSev_TaggedSuiteVets vets the hardware suite, whose amdsev tag keeps it
 // out of every other vet. TestAmdSev_GuestImageInitrdModes already compiles the
-// suite off hardware; this adds the vet, not the first compile. The settings
-// are the ones guest-image.sh builds the suite with.
+// suite off hardware; this adds the vet, not the first compile. GOWORK,
+// CGO_ENABLED, GOOS and GOARCH are what guest-image.sh builds the suite with;
+// GOPROXY=off keeps the vet offline.
 func TestAmdSev_TaggedSuiteVets(t *testing.T) {
 	cmd := exec.Command("go", "vet", "-tags", "amdsev", ".")
 	cmd.Dir = filepath.Join(scripts(t), "..", "..", "backends", "amdsev", "integration")
@@ -578,7 +580,9 @@ func TestAmdSev_RunRefusesArguments(t *testing.T) {
 }
 
 // TestAmdSev_RunStopsAtTheHostRecord is what make integration-test-amd-sev
-// does on a host without SNP: step 1 fails and names what is missing.
+// does on a host that cannot run the listed guests, here the default sev and
+// sev-es on one without SEV-ES: step 1 fails and names what is missing. A guest
+// that is not a known mode is refused too.
 func TestAmdSev_RunStopsAtTheHostRecord(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "proc", "cpuinfo"), "processor\t: 0\nvendor_id\t: AuthenticAMD\nflags\t\t: fpu sev\n\n")
@@ -632,10 +636,6 @@ func TestAmdSev_RunMakesTheResultsPathAbsolute(t *testing.T) {
 	}
 }
 
-// Step 4 runs under sudo when the caller is not root, and sudo's secure_path
-// need not hold go: run.sh must build amdsev-hostscan before that step and
-// hand host-scan.sh its absolute path in AMDSEV_HOSTSCAN, so nothing under
-// sudo builds. Reaching step 4 needs the hardware, so this reads the script.
 // TestAmdSev_RunIgnoresCDPATH exports a CDPATH whose directory holds the same
 // relative names as the caller's: run.sh must use the caller's directories and
 // leave the other ones' files alone, since it empties the results directory.
@@ -669,6 +669,10 @@ func TestAmdSev_RunIgnoresCDPATH(t *testing.T) {
 	}
 }
 
+// Step 4 runs under sudo when the caller is not root, and sudo's secure_path
+// need not hold go: run.sh must build amdsev-hostscan before that step and
+// hand host-scan.sh its absolute path in AMDSEV_HOSTSCAN, so nothing under
+// sudo builds. This reads the script and does not run it.
 func TestAmdSev_RunBuildsTheScannerBeforeSudo(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(scripts(t), "run.sh"))
 	if err != nil {
@@ -755,7 +759,8 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 }
 
 // TestAmdSev_CloudConfigRefusals: a half-configured job is a defect, not a
-// skip, and the script never decides without a place to record it.
+// skip, and the script fails naming GITHUB_OUTPUT or GITHUB_STEP_SUMMARY when
+// that one is not set.
 func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, set, value, missing string }{
 		{"only the account", "AMD_SEV_CLOUD_ACCOUNT", cloudAccount, "AMD_SEV_CLOUD_COST_CEILING"},

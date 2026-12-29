@@ -1621,6 +1621,11 @@ func TestScriptsRelease_ChecksTheVersionBeforeWritingAnything(t *testing.T) {
 			t.Fatalf("release.sh runs %q before the version check:\n%s", write, script)
 		}
 	}
+	// The previous release's golden blobs are checked before the first write.
+	blobs := strings.Index(script, `"$here/golden-blobs-check.sh"`)
+	if blobs < 0 || blobs > strings.Index(script, `"$here/changelog-assemble.sh"`) {
+		t.Fatalf("release.sh does not run golden-blobs-check.sh before changelog-assemble.sh:\n%s", script)
+	}
 }
 
 // releaseRepo is a scratch repository on main for scripts/release.sh: a dev
@@ -2237,6 +2242,7 @@ func TestScriptsRelease_CandidatesFollowOneAnother(t *testing.T) {
 	r.git(r.dir, "add", "-A")
 	r.git(r.dir, "commit", "-q", "-m", "fix")
 	r.git(r.dir, "push", "-q", "dev", "main")
+	r.recordGoldenBlobs("v1.5.0-rc.1")
 	r.cut("candidate", "v1.5.0-rc.2")
 	if got := r.git(r.bare, "tag", "-l"); got != "v1.5.0-rc.1\nv1.5.0-rc.2" {
 		t.Fatalf("dev holds tags %q", got)
@@ -2348,8 +2354,12 @@ func requireNoMarkers(t *testing.T, marker, context, out string) {
 // TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish reads release.yml: the
 // gate job builds the SBOM bundle for the tag in the toolchain image and
 // uploads it, the publish job downloads it and checks its sums, and no job
-// attaches a file to the release. The two scripts also run here, against a
-// stand-in image runner and against a good and a tampered bundle.
+// attaches a file to the release. The SBOM of build/ci/buildgates has a rule of
+// its own, because that module ships nothing: a step that creates a release or
+// uploads to one names neither build-ci-buildgates.cdx.json nor a pattern that
+// matches it, whatever other SBOM a release attaches. The two scripts also run
+// here, against a stand-in image runner and against a good and a tampered
+// bundle.
 func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 	wf := loadReleaseWorkflow(t)
 	find := func(job, what string, match func(releaseStep) bool) (int, releaseStep) {
@@ -2463,8 +2473,25 @@ func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 		}
 	}
 
+	const unpublished = "build-ci-buildgates.cdx.json"
+	shellWord := regexp.MustCompile(`[^\s"'(){}|;&<>=,]+`)
 	for name, job := range wf.Jobs {
 		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release create") || strings.Contains(step.Run, "gh release upload") {
+				text := step.Run
+				for _, value := range step.Env {
+					text += "\n" + value
+				}
+				if strings.Contains(text, strings.TrimSuffix(unpublished, ".cdx.json")) {
+					t.Errorf("%s step %d publishes a release and names %s, which no release attaches", name, i, unpublished)
+				}
+				for _, word := range shellWord.FindAllString(text, -1) {
+					pattern := word[strings.LastIndex(word, "/")+1:]
+					if matched, err := filepath.Match(pattern, unpublished); err == nil && matched && pattern != unpublished {
+						t.Errorf("%s step %d publishes a release and holds the pattern %s, which matches %s, which no release attaches", name, i, word, unpublished)
+					}
+				}
+			}
 			if strings.Contains(step.Run, "gh release upload") {
 				t.Errorf("%s step %d runs gh release upload", name, i)
 			}
@@ -2553,6 +2580,53 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScriptsMakeCoverage_RefusedFloorStartsNoSuite pins that a refused
+// coverage floor stops `make coverage` before any suite starts, also under -j,
+// where make runs independent prerequisites together. test-backend-modules on
+// its own has no floor to check: there the same value is ignored and the
+// suites run, which also shows that the stub go records them.
+func TestScriptsMakeCoverage_RefusedFloorStartsNoSuite(t *testing.T) {
+	for _, sel := range []struct{ name, pkgs string }{
+		{"every package", ""},
+		{"GO_TEST_PKGS", "./providertest ./backends/tpm/..."},
+	} {
+		for _, tc := range []struct {
+			target   string
+			runsTest bool
+		}{
+			{"coverage", false},
+			{"test-backend-modules", true},
+		} {
+			t.Run(tc.target+" "+sel.name, func(t *testing.T) {
+				bin := t.TempDir()
+				calls := filepath.Join(t.TempDir(), "calls")
+				// `go list` must print something, or GO_TEST_PKGS matches no package.
+				writeExecutable(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\necho \"$*\" >> \"$GO_CALLS\"\necho stub\n"))
+				env := map[string]string{
+					"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+					"GOCMD":    "go",
+					"GO_CALLS": calls,
+				}
+				out, ok := runMake(t, env, tc.target, "-j4", "COVERAGE_THRESHOLD=ninety", "GO_TEST_PKGS="+sel.pkgs)
+				if ok != tc.runsTest {
+					t.Errorf("make -j4 %s COVERAGE_THRESHOLD=ninety: succeeded = %t, want %t:\n%s", tc.target, ok, tc.runsTest, out)
+				}
+				refused := strings.Contains(out, "the coverage floor must be a number")
+				if refused == tc.runsTest {
+					t.Errorf("make -j4 %s: refused the floor = %t, want %t:\n%s", tc.target, refused, !tc.runsTest, out)
+				}
+				log, err := os.ReadFile(calls)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("read the recorded go calls: %v", err)
+				}
+				if ran := regexp.MustCompile(`(?m)^test `).Match(log); ran != tc.runsTest {
+					t.Errorf("make -j4 %s: started go test = %t, want %t; go calls:\n%s", tc.target, ran, tc.runsTest, log)
+				}
+			})
+		}
 	}
 }
 

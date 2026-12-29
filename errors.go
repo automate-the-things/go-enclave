@@ -359,17 +359,21 @@ var (
 
 	// ErrOpenFailed reports that sealed material could not be recovered for a
 	// reason that says nothing about the material: the caller's context ended
-	// before or during the open, or a [ModePerOperation] provider failed with
-	// its own infrastructure error. Every [OpenError] matches it, and its
-	// cause is reachable with errors.Is and errors.As, so a canceled open
+	// before or during the open, a [ModePerOperation] provider or the
+	// [WithBackend] device holding a [ModeRootKey] sealer's keys failed with
+	// its own infrastructure error, or the backend [Sealed.OpenIn] opens into
+	// refused the destination or the import. Every [OpenError] matches it, and
+	// its cause is reachable with errors.Is and errors.As, so a canceled open
 	// also matches context.Canceled or context.DeadlineExceeded. The value is
 	// intact.
 	//
-	// [ErrSealedAuthentication], [ErrSealerWiped], [ErrLockedMemoryUnavailable]
-	// and the budget refusals are not wrapped in an OpenError, except that
-	// when a provider returns one of the first three after the caller's
-	// context has ended, the OpenError carries ctx.Err() and the provider's
-	// error, and matches all of them.
+	// [ErrSealedAuthentication], [ErrSealerWiped] and
+	// [ErrLockedMemoryUnavailable] from a provider or the target backend, the
+	// target's [ErrInvalidImport] and [CapabilityError], and an [Allocator]'s
+	// budget refusals are not wrapped in an OpenError; any other target
+	// backend's budget refusal is. When a provider or an import
+	// returns an error after the caller's context has ended, the OpenError
+	// carries ctx.Err() and that error, and matches both.
 	ErrOpenFailed = errors.New("enclave: could not open sealed material")
 
 	// ErrSealedAuthentication reports that sealed material did not
@@ -478,7 +482,8 @@ var (
 	ErrSealerNotConstructed = errors.New("enclave: sealer was not constructed with NewSealer")
 
 	// ErrInvalidSealerOption is returned by [NewSealer] for a nil
-	// [SealerOption].
+	// [SealerOption], and for [WithKEKDerivation] in [ModePerOperation],
+	// which derives no KEK.
 	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil")
 
 	// ErrSealSourceReadOnly is returned by [Sealer.Seal] and [NewSealed] for

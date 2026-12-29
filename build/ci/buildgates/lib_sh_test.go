@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// libDriver is a script that sources scripts/lib.sh the way every script in
-// scripts/ does, then runs one helper. Its name is probe.sh, so die() prefixes
-// "probe: ".
+// libDriver is a script that sources scripts/lib.sh from the path in LIB, then
+// runs one helper. Its name is probe.sh, so die() prefixes "probe: ".
 const libDriver = `set -eu
 . "$LIB"
 cmd=$1

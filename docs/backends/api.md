@@ -84,7 +84,9 @@ returns the `*VaultBackend`.
 
 `backends/armtrustzone` also exports `Name`, `Backend.Vault`, `Backend.As`,
 `Backend.Rank`, `Backend.Probe`, `Backend.Close` and the `KeyProtector` type
-with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
+with `Protect`, `Unprotect` and `Health`. The trusted application seals keys of
+at most 8192 bytes, and `Protect` never returns a blob that `Unprotect` would
+refuse for its size. The constants `OriginAPI`,
 `OriginComms`, `OriginTEE` and `OriginTrustedApp` name the layer in the
 `Origin` field of an error. Its other errors are `ErrUnsupportedPlatform`
 (`*PlatformError`: `GOOS`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`

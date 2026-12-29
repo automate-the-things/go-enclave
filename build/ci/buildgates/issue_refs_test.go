@@ -52,7 +52,7 @@ func inShippedDir(name, dir string) bool {
 // "go-enclave#123", or an issue/pull URL path.
 var issueRefPattern = regexp.MustCompile(`(^|[^\w#])#[0-9]+\b|go-enclave#[0-9]+|/(issues|pulls?)/[0-9]+`)
 
-// issueRefsIn returns "line: text" for every comment line in src that cites
+// issueRefsIn returns "text (line N)" for every comment line in src that cites
 // the issue tracker.
 func issueRefsIn(t *testing.T, name string, src []byte) []string {
 	t.Helper()
@@ -75,9 +75,9 @@ func issueRefsIn(t *testing.T, name string, src []byte) []string {
 	return hits
 }
 
-// TestShippedSourceCitesNoIssues pins that comments in the published,
-// non-test Go files carry no issue or pull-request references: history belongs
-// in commits and CHANGELOG.md, rationale in docs/.
+// TestShippedSourceCitesNoIssues pins that comments in the tracked Go files
+// isShippedSource accepts carry no issue or pull-request references: history
+// belongs in commits and CHANGELOG.md, rationale in docs/.
 func TestShippedSourceCitesNoIssues(t *testing.T) {
 	root := repoRoot(t)
 	files, err := trackedFiles(root)

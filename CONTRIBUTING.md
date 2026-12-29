@@ -2,8 +2,8 @@
 
 Thank you for helping. This page covers building and testing a change,
 changelog fragments and the naming rule. Releases are cut by a maintainer, and
-a green push to `main` is also published as an `-alpha` pre-release of the root
-module, as
+a green push to `main` that changes more than documentation is also published as
+an `-alpha` pre-release of the root module, as
 [docs/build-and-release/engineering.md](docs/build-and-release/engineering.md) describes.
 
 To report a security issue, do not open an issue or a pull request. Follow
@@ -12,7 +12,7 @@ To report a security issue, do not open an issue or a pull request. Follow
 ## Requirements
 
 - Go 1.27.5 or later.
-- git, make, bash, curl and xz. `make` downloads pinned tools with curl.
+- git, make, bash, curl and xz. `make` downloads shellcheck with curl.
 - A C compiler (gcc or clang): `-race` needs cgo.
 - python3, for `make lint-gates`.
 - Linux to run the tests. The BSDs and Windows are build-only
@@ -105,11 +105,11 @@ make test
 | `make lint` | gofmt, golangci-lint (vet, staticcheck, gosec), actionlint and shellcheck |
 | `make security` | golangci-lint, gosec and govulncheck (each of those two also built with `GOEXPERIMENT=runtimesecret`), `go mod verify` and trivy |
 | `make vuln` | govulncheck |
-| `make build` | Compile every package |
+| `make build` | Compile every package of the root module |
 | `make cross-build` | Compile, vet and link the test binaries for every supported GOOS/GOARCH, including 32-bit and `android/arm64`; build and vet the root module for `ios/arm64`; check that js, wasip1 and plan9 fail with the named error |
 | `make lint-gates` | The repository's own checks in `build/ci/buildgates` and beside it: action pins and the feature map, releasability (no tracked file names a private host, address or path, or is per-machine or tool state), changelog assembly, the release and tooling scripts, the toolchain-image script's CPU cap, the project scripts, the integration-test runner, the fuzz runner, the CI template's carried Python suites and the licence check (`make licence-check`: every dependency's licence is on `docs/licence-allowlist`) |
 | `make verify-pr` | The checks a branch passes before its pull request opens: gofmt, golangci-lint from the merge base, `make changelog-check` (`changelog.d/` against `docs/SPEC.md`), the workflow suites when the diff touches `.github/` or `testdata/*-tests.*`, the coverage floor on each root-module package new since the merge base, `go test -race` on each touched package, `make check-buildgates` and `make check-releasability`, and the test suite of each changed script, all against `VERIFY_BASE` (default `main`) |
-| `make ci-fast` | Lint, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` or all of `make lint-gates` |
+| `make ci-fast` | Lint, `make lint-gates`, the security scans, trivy, coverage, `make test-runtimesecret` and the builds, without Docker. It does not run `make test-fips` |
 | `make ci` | `make ci-fast`, then the integration suites (Docker). A pull request must pass CI Gate; run `make verify-pr` before opening it |
 | `make help` | The documented targets and variables |
 
@@ -119,7 +119,7 @@ Run the package or feature you are changing, not the whole suite:
 |---|---|
 | `make test-<pkg>`, `make coverage-<pkg>` | One package: `enclave` (the root), `providertest`, `backendtest` or `memscan` (`internal/memscan`) |
 | `make bench-enclave` | The root package's benchmarks |
-| `make test-<feature>` | All unit tests of the package that holds the feature. A feature is a directory under `docs/`, such as `sealing` or `linux-secretmem` |
+| `make test-<feature>` | All unit tests of the package that holds the feature. A feature is a directory under `docs/` that `scripts/features.map` lists, such as `sealing` or `linux-secretmem` |
 | `make test-backend-modules` | The unit tests of `backends/amdsev` (with its untagged kit packages), `backends/inteltdx`, `backends/tpm` and `backends/armtrustzone` |
 
 `TESTFLAGS` on the command line replaces the default test flags
@@ -132,16 +132,17 @@ you want:
 The integration suite is `test/integration/enclave/`, behind the `integration`
 build tag. Its targets run it in the devcontainer. The other targets below run
 elsewhere: the TPM target on the host, the arm-trustzone target in the OP-TEE
-fixture image, and the amd-sev target on an AMD SEV host.
+fixture image, the amd-sev target on an AMD SEV host, and the amd-sev-cloud
+target in a cloud provider's guest.
 
 | Target | What it runs |
 |---|---|
-| `make integration-test` | The whole suite |
+| `make integration-test` | The whole suite and the user-namespace test |
 | `make integration-test-fips` | The whole suite under FIPS 140-3 strict mode, once with `GOFIPS140=v1.26.0` and once with `GOFIPS140=latest` |
 | `make integration-test-<feature>` | The tests of one feature only |
 | `make integration-test-userns` | The user-namespace test, under a seccomp profile that permits `CLONE_NEWUSER` |
-| `make integration-test-tpm` | `providertest` against the TPM provider on a throwaway `swtpm`, on the host |
-| `make integration-test-arm-trustzone` | `backendtest` and `providertest` against the arm-trustzone backend, in the guest of the pinned OP-TEE fixture image (`make optee-fixture-image` prints it) |
+| `make integration-test-tpm` | `providertest`, the blob-length test and the recovery-after-interrupt test against the TPM provider on a throwaway `swtpm`, on the host |
+| `make integration-test-arm-trustzone` | `backendtest` and `providertest` against the arm-trustzone backend, in the guest of the pinned OP-TEE fixture image (`make optee-fixture-image` prints it). The pinned release has no SEAL command, so the `providertest` run skips unless `GO_ENCLAVE_OPTEE_SEAL=required`, which makes it fail |
 | `make integration-test-amd-sev` | The `amdsev`-tagged `TestAmdSev_` tests of `backends/amdsev/integration`, as root on an AMD EPYC host with SEV: a fresh guest per mode `AMDSEV_GUESTS` lists (`sev`, `sev-es`, `snp`; default `sev sev-es`) and a plain KVM control, with the host refusal and a scan of each guest's QEMU memory for its needle. A listed mode the host cannot run fails the run |
 | `make integration-test-amd-sev-cloud` | The amd-sev-snp conformance (`TestAmdSev_CloudGuestConformance`) in a cloud provider's SEV-SNP guest. No provider is supported yet, so it fails saying so |
 
@@ -156,8 +157,8 @@ listed in [test/integration/COVERAGE.md](test/integration/COVERAGE.md).
 Do not edit `CHANGELOG.md`. A change that callers can see adds or edits one
 fragment, `changelog.d/<feature>.md`, where `<feature>` is the feature's name
 in the [SPEC](docs/SPEC.md) feature table, the same as its `docs/<feature>/`
-folder. Every pull request on that feature edits the same fragment. The
-release folds the fragments into `CHANGELOG.md`.
+folder where it has one. Every pull request on that feature edits the same
+fragment. The release folds the fragments into `CHANGELOG.md`.
 
 A fragment holds one or more entries under Keep a Changelog headings (`###
 Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`,
