@@ -103,9 +103,10 @@ func (e *UnwipedReleaseError) Is(target error) bool { return target == ErrReleas
 func (e *UnwipedReleaseError) Unwrap() error { return e.Cause }
 
 // pagesHeldError marks, transparently, a failure that left the pages mapped.
-// locked says they are still locked, by mlock or, for secretmem, by the kernel,
-// so a failed constructor keeps its Allocator charge; orphan is the mapping a
-// failed construction gives up.
+// locked says they still count against the Allocator, so a failed constructor
+// keeps its charge: they are still mlock'd, or are held for the secretmem
+// backend, whose charge lasts until the unmap. orphan is the mapping a failed
+// construction gives up.
 type pagesHeldError struct {
 	err    error
 	locked bool
@@ -367,7 +368,8 @@ var (
 	// also matches context.Canceled or context.DeadlineExceeded. The value is
 	// intact.
 	//
-	// [ErrSealedAuthentication], [ErrSealerWiped] and
+	// While the context is live, [ErrSealedAuthentication], [ErrSealerWiped],
+	// [ErrSealerDestroyed], [ErrEnclaveDestroyed] and
 	// [ErrLockedMemoryUnavailable] from a provider or the target backend, the
 	// target's [ErrInvalidImport] and [CapabilityError], and an [Allocator]'s
 	// budget refusals are not wrapped in an OpenError; any other target
@@ -484,7 +486,7 @@ var (
 	// ErrInvalidSealerOption is returned by [NewSealer] for a nil
 	// [SealerOption], and for [WithKEKDerivation] in [ModePerOperation],
 	// which derives no KEK.
-	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil")
+	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil or does not apply to the sealer's mode")
 
 	// ErrSealSourceReadOnly is returned by [Sealer.Seal] and [NewSealed] for
 	// data this process cannot write, such as a view into a frozen memory enclave
@@ -551,8 +553,11 @@ func (e *SealError) Is(target error) bool { return target == ErrSealFailed }
 func (e *SealError) Unwrap() error { return e.Cause }
 
 // OpenError is the error behind [ErrOpenFailed], which errors.Is reports for
-// every OpenError. Its Cause is the caller's ended context or the provider's
-// infrastructure failure; Unwrap returns it.
+// every OpenError. Its Cause is the caller's ended context, with any error the
+// provider or the import returned after it ended; the infrastructure failure
+// of a [ModePerOperation] provider or of the [WithBackend] device holding a
+// [ModeRootKey] sealer's keys; or the refusal of the destination or the import
+// by the backend [Sealed.OpenIn] opens into. Unwrap returns it.
 type OpenError struct {
 	// Cause is what failed, or nil.
 	Cause error
