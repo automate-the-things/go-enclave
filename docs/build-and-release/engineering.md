@@ -72,9 +72,17 @@ for both `verify` and `gate`. `publish` needs all four.
 Every job after `verify` checks out the commit Verify resolved, never the moving
 tag. The tag is what a Go consumer resolves; once the four gate jobs pass,
 `publish` creates the GitHub release for it with `gh release create --verify-tag`,
-as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes are
-the commits since the previous `v*` tag (`git log`). go-enclave is a library and
-builds no binary or image, so the release has no assets. `gate` hands the SBOMs
+as a pre-release when the tag contains `alpha`, `beta` or `rc`. Its notes,
+printed by `scripts/release-body.sh`, start with the changelog and end with the
+commits since the previous `v*` tag. A release cut by hand, whose tag is the
+one `VERSION` names, starts with its own `CHANGELOG.md` section. An automatic
+alpha starts with every entry still waiting in `changelog.d/` or under
+`[Unreleased]`, headed by the last prepared version, so each alpha repeats the
+entries of the one before it until a prepared release takes them; with nothing
+waiting it lists commits only. Links into `docs/` in the changelog part point
+at the tag. A changelog the script cannot read fails `publish`.
+go-enclave is a library and builds no binary or image, so the release has no
+assets. `gate` hands the SBOMs
 of the tagged commit to `publish` as the workflow artifact `sbom`
 ([below](#sbom-and-licences)); `publish` checks their sums before it creates the
 release and attaches nothing. A release that already
@@ -1079,6 +1087,7 @@ rules.
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
 | `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `golden-blobs-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release-body.sh` | The notes of a GitHub release: the changelog entries that apply, then the commits ([above](#release-flow)) |
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `release-tree-check.sh`, `consumer-check.sh`, `golden-blobs.sh` | The [post-tag targets](#post-tag-targets) |
