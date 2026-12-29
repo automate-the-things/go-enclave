@@ -40,7 +40,14 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
 - an upgrade from the previous release, tested in CI;
 - a security fix breaks a surface only when no compatible fix exists: the
   project owner approves each case, and the release notes name the break, the
-  reason and what to use instead.
+  reason and what to use instead. An approved break must be recorded in a list
+  beside this page, with the surface, the exact change, the release, the
+  reason, what to use instead and the reference of the approval. A guard
+  accepts exactly that change, an entry that matches no difference fails the
+  build, the project owner approves each change to the list, and replacing a
+  golden sealed blob accepts no break;
+- when a draft standard a surface follows changes, the new form is added beside
+  the old one, and both are written and tested until the old one may go.
 
 ## How the promise is checked
 
