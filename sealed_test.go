@@ -1335,11 +1335,11 @@ func TestSealed_OpenableSuspectsASealThatOverlappedASweep(t *testing.T) {
 	}
 
 	// And it still reports unknown once the sweep has completed, where the
-	// changed count shows the sweep as well.
+	// changed count shows the sweep as well as the recorded odd parity.
 	if got := v.Openable(); !errors.Is(got, ErrOpenabilityUnknown) {
 		t.Errorf("Openable for a value sealed mid-sweep = %v, want ErrOpenabilityUnknown: the "+
-			"sequence reads equal at both ends, and only its parity records that a sweep "+
-			"was in flight when this was sealed", got)
+			"sequence has moved on since this was sealed, and the odd value recorded at the seal "+
+			"shows that a sweep was in flight then", got)
 	}
 }
 

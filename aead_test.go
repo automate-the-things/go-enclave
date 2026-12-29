@@ -77,8 +77,8 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 	v := reflect.ValueOf(block)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
 		t.Fatalf("crypto/aes returned %T, which is not the expanded-schedule struct this measurement reads: "+
-			"the key-schedule exposure withAEAD documents is unmeasured under this toolchain. Re-measure it "+
-			"and update the documentation before building with it", block)
+			"the exposure that docs/sealing/engineering.md documents in \"Key-schedule heap exposure\" is "+
+			"unmeasured under this toolchain. Re-measure it and update that section before building with it", block)
 	}
 	expanded := v.Elem()
 
@@ -98,8 +98,9 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 		t.Logf("master key present as BIG-ENDIAN WORDS at offset %d of the %d-byte expanded schedule (generic path)", beWords, len(raw))
 	default:
 		t.Errorf("the master key is in NEITHER form inside the %d-byte expanded AES schedule. "+
-			"The documented threat model on withAEAD says it is, and every concession that model makes "+
-			"follows from it — re-measure the exposure and rewrite the comment before trusting this suite again", len(raw))
+			"The threat model in docs/sealing/engineering.md, section \"Key-schedule heap exposure\", says it is, "+
+			"and every concession that model makes follows from it — re-measure the exposure and rewrite that "+
+			"section before trusting this suite again", len(raw))
 	}
 
 	// And the schedule is a heap allocation rather than a stack temporary: it
