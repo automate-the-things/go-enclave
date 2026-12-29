@@ -782,7 +782,7 @@ changelog-check:
 check-scripts: vet-buildgates
 	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && export CYCLONEDX_GOMOD="$$bin" && $(call gates,-run '^TestScripts')
 
-## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at the daemon's NCPU
+## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at IN_IMAGE_CPUS_MAX (default 8) and the daemon's NCPU
 # A stub docker on PATH; no daemon, no network.
 .PHONY: check-in-toolchain-image
 check-in-toolchain-image:

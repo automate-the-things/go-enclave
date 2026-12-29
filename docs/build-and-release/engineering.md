@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -1102,7 +1102,7 @@ rules.
 | `install-trivy.sh` | The one installer of the pinned, checksum-verified trivy |
 | `amd-sev-snp/` | The amd-sev kit `make integration-test-amd-sev` runs (`run.sh`), and the cloud job's verdict (`cloud-config.sh`) and target (`cloud-run.sh`, `make integration-test-amd-sev-cloud`) |
 | `assert-build-tags.sh` | Fails when a `GO_BUILD_TAGS` tag changes no selected file (the set is empty in this repository, so CI skips the step) |
-| `in-toolchain-image.sh` | Runs a command in the toolchain image against a copy of the checkout, within the job slot's CPU and memory bounds |
+| `in-toolchain-image.sh` | Runs a command in the toolchain image against a copy of the checkout, within the job slot's CPU and memory bounds; `IN_IMAGE_CPUS_MAX` (default 8) caps the CPUs |
 | `project-scripts_test.sh` | `make check-project-scripts`: the tests of `swtpm-fixture.sh`, `test-runtimesecret.sh`, `cross-build.sh`, `platform-build.sh`, `lint-integration.sh`, `release-verify.sh` and `verify-pr.sh`, on stub tools |
 | `reap-stale-ci-stacks.sh` | CI only: removes this repository's stale CI stacks, containers and unleased images on the runner host |
 | `trim-ci-caches.sh` | CI only: removes the largest unused CI cache volume while the total exceeds the cap; never fails the job |
