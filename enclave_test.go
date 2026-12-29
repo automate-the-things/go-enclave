@@ -973,7 +973,7 @@ func TestNewMemorySized_RejectsNonPositive(t *testing.T) {
 				t.Errorf("err = %v, want ErrInvalidSize", err)
 			}
 			if errors.Is(err, ErrLockedMemoryUnavailable) {
-				t.Error("the request reached memguard; the size guard did not run first")
+				t.Error("the request reached the locked allocation; the size guard did not run first")
 			}
 			if e != nil {
 				t.Error("a non-nil enclave was returned on error")
@@ -1283,7 +1283,7 @@ func TestSizedConstructors_RefuseUnmappableSizes(t *testing.T) {
 				t.Errorf("NewMemorySized(%d) = %v, want ErrInvalidSize", tc.n, err)
 			}
 			if errors.Is(err, ErrLockedMemoryUnavailable) {
-				t.Error("the request reached memguard; the size check did not run first")
+				t.Error("the request reached the locked allocation; the size check did not run first")
 			}
 			if e != nil {
 				t.Error("a non-nil enclave was returned")
@@ -1300,7 +1300,7 @@ func TestSizedConstructors_RefuseUnmappableSizes(t *testing.T) {
 				t.Errorf("NewSized(%d) = %v, want ErrInvalidSize", tc.n, err)
 			}
 			if errors.Is(err, ErrLockedMemoryUnavailable) {
-				t.Error("the request reached memguard; admission failed open")
+				t.Error("the request reached the locked allocation; admission failed open")
 			}
 			if e != nil {
 				t.Error("a non-nil enclave was returned")
@@ -1311,7 +1311,7 @@ func TestSizedConstructors_RefuseUnmappableSizes(t *testing.T) {
 			}
 
 			if !canary.IsAlive() {
-				t.Fatal("an unrelated enclave died: memguard was entered and purged the process")
+				t.Fatal("an unrelated enclave died: refusing the size released a region the request does not own")
 			}
 		})
 	}
@@ -1385,7 +1385,7 @@ func TestAllocator_reserve_DoesNotOverflow(t *testing.T) {
 		t.Errorf("NewSized(widest) against a two-page budget = %v, want ErrBudgetExhausted", err)
 	}
 	if errors.Is(err, ErrLockedMemoryUnavailable) {
-		t.Error("the request reached memguard; admission failed open")
+		t.Error("the request reached the locked allocation; admission failed open")
 	}
 	if e != nil {
 		t.Error("NewSized(widest) returned a non-nil enclave")
