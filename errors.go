@@ -373,9 +373,14 @@ var (
 	// [ErrLockedMemoryUnavailable] from a provider or the target backend, the
 	// target's [ErrInvalidImport] and [CapabilityError], and an [Allocator]'s
 	// budget refusals are not wrapped in an OpenError; any other target
-	// backend's budget refusal is. When a provider or an import
-	// returns an error after the caller's context has ended, the OpenError
-	// carries ctx.Err() and that error, and matches both.
+	// backend's budget refusal is. An error from a provider or the target
+	// backend that already matches ErrOpenFailed is not wrapped again, so it
+	// need not be an OpenError. When a provider or an import returns an error
+	// after the caller's context has ended, the OpenError carries ctx.Err()
+	// and that error, and matches both. When the caller gave the context a
+	// cause of its own, as with context.WithCancelCause, the OpenError carries
+	// and matches context.Cause(ctx) too; a cause that itself matches
+	// ctx.Err() is not added.
 	ErrOpenFailed = errors.New("enclave: could not open sealed material")
 
 	// ErrSealedAuthentication reports that sealed material did not
@@ -553,7 +558,8 @@ func (e *SealError) Is(target error) bool { return target == ErrSealFailed }
 func (e *SealError) Unwrap() error { return e.Cause }
 
 // OpenError is the error behind [ErrOpenFailed], which errors.Is reports for
-// every OpenError. Its Cause is the caller's ended context, with any error the
+// every OpenError. Its Cause is the caller's ended context, with the cause the
+// caller gave it, unless that matches ctx.Err() itself, and any error the
 // provider or the import returned after it ended; the infrastructure failure
 // of a [ModePerOperation] provider or of the [WithBackend] device holding a
 // [ModeRootKey] sealer's keys; or the refusal of the destination or the import
