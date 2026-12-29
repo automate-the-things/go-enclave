@@ -326,8 +326,11 @@ func pagesHeld(err error) bool {
 	return errors.As(err, &held)
 }
 
-// lockedPagesHeld reports whether err left pages that are still locked, by
-// mlock or, for secretmem, by the kernel.
+// lockedPagesHeld reports whether err left pages that still count against a
+// locked-memory budget: mlock'd pages, or secretmem pages, which are never
+// swapped although not every kernel marks them VM_LOCKED. A constructor that
+// fails with such an error keeps its charge against the [Allocator]; any other
+// failure refunds it.
 func lockedPagesHeld(err error) bool {
 	var held *pagesHeldError
 	return errors.As(err, &held) && held.locked
