@@ -98,9 +98,9 @@ type mapping struct {
 	// unlocked records that inner is not mlock'd. A retry must not unlock
 	// again: Windows' VirtualUnlock refuses unlocked pages (ERROR_NOT_LOCKED).
 	unlocked bool
-	// kernelLocked records that the kernel locks inner until munmap, as it
-	// does a secretmem mapping. Such pages are never munlock'd, so unlocked
-	// is true, yet they still count against RLIMIT_MEMLOCK until unmapped.
+	// kernelLocked records that the kernel itself keeps inner in RAM, as it
+	// does secretmem pages. They are never mlock'd or munlock'd, so unlocked
+	// is true, yet their budget charge is kept until they are unmapped.
 	kernelLocked bool
 	// abandoned marks a mapping a failed construction gave up. No caller holds
 	// it, so a refused munlock does not stop its munmap.
@@ -151,16 +151,17 @@ func mapBacked(size int, innerLen int64, back func(inner []byte) error) (*mappin
 	locked := false
 	if back != nil {
 		// Set before back runs: a back that mapped secretmem and then
-		// failed leaves VM_LOCKED pages, and one that failed earlier leaves
+		// failed leaves unevictable pages, and one that failed earlier leaves
 		// anonymous pages whose charge is kept until the sweep, the
 		// fail-closed side.
 		m.kernelLocked = true
 		if err := back(m.inner); err != nil {
 			return nil, m.abandon(err, locked)
 		}
-		// The kernel maps secretmem VM_LOCKED and drops the lock with the
-		// mapping. mlock would fail: its populate step is the GUP path
-		// secretmem refuses. So inner is never mlock'd or munlock'd here.
+		// Secretmem pages are unevictable whether or not the kernel marks
+		// the mapping VM_LOCKED, which depends on its version. mlock would
+		// fail: its populate step is the GUP path secretmem refuses. So
+		// inner is never mlock'd or munlock'd here.
 		m.unlocked = true
 	} else {
 		// Lock before anything sensitive is written.

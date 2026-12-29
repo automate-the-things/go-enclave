@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -208,8 +208,9 @@ register the connected `*armtrustzone.Backend`, which probes the TA and ranks
 `*DeviceError` (the device or an ioctl failed, or the TEE is not GlobalPlatform
 compliant; `Op` says which step),
 `*SessionError` (the TA is missing or refused the session), `*InterfaceError`
-(the TA reports an interface other than version 1 with flags 0), `*CommandError` and
-`*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
+(the TA reports an interface other than version 1 with flags 0), `*CommandError`
+(the TA failed), `*ShortRandomError` (the TA did not return the number of random
+bytes asked for, fewer or more), `*SizeError`
 (`Random` of fewer than 1 byte) and `ErrBackendClosed`. `Random` also returns the
 context's error, and the root module's errors when it cannot lock the handle's
 memory, such as `enclave.ErrLockedMemoryUnavailable`. The `Origin` field of a

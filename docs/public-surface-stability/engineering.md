@@ -97,16 +97,28 @@ compares the plaintext. A blob it cannot open fails the test whatever
 The reader also opens envelope version 3 vectors; a release directory holding
 them is added after the first release that ships them.
 
-To add the blobs of a new release:
+Every release that `scripts/release.sh` cuts is recorded: alpha, candidate
+and plain. The patch alphas that `release-on-push.yml` tags do not change
+`VERSION` and are not recorded. Record a release after it is published and
+before the next one is prepared:
 
 ```sh
-make golden-blobs TAG=v0.13.0-alpha
+make golden-blobs TAG=vX.Y.Z-alpha
 ```
 
 `scripts/golden-blobs.sh` fetches the module at `TAG` through the module
 proxy, copies its `testdata/contract-v1/` vectors into
 `testdata/golden-blobs/TAG/`, and adds the release's row to `RECORD.md`. It
 refuses a release that ships no vectors.
+
+`release.sh` enforces this. Before it writes anything, it runs
+`scripts/golden-blobs-check.sh` on the version in `VERSION`, the release before
+the one it prepares, and refuses while that release has no vector files or no
+row in `RECORD.md`. The blobs of `rc.1` therefore have to be on `main` before
+`rc.2` is prepared. A version whose pull request merged but that was never
+tagged on `dev` shipped no blobs, so it is passed over. The check proves that
+the files are present; that they are the bytes the release shipped rests on
+`make golden-blobs` and the review of its diff.
 
 ## Consumer check
 

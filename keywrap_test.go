@@ -60,8 +60,8 @@ func TestWrapKey_FramesAndRoundTrips(t *testing.T) {
 
 // TestUnwrapKey_RefusesWhatWrapKeyDidNotProduce pins that the frame is bound
 // as AAD: re-framing a blob under another kind or generation, truncating it,
-// or opening it under another wrapping key fails authentication and writes
-// nothing into the destination.
+// or opening it under another wrapping key fails authentication and leaves a
+// zeroed destination zero.
 func TestUnwrapKey_RefusesWhatWrapKeyDidNotProduce(t *testing.T) {
 	wrapping := newWrappingKey(t)
 	key := bytes.Repeat([]byte{0x5C}, dekBytes)
@@ -208,7 +208,8 @@ func TestParseBlobHeader_RefusesMalformedFrames(t *testing.T) {
 }
 
 // keywrapTestKey is a device AEAD whose Seal and Open are scripted by the
-// test. The embedded Handle is nil: the on-device paths never call it.
+// test. The embedded Handle is nil: the on-device paths call it only to name
+// the backend of a key that reports invalid sizes, which this one does not.
 type keywrapTestKey struct {
 	Handle
 	nonceSize int

@@ -19,7 +19,7 @@ rules.
 | `make test-fips` | Build and test under `GODEBUG=fips140=only`, with `GOFIPS140=v1.26.0` and again with `GOFIPS140=latest` |
 | `make test-runtimesecret` | Unit tests under `GOEXPERIMENT=runtimesecret` |
 | `make lint` | gofmt, golangci-lint, actionlint, shellcheck |
-| `make lint-gates` | The repository's own checks in `build/ci/buildgates` |
+| `make lint-gates` | The repository's own checks, in `build/ci/buildgates` and beside it |
 | `make integration-test` / `make integration-test-<feature>` | The integration suite in the devcontainer (needs Docker); never on the host |
 | `make integration-test-tpm` | The TPM provider against `swtpm`, on the host |
 | `make integration-test-arm-trustzone` | The arm-trustzone backend in the pinned OP-TEE fixture image |
@@ -68,14 +68,15 @@ empty; the Makefile refuses any other value.
 
 | Tag | Selects |
 |---|---|
-| `integration` | The integration suite, `test/integration/enclave/` |
+| `integration` | The integration suite, `test/integration/enclave/`, and its helper package, `test/internal/devcontainer/` |
 | `userns` | `memlock_userns_linux_test.go`, the user-namespace test (`make integration-test-userns`) |
 | `optee` | The OP-TEE conformance tests in `backends/armtrustzone` and the OP-TEE harness in the integration suite |
-| `swtpm` | The `swtpm` conformance tests in `backends/tpm` |
+| `swtpm` | The tests in `backends/tpm` that run against `swtpm`: conformance, blob length and recovery after an interrupt |
 | `amdsev` | The SEV, SEV-ES and SEV-SNP hardware tests in `backends/amdsev` (`make integration-test-amd-sev`) |
 | `goexperiment.runtimesecret` | Set by `GOEXPERIMENT=runtimesecret`; builds `secret_erase.go` on linux/amd64 and linux/arm64 (not Android) |
 
-The other constraints are GOOS and GOARCH: per-OS files such as
+The other constraints are `race`, on two test files of `internal/memscan`, and
+GOOS and GOARCH: per-OS files such as
 `memlock_bsd.go`, `madvise_unix.go` and `secretmem_linux.go` each have an
 `_unsupported.go` counterpart.
 
@@ -109,20 +110,22 @@ Unit tests live beside their source.
   changes.
 - `docs/SPEC.md` lists every feature and its status. `ROADMAP.md`, at the
   root, agrees with it.
-- Each feature has a folder `docs/<feature>/` with `user.md`,
-  `architecture.md`, `engineering.md` and `api.md`.
+- Most features have a folder `docs/<feature>/` with `user.md`,
+  `architecture.md`, `engineering.md` and `api.md`. `docs/README.md` links the
+  pages that describe the others.
 - `docs/backends/architecture.md` holds the arm-trustzone design. The TPM
   provider design is in `docs/sealing/architecture.md` and
   `docs/sealing/engineering.md`.
 - `docs/build-and-release/engineering.md` covers the gates, CI and releases.
-- Pages carry a status banner (NORMATIVE or REFERENCE) and a
-  `Last verified:` date. Where a page and the code disagree, the code is
-  right: fix the page and update the date.
+- Pages, except the plans in `docs/plans/`, carry a status banner (NORMATIVE or
+  REFERENCE) and a `Last verified:` date. Where a page and the code disagree,
+  the code is right: fix the page and update the date.
 
 ## Reference standards
 
 Where a standard exists, go-enclave implements it as written and designs
 nothing in its place. The text of each standard the code implements is copied
 into [docs/reference/](docs/reference/README.md), with an index naming the
-revision and the implementing code. A change that implements a new standard
-adds its text and an index row there.
+revision and the implementing code. Where a standard's publisher does not
+allow a copy, the index pins its revision and says so. A change that implements
+a new standard adds its text and an index row there.

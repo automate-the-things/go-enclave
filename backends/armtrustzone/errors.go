@@ -152,7 +152,7 @@ func (e *SizeError) Is(target error) bool { return target == ErrRandomSize }
 
 // ErrShortRandom reports that GET_RANDOM did not report writing exactly the
 // bytes its chunk asked for. Every [ShortRandomError] matches it.
-var ErrShortRandom = errors.New("armtrustzone: the trusted application returned fewer random bytes than asked")
+var ErrShortRandom = errors.New("armtrustzone: the trusted application did not return the number of random bytes asked for")
 
 // ShortRandomError is the error behind [ErrShortRandom].
 type ShortRandomError struct {

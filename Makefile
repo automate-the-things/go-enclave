@@ -403,6 +403,7 @@ endif
 ## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+	$(if $(CHECK_FLOOR_FIRST),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD")
 ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 else
@@ -445,6 +446,9 @@ coverage: $(COVERAGE_TARGETS) test-backend-modules
 else
 coverage: selected-coverage test-backend-modules
 endif
+# Under -j test-backend-modules starts beside coverage-threshold, so as part of
+# coverage it checks the floor itself before its suites; on its own it has none.
+coverage: CHECK_FLOOR_FIRST := 1
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -816,7 +820,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.10 to v5.24.0 suites and its not-code list
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -839,6 +843,7 @@ check-ci-python-suites:
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
 	@python3 -I testdata/spec-roadmap-check-tests.py
+	@python3 -I -B testdata/code-review-v51210-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
@@ -896,7 +901,7 @@ sbom-bundle: licence-check
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
 # does not list it. tidy-check, lint-runtimesecret and lint-integration stay
-# in the image job.
+# in the image job. ci-lint runs it for the release gate and the local gate.
 .PHONY: lint-gates
 lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites licence-check
 	@echo "lint-gates completed successfully"
@@ -912,13 +917,14 @@ verify-pr:
 	GOLANGCI="$$bin" GOLANGCI_FLAGS='$(GOLANGCI_FLAGS)' MAKE='$(MAKE)' sh scripts/verify-pr.sh
 
 # CI AGGREGATES. ci.yml and release.yml each call these, one per job, so a job
-# is one `make` line and the two workflows cannot drift apart. Each target runs
+# is one `make` line and the two workflows cannot drift apart; only release.yml
+# calls ci-lint, and ci.yml runs its parts as separate jobs. Each target runs
 # once per invocation, however many others depend on it: lint-go carries vet,
 # staticcheck and gosec for lint and security alike.
 
-## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, the build gates, releasability, changelog assembly, the scripts
+## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, lint-gates
 .PHONY: ci-lint
-ci-lint: tidy-check lint lint-runtimesecret lint-integration check-buildgates check-releasability check-changelog-assembly check-scripts
+ci-lint: tidy-check lint lint-runtimesecret lint-integration lint-gates
 	@echo "ci-lint completed successfully"
 
 ## ci-build: compile all packages, then for every supported GOOS/GOARCH

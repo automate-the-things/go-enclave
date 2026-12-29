@@ -262,6 +262,10 @@ Before it writes anything, it refuses:
 - any branch but `main`, and a local `main` that is not `dev`'s `main` as just fetched;
 - a tag, or a branch `release/<version>`, that exists locally or on `dev`; an unreachable `dev` refuses too;
 - a version that does not move forward (`release-version-check.sh`);
+- a previous release (the version in `VERSION`) with no golden sealed blobs in
+  `testdata/golden-blobs/` (`golden-blobs-check.sh`). A previous version that
+  was never tagged on `dev` shipped nothing and is passed over; see
+  [Golden sealed blobs](../public-surface-stability/engineering.md#golden-sealed-blobs);
 - a dirty tree.
 
 It does not read `main`'s `CI Gate` (see [the rule](#the-ci-gate-rule)).
@@ -387,7 +391,8 @@ The steps, in order:
    ([below](#what-release-bump-modulessh-does)). The maintainer commits the
    change; its pull request merges into `main`.
 5. On that merge commit, `make release-tag-modules VERSION=vX.Y.Z-alpha` tags
-   every backend module ([below](#what-release-tag-modulessh-refuses)).
+   every backend module and pushes the tags at most three at a time
+   ([below](#what-release-tag-modulessh-refuses)).
 6. Each nested tag starts its own `release.yml` run, whose only job,
    `module-consumer`, runs `make consumer-check MODULE=backends/<module>
    TAG=vX.Y.Z-alpha`; a failing check fails that module's release. `TAG` is
@@ -429,17 +434,33 @@ Before it tags, it refuses:
   found there;
 - a `backends/<module>/go.mod` that does not require the root module at
   `VERSION`;
-- a `backends/<module>/VERSION` tag that exists locally or on `dev`;
+- a `backends/<module>/VERSION` tag on `dev` that does not peel to the commit
+  being tagged, or a set of them that is already complete;
+- a `backends/<module>/VERSION` tag on `dev` at that commit that is not an
+  annotated tag with a valid SSH signature by a key `.github/allowed_signers`
+  registers at HEAD, whose tag object names another tag, or that it cannot
+  fetch to check;
+- a `backends/<module>/VERSION` tag that exists locally, unless `dev` has the
+  same tag object;
 - a HEAD the forge does not name as the merge commit of a merged pull request
   into `main`, or a `CI Gate` check run on that pull request's head that is
   not `success` (`release-ci-gate.sh main <sha>`);
 - a `dev` whose `refs/heads/release-lock` cannot be read or does not read as
   an object name.
 
-Then it creates every tag, signed and annotated, and pushes them with the
-move of `dev`'s release lock to the tagged commit in one atomic push, leased
-on the lock it read ([release order](#release-order-the-release-lock)). When
-`dev` refuses that push, it deletes the local tags; nothing was written.
+Then it creates every tag `dev` lacks, signed and annotated, and pushes them in
+groups of at most three: GitHub creates no event for tags when a push carries
+more than three, so `release.yml` would start for none of them. Each push is
+atomic and carries `dev`'s release lock at the tagged commit
+([release order](#release-order-the-release-lock)). The first push is leased on
+the lock the script read, each later one on the tagged commit.
+
+When `dev` refuses the first push, the script deletes the local tags it made;
+nothing was written. When `dev` refuses a later push, the earlier groups stay
+on `dev`: the script fails, names the tags that are pushed and those that are
+not, and deletes only the local tags that are not pushed. A rerun while `main`
+is still at that commit accepts the tags already on `dev` that pass the checks
+above and pushes only the missing ones.
 
 ## Gates
 
@@ -459,7 +480,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, the artifact download limit and retry, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow, with this repository's own list of files no model reviews (documentation, changelog and licence texts only); offline |
-| `make lint-gates` | the rows above but `check-public-surface` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it |
+| `make lint-gates` | the rows above but `check-public-surface` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it. `make ci-lint` runs it, so the release gate does too |
 | `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](../licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 
@@ -467,12 +488,12 @@ other `check-` targets run shell or python suites and do not depend on it.
 
 | Target | Runs |
 |---|---|
-| `make ci-lint` | `tidy-check lint lint-runtimesecret lint-integration check-buildgates check-releasability check-changelog-assembly check-scripts` |
+| `make ci-lint` | `tidy-check lint lint-runtimesecret lint-integration lint-gates` |
 | `make ci-build` | `build cross-build` |
 | `make ci-security` | `gosec gosec-runtimesecret govulncheck govulncheck-runtimesecret modverify` |
 | `make ci-test` | `coverage test-runtimesecret` |
 | `make ci-integration` | Builds the integration image unless the daemon holds it, scans it, and runs every integration suite on it (needs Docker) |
-| `make ci-fast` | `ci-lint ci-security trivy ci-test ci-build`, without Docker. It leaves out `make test-fips` and the `make lint-gates` checks outside `ci-lint` (`check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites`, `licence-check`) |
+| `make ci-fast` | `ci-lint ci-security trivy ci-test ci-build`, without Docker. It leaves out `make test-fips` |
 | `make ci` | `ci-fast ci-integration` |
 
 The `-runtimesecret` variants build with `GOEXPERIMENT=runtimesecret`
@@ -495,7 +516,10 @@ tests included, with the licence `licensecheck` detects in the module's
 files, and test-only modules marked with component scope `optional`. It
 reads the module cache, so it runs offline wherever the cache holds every
 module's dependencies, as the toolchain image's does. The format is the
-copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx).
+copied [CycloneDX 1.6 schema](../reference/README.md#cyclonedx). The module
+`build/ci/buildgates` ships nothing, so its SBOM is attached to no release;
+`make sbom` still writes it because `make licence-check` reads it, with the
+scope `build-test`.
 
 `cyclonedx-gomod` has no option for the module's own version: it reads the
 tags of the git repository around the module, and records a pseudo-version of
@@ -536,7 +560,8 @@ CODEOWNERS files make the owner a reviewer of every change to the allowlist.
 The check names each
 dependency, version, licence and scope it refuses, and fails after listing
 them all. It is in `lint-gates`, so CI's Lint Gates job runs it on every pull
-request, in the toolchain image and offline.
+request, and the release gate runs it on the tagged commit, both in the
+toolchain image and offline.
 
 The repository's three container images have no published SBOM, because they are
 inputs of CI and no release ships them. The toolchain image holds the pinned Go
@@ -1055,7 +1080,7 @@ rules.
 | `coverage-gate.sh`, `test-runtimesecret.sh` | The coverage floor; the unit tests under `GOEXPERIMENT=runtimesecret` |
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
-| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `golden-blobs-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
 | `release-verify.sh`, `release-tree-check.sh`, `consumer-check.sh`, `golden-blobs.sh` | The [post-tag targets](#post-tag-targets) |
