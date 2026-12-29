@@ -15,16 +15,16 @@ GitHub's REST API (`https://api.github.com`).
 
 ## Design
 
-- **The Makefile is the contract.** The gates are `make` targets, and every
-  target's logic lives in `scripts/`. CI also calls helper scripts directly for
-  the image cache, package selection, disk and cleanup ([below](#ci)). What
+- **The Makefile is the contract.** The gates are `make` targets, whose logic
+  lives in the Makefile, `scripts/` and `build/`. CI also calls helper scripts
+  directly for the image cache, package selection, disk and cleanup ([below](#ci)). What
   passes locally passes in CI.
 - **One toolchain.** Most builds and tests run in the devcontainer's
   `toolchain` image (`make docker-run CMD='make test'`), which carries Go and
   every tool pinned in `scripts/tool-pins.sh`. The build, the unit tests, lint
-  and `make lint-gates` run in it offline; the vulnerability scans, trivy and
-  `make deps-check` need the network, so they do not run under `make
-  docker-run`.
+  and `make lint-gates` run in it offline; the vulnerability scans, trivy,
+  `make check-public-surface` and `make deps-check` need the network, so they
+  do not run under `make docker-run`.
 - **Linux runs the tests.** The BSDs and Windows are build-only: `make
   cross-build` compiles, vets and links the test binaries of every package for
   every `CROSS_TARGETS` entry, and nothing runs there. It also builds and vets
@@ -153,7 +153,8 @@ against every `v*` tag, these included.
 ### Release order: the release lock
 
 Releases are ordered by one ref on `dev`, `refs/heads/release-lock`, which
-points at the commit of the latest release tag. `release-tag.sh` reads it
+points at the commit that the last `make release-tag` or
+`make release-tag-modules` tagged. `release-tag.sh` reads it
 (`git ls-remote`) before its precedence check, then orders the version against
 its merged commit's first parent's `VERSION` and every `v*` tag fetched from
 `dev`. It pushes the tag and the move of the lock to the tagged commit in one
@@ -184,7 +185,8 @@ and only the `v*` tags merged into that commit (on it or its ancestors). A
 later tag on a descendant commit is not in that state: when rc.1 and then
 rc.2 are pushed in order and rc.2 lands before rc.1's run reaches Verify,
 rc.1 still passes, and so does a rerun of it. A tag below a tag on an
-ancestor of its commit fails Verify, and every other job needs Verify.
+ancestor of its commit fails Verify, and every other job of a `v*` tag's run
+needs Verify.
 The maintainer then checks the published commit by hand with
 `make release-tree-check TAG=… REF=<published ref>`: its tree must be the tag's.
 
@@ -194,14 +196,16 @@ The maintainer then checks the published commit by hand with
 
 - A git remote named `dev` that points at the GitHub repository
   (`git remote rename origin dev`).
-- `AGENT_GIT`, the path of the commit-signing wrapper, set in `local.mk`
-  (ignored by git and refused by the releasability gate if tracked). It has no
+- `AGENT_GIT`, the path of the commit-signing wrapper, set in the environment
+  or in `local.mk` (ignored by git and refused by the releasability gate if tracked). It has no
   default: a release fails closed without it. Only a release needs it, never
   a build or a test.
 - For `make release-tag` and `make release-tag-modules`: `curl` and `jq`, to
   read the forge's `CI Gate` check runs and pull requests, and `FORGE_API_URL` (the API root,
   `https://api.github.com` on GitHub), `FORGE_REPOSITORY` (`owner/repo`) and
-  `FORGE_TOKEN` (a read token).
+  `FORGE_TOKEN` (a read token). Set the three in the environment
+  or on the `make` command line: the Makefile does not export them, so a plain
+  assignment in `local.mk` does not reach the scripts.
 
 ### Targets
 
@@ -229,8 +233,8 @@ Each of the three preparing targets accepts only its own kind and refuses the
 other two; all three run `scripts/release.sh`. `make release-tag` runs
 `scripts/release-tag.sh`. An `-alpha` or `-rc.N` tag is published as a
 pre-release by `release.yml`'s `publish` job. Between hand releases, a green
-push to `main` is tagged as the next PATCH `-alpha` and published once its
-release run passes ([publish on push](#publish-on-push)).
+push to `main` that changes more than documentation is tagged as the next PATCH
+`-alpha` and published once its release run passes ([publish on push](#publish-on-push)).
 
 | Variable | Meaning |
 |---|---|
@@ -269,24 +273,32 @@ Before it writes anything, it refuses:
 - an unset `AGENT_GIT`, an empty `REPO_NAME`, or no `dev` remote;
 - any branch but `main`, and a local `main` that is not `dev`'s `main` as just fetched;
 - a tag, or a branch `release/<version>`, that exists locally or on `dev`; an unreachable `dev` refuses too;
-- a version that does not move forward (`release-version-check.sh`);
+- a version not strictly greater than `VERSION` and every `v*` tag in the local
+  clone (`release-version-check.sh`); it does not fetch `dev`'s tags;
 - a previous release (the version in `VERSION`) with no golden sealed blobs in
   `testdata/golden-blobs/` (`golden-blobs-check.sh`). A previous version that
   was never tagged on `dev` shipped nothing and is passed over; see
   [Golden sealed blobs](../public-surface-stability/engineering.md#golden-sealed-blobs);
-- a dirty tree.
+- a dirty tree;
+- a changelog that `changelog-assemble.sh` cannot fold: for example, one with
+  nothing to release (`[Unreleased]` is empty, no fragment is waiting and, for
+  a plain release, no prerelease section of that version exists), one with no
+  `## [Unreleased]` heading or with text outside a `###` subsection, or one
+  that already has a section for the version while entries still wait.
 
 It does not read `main`'s `CI Gate` (see [the rule](#the-ci-gate-rule)).
 
-Then it writes `VERSION` unprefixed, folds `changelog.d/` into `CHANGELOG.md`
-(`changelog-assemble.sh`), and stamps the upgrade steps: under `## Upgrading`
+Then it folds `changelog.d/` into `CHANGELOG.md` (`changelog-assemble.sh`),
+writes `VERSION` unprefixed, and stamps the upgrade steps: under `## Upgrading`
 in `docs/README.md`, the heading `### Unreleased (from …)` becomes
 `### <version> (from …)`, for every kind. With no such heading `docs/README.md`
 is left alone, and a second stamp changes no byte. It then requires the result
 to pass `release-check-tag.sh`, which refuses:
 
 - a `VERSION` that does not read the version unprefixed on one line;
-- a fragment left in `changelog.d/`, or no literal `## [vX.Y.Z…]` heading;
+- a fragment left in `changelog.d/`;
+- a `CHANGELOG.md` with no `## [vX.Y.Z…]` heading for the version (the brackets
+  are optional), with more than one, or with an empty section under it;
 - entries still under `## [Unreleased]` in `CHANGELOG.md`;
 - an `### Unreleased` heading still under `## Upgrading` in `docs/README.md`;
 - a **BREAKING** entry in the version's `CHANGELOG.md` section with no
@@ -313,9 +325,10 @@ refuses:
 - a `main` HEAD that is not the merged release commit: `VERSION` there must be
   the version and its parent's must not be, and the tree must pass
   `release-check-tag.sh`;
-- a version not strictly greater than the first parent's `VERSION` and every
-  existing `v*` tag (`release-version-check.sh`, as `release.sh` runs it), so
-  an older release pull request merged after a newer release is not tagged.
+- a first parent with no `VERSION`, or a version not strictly greater than the
+  first parent's `VERSION` and every existing `v*` tag
+  (`release-version-check.sh`), so an older release pull request merged after a
+  newer release is not tagged.
   It fetches `dev`'s `v*` tags first and refuses when that fetch fails or a
   local tag differs from `dev`'s;
 - a tag that exists locally or on `dev`;
@@ -338,7 +351,7 @@ tagged commit again, including that it is on `main` and greater than every
 
 | Target | Variables | What it does |
 |---|---|---|
-| `make release-verify` | `TAG`, optional `MAIN_REF` | The tag agrees with `VERSION` and `CHANGELOG.md`; with `MAIN_REF`, `HEAD` is an ancestor of it |
+| `make release-verify` | `TAG`, optional `MAIN_REF` | The checked-out tree passes `release-check-tag.sh` for `TAG` ([what it refuses](#what-releasesh-refuses)); with `MAIN_REF`, `HEAD` is an ancestor of it. It does not look the tag up, so run it with the tag checked out |
 | `make release-tree-check` | `TAG`, `REF` | Offline, in the local clone: the tree of the published commit `REF` is byte-identical to the tree of the release tag `TAG` (SPEC release criterion 8). Refuses, naming both trees, when they differ, when either does not resolve, or when `TAG` is not a release version. Writes nothing |
 | `make consumer-check` | `TAG`, optional `MODULE` | In a fresh directory with a fresh module cache and `GOWORK=off`, `go get`s the module at the tag, asserts the build list selected that version, runs `go mod verify`, and builds and runs `scripts/testdata/consumer`, which also runs `providertest.TestProvider` against the software provider and `backendtest.TestBackend` against the default backend. With `MODULE=backends/<module>`, one of `BACKEND_MODULES`, it checks that backend module at `TAG` instead: every package builds, and the build list selects the root at the version its `go.mod` requires ([the first public release](#the-first-public-release)) |
 | `make golden-blobs` | `TAG` | Copies the blob contract v1 vectors that the root release `TAG` shipped into `testdata/golden-blobs/<TAG>/` and records them (`scripts/golden-blobs.sh`); needs the module proxy or a module cache that holds `TAG` |
@@ -354,6 +367,7 @@ skipped.
 ```sh
 git verify-tag vX.Y.Z-alpha
 git verify-commit "vX.Y.Z-alpha^{commit}"
+git checkout vX.Y.Z-alpha
 make release-verify TAG=vX.Y.Z-alpha MAIN_REF=dev/main
 make consumer-check TAG=vX.Y.Z-alpha
 ```
@@ -448,6 +462,7 @@ Before it tags, it refuses:
   annotated tag with a valid SSH signature by a key `.github/allowed_signers`
   registers at HEAD, whose tag object names another tag, or that it cannot
   fetch to check;
+- a HEAD with no `.github/allowed_signers`;
 - a `backends/<module>/VERSION` tag that exists locally, unless `dev` has the
   same tag object;
 - a HEAD the forge does not name as the merge commit of a merged pull request
