@@ -1,6 +1,6 @@
 # Public surface stability — engineering
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported-API diff
@@ -41,8 +41,9 @@ change it found. It needs the module proxy, and `make lint-gates` runs with no
 network, so it is not part of that target, of `make ci-lint` or of
 `make ci-fast`. It runs in two places, each a step with a network:
 
-- the Lint Gates job of `.github/workflows/ci.yml`, on a pull request only. A
-  merge queue run and a run on `main` depend on nothing outside the tree;
+- the Lint Gates job of `.github/workflows/ci.yml`, on a pull request only, and
+  not while it is a draft. A merge queue run and a run on `main` depend on
+  nothing outside the tree;
 - the `gate` job of `.github/workflows/release.yml`, on a root release tag.
 
 The comparison reads public modules, so the step passes no forge settings:
@@ -113,10 +114,11 @@ refuses a release that ships no vectors.
 
 `release.sh` enforces this. Before it writes anything, it runs
 `scripts/golden-blobs-check.sh` on the version in `VERSION`, the release before
-the one it prepares, and refuses while that release has no vector files or no
-row in `RECORD.md`. The blobs of `rc.1` therefore have to be on `main` before
+the one it prepares, and refuses while either of that release's vector files is
+missing or empty, or it has no row in `RECORD.md`. The blobs of `rc.1` therefore have to be on `main` before
 `rc.2` is prepared. A version whose pull request merged but that was never
-tagged on `dev` shipped no blobs, so it is passed over. The check proves that
+tagged on `dev` shipped no blobs, so it is passed over; when `dev` does not
+answer whether it was tagged, `release.sh` refuses. The check proves that
 the files are present; that they are the bytes the release shipped rests on
 `make golden-blobs` and the review of its diff.
 
