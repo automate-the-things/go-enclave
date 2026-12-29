@@ -155,9 +155,22 @@ func TestRegistrySweepAdmitCanceledWhileWaiting(t *testing.T) {
 			t.Fatal("admitSweep with a context canceled while waiting = true")
 		}
 	case <-time.After(5 * time.Second):
-		<-sweepSlot // let the waiter finish before the cleanup runs
-		<-admitted
-		t.Fatal("admitSweep kept waiting after its context was canceled")
+		t.Error("admitSweep kept waiting after its context was canceled")
+		// Free the slot, so a waiter that ignores only its context finishes
+		// before the cleanup runs.
+		select {
+		case <-sweepSlot:
+		default:
+		}
+		// A waiter that does not finish may still use the variables the cleanup
+		// restores. The test ends without it: the test has already failed, and
+		// waiting for ever would replace that failure with a package timeout.
+		select {
+		case <-admitted:
+		case <-time.After(5 * time.Second):
+			t.Error("admitSweep kept waiting after the slot was freed")
+		}
+		return
 	}
 	if ctx.Err() == nil {
 		t.Fatal("admitSweep gave up before its context was canceled")
