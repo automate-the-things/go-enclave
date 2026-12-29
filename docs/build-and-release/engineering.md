@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -488,7 +488,7 @@ other `check-` targets run shell or python suites and do not depend on it.
 | `make check-it-runner` | `build/docker/devcontainer/run-integration-tests_test.sh` | The integration runner refuses bad input with status 2 and fails a merged profile below the floor or missing a cover package; a stub `go`, offline |
 | `make check-fuzz-runner` | `build/fuzz/fuzz_test.sh` | `make fuzz` finds every target in every module, honours `FUZZ`, `FUZZ_PKG` and `FUZZTIME`, and stops at the first failure naming its input; a stub `go`, offline |
 | `make check-ci-python-suites` | every `testdata/*-tests.py` suite the target lists | The CI and code-review templates' carried suites, each under `python3 -I`, run against `ci.yml` and `code-review.yml`: the LAN mask, job output hand-off, runner selection, merge queue and its proof, the artifact download limit and retry, holds, CI Gate cancellation, the toolchain image, the concurrency group, the main proof, the template harness, the trigger and gate names, the SPEC and ROADMAP agreement check (`scripts/spec-roadmap-check.py` fails on any feature of `docs/SPEC.md` outside the `ROADMAP.md` section its status names, and this repository's two files agree), and the code-review workflow, with this repository's own list of files no model reviews (documentation, changelog and licence texts only); offline |
-| `make lint-gates` | the rows above but `check-public-surface` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it. `make ci-lint` runs it, so the release gate does too |
+| `make lint-gates` | the rows above but `check-public-surface`, and also `check-in-toolchain-image` and `licence-check` | Runs `check-buildgates`, `check-releasability`, `check-changelog-assembly`, `check-scripts`, `check-in-toolchain-image`, `check-project-scripts`, `check-it-runner`, `check-fuzz-runner`, `check-ci-python-suites` and `licence-check`: the repository's own gates beside lint. CI runs it as the Lint Gates job; `make lint` does not list it. `make ci-lint` runs it, so the release gate does too |
 | `make licence-check` | `scripts/licence-check.sh` on the `make sbom` output | Every dependency of every Go module carries a licence [licence-allowlist](../licence-allowlist) allows for its scope ([below](#sbom-and-licences)); `check-scripts` drives it on a scratch module |
 | `make tidy-check` | — | `go.mod` and `go.sum` are tidy (`go mod tidy -diff`), in the root, in `build/ci/buildgates` and in every `BACKEND_MODULES` module |
 

@@ -277,9 +277,10 @@ var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasa
 const publicSurfaceTarget = "check-public-surface"
 
 // ciPullRequestTypes are ci.yml's pull_request activity types. `labeled` is
-// absent (DS-2281): Gitea maps every label add and remove to it, so each label
-// change started a run that canceled the PR's run in progress. A `ci:full`
-// label takes effect on the PR's next push or update-branch.
+// absent: a pull request's runs share one concurrency group, where a newer run
+// cancels the older, so each label change would start a run that cancels the
+// pull request's run in progress. A `ci:full` label takes effect on the pull
+// request's next push or update-branch.
 // `ready_for_review` runs CI when a draft is marked ready.
 var ciPullRequestTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
 

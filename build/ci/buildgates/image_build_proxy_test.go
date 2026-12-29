@@ -134,7 +134,11 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 	return bad, nil
 }
 
-func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner checks that each job of hostedWorkflows
+// takes the runs-on templateRunners gives it, or hostedRunner when it has no
+// entry there, and that every entry names a job of its workflow. The
+// failure-issue call job, which has no runs-on, is exempt.
+func TestEveryJobRunsOnItsExpectedRunner(t *testing.T) {
 	for _, f := range hostedWorkflows {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), f))
 		if err != nil {
@@ -159,9 +163,10 @@ func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
 	}
 }
 
-// TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse pins the check
-// against edits of the real workflows.
-func TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_RefusesWhatItMustRefuse pins that a job
+// of the real workflows that takes hostedRunner is refused on a self-hosted
+// label, the event-picked pool or an expression that picks by server.
+func TestEveryJobRunsOnItsExpectedRunner_RefusesWhatItMustRefuse(t *testing.T) {
 	for _, f := range hostedWorkflows {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), f))
 		if err != nil {
@@ -191,10 +196,10 @@ func TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse(t *testing.T) {
 	}
 }
 
-// TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner pins the
-// template jobs of ci.yml to their one runs-on each: another label, the
-// event-picked pool or another job's expression is refused.
-func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_RefusesATemplateJobOffItsRunner pins the
+// jobs templateRunners names in ci.yml to their one runs-on each: another
+// label, the event-picked pool or another job's expression is refused.
+func TestEveryJobRunsOnItsExpectedRunner_RefusesATemplateJobOffItsRunner(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), ciWorkflowFile))
 	if err != nil {
 		t.Fatalf("read %s: %v", ciWorkflowFile, err)
@@ -273,10 +278,10 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 // lint-gates jobs once took: the check refuses it on every job.
 const poolRunner = `${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}`
 
-// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that a job with no entry
-// in the runners map, lint and lint-gates included, may take no self-hosted
-// runner in any form. In ci.yml templateRunners does name both.
-func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_NoPoolException pins that a job with no
+// entry in the runners map, lint and lint-gates included, may take no
+// self-hosted runner in any form. In ci.yml templateRunners does name both.
+func TestEveryJobRunsOnItsExpectedRunner_NoPoolException(t *testing.T) {
 	workflow := func(lint, lintGates, image any) []byte {
 		src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{
 			"lint":       map[string]any{"runs-on": lint},
