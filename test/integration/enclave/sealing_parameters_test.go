@@ -95,6 +95,28 @@ func TestSealing_ParametersRoundTripEveryAllowedPair(t *testing.T) {
 			if a, d := got.AEAD.String(), got.KEKDerivation.String(); a != "AES-256-GCM" || d != kdf.String() || !strings.HasPrefix(d, "HKDF-SHA-") {
 				t.Errorf("Parameters names = (%q, %q), want (AES-256-GCM, %s)", a, d, kdf)
 			}
+
+			// A backend that holds the keys sees every KEK generation minted
+			// under the same options: the wrapping key, then one KEK a seal.
+			dev := newDeviceBackend()
+			held, err := enclave.NewSealer(
+				enclave.WithAEAD(enclave.AEADAES256GCM),
+				enclave.WithKEKDerivation(kdf),
+				enclave.WithKEKRotationLimit(1),
+				enclave.WithBackend(dev),
+			)
+			if err != nil {
+				t.Fatalf("NewSealer(AES-256-GCM, %s, WithBackend): %v", kdf, err)
+			}
+			t.Cleanup(func() { _ = held.Destroy() })
+			for i := range 3 {
+				if got := sealOpenReport(t, held, []byte("counted by the backend")); got != want {
+					t.Errorf("Parameters with a backend = %+v, want %+v", got, want)
+				}
+				if n := len(dev.imports()); n != i+2 {
+					t.Errorf("the backend holds %d imported keys after seal %d, want %d: one KEK generation a seal", n, i, i+2)
+				}
+			}
 		})
 	}
 }
@@ -125,15 +147,15 @@ func TestSealing_ParametersDefaults(t *testing.T) {
 		t.Errorf("KEKDerivationNone.String() = %q, want none", got.KEKDerivation.String())
 	}
 
-	// A value reports its parameters for as long as it exists; a destroyed one
-	// still names what sealed it or reports the zero value, never a panic.
+	// A value reports its parameters for as long as it exists, and a destroyed
+	// one still names what sealed it.
 	v, err := root.Seal(context.Background(), []byte("short-lived"))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
 	v.Destroy()
-	if p := v.Parameters(); p != (enclave.SealingParameters{}) && p.AEAD != enclave.AEADAES256GCM {
-		t.Errorf("Parameters after Destroy = %+v", p)
+	if p, want := v.Parameters(), (enclave.SealingParameters{AEAD: enclave.AEADAES256GCM, KEKDerivation: enclave.KEKDerivationHKDFSHA256}); p != want {
+		t.Errorf("Parameters after Destroy = %+v, want %+v", p, want)
 	}
 }
 
