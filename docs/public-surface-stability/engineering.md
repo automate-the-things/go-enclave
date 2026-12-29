@@ -1,6 +1,6 @@
 # Public surface stability — engineering
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported-API diff
@@ -8,34 +8,76 @@
 `build/ci/buildgates/public_surface_apidiff_test.go` holds the gate. For the
 root module and each module in the `Makefile`'s `BACKEND_MODULES`:
 
-1. It lists the module's published versions (`go list -m -versions`) and
-   takes the highest as the previous release. A module with no published
-   version is skipped, and the log says why.
-2. It fetches that release from the module proxy (`go mod download`), loads
+1. It lists the module's published versions (`go list -m -versions`) from
+   `https://proxy.golang.org`, whatever `GOPROXY` the caller has, and takes
+   the highest as the previous release: a module cache served as a proxy
+   lists only the versions it holds. An empty list is a failure, except for a
+   module named in the test's `surfaceUnpublished`: that one has no release
+   yet, so it is skipped, and the log says why. For it, an empty list and the
+   proxy's 404 or 410 both say that there is no release; any other error, or
+   a 404 that reports a lookup that timed out, is a failure. A new module is
+   added there and removed once its first tag exists.
+2. It fetches that release with the caller's `GOPROXY` (`go mod download`), copies
+   it out of the read-only module cache, loads
    every non-`internal`, non-`main` package of the release and of the working
    tree with `golang.org/x/tools/go/packages`, and compares each pair with
    `golang.org/x/exp/apidiff`.
 3. A package removed from the module is incompatible; a package added is
    compatible. Each change is logged as compatible or incompatible.
-4. With `SURFACE_FREEZE` unset or `0`, the gate passes whatever it found.
-   With `SURFACE_FREEZE=1`, an incompatible change, or releases it could not
-   list, fetch or load, fails it. Any other value of `SURFACE_FREEZE` fails
-   it. A working tree it cannot load fails it in both states.
+4. With `SURFACE_FREEZE` unset or `0`, an incompatible change is logged and
+   the gate passes. With `SURFACE_FREEZE=1` it fails. Any other value of
+   `SURFACE_FREEZE` fails it.
+5. A comparison it cannot make fails it in both states: a release it cannot
+   list, fetch or load, or a working tree it cannot load. A list, a download
+   and the load of either tree, which may fetch dependencies, are each tried
+   three times, 10 and then 20 seconds apart, and each attempt ends after 60
+   seconds. An empty list that step 1 calls a failure is tried again too.
 
-`TestPublicSurfaceAPIDiff_Classify` drives the same code on two throwaway
-modules in both states: a compatible change passes in both, an incompatible
-change reports when unset and fails when set, and a module with no release
-is skipped with its reason. `TestPublicSurfaceAPIDiff_Unreachable` shows
-that a release which cannot be listed, fetched or loaded is reported when
-unset and fails when set. `TestPublicSurfaceAPIDiff_FreezeSetting` checks
-that only empty, `0` and `1` are accepted, and
-`TestPublicSurfaceAPIDiff_ModuleDirs` that a working tree with no module
-fails and that the module list holds the root and the backend modules.
+Its go commands use the caller's module cache and a temporary `GOPATH`,
+because the go command writes the checksum database's state under `GOPATH`.
 
-The gate needs the module proxy, or a module cache that already holds the
-previous releases. The `golang.org/x/exp` and `golang.org/x/tools`
-requirements are in the gates module only; the root module still requires
-only `golang.org/x/sys`.
+`make check-public-surface` runs the gate, verbosely, so the log shows every
+change it found. It needs the module proxy, and `make lint-gates` runs with no
+network, so it is not part of that target, of `make ci-lint` or of
+`make ci-fast`. It runs in two places, each a step with a network:
+
+- the Lint Gates job of `.github/workflows/ci.yml`, on a pull request only. A
+  merge queue run and a run on `main` depend on nothing outside the tree;
+- the `gate` job of `.github/workflows/release.yml`, on a root release tag.
+
+The comparison reads public modules, so the step passes no forge settings:
+both steps set `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`
+and `GOPRIVATE` to the empty string, and `scripts/in-toolchain-image.sh`
+forwards only values that are not empty.
+
+At a release tag the proxy may already list the tag itself, and comparing it
+with itself finds nothing. The release workflow therefore passes the tag as
+`SURFACE_RELEASE`, and the root module is compared with the greatest listed
+version below it in semantic-version order, whether or not the proxy lists
+the tag yet. The setting applies to the root module only. A value that is not
+a version `vX.Y.Z[-pre]` fails the gate; empty means that no release is being
+cut.
+
+The gate's own tests are named `TestPublicSurfaceAPIDiff_*`, need no network
+and run in `make check-buildgates`:
+
+| Test | What it shows |
+|---|---|
+| `_Classify` | On two throwaway modules, in both states: a compatible change passes, an incompatible one is reported when unset and fails when set, and a module with no release is skipped with its reason |
+| `_Unreachable` | A release that cannot be listed, fetched or loaded fails in both states |
+| `_PreviousRelease` | Which listed version is the previous release, with and without `SURFACE_RELEASE` |
+| `_Unpublished`, `_ListAnswers` | Only a module in `surfaceUnpublished` may have no version, and only on an answer that says so; a failed list and an unexpected empty one are tried again. `_ListAnswers` runs the real go command against a local proxy that gives each answer |
+| `_Retries` | Three attempts, their waits, and the last error returned |
+| `_AgainstAPublishedTree` | The whole path, offline: this tree, served by a local module proxy, has no change against itself. No go command uses the caller's `GOPATH`, all use the caller's module cache, and only the list is sent to the public proxy |
+| `_SurvivesOneFailureEach` | The same comparison passes when the first list, the first download and the first load of each tree fail |
+| `_CallersModuleCache` | A module cache that is only `GOPATH`'s default is still the one used |
+| `_FreezeSetting`, `_ReleaseSetting` | The values the two settings accept |
+| `_ModuleDirs` | A working tree with no module fails, and the module list holds the root and the backend modules |
+| `_MakeTarget`, `_ReleaseGateStep` | The target runs the gate alone, outside the offline gates, and the release workflow's step passes the tag, runs on its exact condition and sets the four forge settings empty; `TestCIGateTiersMatchTheJobs` holds the step in `ci.yml` |
+| `_GitTakesEmptySettings` | git reads an empty `GIT_CONFIG_COUNT` as no setting |
+
+The `golang.org/x/exp` and `golang.org/x/tools` requirements are in the gates
+module only; the root module still requires only `golang.org/x/sys`.
 
 ## Golden sealed blobs
 
@@ -114,14 +156,14 @@ malformed tag before running `make`. The check has no unfrozen mode.
 ## Test strategy
 
 ```sh
-SURFACE_FREEZE=1 make lint-gates
+SURFACE_FREEZE=1 make check-public-surface
 ```
 
-`make lint-gates` runs the gates module in `build/ci/buildgates`, whose
-exported-API diff (`TestPublicSurfaceAPIDiff`) is the only reader of
-`SURFACE_FREEZE`. Frozen, it fails on an incompatible change today, because
-the freeze has not come; that is the expected result, and the reason the
-setting stays unset. `make test-enclave` does not read the setting: the
+`make check-public-surface` runs the exported-API diff
+(`TestPublicSurfaceAPIDiff`) of the gates module in `build/ci/buildgates`, the
+only reader of `SURFACE_FREEZE`. It needs the module proxy. Frozen, it fails on
+any incompatible change since the previous release; the freeze has not come, so
+that is allowed today, and the setting stays unset. `make test-enclave` does not read the setting: the
 golden sealed-blob test fails on a blob it cannot open in both states, and
 the consumer check, which no workflow but the release workflow runs, and
 which `make consumer-check TAG=...` runs by hand, has no unfrozen mode.

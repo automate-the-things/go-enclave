@@ -140,6 +140,18 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make ci-lint
 
+      # The comparison reads public modules, so the step passes no forge settings.
+      - name: make check-public-surface
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          GIT_CONFIG_COUNT: ''
+          GIT_CONFIG_KEY_0: ''
+          GIT_CONFIG_VALUE_0: ''
+          GOPRIVATE: ''
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make check-public-surface SURFACE_RELEASE="$RELEASE_TAG"
+
       # The image works on a copy of the checkout, so the bundle comes back on
       # stdout. The tag becomes part of a command line there: refuse any
       # character a shell or make could read as more than text.

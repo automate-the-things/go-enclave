@@ -319,6 +319,9 @@ func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 	}
 }
 
+// emptyGoPrivate is the line of a step's env that clears GOPRIVATE.
+const emptyGoPrivate = "          GOPRIVATE: ''"
+
 type proxyWorkflow struct {
 	Jobs map[string]struct {
 		RunsOn any    `yaml:"runs-on"`
@@ -341,8 +344,27 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 	if strings.Contains(string(src), "vars.GO_BUILD_PROXY") {
 		bad = append(bad, "names vars.GO_BUILD_PROXY; the proxy comes from the inherited GOPROXY, not a repository variable")
 	}
+	var wf proxyWorkflow
+	if err := yaml.Unmarshal(src, &wf); err != nil {
+		return nil, err
+	}
+	// The exported-API diff builds no image and reads public modules, so its
+	// step passes no forge settings: it alone may set GOPRIVATE, to the empty
+	// string. Each such step accounts for one emptyGoPrivate line.
+	cleared := 0
+	for _, job := range wf.Jobs {
+		for _, st := range job.Steps {
+			if v, ok := st.Env["GOPRIVATE"]; ok && v == "" && runsMakeTarget(st.Run, publicSurfaceTarget) && !strings.Contains(st.Run, "docker-build") {
+				cleared++
+			}
+		}
+	}
 	for i, line := range strings.Split(string(src), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if line == emptyGoPrivate && cleared > 0 {
+			cleared--
 			continue
 		}
 		if goEnvSet.MatchString(line) {
@@ -351,10 +373,6 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 		if strings.Contains(line, "insteadOf") {
 			bad = append(bad, fmt.Sprintf("line %d: %q rewrites module URLs; the public module proxy serves the modules", i+1, strings.TrimSpace(line)))
 		}
-	}
-	var wf proxyWorkflow
-	if err := yaml.Unmarshal(src, &wf); err != nil {
-		return nil, err
 	}
 	names := make([]string, 0, len(wf.Jobs))
 	for name := range wf.Jobs {
@@ -503,6 +521,8 @@ func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
 			{"proxy from a secret", call, target + ` GO_BUILD_PROXY="${{ secrets.GO_BUILD_PROXY }}"`},
 			{"GOPROXY set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPROXY: direct\n        run: \"true\"\n      - name: "},
 			{"GOPRIVATE set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: example.com/*\n        run: \"true\"\n      - name: "},
+			{"GOPRIVATE cleared in another step", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: ''\n        run: \"true\"\n      - name: "},
+			{"GOPRIVATE set in the API diff's step", emptyGoPrivate + "\n", "          GOPRIVATE: example.com/*\n"},
 			{"GONOPROXY set in the shell", "      - name: ", "      - name: x\n        run: GONOPROXY=none go mod download\n      - name: "},
 			{"GONOSUMDB exported", "      - name: ", "      - name: x\n        run: export GONOSUMDB=example.com/*\n      - name: "},
 			{"url insteadOf rewrite", "      - name: ", "      - name: x\n        run: git config --global url.https://example.com/.insteadOf https://github.com/\n      - name: "},

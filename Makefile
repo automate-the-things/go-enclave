@@ -22,11 +22,11 @@ REPO_NAME ?= go-enclave
 # Dependencies resolve from published tags; a stray go.work is ignored.
 export GOWORK := off
 
-# SURFACE_FREEZE arms the exported-API diff in lint-gates, the one
+# SURFACE_FREEZE arms the exported-API diff in check-public-surface, the one
 # public-surface guard it controls (docs/public-surface-stability). Empty, as
 # on main until the release that cuts the version 1 release candidate sets it
-# to 1 here, the diff reports what it finds and passes; 1 fails the build on an
-# incompatible change. Any other value fails. The golden sealed blobs in
+# to 1 here, the diff reports an incompatible change and passes; 1 fails the
+# build on one. Any other value fails. The golden sealed blobs in
 # test-enclave and the release consumer check fail whatever its value.
 SURFACE_FREEZE ?=
 export SURFACE_FREEZE
@@ -113,18 +113,18 @@ COVERAGE_THRESHOLD := 90
 # VALUES FROM OUTSIDE ARE DATA, NEVER SHELL OR MAKE SOURCE.
 #
 # TAG/SHA/MAIN_REF/REF come from a pushed tag or ref (git allows v`id`),
-# VERSION from a maintainer, the rest from a workflow or command line. $(TAG)
+# SURFACE_RELEASE from release.yml's tag, VERSION from a maintainer, the rest from a workflow or command line. $(TAG)
 # in a recipe is pasted into shell source before any validator runs, and a
 # command-line variable is recursively expanded on export, so $(shell ...) in
 # it runs inside make. raw_bind stores each unexpanded and exports it; recipes
 # read only "$$TAG" and the scripts validate the whole string. Never write
-# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL) or
-# $(COVERAGE_THRESHOLD) in a recipe.
+# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL),
+# $(COVERAGE_THRESHOLD) or $(SURFACE_RELEASE) in a recipe.
 #
 # Paths are raw-bound the same way. Only operator flag lists (TESTFLAGS,
 # GOSEC_FLAGS, TRIVY_FS_FLAGS, INTEGRATION_TESTFLAGS, CROSS_TARGETS) and
 # constants defined here are spliced into recipes.
-EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD
+EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD SURFACE_RELEASE
 $(call raw_bind,$(EXTERNAL_VARS))
 
 # CI VARIABLES: ci.yml passes them, so they are
@@ -735,8 +735,9 @@ cross-build:
 
 # BUILD GATES: their own module under build/ci/buildgates (it needs a YAML parser
 # the root module must not depend on). check-buildgates runs every test the
-# other gates do not claim.
-BUILDGATES_OTHER := ^(TestReleasability|TestChangelogAssemble|TestScripts)
+# other targets do not claim; the $$ keeps the exported-API diff's own helper
+# tests, TestPublicSurfaceAPIDiff_*, in it.
+BUILDGATES_OTHER := ^(TestReleasability|TestChangelogAssemble|TestScripts|TestPublicSurfaceAPIDiff$$)
 # gates TEST-FLAGS: run the gates module's tests. Every check-* target depends
 # on vet-buildgates, which make runs once per invocation.
 gates = cd build/ci/buildgates && "$$GOCMD" test -count=1 $(1) $(PKG)
@@ -749,6 +750,11 @@ vet-buildgates:
 .PHONY: check-buildgates
 check-buildgates: vet-buildgates
 	@$(call gates,-skip '$(BUILDGATES_OTHER)')
+
+## check-public-surface: every module's exported API against its previous release; needs the module proxy, so it is no part of lint-gates
+.PHONY: check-public-surface
+check-public-surface: vet-buildgates
+	@$(call gates,-v -run '^TestPublicSurfaceAPIDiff$$')
 
 ## check-releasability: no tracked file names the lab fleet or is agent-only
 # Every tracked file is published, so the scrub happens here. Rules and
