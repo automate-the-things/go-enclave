@@ -63,7 +63,6 @@ func TestCanceledWaitForTheSessionLock(t *testing.T) {
 		{"vaultFetch", func(ctx context.Context) error { return c.vaultFetch(ctx, itemName{}, make([]byte, 1)) }},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- tc.call(ctx) }()
 		select {
@@ -74,6 +73,7 @@ func TestCanceledWaitForTheSessionLock(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Errorf("%s still waits for the session lock after its context ended", tc.name)
 		}
+		cancel()
 	}
 	if len(c.sem) != 1 {
 		t.Error("a canceled caller released a lock it never took")
