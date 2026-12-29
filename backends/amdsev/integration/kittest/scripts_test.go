@@ -576,25 +576,27 @@ func TestAmdSev_HostScanRefusesBadArguments(t *testing.T) {
 }
 
 // TestAmdSev_HostScanPassesTheHelpersStatus runs host-scan.sh on this test's
-// own process with a fake helper that exits with a chosen status.
+// own process with a fake helper that exits with a chosen status. The helper
+// prints its argument count too: the pid and the needle are two arguments.
 func TestAmdSev_HostScanPassesTheHelpersStatus(t *testing.T) {
 	for _, code := range []int{0, 1, 2} {
 		helper := filepath.Join(t.TempDir(), "scan")
-		if err := os.WriteFile(helper, []byte("#!/bin/sh\necho \"helper $*\"\nexit "+strconv.Itoa(code)+"\n"), 0o700); err != nil {
+		if err := os.WriteFile(helper, []byte("#!/bin/sh\necho \"helper, $# arguments: $*\"\nexit "+strconv.Itoa(code)+"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		pid := strconv.Itoa(os.Getpid())
 		r := sh(t, "host-scan.sh", []string{"AMDSEV_HOSTSCAN=" + helper}, pid, "00ff")
-		r.want(t, code, "helper "+pid+" 00ff")
+		r.want(t, code, "helper, 2 arguments: "+pid+" 00ff\n")
 	}
 }
 
 // TestAmdSev_HostScanBuildsTheModuleScanner runs host-scan.sh with a stand-in
 // go: without AMDSEV_HOSTSCAN it builds the module's scanner,
 // backends/amdsev/integration/cmd/amdsev-hostscan, once and offline, and exits
-// with the scanner's status; with it, it builds nothing. A failed build is an
-// error. The scanner's own tests cover what it builds; this checks where it
-// comes from.
+// with the scanner's status; with it, it builds nothing. Either scanner gets
+// the pid and the needle as two arguments. A failed build is an error. The
+// scanner's own tests cover what it builds; this checks where it comes from and
+// how it is called.
 func TestAmdSev_HostScanBuildsTheModuleScanner(t *testing.T) {
 	module, err := filepath.EvalSymlinks(filepath.Join(scripts(t), "..", "..", "backends", "amdsev", "integration"))
 	if err != nil {
@@ -625,7 +627,7 @@ echo "go$args in $(pwd -P) GOWORK=$GOWORK GOPROXY=$GOPROXY GOFLAGS=$GOFLAGS" >>"
 		return r, string(b)
 	}
 	build := func(code int) string {
-		return `printf '#!/bin/sh\necho "built scanner $*"\nexit ` + strconv.Itoa(code) + `\n' >"${out:?}" && chmod 700 "$out"` + "\n"
+		return `printf '#!/bin/sh\necho "built scanner, $# arguments: $*"\nexit ` + strconv.Itoa(code) + `\n' >"${out:?}" && chmod 700 "$out"` + "\n"
 	}
 	wantCall := "go build -o ./cmd/amdsev-hostscan in " + module + " GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly\n"
 
@@ -635,19 +637,19 @@ echo "go$args in $(pwd -P) GOWORK=$GOWORK GOPROXY=$GOPROXY GOFLAGS=$GOFLAGS" >>"
 			if calls != wantCall {
 				t.Errorf("without AMDSEV_HOSTSCAN the script must build the module's scanner once, offline: go calls %q, want %q", calls, wantCall)
 			}
-			r.want(t, code, "built scanner "+pid+" 00ff\n")
+			r.want(t, code, "built scanner, 2 arguments: "+pid+" 00ff\n")
 		})
 	}
 	t.Run("set", func(t *testing.T) {
 		given := filepath.Join(t.TempDir(), "scan")
-		if err := os.WriteFile(given, []byte("#!/bin/sh\necho \"given scanner $*\"\n"), 0o700); err != nil {
+		if err := os.WriteFile(given, []byte("#!/bin/sh\necho \"given scanner, $# arguments: $*\"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		r, calls := scan(t, build(0), "AMDSEV_HOSTSCAN="+given)
 		if calls != "" {
 			t.Errorf("the script built a scanner although AMDSEV_HOSTSCAN is set: go calls %q", calls)
 		}
-		r.want(t, 0, "given scanner "+pid+" 00ff\n")
+		r.want(t, 0, "given scanner, 2 arguments: "+pid+" 00ff\n")
 	})
 	t.Run("the build fails", func(t *testing.T) {
 		r, _ := scan(t, "exit 1\n")
@@ -779,9 +781,9 @@ const (
 	cloudCeiling = "ceiling-needle-2"
 )
 
-// cloudConfig runs cloud-config.sh under env and returns its result with what
-// it wrote to the step output and the job summary.
-func cloudConfig(t *testing.T, env ...string) (r result, output, summary string) {
+// cloudConfig runs cloud-config.sh with args under env and returns its result
+// with what it wrote to the step output and the job summary.
+func cloudConfig(t *testing.T, env []string, args ...string) (r result, output, summary string) {
 	t.Helper()
 	d := t.TempDir()
 	read := func(name string) string {
@@ -793,7 +795,7 @@ func cloudConfig(t *testing.T, env ...string) (r result, output, summary string)
 	}
 	r = sh(t, "cloud-config.sh", append([]string{
 		"GITHUB_OUTPUT=" + filepath.Join(d, "output"), "GITHUB_STEP_SUMMARY=" + filepath.Join(d, "summary"),
-	}, env...))
+	}, env...), args...)
 	return r, read("output"), read("summary")
 }
 
@@ -806,7 +808,7 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 		"empty":   {"AMD_SEV_CLOUD_ACCOUNT=", "AMD_SEV_CLOUD_COST_CEILING="},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, output, summary := cloudConfig(t, env...)
+			r, output, summary := cloudConfig(t, env)
 			r.want(t, 0)
 			if output != "run=false\n" {
 				t.Errorf("step output %q, want run=false", output)
@@ -821,7 +823,7 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 		})
 	}
 	t.Run("both", func(t *testing.T) {
-		r, output, summary := cloudConfig(t, "AMD_SEV_CLOUD_ACCOUNT="+cloudAccount, "AMD_SEV_CLOUD_COST_CEILING="+cloudCeiling)
+		r, output, summary := cloudConfig(t, []string{"AMD_SEV_CLOUD_ACCOUNT=" + cloudAccount, "AMD_SEV_CLOUD_COST_CEILING=" + cloudCeiling})
 		r.want(t, 0)
 		if output != "run=true\n" {
 			t.Errorf("step output %q, want run=true", output)
@@ -840,14 +842,19 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 
 // TestAmdSev_CloudConfigRefusals: a half-configured job is a defect, not a
 // skip, and the script fails naming GITHUB_OUTPUT or GITHUB_STEP_SUMMARY when
-// that one is not set. No refusal writes a verdict.
+// that one is not set. No refusal writes a verdict, and a refused argument
+// writes nothing to either file.
 func TestAmdSev_CloudConfigRefusals(t *testing.T) {
+	settings := map[string][]string{
+		"not configured": nil,
+		"configured":     {"AMD_SEV_CLOUD_ACCOUNT=" + cloudAccount, "AMD_SEV_CLOUD_COST_CEILING=" + cloudCeiling},
+	}
 	for _, tc := range []struct{ name, set, value, missing string }{
 		{"only the account", "AMD_SEV_CLOUD_ACCOUNT", cloudAccount, "AMD_SEV_CLOUD_COST_CEILING"},
 		{"only the ceiling", "AMD_SEV_CLOUD_COST_CEILING", cloudCeiling, "AMD_SEV_CLOUD_ACCOUNT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, output, summary := cloudConfig(t, tc.set+"="+tc.value)
+			r, output, summary := cloudConfig(t, []string{tc.set + "=" + tc.value})
 			r.want(t, 2, "::error title=SEV-SNP provider guest::"+tc.missing+" is not set")
 			if strings.Contains(output, "run=") {
 				t.Errorf("a refused configuration wrote a verdict: %q", output)
@@ -857,17 +864,23 @@ func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 			}
 		})
 	}
-	t.Run("an argument", func(t *testing.T) {
-		sh(t, "cloud-config.sh", nil, "extra").want(t, 2, "usage")
-	})
+	for name, env := range settings {
+		t.Run("an argument, "+name, func(t *testing.T) {
+			r, output, summary := cloudConfig(t, env, "extra")
+			if output != "" {
+				t.Errorf("the script wrote to GITHUB_OUTPUT before it refused an argument: %q", output)
+			}
+			if summary != "" {
+				t.Errorf("the script wrote to GITHUB_STEP_SUMMARY before it refused an argument: %q", summary)
+			}
+			r.want(t, 2, "usage")
+		})
+	}
 	for missing, given := range map[string]string{
 		"GITHUB_OUTPUT":       "GITHUB_STEP_SUMMARY",
 		"GITHUB_STEP_SUMMARY": "GITHUB_OUTPUT",
 	} {
-		for name, env := range map[string][]string{
-			"not configured": nil,
-			"configured":     {"AMD_SEV_CLOUD_ACCOUNT=" + cloudAccount, "AMD_SEV_CLOUD_COST_CEILING=" + cloudCeiling},
-		} {
+		for name, env := range settings {
 			t.Run("no "+missing+", "+name, func(t *testing.T) {
 				file := filepath.Join(t.TempDir(), "file")
 				write(t, file, "")
