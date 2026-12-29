@@ -163,13 +163,14 @@ func TestAmdSev_HostRecordReadyHost(t *testing.T) {
 }
 
 // A host with SEV and SEV-ES but not SNP is ready for the default guests, and
-// is refused for an SNP guest, naming the kvm_amd parameter that is off.
+// is refused for an SNP guest, naming the CPU flag that is absent and the
+// kvm_amd parameter that is off.
 func TestAmdSev_HostRecordSEVOnlyHost(t *testing.T) {
 	root, klog := sevRoot(t)
 	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog}).
 		want(t, 0, "AMD EPYC 7302", "amd-sev: ready")
 	r := sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog, "AMDSEV_GUESTS=snp"})
-	r.want(t, 2, "cannot run", "sev_snp", "kvm_amd sev_snp=Y")
+	r.want(t, 2, "cannot run", "the sev_snp CPU flag", "kvm_amd sev_snp=Y")
 	if strings.Contains(r.stderr, "sev_es CPU flag") {
 		t.Errorf("an SNP-only request named SEV-ES as missing: %s", r.stderr)
 	}
@@ -207,7 +208,7 @@ func TestAmdSev_HostRecordNamesWhatIsMissing(t *testing.T) {
 	klog := filepath.Join(t.TempDir(), "klog")
 	write(t, klog, "")
 	sh(t, "host-record.sh", []string{"AMDSEV_ROOT=" + root, "AMDSEV_KLOG=" + klog}).
-		want(t, 2, "cannot run", "the sev CPU flag", "the sev_es CPU flag", "/dev/kvm", "kvm_amd sev=Y", "kvm_amd sev_es=Y", "/dev/sev")
+		want(t, 2, "cannot run", "an AMD CPU: vendor_id is GenuineIntel", "the sev CPU flag", "the sev_es CPU flag", "/dev/kvm", "kvm_amd sev=Y", "kvm_amd sev_es=Y", "/dev/sev")
 }
 
 func TestAmdSev_HostRecordRefusesArguments(t *testing.T) {
@@ -224,8 +225,32 @@ func TestAmdSev_GuestImageRefusesAnUnknownStep(t *testing.T) {
 	sh(t, "guest-image.sh", []string{"AMDSEV_CACHE=" + t.TempDir()}, "bogus").want(t, 2, "bogus")
 }
 
+// pinPackages writes a pins.sh into dir that pins the packages OVMF, KERNEL and
+// MODULES, name to content, and returns the snapshot directory that serves
+// each as <name>.deb.
+func pinPackages(t *testing.T, dir string, packages map[string]string) (snap string) {
+	t.Helper()
+	snap = t.TempDir()
+	pins := "MODULES_LOAD=\"kernel/first.ko kernel/second.ko\"\nOVMF_FILE=ovmf.fd\nKERNEL_FILE=vmlinuz\n" +
+		"KERNEL_VERSION=1-test\nKERNEL_PKG_VERSION=1\nOVMF_VERSION=1\nQEMU_VERSION=1\nQEMU_URL_DEFAULT=none\nAMDSEV_SNAPSHOT_DEFAULT=none\n"
+	for name, content := range packages {
+		write(t, filepath.Join(snap, name+".deb"), content)
+		pins += name + "_DEB=" + name + ".deb\n" + name + "_SHA256=" + digest(content) + "\n"
+	}
+	write(t, filepath.Join(dir, "pins.sh"), pins)
+	return snap
+}
+
+// digest is the sha256 of content in hex.
+func digest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
 // TestAmdSev_GuestImageRefusesAMismatchedInput serves a file of the wrong
-// content where each pinned package should be.
+// content where each package of the real pins.sh should be, and then, under
+// pins of its own, where one package should be while the other two match. Each
+// refusal comes before any package is unpacked.
 func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Fatalf("curl: %v (the kit fetches with it)", err)
@@ -237,15 +262,14 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 		}
 	}
 	// Every pinned .deb path gets the same wrong bytes; the first fetch fails.
-	bogus := []byte("not the pinned package\n")
-	sum := sha256.Sum256(bogus)
+	const bogus = "not the pinned package\n"
 	r := sh(t, "guest-image.sh", []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_SNAPSHOT=file://" + snap}, "--dry-run", "inputs")
 	r.want(t, 0)
 	for _, line := range strings.Split(r.stdout, "\n") {
 		f := strings.Fields(line)
 		for _, w := range f {
 			if strings.HasSuffix(w, ".deb") && strings.HasPrefix(w, "file://") {
-				write(t, strings.TrimPrefix(w, "file://"), string(bogus))
+				write(t, strings.TrimPrefix(w, "file://"), bogus)
 			}
 		}
 	}
@@ -254,9 +278,24 @@ func TestAmdSev_GuestImageRefusesAMismatchedInput(t *testing.T) {
 	// past the refused digest.
 	path := toolPath(t, map[string]string{"dpkg-deb": "echo \"dpkg-deb reached past a refused digest: $*\" >&2\nexit 3\n"})
 	r = sh(t, "guest-image.sh", []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_SNAPSHOT=file://" + snap, path}, "inputs")
-	r.want(t, 2, hex.EncodeToString(sum[:]), "refusing it")
+	r.want(t, 2, digest(bogus), "refusing it")
 	if strings.Contains(r.stderr, "dpkg-deb reached") {
 		t.Errorf("the kit extracted a package after refusing its digest:\n%s", r.stderr)
+	}
+
+	for _, name := range []string{"OVMF", "KERNEL", "MODULES"} {
+		t.Run("only "+name, func(t *testing.T) {
+			root, dir := checkout(t, "guest-image.sh")
+			packages := map[string]string{"OVMF": "firmware\n", "KERNEL": "kernel\n", "MODULES": "modules\n"}
+			snap := pinPackages(t, dir, packages)
+			deb := filepath.Join(snap, name+".deb")
+			write(t, deb, bogus)
+			r := shIn(t, root, filepath.Join(dir, "guest-image.sh"), []string{"AMDSEV_CACHE=" + t.TempDir(), "AMDSEV_SNAPSHOT=file://" + snap, path}, "inputs")
+			r.want(t, 2, "file://"+deb+": sha256 "+digest(bogus)+", pinned "+digest(packages[name])+"; refusing it")
+			if strings.Contains(r.stderr, "dpkg-deb reached") {
+				t.Errorf("the kit extracted a package after refusing the digest of %s:\n%s", name, r.stderr)
+			}
+		})
 	}
 }
 
@@ -270,15 +309,7 @@ func TestAmdSev_GuestImageInputsKeepsTheKitOnFailure(t *testing.T) {
 	// A package here is a file naming the tree it unpacks to.
 	tree := t.TempDir()
 	deb := tree + "\n"
-	sum := sha256.Sum256([]byte(deb))
-	snap := t.TempDir()
-	pins := "MODULES_LOAD=\"kernel/first.ko kernel/second.ko\"\nOVMF_FILE=ovmf.fd\nKERNEL_FILE=vmlinuz\n" +
-		"KERNEL_VERSION=1-test\nKERNEL_PKG_VERSION=1\nOVMF_VERSION=1\nQEMU_VERSION=1\nQEMU_URL_DEFAULT=none\nAMDSEV_SNAPSHOT_DEFAULT=none\n"
-	for _, name := range []string{"OVMF", "KERNEL", "MODULES"} {
-		write(t, filepath.Join(snap, name+".deb"), deb)
-		pins += name + "_DEB=" + name + ".deb\n" + name + "_SHA256=" + hex.EncodeToString(sum[:]) + "\n"
-	}
-	write(t, filepath.Join(dir, "pins.sh"), pins)
+	snap := pinPackages(t, dir, map[string]string{"OVMF": deb, "KERNEL": deb, "MODULES": deb})
 	modules := filepath.Join(tree, "usr", "lib", "modules", "1-test", "kernel")
 	release := func(version string) {
 		for _, f := range []string{filepath.Join(tree, "ovmf.fd"), filepath.Join(tree, "vmlinuz"), filepath.Join(modules, "first.ko"), filepath.Join(modules, "second.ko")} {
@@ -558,21 +589,70 @@ func TestAmdSev_HostScanPassesTheHelpersStatus(t *testing.T) {
 	}
 }
 
-// TestAmdSev_HostScanBuildsTheModuleScanner reads host-scan.sh: without
-// AMDSEV_HOSTSCAN it builds the module's scanner,
-// backends/amdsev/integration/cmd/amdsev-hostscan, offline. The scanner's own
-// tests cover what it builds; this checks where it comes from.
+// TestAmdSev_HostScanBuildsTheModuleScanner runs host-scan.sh with a stand-in
+// go: without AMDSEV_HOSTSCAN it builds the module's scanner,
+// backends/amdsev/integration/cmd/amdsev-hostscan, once and offline, and exits
+// with the scanner's status; with it, it builds nothing. A failed build is an
+// error. The scanner's own tests cover what it builds; this checks where it
+// comes from.
 func TestAmdSev_HostScanBuildsTheModuleScanner(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(scripts(t), "host-scan.sh"))
+	module, err := filepath.EvalSymlinks(filepath.Join(scripts(t), "..", "..", "backends", "amdsev", "integration"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(b)
-	for _, want := range []string{"backends/amdsev/integration", "GOPROXY=off", "go build -o \"$helper\" ./cmd/amdsev-hostscan"} {
-		if !strings.Contains(src, want) {
-			t.Errorf("host-scan.sh must build the module's scanner offline: no %q", want)
+	pid := strconv.Itoa(os.Getpid())
+	// scan runs host-scan.sh under env with a stand-in go that records its call
+	// and then runs then, where $out is the path after -o. It returns the
+	// record too, which is empty when go did not run.
+	scan := func(t *testing.T, then string, env ...string) (r result, calls string) {
+		t.Helper()
+		record := filepath.Join(t.TempDir(), "calls")
+		write(t, record, "")
+		goTool := `out= args= prev=
+for a in "$@"; do
+  if [ "$prev" = -o ]; then out=$a; else args="$args $a"; fi
+  prev=$a
+done
+echo "go$args in $(pwd -P) GOWORK=$GOWORK GOPROXY=$GOPROXY GOFLAGS=$GOFLAGS" >>"${RECORD:?}"
+` + then
+		r = sh(t, "host-scan.sh", append([]string{
+			toolPath(t, map[string]string{"go": goTool}), "RECORD=" + record, "TMPDIR=" + t.TempDir(),
+		}, env...), pid, "00ff")
+		b, err := os.ReadFile(record)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return r, string(b)
 	}
+	build := func(code int) string {
+		return `printf '#!/bin/sh\necho "built scanner $*"\nexit ` + strconv.Itoa(code) + `\n' >"${out:?}" && chmod 700 "$out"` + "\n"
+	}
+	wantCall := "go build -o ./cmd/amdsev-hostscan in " + module + " GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly\n"
+
+	for _, code := range []int{0, 1, 2} {
+		t.Run("unset, scanner exits "+strconv.Itoa(code), func(t *testing.T) {
+			r, calls := scan(t, build(code))
+			if calls != wantCall {
+				t.Errorf("without AMDSEV_HOSTSCAN the script must build the module's scanner once, offline: go calls %q, want %q", calls, wantCall)
+			}
+			r.want(t, code, "built scanner "+pid+" 00ff\n")
+		})
+	}
+	t.Run("set", func(t *testing.T) {
+		given := filepath.Join(t.TempDir(), "scan")
+		if err := os.WriteFile(given, []byte("#!/bin/sh\necho \"given scanner $*\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		r, calls := scan(t, build(0), "AMDSEV_HOSTSCAN="+given)
+		if calls != "" {
+			t.Errorf("the script built a scanner although AMDSEV_HOSTSCAN is set: go calls %q", calls)
+		}
+		r.want(t, 0, "given scanner "+pid+" 00ff\n")
+	})
+	t.Run("the build fails", func(t *testing.T) {
+		r, _ := scan(t, "exit 1\n")
+		r.want(t, 2, "cannot build")
+	})
 }
 
 func TestAmdSev_RunRefusesArguments(t *testing.T) {
@@ -760,7 +840,7 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 
 // TestAmdSev_CloudConfigRefusals: a half-configured job is a defect, not a
 // skip, and the script fails naming GITHUB_OUTPUT or GITHUB_STEP_SUMMARY when
-// that one is not set.
+// that one is not set. No refusal writes a verdict.
 func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, set, value, missing string }{
 		{"only the account", "AMD_SEV_CLOUD_ACCOUNT", cloudAccount, "AMD_SEV_CLOUD_COST_CEILING"},
@@ -780,14 +860,28 @@ func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 	t.Run("an argument", func(t *testing.T) {
 		sh(t, "cloud-config.sh", nil, "extra").want(t, 2, "usage")
 	})
-	file := filepath.Join(t.TempDir(), "file")
-	for missing, env := range map[string]string{
-		"GITHUB_OUTPUT":       "GITHUB_STEP_SUMMARY=" + file,
-		"GITHUB_STEP_SUMMARY": "GITHUB_OUTPUT=" + file,
+	for missing, given := range map[string]string{
+		"GITHUB_OUTPUT":       "GITHUB_STEP_SUMMARY",
+		"GITHUB_STEP_SUMMARY": "GITHUB_OUTPUT",
 	} {
-		t.Run("no "+missing, func(t *testing.T) {
-			sh(t, "cloud-config.sh", []string{env}).want(t, 1, missing)
-		})
+		for name, env := range map[string][]string{
+			"not configured": nil,
+			"configured":     {"AMD_SEV_CLOUD_ACCOUNT=" + cloudAccount, "AMD_SEV_CLOUD_COST_CEILING=" + cloudCeiling},
+		} {
+			t.Run("no "+missing+", "+name, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "file")
+				write(t, file, "")
+				r := sh(t, "cloud-config.sh", append([]string{given + "=" + file}, env...))
+				b, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(b), "run=") {
+					t.Errorf("the script wrote a verdict to %s before it refused a missing %s: %q", given, missing, b)
+				}
+				r.want(t, 1, missing+" is not set")
+			})
+		}
 	}
 }
 
