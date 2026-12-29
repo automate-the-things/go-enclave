@@ -843,7 +843,8 @@ func TestAmdSev_CloudConfigDecides(t *testing.T) {
 // TestAmdSev_CloudConfigRefusals: a half-configured job is a defect, not a
 // skip, and the script fails naming GITHUB_OUTPUT or GITHUB_STEP_SUMMARY when
 // that one is not set. No refusal writes a verdict, and a refused argument
-// writes nothing to either file.
+// writes nothing to either file. The script refuses an argument before it
+// checks GITHUB_OUTPUT.
 func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 	settings := map[string][]string{
 		"not configured": nil,
@@ -876,6 +877,19 @@ func TestAmdSev_CloudConfigRefusals(t *testing.T) {
 			r.want(t, 2, "usage")
 		})
 	}
+	t.Run("an argument, no GITHUB_OUTPUT", func(t *testing.T) {
+		summary := filepath.Join(t.TempDir(), "summary")
+		write(t, summary, "")
+		r := sh(t, "cloud-config.sh", []string{"GITHUB_STEP_SUMMARY=" + summary}, "extra")
+		b, err := os.ReadFile(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) != 0 {
+			t.Errorf("the script wrote to GITHUB_STEP_SUMMARY before it refused an argument: %q", b)
+		}
+		r.want(t, 2, "usage")
+	})
 	for missing, given := range map[string]string{
 		"GITHUB_OUTPUT":       "GITHUB_STEP_SUMMARY",
 		"GITHUB_STEP_SUMMARY": "GITHUB_OUTPUT",
