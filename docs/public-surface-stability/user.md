@@ -25,18 +25,22 @@ release it requires in its `go.mod`.
 
 ## What you can rely on
 
-**Before the version 1 release-candidate freeze** (today), any surface may
-change in any release, with no compatibility or migration code. Breaking
+**Before the platform's production release of version 1** (today), any surface
+may change in any release, a release candidate included, with no
+compatibility or migration code. Breaking
 changes are marked **BREAKING** in the changelog and carry upgrade steps in
 [docs/README.md#upgrading](../README.md#upgrading).
 
-**From the freeze**, for every surface above:
+**From that release, the freeze**, for every surface above:
 
 - no removal and no incompatible change within a major version;
 - additive change only;
 - a deprecation period, stated in the release notes, before anything goes in
   the next major version;
-- an upgrade from the previous release, tested in CI.
+- an upgrade from the previous release, tested in CI;
+- a security fix breaks a surface only when no compatible fix exists: the
+  project owner approves each case, and the release notes name the break, the
+  reason and what to use instead.
 
 ## How the promise is checked
 

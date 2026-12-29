@@ -10,9 +10,10 @@ empty in the `Makefile` and exported to every recipe; the exported-API diff is
 its only reader. The definition is a default (`?=`), so a value in the
 environment or on the `make` command line, even an empty one, takes its place.
 It is unset
-on `main` and stays unset until the release that cuts the platform's version 1
-release candidate, which sets it to `1` in the `Makefile` in its release
-commit. Nobody else sets it, and nothing sets it in a workflow.
+on `main` and stays unset, through every release candidate, until the go-enclave
+release that the platform's production release of version 1 ships. That release
+sets it to `1` in the `Makefile` in its release commit.
+Nobody else sets it, and nothing sets it in a workflow.
 
 The setting governs the exported-API diff gate only. The golden sealed-blob
 test fails on any blob it cannot open in both states.
@@ -46,8 +47,8 @@ The surfaces are promised together, so they freeze together. Only the
 exported-API diff needs a switch: before the freeze an incompatible API change
 is allowed, while a blob the current code cannot open, a release that does
 not build or a deprecation the changelog does not name is a defect in any
-state, so those three guards are always armed. The setting lives in the `Makefile`, so the release commit that cuts the
-candidate changes one line and the commit's diff shows it.
+state, so those three guards are always armed. The setting lives in the `Makefile`, so the commit of that release
+changes one line and the commit's diff shows it.
 
 ## What the guards do not cover
 
