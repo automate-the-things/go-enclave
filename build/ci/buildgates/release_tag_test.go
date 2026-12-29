@@ -12,6 +12,12 @@ import (
 // outputs. Git and the `v*` trigger accept tag names such as v`id` and v$(id);
 // the script must refuse every name that does not start with v or holds a
 // character outside [0-9A-Za-z.-] before it is echoed or written.
+//
+// The script does not check the version form: it accepts vfoo. Later steps of
+// the same release.yml job do. For a pushed tag, and for a dispatched one that
+// VERSION names, `make release-verify` matches it against RELEASE_TAG_RE
+// (scripts/release-check-tag.sh); any other dispatched tag must be
+// vX.Y.Z-alpha.
 
 // releaseTagScript is the script's path relative to scripts/, where
 // runScript looks.
@@ -69,7 +75,10 @@ func TestReleaseTag_APlainVersionTagBecomesTheOutputs(t *testing.T) {
 	}
 }
 
-func TestReleaseTag_RefusesEveryRefThatIsNotAPlainVersionTag(t *testing.T) {
+// TestReleaseTag_RefusesARefThatIsNoVTagOrHoldsARefusedCharacter pins the
+// script's two refusals: a ref that is not refs/tags/v*, and a tag name with a
+// character outside [0-9A-Za-z.-].
+func TestReleaseTag_RefusesARefThatIsNoVTagOrHoldsARefusedCharacter(t *testing.T) {
 	dir, _ := releaseTagRepo(t)
 	refs := []string{
 		"refs/heads/main",

@@ -1,6 +1,7 @@
 # go-enclave: locked-memory library. The Makefile is the contract: CI calls
 # these targets and carries no commands or flags of its own, so a red CI reproduces with the same `make` line locally. It stays
-# thin: the logic lives in scripts/, which share scripts/lib.sh.
+# thin: the logic lives in scripts/, where most shell scripts source
+# scripts/lib.sh.
 #
 # There is no binary and no protobuf: `proto` is a no-op, and docker-build /
 # docker-run build the devcontainer and run a gate in its toolchain stage.
@@ -293,9 +294,10 @@ lint-actions:
 
 ## lint-scripts: shellcheck (pinned) over scripts/*.sh, scripts/amd-sev-snp/*.sh, build/docker/devcontainer/*.sh, build/fuzz/*.sh and build/ci/*.sh
 # The scripts are POSIX sh, and release.yml runs them with a write token. -x
-# follows the `. lib.sh` every script sources. build/ci/*.sh are the workflows'
-# scripts, and CI_BASH_SCRIPTS the ci-template's bash ones, taken unchanged
-# from it; each names its own shell on its first line.
+# follows the `. lib.sh` of the scripts that source it, most of those under
+# scripts/. build/ci/*.sh are the workflows' scripts, and CI_BASH_SCRIPTS the
+# ci-template's bash ones, taken unchanged from it; each names its own shell on
+# its first line.
 CI_BASH_SCRIPTS := scripts/apk-index-sum.sh scripts/apk-mirror.sh scripts/ci-free-disk.sh scripts/ci-image-cache.sh scripts/ci-image-history.sh scripts/ci-mask-lan.sh scripts/in-toolchain-image.sh scripts/in-toolchain-image_test.sh scripts/install-trivy.sh scripts/reap-stale-ci-stacks.sh scripts/trim-ci-caches.sh
 .PHONY: lint-scripts
 # The amd-sev kit, scripts/amd-sev-snp/*.sh, is POSIX sh like scripts/*.sh;
@@ -908,8 +910,8 @@ lint-gates: check-buildgates check-releasability check-changelog-assembly check-
 
 ## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)
 ## VERIFY_BASE=<ref>: verify-pr: the branch the diff is taken against, at its merge base with HEAD (default main, then origin/main; neither: a full lint, no tests)
-# Runs on the committed tip; each step prints one line (ran, skipped and why,
-# or FAIL) and the first failure stops the run.
+# Runs on the committed tip; each step prints one line or more (ran, skipped
+# and why, or FAIL) and the first failure stops the run.
 $(call raw_bind,VERIFY_BASE)
 .PHONY: verify-pr
 verify-pr:

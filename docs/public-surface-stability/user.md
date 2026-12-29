@@ -1,6 +1,6 @@
 # Public surface stability — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For callers who build on go-enclave, and for authors of out-of-tree providers
@@ -40,18 +40,19 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
 
 ## How the promise is checked
 
-Three guards check the promise. Only the exported-API diff waits for the
+Four guards check the promise. Only the exported-API diff waits for the
 freeze: before it, the diff reports an incompatible change and does not fail
 the build on it; from it, the diff fails the build on one. A comparison that
 cannot be made, because a release cannot be listed, fetched or loaded, fails
-the build before the freeze too. The golden sealed blobs and the consumer check fail whenever they find a break, before
-the freeze and after it.
+the build before the freeze too. The golden sealed blobs, the consumer check
+and the deprecation check fail whenever they find a break, before the freeze
+and after it.
 
 1. **Exported-API diff.** Every module's exported API is compared with its
    previous release, and each change is classed compatible or incompatible.
-   It runs on every pull request and on every root release tag. The diff reads the API as it builds on the platform it runs
-   on, so a name that exists only on another operating system or architecture
-   is not compared.
+   It runs on every pull request and on every root release tag. The diff reads
+   the API as it builds on the platform it runs on, so a name that exists only
+   on another operating system or architecture is not compared.
 2. **Golden sealed blobs.** Sealed values produced by earlier releases are
    kept in the repository, and the current code must open each one to the
    expected plaintext. The releases held are those listed in
@@ -64,9 +65,16 @@ the freeze and after it.
    that release. The check runs after the tag is pushed: a failed root tag
    gets no GitHub release, but the tag itself stays and `go get` can still
    fetch it.
+4. **Deprecation check.** Every exported identifier of a published package
+   whose doc comment has a paragraph that starts with `Deprecated:` must be
+   named by an entry under a `### Deprecated` heading in `changelog.d/` or
+   `CHANGELOG.md`, a method or a field together with its type, as in
+   `Type.Method`. The check does not measure how long a deprecation lasts, and
+   it does not check the deprecation of a whole package.
 
 The [architecture](architecture.md) says how the freeze is switched on; the
-[engineering](engineering.md) page says how to run each guard.
+[engineering](engineering.md) page says how to run the first three guards.
+`make check-buildgates` runs the fourth.
 
 ## Pin and check a release
 
