@@ -2094,7 +2094,7 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 				}
 			}
 
-			if !returnsSealed(fn) || !takesForeignBytes(fn) {
+			if !returnsSealed(fn) || !takesForeignBytes(file, fn) {
 				continue
 			}
 			if allowed[fn.Name.Name] {
@@ -2163,30 +2163,49 @@ func returnsSealed(fn *ast.FuncDecl) bool {
 	return false
 }
 
-// ioReaderTypes are the types of package io that caller-supplied bytes are
-// read from.
+// ioReaderTypes are the types of package io that hand over caller-supplied
+// bytes: those they are read from, and WriterTo, which writes them out.
 var ioReaderTypes = map[string]bool{
 	"Reader": true, "ReaderAt": true, "ReadCloser": true, "ReadSeeker": true,
 	"ReadSeekCloser": true, "ReadWriter": true, "ReadWriteCloser": true,
 	"ReadWriteSeeker": true, "ByteReader": true, "ByteScanner": true,
 	"RuneReader": true, "RuneScanner": true, "LimitedReader": true,
-	"SectionReader": true, "PipeReader": true,
+	"SectionReader": true, "PipeReader": true, "WriterTo": true,
 }
 
-// takesForeignBytes reports whether any parameter holds bytes, a string or an
-// io reader in any shape [holdsType] walks: the shapes through which
-// caller-supplied bytes arrive. A lone byte is a flag or a version, not
-// material, and is not reported.
-func takesForeignBytes(fn *ast.FuncDecl) bool {
+// ioNames returns the names file gives package io, with "." for a dot import.
+func ioNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, spec := range file.Imports {
+		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != "io" {
+			continue
+		}
+		if spec.Name == nil {
+			names["io"] = true
+		} else {
+			names[spec.Name.Name] = true
+		}
+	}
+	return names
+}
+
+// takesForeignBytes reports whether any parameter of fn, declared in file,
+// holds bytes, a string or one of [ioReaderTypes] in any shape [holdsType]
+// walks: the shapes through which caller-supplied bytes arrive. A lone byte,
+// parenthesized or not, is a flag or a version, not material, and is not
+// reported.
+func takesForeignBytes(file *ast.File, fn *ast.FuncDecl) bool {
+	ioName := ioNames(file)
 	for _, param := range fn.Type.Params.List {
 		if holdsType(param.Type, func(leaf ast.Expr) bool {
 			switch typ := leaf.(type) {
 			case *ast.Ident:
 				return typ.Name == "string" ||
-					(typ.Name == "byte" || typ.Name == "uint8") && leaf != param.Type
+					(typ.Name == "byte" || typ.Name == "uint8") && leaf != ast.Unparen(param.Type) ||
+					ioName["."] && ioReaderTypes[typ.Name]
 			case *ast.SelectorExpr:
 				pkg, ok := typ.X.(*ast.Ident)
-				return ok && pkg.Name == "io" && ioReaderTypes[typ.Sel.Name]
+				return ok && ioName[pkg.Name] && ioReaderTypes[typ.Sel.Name]
 			}
 			return false
 		}) {
@@ -2220,15 +2239,15 @@ func holdsType(expr ast.Expr, match func(leaf ast.Expr) bool) bool {
 // TestSealed_ForeignBytesGuardShapes pins what the two helpers of
 // TestSealed_NoForeignBytesConstructor recognize, one signature per shape.
 func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
-	check := func(t *testing.T, helper string, report func(*ast.FuncDecl) bool, signature string, want bool) {
+	check := func(t *testing.T, helper string, report func(*ast.File, *ast.FuncDecl) bool, imports, signature string, want bool) {
 		t.Helper()
-		t.Run(helper+"/"+signature, func(t *testing.T) {
-			file, err := parser.ParseFile(token.NewFileSet(), "shape.go", "package p\nfunc F"+signature, 0)
+		t.Run(helper+"/"+strings.TrimSpace(imports+" "+signature), func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "shape.go", "package p\n"+imports+"\nfunc F"+signature, 0)
 			if err != nil {
 				t.Fatalf("parsing the signature: %v", err)
 			}
-			if got := report(file.Decls[0].(*ast.FuncDecl)); got != want {
-				t.Errorf("%s(func F%s) = %v, want %v", helper, signature, got, want)
+			if got := report(file, file.Decls[len(file.Decls)-1].(*ast.FuncDecl)); got != want {
+				t.Errorf("%s(func F%s) with imports %q = %v, want %v", helper, signature, imports, got, want)
 			}
 		})
 	}
@@ -2259,7 +2278,8 @@ func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
 		{"map[string]int", false},
 		{"other.Sealed", false},
 	} {
-		check(t, "returnsSealed", returnsSealed, "() "+tc.result, tc.want)
+		check(t, "returnsSealed", func(_ *ast.File, fn *ast.FuncDecl) bool { return returnsSealed(fn) },
+			"", "() "+tc.result, tc.want)
 	}
 
 	for _, tc := range []struct {
@@ -2303,9 +2323,13 @@ func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
 		{"r *io.LimitedReader", true},
 		{"r *io.SectionReader", true},
 		{"r *io.PipeReader", true},
+		{"w io.WriterTo", true},
+		{"b *(byte)", true},
 
 		{"", false},
 		{"version byte", false},
+		{"version (byte)", false},
+		{"version ((uint8))", false},
 		{"n int", false},
 		{"n ...int", false},
 		{"n map[int]int", false},
@@ -2314,7 +2338,30 @@ func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
 		{"w io.ReaderFrom", false},
 		{"r other.Reader", false},
 	} {
-		check(t, "takesForeignBytes", takesForeignBytes, "("+tc.params+")", tc.want)
+		check(t, "takesForeignBytes", takesForeignBytes, `import "io"`, "("+tc.params+")", tc.want)
+	}
+
+	// The name in the signature is the one the file's imports give package io.
+	for _, tc := range []struct {
+		imports, params string
+		want            bool
+	}{
+		{`import stdio "io"`, "r stdio.ReaderAt", true},
+		{`import stdio "io"`, "r []*stdio.SectionReader", true},
+		{"import stdio `io`", "r stdio.Reader", true},
+		{`import . "io"`, "r Reader", true},
+		{`import . "io"`, "r *LimitedReader", true},
+		{`import ("io"; stdio "io")`, "r io.Reader", true},
+		{`import ("io"; stdio "io")`, "r stdio.Reader", true},
+
+		{`import stdio "io"`, "w stdio.Writer", false},
+		{`import . "io"`, "w Writer", false},
+		{`import io "example.com/other"`, "r io.Reader", false},
+		{`import "example.com/io"`, "r io.Reader", false},
+		{`import . "example.com/other"`, "r Reader", false},
+		{`import "io"`, "r Reader", false},
+	} {
+		check(t, "takesForeignBytes", takesForeignBytes, tc.imports, "("+tc.params+")", tc.want)
 	}
 }
 
