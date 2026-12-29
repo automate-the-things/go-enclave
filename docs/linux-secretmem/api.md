@@ -1,6 +1,6 @@
 # Linux secretmem backend — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -36,8 +36,9 @@ Its handles are memory enclaves: `Handle`, `ByteAccess` and `Freezer`
 Sentinel: `ErrMemfdSecretUnavailable`. Type: `*MemfdSecretError` (`Cause`),
 matching `ErrMemfdSecretUnavailable` and unwrapping to `Cause`. The budget
 refusal is the existing `*BudgetError` ([locked-memory budget](../locked-memory-budget/api.md)).
-`OpenIn` wraps a failure to allocate its destination in an `*OpenError`,
-matching `ErrOpenFailed`.
+When `OpenIn` cannot allocate its destination, it wraps a `*MemfdSecretError` or
+a `*BudgetError` in an `*OpenError`, matching `ErrOpenFailed`. It returns a
+`*LockedMemoryError`, or a `*CleanupError` that holds one, as it is.
 Match a sentinel with `errors.Is` and read a type with `errors.As`; meaning
 and handling: [engineering.md](engineering.md#error-semantics).
 

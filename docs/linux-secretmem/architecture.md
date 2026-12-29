@@ -1,6 +1,6 @@
 # Linux secretmem backend — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -152,11 +152,16 @@ holds.
 | `mprotect`, `munmap` refused; canary mismatch | `Freeze`, `Destroy` | the memory enclave's existing `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrEnclaveCorrupted` |
 
 A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and
-`Detect` does not select the backend. `OpenIn` returns a failure to allocate its
-destination wrapped in an `*OpenError`, which matches `ErrOpenFailed`; a refused
-final freeze, or a refused lock for the data key, is an unwrapped
-`*LockedMemoryError`. `Import` and `OpenIn` never fall back to the
-memory enclave: a backend that probed usable and then fails returns its error
+`Detect` does not select the backend. When `OpenIn` cannot allocate its
+destination, it wraps a `*MemfdSecretError` or a `*BudgetError` in an
+`*OpenError`, which matches `ErrOpenFailed`. Every `*LockedMemoryError` in the
+table is returned unwrapped: a refused guard reservation, a failed `madvise`,
+canary fill or guard `mprotect`, and a refused final freeze. So is a refused
+lock for the data key, and a `*CleanupError` that holds a `*LockedMemoryError`,
+as when the `munmap` after a refused `memfd_secret` is refused too.
+
+`Import` and `OpenIn` never fall back to the memory enclave: a backend that
+probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
 and the budget it charged is refunded, unless a refused `munmap` leaves the
 pages held until `WipeAll` releases them.

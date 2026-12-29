@@ -1,6 +1,6 @@
 # Linux secretmem backend — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.NewSecretMemory` is a software [backend](../backends/user.md) that
@@ -169,8 +169,11 @@ against the backend's `Allocator` before anything is decrypted. The plaintext
 never passes through a locked-memory scratch enclave or the heap, and
 `Import` is not called. A refused `memfd_secret` or a spent budget is an
 `ErrOpenFailed` carrying the `*enclave.MemfdSecretError` or the
-`*enclave.BudgetError`,
-and the sealed value stays intact; nothing falls back to locked memory.
+`*enclave.BudgetError`. A refusal in the steps shared with locked memory, or of
+the lock for the data key, matches `enclave.ErrLockedMemoryUnavailable` and not
+`ErrOpenFailed`; so does a refused `memfd_secret` when releasing the
+destination's pages is refused too. The sealed value stays intact each time, and
+nothing falls back to locked memory.
 
 ## Troubleshooting
 
