@@ -43,8 +43,10 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
   reason and what to use instead. An approved break must be recorded in a list
   beside this page, with the surface, the exact change, the release, the
   reason, what to use instead and the reference of the approval. A guard
-  accepts exactly that change, an entry that matches no difference fails the
-  build, the project owner approves each change to the list, and replacing a
+  accepts exactly that change. Until its release an entry that matches no
+  difference fails the build; then it stays in the released part of the list as
+  the record, for the guards that compare with older releases. The project
+  owner approves each entry, and replacing a
   golden sealed blob accepts no break. The list is planned
   ([#912](../../../../issues/912));
 - when a draft standard a surface follows changes, the new form is added beside
