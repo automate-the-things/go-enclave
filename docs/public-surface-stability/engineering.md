@@ -96,6 +96,9 @@ current code: the root-key path (`unprotectRootKey`, then the sealed value)
 and the software-provider path (`Unprotect`, then a `Sealed`'s `Open`), and
 compares the plaintext. A blob it cannot open fails the test whatever
 `SURFACE_FREEZE` says: the freeze setting governs only the exported-API diff.
+Each release directory must hold at least four vectors, counted for each
+release on its own: one release's spare vectors do not make up for another's
+missing ones. A release directory that gives two vectors one name fails too.
 The reader also opens envelope version 3 vectors; a release directory holding
 them is added after the first release that ships them.
 
