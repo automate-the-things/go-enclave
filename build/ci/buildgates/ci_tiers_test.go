@@ -558,6 +558,19 @@ func ciTierViolations(src []byte) ([]string, error) {
 		bad = append(bad, fmt.Sprintf("job %s: no step fails on a draft pull request first: env DRAFT: %s and a `%s` block that exits 1 before check() runs", ciGateJob, gateDraftEnv, gateDraftCheck))
 	}
 
+	// An `if:` with text outside its expression is always true, whatever terms
+	// it names.
+	for name, job := range wf.Jobs {
+		if cond, ok := ifExpression(job.If); !ok {
+			bad = append(bad, fmt.Sprintf("job %s: if (%q) has text outside one ${{ }}: Actions reads it as a string, which is always true", name, cond))
+		}
+		for i, st := range job.Steps {
+			if cond, ok := ifExpression(st.If); !ok {
+				bad = append(bad, fmt.Sprintf("job %s step %d: if (%q) has text outside one ${{ }}: Actions reads it as a string, which is always true", name, i+1, cond))
+			}
+		}
+	}
+
 	// v1.26: a PR-tier job is skipped on a draft by its own `if:` or by a
 	// needed job that is, so no job of a draft run reaches a docker daemon.
 	// v1.67: the guard's run verdict skips it too, since preflight holds a
@@ -808,16 +821,41 @@ func maskQuoted(s string) string {
 	return quotedText.ReplaceAllStringFunc(s, func(q string) string { return strings.Repeat("_", len(q)) })
 }
 
+// ifExpression returns the expression an `if:` holds, without its expression
+// marks, and true when the `if:` is that one expression: bare, or whole inside
+// one ${{ }}. Otherwise it returns the condition as written, and false. Actions
+// joins an expression and the text outside it into a string, and a string that
+// is not empty is true, so the job always runs. A space or a newline is such
+// text too, so the newline that ends a `|` or `>` block counts. An end mark in
+// a quoted string is text. An opening mark is text only inside an expression:
+// Actions looks for the first one before it reads any quotes.
+func ifExpression(v any) (string, bool) {
+	s := fmt.Sprint(v)
+	if !strings.Contains(s, "${{") {
+		return s, true
+	}
+	body, ok := strings.CutPrefix(s, "${{")
+	_, rest, closed := strings.Cut(maskQuoted(body), "}}")
+	if !ok || !closed || rest != "" {
+		return s, false
+	}
+	return strings.TrimSuffix(body, "}}"), true
+}
+
 // ifTerms returns the terms of an `if:` that must all hold for it to hold,
 // each without its outer parentheses; nil when there is no `if:`. They are its
 // top-level && terms. && binds tighter than ||, so with a top-level || no term
-// beside it must hold, and the whole condition is the one term.
+// beside it must hold, and the whole condition is the one term. A condition
+// that is not one expression has no term that must hold: it comes back whole,
+// with its expression marks, which no term the gate requires has.
 func ifTerms(v any) []string {
 	if v == nil {
 		return nil
 	}
-	s := strings.TrimSpace(fmt.Sprint(v))
-	s = strings.TrimSuffix(strings.TrimPrefix(s, "${{"), "}}")
+	s, ok := ifExpression(v)
+	if !ok {
+		return []string{s}
+	}
 	syntax := maskQuoted(s)
 	var terms []string
 	depth, start := 0, 0
@@ -878,6 +916,19 @@ func TestIfTerms_ReturnsOnlyTermsThatMustAllHold(t *testing.T) {
 		{"an open parenthesis in a quoted string", "${{ a == '(' && b || c }}", []string{"a == '(' && b || c"}},
 		{"a close parenthesis in a quoted string", "${{ (a == ')' || b) && c }}", []string{"a == ')' || b", "c"}},
 		{"groups with a quoted parenthesis", "${{ (a == '(') || (b) }}", []string{"(a == '(') || (b)"}},
+		{"no expression marks", "a && (b || c)", []string{"a", "b || c"}},
+		{"no expression marks, in a block", "a &&\nb\n", []string{"a", "b"}},
+		{"not a string", true, []string{"true"}},
+		{"quoted marks in an expression", "${{ a == '}}' && b == '${{ x }}' && c }}", []string{"a == '}}'", "b == '${{ x }}'", "c"}},
+		{"a quoted end mark without expression marks", "a == '}}' && b", []string{"a == '}}'", "b"}},
+		{"a term between two expressions", "${{ a }} && b && ${{ c }}", []string{"${{ a }} && b && ${{ c }}"}},
+		{"two expressions", "${{ a && b }}${{ c }}", []string{"${{ a && b }}${{ c }}"}},
+		{"text before the expression", "a && ${{ b && c }}", []string{"a && ${{ b && c }}"}},
+		{"text after the expression", "${{ a && b }} && c", []string{"${{ a && b }} && c"}},
+		{"a brace after the expression", "${{ a && b }}}", []string{"${{ a && b }}}"}},
+		{"a newline after the expression", "${{ a && b }}\n", []string{"${{ a && b }}\n"}},
+		{"a space before the expression", " ${{ a && b }}", []string{" ${{ a && b }}"}},
+		{"an expression in a quoted string", "a == '${{ x }}' && b", []string{"a == '${{ x }}' && b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ifTerms(tc.in); !slices.Equal(got, tc.want) {
@@ -1407,6 +1458,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"publish-images on a merge queue run, ored after the guard", publishTail, " && " + publishGuard + oredMergeGroup},
 		{"publish-images on a merge queue run, ored after a term behind the guard", publishTail, " && " + publishGuard + " && " + termRun + oredMergeGroup},
 		{"publish-images on a merge queue run, ored before the guard", publishHead, strings.Replace(publishHead, "${{ ", "${{ github.event_name == 'merge_group' || ", 1)},
+		{"publish-images guard between two expressions", publishTail, " }} && " + publishGuard + " && ${{ true }}\n"},
+		{"publish-images with text before its expression", publishHead, strings.Replace(publishHead, "${{ ", "true && ${{ ", 1)},
+		{"publish-images with text after its expression", publishTail, " && " + publishGuard + " && true }} && true\n"},
+		{"lint job's expression in a literal block, which ends in a newline", lintHead, lintNeeds + strings.Replace(lintIf, "if: ", "if: |\n      ", 1)},
+		{"lint job's expression in a folded block, which ends in a newline", lintHead, lintNeeds + strings.Replace(lintIf, "if: ", "if: >\n      ", 1)},
+		{"govulncheck step with text after its expression", " && needs.preflight.outputs.gomod == 'true' }}", " && needs.preflight.outputs.gomod == 'true' }} && true"},
 		{"publish-images back on RELEASE_RUNNER", " && " + publishGuard + " }}\n", " && (" + publishGuard + " || vars.RELEASE_RUNNER == 'true') }}\n"},
 		{"publish-images dropped", "  publish-images:\n", "  publish-images-x:\n"},
 		{"timeout off its value", "    timeout-minutes: 56 ", "    timeout-minutes: 90 "},
