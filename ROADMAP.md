@@ -24,12 +24,12 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **provider-conformance** — `providertest` verifies a provider retains nothing, sweeps file-backed mappings and fails closed — [#64](../../issues/64) — done
 - **backends** — the backend seam: registry, injection, capabilities, `Allocator` as the locked-memory backend, sealing wiring — [#135](../../issues/135) — done
 - **backend-conformance** — `backendtest`, typed errors and `memscan` fail closed — [#146](../../issues/146) — done
-- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, `make release VERSION=…` for every release kind, release safety and build gates, signed releases — [#48](../../issues/48) — done
+- **build-and-release** — pinned tools and Makefile-driven CI, changelog fragments, the integration suite, one `make` target for each release kind (`make release`, `make release-candidate`, `make release-alpha`), an automatic `-alpha` for a green push to `main`, release safety and build gates, signed hand-cut releases — [#48](../../issues/48) — done
 - **backend-detection** — `Detect`, on an explicit call from `main`, selects the most secure of the registered backends by the rank each reports, the memory enclave when nothing else is usable — [#190](../../issues/190) — done
 - **enclave-interface** — the one public interface callers consume; constructors return it — [#138](../../issues/138) — done
 - **linux-secretmem** — a Linux-only software backend on `memfd_secret(2)`, ranked above the memory enclave and below every hardware backend — [#261](../../issues/261) — done
 - **open-in-secretmem** — `Sealed.OpenIn` decrypts straight into a linux-secretmem handle's pages, with no scratch enclave or import — [#263](../../issues/263) — done
-- **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — done
+- **public-release** — the first public release shipped as `v0.13.0-alpha`, cut from `main` with `make release-alpha` through its tag workflow, with the nested backend alpha tags `backends/<module>/v0.13.0-alpha` for every backend module; the published commit is the tag's commit on `main` — [release criteria](docs/SPEC.md#release-criteria) — [#548](../../issues/548) — done
 - **public-surface-stability** — exported API of every module, the sealing envelope and the conformance suites listed with versions; additive-only from the platform's version 1 freeze; guarded by an exported-API diff (armed by `SURFACE_FREEZE`), golden sealed blobs and the consumer check of every release tag — [#681](../../issues/681) — done
 - **enclave-aead-parameters** — the sealing AEAD (AES-256-GCM) and the KEK derivation (HKDF-SHA-256, -384 or -512) recorded in every sealed blob — [docs/sealing/engineering.md](docs/sealing/engineering.md#sealing-parameters) — [#688](../../issues/688) — done
 
@@ -41,6 +41,7 @@ What it owns and never does: [SPEC purpose](docs/SPEC.md#purpose) and [SPEC boun
 - **confiner-tdx** — the `Confiner` capability for a process inside an Intel TDX trust domain: the nested module `backends/inteltdx`, whose handles are the root's locked-memory enclaves, refusing with a typed error outside a trust domain with debugging off; it returns no evidence (go-xkms `confidential-vm-provider`); the module is in the tree, its hardware suite is not written; design [docs/backends/architecture.md](docs/backends/architecture.md#intel-tdx) — [#550](../../issues/550) — open: fixture acceptance on recorded trust-domain samples; hardware acceptance in a trust domain on a host of the project's own; cloud acceptance in a provider TDX guest when an account is configured
 - **docs-match-main** — the SPEC statuses, feature folders, README, API and SDK reference and operator guides describe what main does today — [#729](../../issues/729) — open
 - **maintenance** — the standing maintenance row: dependency updates (dependabot and manual bumps) and CI configuration (`ci.yml` template adoptions, workflow fixes) land from its standing row branch; no dependency or CI branch lives outside it; it never closes and gates no release — [#551](../../issues/551) — open
+- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR; the licence check and the SBOM of each Go module are built; next are signing the SBOMs, attaching them to the GitHub release and the backend modules' releases — [#712](../../issues/712) — open
 
 ## Next
 
@@ -48,7 +49,7 @@ None.
 
 ## Later
 
-- **sbom** — every release publishes a signed CycloneDX JSON SBOM for each artifact it ships, attached to the GitHub release; every PR checks the licences of all resolved dependencies against `docs/licence-allowlist`, and a licence off the list fails the PR — [#712](../../issues/712) — open
+None.
 
 ## Future
 
