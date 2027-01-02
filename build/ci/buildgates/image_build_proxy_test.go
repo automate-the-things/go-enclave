@@ -2,6 +2,7 @@ package buildgates
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -94,9 +95,13 @@ func wantRunsOn(runners map[string]string, job string) string {
 	return hostedRunner
 }
 
-// goEnvSet matches a workflow line that sets one of the module variables, as
-// an env: key or a shell assignment or export.
-var goEnvSet = regexp.MustCompile(`^\s*(?:-\s*)?(?:GOPROXY|GOPRIVATE|GONOPROXY|GONOSUMDB)\s*:|(?:^|[\s;&|(])(?:GOPROXY|GOPRIVATE|GONOPROXY|GONOSUMDB)=`)
+// moduleVariables are the module settings an image-build workflow leaves alone.
+var moduleVariables = []string{"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB"}
+
+// goEnvSet matches a workflow line that sets one of the module variables with
+// a shell assignment or export. It does not match env keys: moduleEnvViolations
+// reads those from the parsed workflow.
+var goEnvSet = regexp.MustCompile(`(?:^|[\s;&|(])(?:` + strings.Join(moduleVariables, "|") + `)=`)
 
 var imageBuildWorkflows = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
 
@@ -324,18 +329,79 @@ func TestEveryJobRunsOnItsExpectedRunner_NoPoolException(t *testing.T) {
 	}
 }
 
-// emptyGoPrivate is the line of a step's env that clears GOPRIVATE.
+// emptyGoPrivate is the line of the exported-API diff step's env that clears
+// GOPRIVATE.
 const emptyGoPrivate = "          GOPRIVATE: ''"
 
 type proxyWorkflow struct {
-	Jobs map[string]struct {
-		RunsOn any    `yaml:"runs-on"`
-		Uses   string `yaml:"uses"`
-		Steps  []struct {
-			Env map[string]any `yaml:"env"`
-			Run string         `yaml:"run"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+	Env  map[string]any      `yaml:"env"`
+	Jobs map[string]proxyJob `yaml:"jobs"`
+}
+
+type proxyJob struct {
+	RunsOn any            `yaml:"runs-on"`
+	Uses   string         `yaml:"uses"`
+	Env    map[string]any `yaml:"env"`
+	// Container is an image name, or a map that may hold an env.
+	Container any `yaml:"container"`
+	Services  map[string]struct {
+		Env map[string]any `yaml:"env"`
+	} `yaml:"services"`
+	Steps []proxyStep `yaml:"steps"`
+}
+
+type proxyStep struct {
+	Name string         `yaml:"name"`
+	Env  map[string]any `yaml:"env"`
+	Run  string         `yaml:"run"`
+}
+
+// mayClearGoPrivate reports whether the step may set GOPRIVATE to the empty
+// string: it runs the exported-API diff, which reads public modules and so
+// takes no forge settings, and builds no image.
+func (st proxyStep) mayClearGoPrivate() bool {
+	return runsMakeTarget(st.Run, publicSurfaceTarget) && !strings.Contains(st.Run, "docker-build")
+}
+
+// moduleEnvViolations lists every module variable that is a key of an env map
+// of the workflow, a job, a job's container or service, or a step. It reads
+// the parsed maps, so the YAML style of a key makes no difference.
+func moduleEnvViolations(wf proxyWorkflow) []string {
+	var bad []string
+	check := func(where string, env map[string]any, mayClearGoPrivate bool) {
+		for _, name := range moduleVariables {
+			v, ok := env[name]
+			if !ok || (mayClearGoPrivate && name == "GOPRIVATE" && v == "") {
+				continue
+			}
+			bad = append(bad, fmt.Sprintf("%s: env sets %s; the image build takes the Dockerfile's default proxy", where, name))
+		}
+	}
+	check("workflow", wf.Env, false)
+	for _, name := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		job := wf.Jobs[name]
+		check("job "+name, job.Env, false)
+		if container, ok := job.Container.(map[string]any); ok {
+			switch env := container["env"].(type) {
+			case nil:
+			case map[string]any:
+				check("job "+name+" container", env, false)
+			default:
+				bad = append(bad, fmt.Sprintf("job %s container: env is %v, not a map; the check cannot read its keys", name, env))
+			}
+		}
+		for _, service := range slices.Sorted(maps.Keys(job.Services)) {
+			check("job "+name+" service "+service, job.Services[service].Env, false)
+		}
+		for i, st := range job.Steps {
+			where := fmt.Sprintf("job %s step %d", name, i+1)
+			if st.Name != "" {
+				where += " (" + st.Name + ")"
+			}
+			check(where, st.Env, st.mayClearGoPrivate())
+		}
+	}
+	return bad
 }
 
 // imageBuildProxyViolations lists what in one workflow would take an image
@@ -353,23 +419,9 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 	if err := yaml.Unmarshal(src, &wf); err != nil {
 		return nil, err
 	}
-	// The exported-API diff builds no image and reads public modules, so its
-	// step passes no forge settings: it alone may set GOPRIVATE, to the empty
-	// string. Each such step accounts for one emptyGoPrivate line.
-	cleared := 0
-	for _, job := range wf.Jobs {
-		for _, st := range job.Steps {
-			if v, ok := st.Env["GOPRIVATE"]; ok && v == "" && runsMakeTarget(st.Run, publicSurfaceTarget) && !strings.Contains(st.Run, "docker-build") {
-				cleared++
-			}
-		}
-	}
+	bad = append(bad, moduleEnvViolations(wf)...)
 	for i, line := range strings.Split(string(src), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		if line == emptyGoPrivate && cleared > 0 {
-			cleared--
 			continue
 		}
 		if goEnvSet.MatchString(line) {
@@ -509,6 +561,54 @@ func TestToolchainBuildTargetUsesTheModuleProxy(t *testing.T) {
 	}
 }
 
+// TestModuleEnvViolations pins the levels and YAML styles the check reads env
+// keys from, what a violation names, and the one step that may clear GOPRIVATE.
+func TestModuleEnvViolations(t *testing.T) {
+	const jobHead = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
+	for _, tc := range []struct {
+		name, src string
+		want      []string // each "<where>: <variable>"
+	}{
+		{"no module variable", jobHead + "    container: golang\n    env: { GOFLAGS: -mod=mod }\n    steps:\n      - run: \"true\"\n", nil},
+		{"workflow", "env: { GOPROXY: direct }\n" + jobHead, []string{"workflow: GOPROXY"}},
+		{"job", jobHead + "    env:\n      GONOSUMDB: example.com\n", []string{"job a: GONOSUMDB"}},
+		{"container", jobHead + "    container:\n      image: golang\n      env: { 'GONOPROXY': none }\n", []string{"job a container: GONOPROXY"}},
+		{"service", jobHead + "    services:\n      db:\n        image: x\n        env:\n          GOPROXY: direct\n", []string{"job a service db: GOPROXY"}},
+		{"unnamed step, inline", jobHead + "    steps:\n      - env: { GOPROXY: direct, GOPRIVATE: '' }\n        run: \"true\"\n", []string{"job a step 1: GOPROXY", "job a step 1: GOPRIVATE"}},
+		{"named step, quoted key", jobHead + "    steps:\n      - run: \"true\"\n      - name: x\n        env:\n          \"GOPROXY\": direct\n", []string{"job a step 2 (x): GOPROXY"}},
+		{"env shared through an alias", jobHead + "    steps:\n      - env: &e { GOPROXY: direct }\n      - env: *e\n", []string{"job a step 1: GOPROXY", "job a step 2: GOPROXY"}},
+		{"API diff step clears GOPRIVATE", jobHead + "    steps:\n      - env: { \"GOPRIVATE\": \"\" }\n        run: make check-public-surface\n", nil},
+		{"API diff step sets GOPRIVATE", jobHead + "    steps:\n      - env: { GOPRIVATE: example.com }\n        run: make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step clears GOPROXY", jobHead + "    steps:\n      - env: { GOPROXY: '' }\n        run: make check-public-surface\n", []string{"job a step 1: GOPROXY"}},
+		{"API diff step that builds the image", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          make docker-build\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"job of the API diff step clears GOPRIVATE", jobHead + "    env: { GOPRIVATE: '' }\n    steps:\n      - run: make check-public-surface\n", []string{"job a: GOPRIVATE"}},
+		{"only the API diff step is exempt", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: make check-public-surface\n      - name: x\n        env:\n" + emptyGoPrivate + "\n        run: \"true\"\n", []string{"job a step 2 (x): GOPRIVATE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wf proxyWorkflow
+			if err := yaml.Unmarshal([]byte(tc.src), &wf); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			var want []string
+			for _, w := range tc.want {
+				where, name, _ := strings.Cut(w, ": ")
+				want = append(want, where+": env sets "+name+"; the image build takes the Dockerfile's default proxy")
+			}
+			if got := moduleEnvViolations(wf); !slices.Equal(got, want) {
+				t.Errorf("violations %q, want %q", got, want)
+			}
+		})
+	}
+
+	var wf proxyWorkflow
+	if err := yaml.Unmarshal([]byte(jobHead+"    container:\n      image: golang\n      env: ${{ fromJSON(vars.X) }}\n"), &wf); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := moduleEnvViolations(wf); len(got) != 1 || !strings.Contains(got[0], "not a map") {
+		t.Errorf("container env from an expression: violations %q, want one that says it is not a map", got)
+	}
+}
+
 // TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse pins the check
 // against edits of the real workflows.
 func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
@@ -528,6 +628,11 @@ func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
 			{"GOPRIVATE set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: example.com/*\n        run: \"true\"\n      - name: "},
 			{"GOPRIVATE cleared in another step", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: ''\n        run: \"true\"\n      - name: "},
 			{"GOPRIVATE set in the API diff's step", emptyGoPrivate + "\n", "          GOPRIVATE: example.com/*\n"},
+			{"GOPROXY set in an inline env map", "      - name: ", "      - name: x\n        env: { GOPROXY: direct }\n        run: \"true\"\n      - name: "},
+			{"GOPROXY set as a quoted env key", "      - name: ", "      - name: x\n        env:\n          \"GOPROXY\": direct\n        run: \"true\"\n      - name: "},
+			{"GOPROXY set in a job's env", "\njobs:\n", "\njobs:\n  x:\n    runs-on: ubuntu-latest\n    env:\n      GOPROXY: direct\n    steps: []\n"},
+			// The diff step's inline clear must not excuse the other step's block one.
+			{"GOPRIVATE cleared inline in an API diff step and in another step", "\njobs:\n", "\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - env: { GOPRIVATE: '' }\n        run: make check-public-surface\n      - env:\n" + emptyGoPrivate + "\n        run: \"true\"\n"},
 			{"GONOPROXY set in the shell", "      - name: ", "      - name: x\n        run: GONOPROXY=none go mod download\n      - name: "},
 			{"GONOSUMDB exported", "      - name: ", "      - name: x\n        run: export GONOSUMDB=example.com/*\n      - name: "},
 			{"url insteadOf rewrite", "      - name: ", "      - name: x\n        run: git config --global url.https://example.com/.insteadOf https://github.com/\n      - name: "},

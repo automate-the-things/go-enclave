@@ -1,6 +1,6 @@
 # Public surface stability — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## The freeze setting
@@ -34,7 +34,7 @@ means that the APIs were compared.
 | Guard | Where | What makes it fail |
 |---|---|---|
 | Exported-API diff | `build/ci/buildgates` (`TestPublicSurfaceAPIDiff`), run by `make check-public-surface` | Always: a release that cannot be listed, fetched or loaded, an empty release list for a module not marked as unpublished, or a working tree that cannot be loaded. Only when frozen: an incompatible change against the previous release of the root module or of a module in the `Makefile`'s `BACKEND_MODULES`. The previous release is the highest published version, or, on a root release tag, the one before the tag |
-| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, or a release directory there that lacks a vector file, has one with no vectors, gives two vectors one name or holds fewer than four vectors, counted for each release on its own, frozen or not. `scripts/release.sh` also refuses to prepare a release while the one before it, if it was tagged, has no blobs there |
+| Golden sealed blobs | The root package (`TestGoldenBlobs_Open`), run by `make test-enclave` | A blob in `testdata/golden-blobs/` that the current code does not open to its plaintext, or a release directory there that lacks a vector file, has one with no vectors, gives two vectors one name or holds fewer than four vectors, counted for each release on its own, or no release directory there at all, frozen or not. `scripts/release.sh` also refuses to prepare a release while the one before it, if it was tagged, has no blobs there |
 | Consumer check | `make consumer-check`, run by the release workflow on each root tag `vX.Y.Z` once its Verify job passes (job `consumer`) and, with `MODULE=backends/<m>`, on each backend module tag `backends/<m>/vX.Y.Z` (job `module-consumer`) | For the root: the throwaway consumer program does not build or run at the tag. For a backend module: any of its packages does not build, or it does not select the root release it requires |
 | Deprecation check | `build/ci/buildgates` (`TestDeprecation_EveryDeprecatedIdentifierHasAChangelogEntry`), run by `make check-buildgates` | An exported identifier of a published package that is marked `Deprecated:` and that no entry under `### Deprecated` in `changelog.d/` or `CHANGELOG.md` names, frozen or not |
 

@@ -167,7 +167,7 @@ func TestKeyProtector_CloseInterruptsStuckCall(t *testing.T) {
 		_, err := p.Protect(context.Background(), make([]byte, 32))
 		errc <- err
 	}()
-	<-s.got
+	receive(t, s.got, "Protect's command to reach the TPM")
 	if err := within(t, 5*time.Second, "Close with a call stuck in the TPM", p.Close); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestKeyProtector_CloseRefusesQueuedCall(t *testing.T) {
 		_, err := p.Protect(context.Background(), make([]byte, 32))
 		stuck <- err
 	}()
-	<-s.got
+	receive(t, s.got, "the first Protect's command to reach the TPM")
 	queued := make(chan error, 1)
 	go func() {
 		_, err := p.Protect(context.Background(), make([]byte, 32))

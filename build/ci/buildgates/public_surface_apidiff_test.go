@@ -27,9 +27,10 @@ import (
 
 // The exported-API diff gate: for the root module and every backend module,
 // the exported API of the working tree is compared with the module's previous
-// release and each change is classified compatible or incompatible. Before
-// the version 1 release-candidate freeze (SURFACE_FREEZE unset or 0) an
-// incompatible change is reported; from it (SURFACE_FREEZE=1) it fails. A
+// release and each change is classified compatible or incompatible. An
+// incompatible change is reported while SURFACE_FREEZE is unset or 0, as in
+// every release candidate; it fails once SURFACE_FREEZE is 1, from the release
+// that the platform's production release of version 1 ships. A
 // release that cannot be listed, fetched or loaded fails in both states, so
 // the gate never passes without a comparison. It needs the module proxy:
 // `make check-public-surface` runs it, and `make lint-gates` does not.
