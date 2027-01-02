@@ -323,6 +323,51 @@ func TestScriptsApprovedBreaks_NotesNameTheBreakTheReasonAndTheReplacement(t *te
 	})
 }
 
+// An entry of a release that was never cut would ship in a later one without
+// its notes, so both modes refuse it, by SemVer precedence.
+func TestScriptsApprovedBreaks_RefusesAnEntryOfAnEarlierRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, entry string
+		stale                bool
+	}{
+		{"an older prerelease", "v0.15.0", "v0.14.0-alpha", true},
+		{"an older prerelease of the plain release", "v0.14.0", "v0.14.0-alpha", true},
+		{"an older prerelease of the same version", "v0.14.0-rc.1", "v0.14.0-alpha", true},
+		{"an older candidate, by number", "v0.14.0-rc.10", "v0.14.0-rc.9", true},
+		{"an older plain release, by number", "v0.10.0-alpha", "v0.9.0", true},
+		{"the version being cut", "v0.14.0-rc.1", "v0.14.0-rc.1", false},
+		{"a later candidate, by number", "v0.14.0-rc.9", "v0.14.0-rc.10", false},
+		{"the plain release of a prerelease", "v0.14.0-alpha", "v0.14.0", false},
+		{"a later version, by number", "v0.9.0", "v0.10.0-alpha", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			later := breakOf(testSurface, "Later: removed", "v1.0.0")
+			list := breaksList(t, []approvedBreak{later, breakOf(testSurface, "A: removed", tc.entry)}, nil)
+			dir := breaksTree(t, list)
+			if tc.stale {
+				for _, args := range [][]string{{"--check", tc.version}, {tc.version}} {
+					out, ok := runScript(t, dir, nil, "approved-breaks.sh", args...)
+					name := `breaks[1] ("` + testSurface + `", "A: removed"): release ` + tc.entry + "\n"
+					if ok || !strings.Contains(out, name) || !strings.Contains(out, "to "+tc.version) || strings.Contains(out, "Later") {
+						t.Errorf("%v: ok=%v, want a refusal that names only that entry, its release and %s:\n%s", args, ok, tc.version, out)
+					}
+				}
+				if gotList, gotLog := breaksState(t, dir); gotList != list || gotLog != breaksChangelog {
+					t.Errorf("a refused run changed a file:\n%s\n%s", gotList, gotLog)
+				}
+				return
+			}
+			// The release moves an entry of its own version; the check then
+			// passes with it in released, and with a later entry in breaks.
+			for _, args := range [][]string{{tc.version}, {"--check", tc.version}} {
+				if out, ok := runScript(t, dir, nil, "approved-breaks.sh", args...); !ok {
+					t.Errorf("%v: refused:\n%s", args, out)
+				}
+			}
+		})
+	}
+}
+
 func TestScriptsApprovedBreaks_TagRefusedWithAnEntryNotMoved(t *testing.T) {
 	const tag, version = "v1.4.0-alpha", "1.4.0-alpha\n"
 	held := breakOf(testSurface, "A: removed", tag)

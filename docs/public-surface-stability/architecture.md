@@ -83,8 +83,8 @@ commit that prepares a release moves the entries of exactly that release from
 `CHANGELOG.md` with the change, the reason and what to use instead. A release
 with no entry changes neither file. The notes of a plain release also name the
 breaks of its prereleases, because its section folds theirs. A release is not
-tagged while `breaks` still holds an entry for it, so no approved break ships
-without its notes.
+tagged while `breaks` still holds an entry for it or for an earlier release,
+one that was never cut, so no approved break ships without its notes.
 
 ## Why one setting
 

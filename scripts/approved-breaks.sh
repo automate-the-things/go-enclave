@@ -1,5 +1,5 @@
 #!/bin/sh
-# approved-breaks.sh [--check] <vX.Y.Z[-pre]>: move the release's approved breaks from `breaks` to `released` and write each into [Unreleased], or with --check refuse while `breaks` holds one; run from the repository root.
+# approved-breaks.sh [--check] <vX.Y.Z[-pre]>: move the release's approved breaks from `breaks` to `released` and write each into [Unreleased], or with --check refuse while `breaks` holds one; refuse an entry of an earlier release either way; run from the repository root.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -39,6 +39,15 @@ problems=$(jq -r -s --arg release "\\Av$number\\.$number\\.$number(-$ident(\\.$i
           end)
     end' "$list" 2>&1) || die "$list is not valid JSON: $problems"
 [ -z "$problems" ] || die "$list is not valid:$NL$problems"
+
+# The entries of a release that was cut are in `released`. One of an earlier
+# release left in `breaks` would ship in this version without its notes.
+order=$(jq -r '
+  .breaks | to_entries[]
+  | "\(.value.release) breaks[\(.key)] (\(.value.surface | tojson), \(.value.change | tojson)): release \(.value.release)"' "$list" |
+  semver_order "$version")
+stale=$(printf '%s\n' "$order" | sed -n 's/^1 [^ ]* //p')
+[ -z "$stale" ] || die "$list holds approved breaks of releases before $version that no release commit moved to released; change the release of each to $version:$NL$stale"
 
 if [ -n "$check" ]; then
   held=$(jq -r --arg version "$version" '

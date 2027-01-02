@@ -40,49 +40,17 @@ else
   tags=$(git tag -l 'v*') || die "could not list tags (git tag -l 'v*')"
   scope="every existing v* tag"
 fi
-list="VERSION v$current"
+list="v$current VERSION"
 for t in $tags; do
   matches "$t" "^v$SEMVER\$" || die "tag '$t' is not SemVer 2.0.0, so the new version cannot be ordered against it"
   list="$list$NL$t $t"
 done
 
-# Each line: "<label> <version>". Prints every entry the new version is not
-# strictly greater than.
-offenders=$(printf '%s\n' "$list" | NEW=$new awk '
-function strip(v) { sub(/^v/, "", v); sub(/\+.*/, "", v); return v }
-function isnum(s) { return s ~ /^[0-9]+$/ }
-# Every comparison goes through cmpstr: split() yields strnums, which AWK
-# compares as doubles ("1e10" vs "1e2", numerics past 2^53).
-function cmpstr(a, b) {
-  a = a ""; b = b ""
-  return a < b ? -1 : (a > b ? 1 : 0)
-}
-# cmpnum compares two decimal strings without leading zeros, of any length.
-function cmpnum(a, b) {
-  if (length(a) != length(b)) return length(a) < length(b) ? -1 : 1
-  return cmpstr(a, b)
-}
-function cmp(a, b,    pa, pb, ca, cb, na, nb, ia, ib, i, n, c) {
-  a = strip(a); b = strip(b)
-  pa = index(a, "-"); pb = index(b, "-")
-  ca = pa ? substr(a, 1, pa - 1) : a
-  cb = pb ? substr(b, 1, pb - 1) : b
-  split(ca, na, "."); split(cb, nb, ".")
-  for (i = 1; i <= 3; i++) if ((c = cmpnum(na[i], nb[i])) != 0) return c
-  if (!pa && !pb) return 0
-  if (!pa) return 1
-  if (!pb) return -1
-  n = split(substr(a, pa + 1), ia, "."); m = split(substr(b, pb + 1), ib, ".")
-  for (i = 1; i <= n && i <= m; i++) {
-    if (isnum(ia[i]) && isnum(ib[i])) { if ((c = cmpnum(ia[i], ib[i])) != 0) return c; continue }
-    if (isnum(ia[i])) return -1
-    if (isnum(ib[i])) return 1
-    if ((c = cmpstr(ia[i], ib[i])) != 0) return c
-  }
-  return n < m ? -1 : (n > m ? 1 : 0)
-}
-NF == 2 && cmp(ENVIRON["NEW"], $2) <= 0 { print $1 " (" $2 ")" }
-')
+# Each line: "<version> <label>". Prints every entry the new version is not
+# strictly greater than. The order is a step of its own, so that its failure
+# stops the script.
+order=$(printf '%s\n' "$list" | semver_order "$new")
+offenders=$(printf '%s\n' "$order" | awk '$1 <= 0 { print $3 " (" $2 ")" }')
 
 if [ -n "$offenders" ]; then
   echo "$prog: $new is not greater than:" >&2

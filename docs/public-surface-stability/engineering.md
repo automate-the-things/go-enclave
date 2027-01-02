@@ -142,8 +142,13 @@ valid. A refusal changes no file. Write the upgrade steps too: a release with
 a **BREAKING** entry needs them under `## Upgrading` in `docs/README.md`.
 
 `release-check-tag.sh` runs the same script with `--check`, and refuses a
-version while `breaks` still holds an entry for it. An entry for a prerelease
-that is never cut does not move with the plain release: change its `release`.
+version while `breaks` still holds an entry for it.
+
+Both modes refuse a version while `breaks` holds an entry for an earlier
+release, by SemVer precedence: a release that is never cut moves no entry, and
+its break would ship in the later version without its notes. The message names
+each such entry and its release. Change its `release` to the version being cut.
+An entry for a later version stays in `breaks` and passes.
 
 The tests of the script run in `make check-scripts` and need `jq`:
 
@@ -151,6 +156,7 @@ The tests of the script run in `make check-scripts` and need `jq`:
 |---|---|
 | `TestScriptsApprovedBreaks_ReleaseMovesItsEntries` | The release commit moves the entries of its version only. A release with no entry changes neither the list nor the changelog, and a refused run changes no file |
 | `TestScriptsApprovedBreaks_NotesNameTheBreakTheReasonAndTheReplacement` | The release notes hold each entry whatever characters it has, and an entry that makes no valid changelog entry is refused by name. A plain release names the breaks of its prereleases |
+| `TestScriptsApprovedBreaks_RefusesAnEntryOfAnEarlierRelease` | Both modes refuse an entry for an earlier release, a prerelease of the same version included, and name it. An entry for the version being cut moves, and one for a later version stays |
 | `TestScriptsApprovedBreaks_TagRefusedWithAnEntryNotMoved` | `release-check-tag.sh` refuses a version with an entry left in `breaks`, and a tree with no valid list |
 
 ## Golden sealed blobs

@@ -283,8 +283,9 @@ It refuses, and leaves the tree as it was:
   [Golden sealed blobs](../public-surface-stability/engineering.md#golden-sealed-blobs);
 - a dirty tree;
 - a [list of approved breaks](../public-surface-stability/engineering.md#approved-breaks)
-  that is missing or not valid, or one with an entry for the version that does
-  not make a valid changelog entry (`approved-breaks.sh`);
+  that is missing or not valid, one whose `breaks` holds an entry for an
+  earlier release, or one with an entry for the version that does not make a
+  valid changelog entry (`approved-breaks.sh`);
 - a changelog that `changelog-assemble.sh` cannot fold: for example, one with
   nothing to release (`[Unreleased]` is empty, no fragment is waiting and, for
   a plain release, no prerelease section of that version exists), one with no
@@ -315,7 +316,7 @@ to pass `release-check-tag.sh`, which refuses:
   candidate of the same version shipped the entry, also counts. A
   prerelease matches its own version only;
 - a list of approved breaks that is missing or not valid, or whose `breaks`
-  still holds an entry for the version.
+  still holds an entry for the version or for an earlier release.
 
 `release-tag.sh` runs `release-check-tag.sh` again before it tags. `release.sh`
 commits and signs on a new branch `release/<version>`, pushes that branch and nothing else (never `main`, never a tag), returns the checkout to
