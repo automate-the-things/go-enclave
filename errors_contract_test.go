@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -69,11 +69,14 @@ var contractSentinels = map[string]error{
 	"ErrSealerNotConstructed":        ErrSealerNotConstructed,
 	"ErrInvalidSealerOption":         ErrInvalidSealerOption,
 	"ErrSealSourceReadOnly":          ErrSealSourceReadOnly,
+	"ErrSourceReadOnly":              ErrSourceReadOnly,
 	"ErrKeyScheduleExposed":          ErrKeyScheduleExposed,
 	"ErrProviderMessageLimit":        ErrProviderMessageLimit,
 	"ErrProviderNotConstructed":      ErrProviderNotConstructed,
 	"ErrBackendNotRegistered":        ErrBackendNotRegistered,
 	"ErrBackendExists":               ErrBackendExists,
+	"ErrUnsupportedAlgorithm":        ErrUnsupportedAlgorithm,
+	"ErrAlgorithmUnavailable":        ErrAlgorithmUnavailable,
 	"ErrInvalidBackend":              ErrInvalidBackend,
 	"ErrCapabilityUnsupported":       ErrCapabilityUnsupported,
 	"ErrInvalidImport":               ErrInvalidImport,
@@ -216,6 +219,13 @@ func contractRows() map[string]contractRow {
 			is:        []error{ErrBackendExists}, unwrap: unwrapNone,
 			marked: func(m string) error { return &BackendExistsError{Name: m} },
 			as:     asOf[*BackendExistsError](),
+		},
+		"AlgorithmError": {
+			zero: &AlgorithmError{}, zeroIs: []error{ErrUnsupportedAlgorithm},
+			populated: func(error) error { return &AlgorithmError{Name: "contract", Unavailable: true} },
+			is:        []error{ErrAlgorithmUnavailable}, unwrap: unwrapNone,
+			marked: func(m string) error { return &AlgorithmError{Name: m} },
+			as:     asOf[*AlgorithmError](),
 		},
 		"CapabilityError": {
 			zero: &CapabilityError{}, zeroIs: []error{ErrCapabilityUnsupported},

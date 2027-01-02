@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 //go:build integration
 
@@ -227,6 +227,31 @@ func TestProviderConformance_KeyProtectorFaultsAreEachReported(t *testing.T) {
 			// Retention by copy, which only the sweep sees.
 			{name: "Unprotect keeps a heap copy of the key",
 				provider: keysWith(retainsACopyOfTheKey), sweep: true, want: []string{propResidue}},
+		})
+	})
+}
+
+// TestProviderConformance_UnprotectThatChangesOrSpendsTheBlobIsReported runs
+// the suite against providers whose Unprotect modifies the blob it is handed,
+// or cannot open the same blob twice, and requires each to be reported under
+// the blob-intact property. A Sealer hands Unprotect its stored blob with no
+// copy, so other properties fail with it: the cases are loose.
+func TestProviderConformance_UnprotectThatChangesOrSpendsTheBlobIsReported(t *testing.T) {
+	isolated(t, childOpts{}, func(t *testing.T) {
+		runScenarios(t, []scenario{
+			{name: "a successful Unprotect zeroes the blob", provider: keysWith(scrubsTheBlobOnSuccess), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a second Unprotect of the same blob fails", provider: keysWith(opensABlobOnce(secondUseFails)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a second Unprotect of the same blob recovers something else",
+				provider: keysWith(opensABlobOnce(secondUseRecoversOther)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "an accepted Unprotect into a destination of the wrong length flips the blob",
+				provider: keysWith(flipsTheBlobOnAWrongDestination(true)), loose: true,
+				want: []string{propBlobIntact}},
+			{name: "a refused Unprotect into a destination of the wrong length flips the blob",
+				provider: keysWith(flipsTheBlobOnAWrongDestination(false)), loose: true,
+				want: []string{propBlobIntact}},
 		})
 	})
 }

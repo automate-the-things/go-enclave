@@ -4,3 +4,6 @@
 Makefile @jeremyhahn
 scripts/.* @jeremyhahn
 build/.* @jeremyhahn
+# The licence check trusts the allowlist in the change, so every exception
+# needs the owner's review.
+docs/licence-allowlist @jeremyhahn

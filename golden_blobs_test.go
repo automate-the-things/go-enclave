@@ -1,0 +1,243 @@
+package enclave
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+)
+
+// goldenBlobsDir holds, per release, the blob contract v1 vectors that release
+// shipped (scripts/golden-blobs.sh, testdata/golden-blobs/RECORD.md).
+const goldenBlobsDir = "testdata/golden-blobs"
+
+// goldenVectors returns every vector under goldenBlobsDir, named
+// <release>/<vector>.
+func goldenVectors(dir string) (map[string]contractVector, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]contractVector{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		for _, name := range []string{rootKeyFile, softwareFile} {
+			data, err := os.ReadFile(filepath.Join(dir, e.Name(), name))
+			if err != nil {
+				return nil, err
+			}
+			var f contractFile
+			if err := json.Unmarshal(data, &f); err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", e.Name(), name, err)
+			}
+			if len(f.Vectors) == 0 {
+				return nil, fmt.Errorf("%s/%s holds no vectors", e.Name(), name)
+			}
+			for _, v := range f.Vectors {
+				v.DerivedKey = contractRef{}.derive(v)
+				out[e.Name()+"/"+v.Name] = v
+			}
+		}
+	}
+	return out, nil
+}
+
+// openGoldenVector opens v with the current code, through the path its mode
+// takes, and returns what refused or differed.
+func openGoldenVector(t *testing.T, v contractVector) error {
+	t.Helper()
+	ctx := t.Context()
+	switch v.EnvelopeVersion {
+	case sealedVersionV1, sealedVersionV2:
+	default:
+		return fmt.Errorf("envelope version %d is not one of blob contract v%d", v.EnvelopeVersion, blobContractVersion)
+	}
+	dek, err := newMemorySized(refKeyLen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dek.Destroy() }()
+
+	if v.KEK != nil {
+		wrapping := bytes.Clone(v.RootKey)
+		if err := deriveWrappingKey(wrapping, bytes.Clone(v.WrappingSalt)); err != nil {
+			return fmt.Errorf("deriveWrappingKey: %w", err)
+		}
+		root, err := newMemory(wrapping)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Destroy() }()
+		kek, err := newMemory(bytes.Clone(v.KEK))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = kek.Destroy() }()
+		gen := v.KEKGeneration
+		s := &sealerState{
+			mode: ModeRootKey, root: root, kek: kek, kekGen: gen,
+			kekBlobs: map[uint32][]byte{gen: bytes.Clone(v.KEKBlob)},
+			kekRefs:  map[uint32]*atomic.Int64{gen: new(atomic.Int64)},
+		}
+		if err := s.unprotectRootKey(ctx, bytes.Clone(v.Blob), dek); err != nil {
+			return fmt.Errorf("unprotectRootKey: %w", err)
+		}
+		return openGoldenSealed(v, dek)
+	}
+
+	p := softwareProviderFor(t, v)
+	raw := make([]byte, refKeyLen)
+	defer clear(raw)
+	if err := p.Unprotect(ctx, bytes.Clone(v.Blob), raw); err != nil {
+		return fmt.Errorf("Unprotect: %w", err)
+	}
+	if err := dek.WithBytes(func(b []byte) error { copy(b, raw); return nil }); err != nil {
+		return err
+	}
+	if err := openGoldenSealed(v, dek); err != nil {
+		return err
+	}
+
+	// The whole envelope, through a Sealer's Open.
+	sealer, err := NewSealer(WithKeyProtector(p))
+	if err != nil {
+		return fmt.Errorf("NewSealer: %w", err)
+	}
+	defer func() { _ = sealer.Destroy() }()
+	e, err := envelopeOf(sealer)
+	if err != nil {
+		return fmt.Errorf("envelopeOf: %w", err)
+	}
+	sv := &sealedValue{sealedState: &sealedState{
+		sealer: e, sealed: bytes.Clone(v.Sealed), blob: bytes.Clone(v.Blob),
+		size: len(v.Plaintext), version: v.EnvelopeVersion, sealedAtGen: sweepGeneration(),
+	}}
+	opened, err := sv.Open(ctx)
+	if err != nil {
+		return fmt.Errorf("Open: %w", err)
+	}
+	defer func() { _ = opened.Destroy() }()
+	if !holds(opened, v.Plaintext) {
+		return errors.New("Open did not return the plaintext")
+	}
+	return nil
+}
+
+// openGoldenSealed opens the sealed value under dek and compares it.
+func openGoldenSealed(v contractVector, dek *lockedRegion) error {
+	aad, err := sealedAAD(v.EnvelopeVersion, v.Blob)
+	if err != nil {
+		return fmt.Errorf("sealedAAD: %w", err)
+	}
+	out := make([]byte, len(v.Plaintext))
+	defer clear(out)
+	if err := openWithKeyInto(dek, bytes.Clone(v.Sealed), aad, out); err != nil {
+		return fmt.Errorf("openWithKeyInto: %w", err)
+	}
+	if !bytes.Equal(out, v.Plaintext) {
+		return errors.New("opened to another plaintext")
+	}
+	return nil
+}
+
+// goldenVectorsPerRelease is how many vectors each release holds at least:
+// root-key and software-provider envelopes, each at envelope versions 1 and 2.
+const goldenVectorsPerRelease = 4
+
+// TestGoldenBlobs_Open is the golden sealed-blob guard: the current code opens
+// every sealed value an earlier release produced to its plaintext. A blob it
+// cannot open fails the test whatever SURFACE_FREEZE says: the freeze setting
+// governs only the exported-API diff gate.
+func TestGoldenBlobs_Open(t *testing.T) {
+	entries, err := os.ReadDir(goldenBlobsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := 0
+	for _, e := range entries {
+		if e.IsDir() {
+			releases++
+		}
+	}
+	if releases == 0 {
+		t.Fatalf("%s holds no release", goldenBlobsDir)
+	}
+	vectors, err := goldenVectors(goldenBlobsDir)
+	if err != nil {
+		t.Fatalf("loading the golden blobs: %v", err)
+	}
+	if len(vectors) < releases*goldenVectorsPerRelease {
+		t.Fatalf("%d vectors across %d release(s); want at least %d per release", len(vectors), releases, goldenVectorsPerRelease)
+	}
+	opened := 0
+	for name, v := range vectors {
+		t.Run(name, func(t *testing.T) {
+			if err := openGoldenVector(t, v); err != nil {
+				t.Fatalf("the current code does not open %s: %v", name, err)
+			}
+			opened++
+		})
+	}
+	if opened != len(vectors) {
+		t.Errorf("opened %d of %d golden blobs", opened, len(vectors))
+	}
+	t.Logf("opened %d of %d golden blobs across %d release(s)", opened, len(vectors), releases)
+}
+
+// TestGoldenBlobs_TamperedBlob shows the guard catches a blob the current code
+// cannot open.
+func TestGoldenBlobs_TamperedBlob(t *testing.T) {
+	vectors, err := goldenVectors(goldenBlobsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range vectors {
+		t.Run(name, func(t *testing.T) {
+			v.Sealed = bytes.Clone(v.Sealed)
+			v.Sealed[len(v.Sealed)-1] ^= 1
+			if err := openGoldenVector(t, v); err == nil {
+				t.Fatal("a tampered sealed value opened")
+			}
+		})
+	}
+	for name, v := range vectors {
+		v.EnvelopeVersion = 9
+		if err := openGoldenVector(t, v); err == nil {
+			t.Errorf("%s: an envelope version outside the contract opened", name)
+		}
+		break
+	}
+}
+
+func TestGoldenBlobs_Missing(t *testing.T) {
+	if _, err := goldenVectors(filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Error("an absent directory loaded")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "v0.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := goldenVectors(dir); err == nil {
+		t.Error("a release directory with no vectors loaded")
+	}
+	for _, f := range []string{rootKeyFile, softwareFile} {
+		if err := os.WriteFile(filepath.Join(dir, "v0.0.0", f), []byte(`{"vectors":[]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := goldenVectors(dir); err == nil {
+		t.Error("an empty vector file loaded")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "v0.0.0", rootKeyFile), []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := goldenVectors(dir); err == nil {
+		t.Error("a malformed vector file loaded")
+	}
+}

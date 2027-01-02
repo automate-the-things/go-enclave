@@ -1,6 +1,6 @@
 # Backend detection — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-14
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `detection.go`, and the
@@ -35,7 +35,7 @@ type ProbeError struct {
 
 | Symbol | Contract |
 |---|---|
-| `Prober.Rank` | How secure the backend is; higher is more secure, and locked memory is 0. Fixed for the backend's life, never blocks, never panics. |
+| `Prober.Rank` | How secure the backend is; higher is more secure, and locked memory is 0. Fixed for the backend's life; never blocks. |
 | `Prober.Probe` | Nil when this host can run the backend, else the backend's own typed error. It is safe to call repeatedly and concurrently, and its verdict is stable. It changes no lasting state and never panics. A nil `ctx` never ends. |
 | `Detect` | Returns the usable `Prober` with the highest rank, or `DefaultBackend()` when none ranks above 0. The results hold one entry per registered backend, the default included, in byte order of name. It never fails, runs only when called and is safe for concurrent use. |
 | `ProbeResult` | `Backend` is the registered name. `Rank` is the reported rank, or 0 for a backend that is no `Prober`. `Err` is nil when usable, else why the backend was passed over. |
@@ -72,8 +72,9 @@ type ProbeError struct {
 | `*ProbeError` | Its `Probe` failed: the host lacks the device, firmware or permission. | `ErrBackendUnavailable`; it unwraps to `Cause`, so `errors.Is` also reaches the backend's own error. |
 | `*CapabilityError` | It is no `Prober`, so it has no rank to compare. Select it by name with `Lookup`, or make it a `Prober`. | `ErrCapabilityUnsupported`; `Capability` is `CapabilityProbe`. |
 
-Texts are the sentinel's, then the quoted backend name, then the cause's text
-when there is one. Match with `errors.Is` and `errors.As`, never the text.
+A `ProbeError`'s text is the sentinel's, then the quoted backend name, then the
+cause's text when there is one. A `CapabilityError`'s text is the sentinel's,
+then the quoted backend name and the quoted capability. Match with `errors.Is` and `errors.As`, never the text.
 
 ## Cost
 
@@ -89,13 +90,15 @@ returned to the caller, not stored.
 
 ## Test strategy
 
-`detection_test.go` covers selection with only the default registered, the
+`detection_test.go` covers selection of the
 higher of two usable backends, passing over an unusable higher-ranked backend
 (with its `ProbeError`, cause and sentinel), and falling back when the only
-others are unusable or rank below 0. It also covers a tie with locked memory
+others are unusable or rank below 0, or a usable backend ranks 0 or below. It
+also covers a tie with locked memory
 under a name that sorts first, a tie between two names (repeated), a backend
 that is no `Prober`, name order of the results, probing only on the call with
-the caller's `ctx` (and a nil one), concurrent `Register` and `Detect` under
+the caller's `ctx` (and a nil one), a canceled `ctx` reaching the probe, a
+failed high-ranked probe listed with its rank, concurrent `Register` and `Detect` under
 `-race`, `ProbeError`'s text and `Unwrap`, and the default, an `Allocator` and
 a nil allocator as rank-0 `Prober`s. `make test-backend-detection` runs them
 with the rest of the root package.
@@ -117,5 +120,7 @@ under concurrent calls, without panicking
 `Detect`'s results are the record of the choice: log each `ProbeResult` with
 the selected `Backend().Name()` at startup, next to `BackendNames()` and
 `HardenProcess`'s report. Each passed-over backend carries its reason in
-`Err`, and the selection is the one with no error and the highest rank. Every
+`Err`, and the selection is the one with no error and the highest rank
+above 0. A tie goes to locked memory, then to the name first in byte order;
+when no usable backend ranks above 0, the selection is locked memory. Every
 handle's `Backend().Name()` then says where its material is held.

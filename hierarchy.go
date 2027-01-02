@@ -1,17 +1,16 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
 import (
 	"context"
 	"crypto/hkdf"
-	"crypto/sha256"
 	"errors"
 	"hash"
 	"sync/atomic"
@@ -43,10 +42,19 @@ var hkdfKey = hkdf.Key[hash.Hash]
 
 // deriveWrappingKey replaces root in place with HKDF-SHA256 of the provider's root under a per-sealer salt.
 func deriveWrappingKey(root, salt []byte) error {
-	var err error
+	return deriveWrappingKeyWith(KEKDerivationHKDFSHA256, root, salt)
+}
+
+// deriveWrappingKeyWith replaces root in place with the KEK-wrapping key
+// HKDF derives from it under kdf's hash, salt and wrappingKeyInfo.
+func deriveWrappingKeyWith(kdf KEKDerivation, root, salt []byte) error {
+	h, err := kdf.hash()
+	if err != nil {
+		return err
+	}
 	secretDo(func() {
 		var k []byte
-		if k, err = hkdfKey(sha256.New, root, salt, wrappingKeyInfo, len(root)); err == nil {
+		if k, err = hkdfKey(h, root, salt, wrappingKeyInfo, len(root)); err == nil {
 			copy(root, k)
 			Wipe(k)
 		}
@@ -466,7 +474,7 @@ func (s *sealerState) unsealRoot(ctx context.Context) (*lockedRegion, error) {
 		uerr := s.ru.UnsealRoot(ctx, b)
 		if uerr == nil {
 			unsealed = true
-			return deriveWrappingKey(b, salt)
+			return deriveWrappingKeyWith(s.params.KEKDerivation, b, salt)
 		}
 		if cerr := contextFailure[SealError](ctx, uerr); cerr != nil {
 			return cerr

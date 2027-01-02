@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -1468,7 +1468,7 @@ func TestSealer_ZeroValueFailsWithoutPanicking(t *testing.T) {
 	if !bytes.Equal(data, make([]byte, len(data))) {
 		t.Error("zero-value Seal did not wipe the caller's material")
 	}
-	if _, err := s.open(ctx, sealedVersionCurrent, []byte("blob"), []byte("sealed"), 4, newMemorySized, true); !errors.Is(err, ErrSealerNotConstructed) {
+	if _, err := s.open(ctx, sealedVersionCurrent, SealingParameters{}, []byte("blob"), []byte("sealed"), 4, newMemorySized, true); !errors.Is(err, ErrSealerNotConstructed) {
 		t.Errorf("zero-value open = %v, want ErrSealerNotConstructed", err)
 	}
 	if err := s.Destroy(); err != nil {

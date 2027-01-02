@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -46,11 +46,14 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 
 // NewMemory moves data into a new memory enclave: locked, guarded, read-only
 // pages the package maps itself. The caller's slice is wiped on every return
-// path, including failure.
+// path, including failure, except when it is read-only.
 //
-// It returns [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
-// when the kernel refuses the pages (also matching [ErrReleasedWithoutWipe] if
-// the rollback had to unmap unwiped); a failure touches no other enclave. A
+// It returns [ErrSourceReadOnly] for data this process cannot write, such as
+// a frozen enclave's view inside its WithBytes, leaving data as it was (use
+// [NewMemoryCopy]), [ErrEmptyEnclave] for empty data and [ErrLockedMemoryUnavailable]
+// when the kernel refuses the pages (never [ErrReleasedWithoutWipe]: the
+// rollback wipes the still-writable region first); a failure touches no other
+// enclave. A
 // concurrent [WipeAll] can make a successful return an already-destroyed
 // enclave, so callers constructing during shutdown must check IsAlive.
 //
@@ -65,7 +68,8 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 //     [WipeAll] wait for it. fn must not retain the view or call any method on
 //     the same enclave (deadlock); it may use other enclaves. A write through
 //     the view fills a sized enclave before Freeze and faults after. A nil fn
-//     is [ErrNilFunc] on an enclave that exists, and calls nothing.
+//     is [ErrNilFunc] on a live enclave and [ErrEnclaveDestroyed] once
+//     destroyed, and calls nothing.
 //   - EqualTo's timing reveals whether the lengths differ but not the
 //     contents.
 //   - Freeze returns [ErrEnclaveDestroyed] for a destroyed enclave, and
@@ -96,6 +100,10 @@ func NewMemory(data []byte) (ByteAccess, error) {
 
 // newMemory is [NewMemory] as a *lockedRegion, for this package's own callers.
 func newMemory(data []byte) (*lockedRegion, error) {
+	// First: every path below wipes data, and wiping a frozen view faults.
+	if readOnly(data) {
+		return nil, ErrSourceReadOnly
+	}
 	defer Wipe(data)
 	if len(data) == 0 {
 		return nil, ErrEmptyEnclave
@@ -173,6 +181,12 @@ func (m *mapping) loadFrozen(src []byte) (*mapping, error) {
 	// A refused freeze leaves the region writable, so release can still wipe
 	// it. A refused release hands the mapping out for the orphan ledger.
 	if ferr := m.freeze(); ferr != nil {
+		// No caller will ever hold this mapping, so a refused munlock goes
+		// on to the munmap, as for a mapping abandon gives up. Release's
+		// step 1 wipes the material before step 2 reads the flag; the flag
+		// stays set on the orphan for the sweep's retries, and forget clears
+		// it once the pages are gone.
+		m.abandoned = true
 		if rerr := m.release(); rerr != nil {
 			var held *pagesHeldError
 			if errors.As(rerr, &held) {
@@ -212,15 +226,14 @@ func (e *lockedRegion) WithBytes(fn func([]byte) error) error {
 	if e.unset() {
 		return ErrEnclaveDestroyed
 	}
-	if fn == nil {
-		return ErrNilFunc
-	}
-
 	e.rlock()
 	defer e.runlock()
 
 	if !e.holdsMaterial() {
 		return ErrEnclaveDestroyed
+	}
+	if fn == nil {
+		return ErrNilFunc
 	}
 
 	return fn(e.m.data)
@@ -310,7 +323,8 @@ func pagesHeld(err error) bool {
 	return errors.As(err, &held)
 }
 
-// lockedPagesHeld reports whether err left pages that are still mlock'd.
+// lockedPagesHeld reports whether err left pages that are still locked, by
+// mlock or, for secretmem, by the kernel.
 func lockedPagesHeld(err error) bool {
 	var held *pagesHeldError
 	return errors.As(err, &held) && held.locked

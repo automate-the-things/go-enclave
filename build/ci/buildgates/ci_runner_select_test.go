@@ -15,9 +15,9 @@ import (
 const (
 	runnerSelectStep = "Balanced runner pool (ruling 1137)"
 	runnerSelectOld  = "Hosted or overflow runner (ruling 1024)"
-	// ciHistoryLine is the start of the v1.81.1 history entry, the line after
+	// ciHistoryLine is the start of the v1.86.3 history entry, the line after
 	// the header.
-	ciHistoryLine = "# v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on"
+	ciHistoryLine = "# v1.86.3: a download-artifact step that fails or times out is retried once,"
 
 	// preflightRunsOn: v1.76 runs preflight on ubuntu-latest on every event.
 	preflightRunsOn = preflightRunner
@@ -33,28 +33,29 @@ const (
 )
 
 // runnerSelectEnv is the step's env as v1.67 to v1.70 write it: v1.54's, the v1.62
-// overflow (PRIVATE, WAIT_LIMIT), the v1.63 main-only labels (ML, MLD), the
-// v1.64 pool switch (POOL), the v1.67 queue runner label (QL) and the v1.79
-// two-way overflow wait (OW).
+// public-repository flag (PRIVATE), the v1.63 main-only labels (ML, MLD), the
+// v1.64 pool switch (POOL), the v1.67 queue runner label (QL), the v1.79
+// two-way overflow wait (OW) and v1.85.2's count of this run's
+// bigdisk-docker jobs (RUN_D; the v1.62 WAIT_LIMIT branch is gone).
 var runnerSelectEnv = map[string]string{
-	"OW":         "90",
-	"SERVER":     "${{ github.server_url }}",
-	"EVENT":      "${{ github.event_name }}",
-	"HEAD_REPO":  "${{ github.event.pull_request.head.repo.full_name }}",
-	"REF":        "${{ github.ref }}",
-	"REPO":       "${{ github.repository }}",
-	"API":        "${{ github.api_url }}/repos/${{ github.repository }}/actions",
-	"RUN_ID":     "${{ github.run_id }}",
-	"JOB_TOKEN":  "${{ github.token }}",
-	"HS":         "${{ vars.CI_HOSTED_SHARE }}",
-	"C1":         "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
-	"C2":         "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
-	"PRIVATE":    "${{ github.event.repository.private }}",
-	"WAIT_LIMIT": "600",
-	"POOL":       "${{ vars.CI_RUNNER_POOL }}",
-	"ML":         "${{ vars.CI_MAIN_RUNNER_LABEL }}",
-	"MLD":        "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
-	"QL":         "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
+	"OW":        "90",
+	"SERVER":    "${{ github.server_url }}",
+	"EVENT":     "${{ github.event_name }}",
+	"HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+	"REF":       "${{ github.ref }}",
+	"REPO":      "${{ github.repository }}",
+	"API":       "${{ github.api_url }}/repos/${{ github.repository }}/actions",
+	"RUN_ID":    "${{ github.run_id }}",
+	"JOB_TOKEN": "${{ github.token }}",
+	"HS":        "${{ vars.CI_HOSTED_SHARE }}",
+	"C1":        "${{ vars.CI_SELF_HOSTED_BIGDISK }}",
+	"C2":        "${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}",
+	"PRIVATE":   "${{ github.event.repository.private }}",
+	"RUN_D":     "13",
+	"POOL":      "${{ vars.CI_RUNNER_POOL }}",
+	"ML":        "${{ vars.CI_MAIN_RUNNER_LABEL }}",
+	"MLD":       "${{ vars.CI_MAIN_RUNNER_LABEL_DOCKER }}",
+	"QL":        "${{ vars.CI_QUEUE_RUNNER_LABEL }}",
 }
 
 type runnerSelectWorkflow struct {
@@ -98,7 +99,7 @@ func runnerSelectViolations(src []byte) (script string, bad []string, err error)
 	}
 	lines := strings.SplitN(string(src), "\n", 3)
 	if len(lines) < 3 || lines[0] != ciTemplateHeader || !strings.HasPrefix(lines[1], ciHistoryLine) {
-		bad = append(bad, "ci.yml does not open with the v1.81.1 header and its history block")
+		bad = append(bad, "ci.yml does not open with the v1.86.3 header and its history block")
 	}
 	for _, k := range []string{"HOSTED_JOBS_PER_REPO", "HOSTED_QUEUE_GRACE_SECONDS"} {
 		if _, ok := wf.Env[k]; ok {
@@ -228,6 +229,18 @@ func TestRunnerSelectionIsTheBalancedPool_RefusesWhatItMustRefuse(t *testing.T) 
 // curl was called.
 func runSelect(t *testing.T, script string, env map[string]string) (outputs, log string, called bool) {
 	t.Helper()
+	outputs, log, called, err := runSelectStatus(t, script, env)
+	if err != nil {
+		t.Fatalf("step failed (%v):\n%s", err, log)
+	}
+	return outputs, log, called
+}
+
+// runSelectStatus is runSelect that returns the step's exit error instead of
+// failing the test: v1.86.1 fails the step on an invalid CI_RUNNER_POOL or,
+// under balanced, an invalid cap or share.
+func runSelectStatus(t *testing.T, script string, env map[string]string) (outputs, log string, called bool, runErr error) {
+	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0o755); err != nil {
@@ -249,7 +262,7 @@ func runSelect(t *testing.T, script string, env map[string]string) (outputs, log
 		"REPO": "o/r", "API": "https://api.github.invalid/repos/o/r/actions",
 		"RUN_ID": "100", "JOB_TOKEN": "t", "HS": "12", "C1": "4", "C2": "4",
 		// This repository sets CI_RUNNER_POOL=balanced; the main-only labels are unset.
-		"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
+		"PRIVATE": "false", "RUN_D": "13", "OW": "90", "POOL": "balanced", "ML": "", "MLD": "",
 	}
 	for k, v := range env {
 		base[k] = v
@@ -257,13 +270,10 @@ func runSelect(t *testing.T, script string, env map[string]string) (outputs, log
 	for k, v := range base {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	logb, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("step failed (%v):\n%s", err, logb)
-	}
+	logb, runErr := cmd.CombinedOutput()
 	o, _ := os.ReadFile(out)
 	_, statErr := os.Stat(marker)
-	return string(o), string(logb), statErr == nil
+	return string(o), string(logb), statErr == nil, runErr
 }
 
 func TestRunnerSelectionKeepsForksHosted(t *testing.T) {
@@ -286,18 +296,18 @@ func TestRunnerSelectionKeepsForksHosted(t *testing.T) {
 		{"fork pull_request_target", map[string]string{"EVENT": "pull_request_target", "HEAD_REPO": "fork/r"}, false, "::notice::"},
 		{"fork since deleted", map[string]string{"HEAD_REPO": ""}, false, "::notice::"},
 		{"fork with all limits unset", map[string]string{"HEAD_REPO": "fork/r", "HS": "", "C1": "", "C2": ""}, false, "::notice::"},
-		{"same repository, CI_SELF_HOSTED_BIGDISK unset", map[string]string{"C1": ""}, false, "CI_SELF_HOSTED_BIGDISK=''"},
-		{"same repository, CI_SELF_HOSTED_BIGDISK_DOCKER 0", map[string]string{"C2": "0"}, false, "CI_SELF_HOSTED_BIGDISK_DOCKER='0'"},
+		// v1.86.1: CI_RUNNER_POOL=hosted runs every job hosted with no call,
+		// and reads neither the caps nor the share.
+		{"CI_RUNNER_POOL hosted", map[string]string{"POOL": "hosted"}, false, "CI_RUNNER_POOL=hosted"},
+		{"CI_RUNNER_POOL hosted, push to main, caps unset", map[string]string{"POOL": "hosted", "EVENT": "push", "REF": "refs/heads/main", "HS": "", "C1": "", "C2": ""}, false, "CI_RUNNER_POOL=hosted"},
+		{"CI_RUNNER_POOL self-hosted, fork pull_request", map[string]string{"POOL": "self-hosted", "HEAD_REPO": "fork/r"}, false, "a fork"},
+		{"CI_RUNNER_POOL self-hosted, schedule", map[string]string{"POOL": "self-hosted", "EVENT": "schedule", "REF": "refs/heads/main"}, false, "which the self-hosted runners refuse"},
 		{"same repository, the API unreachable", nil, true, "::warning::"},
 		{"schedule, which the self-hosted runners refuse", map[string]string{"EVENT": "schedule", "REF": "refs/heads/main"}, false, "which the self-hosted runners refuse"},
 		{"workflow_dispatch, which the self-hosted runners refuse", map[string]string{"EVENT": "workflow_dispatch", "REF": "refs/heads/main"}, false, "which the self-hosted runners refuse"},
 		{"push of another branch", map[string]string{"EVENT": "push", "REF": "refs/heads/feature"}, false, "which the self-hosted runners refuse"},
 		{"off github.com", map[string]string{"SERVER": "https://forge.invalid", "HEAD_REPO": "fork/r"}, false, "no selection"},
 		{"merge_group off the queue ref", map[string]string{"EVENT": "merge_group", "HEAD_REPO": "", "REF": "refs/heads/main"}, false, "which the self-hosted runners refuse"},
-		{"CI_RUNNER_POOL unset", map[string]string{"POOL": ""}, false, "CI_RUNNER_POOL=balanced restores"},
-		{"CI_RUNNER_POOL unset, push to main", map[string]string{"POOL": "", "EVENT": "push", "REF": "refs/heads/main"}, false, "CI_RUNNER_POOL=balanced restores"},
-		{"CI_RUNNER_POOL unset, merge_group", map[string]string{"POOL": "", "EVENT": "merge_group", "HEAD_REPO": ""}, false, "CI_RUNNER_POOL=balanced restores"},
-		{"CI_RUNNER_POOL another value", map[string]string{"POOL": "Balanced"}, false, "CI_RUNNER_POOL=balanced restores"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, log, called := runSelect(t, script, tc.env)
@@ -309,6 +319,93 @@ func TestRunnerSelectionKeepsForksHosted(t *testing.T) {
 			}
 			if !strings.Contains(log, tc.wantLog) {
 				t.Errorf("log lacks %q:\n%s", tc.wantLog, log)
+			}
+		})
+	}
+}
+
+// TestRunnerSelectionRefusesInvalidValues: v1.86.1 (owner order 12-11, ruling
+// 1959). CI_RUNNER_POOL is hosted, self-hosted or balanced; any other value,
+// unset or empty included, fails the step with an ::error::, no output and no
+// call (v1.64 ran such a run hosted). Under balanced an unset, 0 or
+// non-numeric cap or share fails it too (v1.86.0 ran hosted or read HS 150).
+func TestRunnerSelectionRefusesInvalidValues(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	script, _, err := runnerSelectViolations(src)
+	if err != nil || script == "" {
+		t.Fatalf("ci.yml has no step %q (err %v)", runnerSelectStep, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		wantLog string
+	}{
+		{"CI_RUNNER_POOL unset", map[string]string{"POOL": ""}, "CI_RUNNER_POOL='' is not hosted, self-hosted or balanced"},
+		{"CI_RUNNER_POOL unset, push to main", map[string]string{"POOL": "", "EVENT": "push", "REF": "refs/heads/main"}, "CI_RUNNER_POOL='' is not hosted, self-hosted or balanced"},
+		{"CI_RUNNER_POOL unset, merge_group", map[string]string{"POOL": "", "EVENT": "merge_group", "HEAD_REPO": ""}, "CI_RUNNER_POOL='' is not hosted, self-hosted or balanced"},
+		{"CI_RUNNER_POOL unset, fork pull_request", map[string]string{"POOL": "", "HEAD_REPO": "fork/r"}, "CI_RUNNER_POOL='' is not hosted, self-hosted or balanced"},
+		{"CI_RUNNER_POOL another value", map[string]string{"POOL": "Balanced"}, "CI_RUNNER_POOL='Balanced' is not hosted, self-hosted or balanced"},
+		{"CI_RUNNER_POOL selfhosted", map[string]string{"POOL": "selfhosted"}, "CI_RUNNER_POOL='selfhosted' is not hosted, self-hosted or balanced"},
+		{"balanced, CI_SELF_HOSTED_BIGDISK unset", map[string]string{"C1": ""}, "needs CI_SELF_HOSTED_BIGDISK, a whole number above 0; it is ''"},
+		{"balanced, CI_SELF_HOSTED_BIGDISK_DOCKER 0", map[string]string{"C2": "0"}, "needs CI_SELF_HOSTED_BIGDISK_DOCKER, a whole number above 0; it is '0'"},
+		{"balanced, CI_HOSTED_SHARE unset", map[string]string{"HS": ""}, "needs CI_HOSTED_SHARE, a whole number above 0; it is ''"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, log, called, runErr := runSelectStatus(t, script, tc.env)
+			if runErr == nil {
+				t.Errorf("the step passed, want it to fail\n%s", log)
+			}
+			if out != "" {
+				t.Errorf("outputs %q, want none\n%s", out, log)
+			}
+			if called {
+				t.Errorf("curl called, want no call\n%s", log)
+			}
+			if !strings.Contains(log, "::error::") || !strings.Contains(log, tc.wantLog) {
+				t.Errorf("log lacks an ::error:: with %q:\n%s", tc.wantLog, log)
+			}
+		})
+	}
+}
+
+// TestRunnerSelectionSelfHostedRunsEveryJobSelfHosted: v1.86.1, under
+// CI_RUNNER_POOL=self-hosted a push to main, a same-repository pull request and
+// a merge_group run take the self-hosted pool lists with no call and no cap read.
+func TestRunnerSelectionSelfHostedRunsEveryJobSelfHosted(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	script, _, err := runnerSelectViolations(src)
+	if err != nil || script == "" {
+		t.Fatalf("ci.yml has no step %q (err %v)", runnerSelectStep, err)
+	}
+	self := `runner=["self-hosted","linux","x64","bigdisk"]` + "\n" + `runner_docker=["self-hosted","linux","x64","bigdisk-docker"]` + "\n"
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{"pull_request", nil},
+		{"push to main", map[string]string{"EVENT": "push", "REF": "refs/heads/main", "HEAD_REPO": ""}},
+		{"merge_group", map[string]string{"EVENT": "merge_group", "HEAD_REPO": "", "REF": "refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef0123456789abcdef01234567"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"POOL": "self-hosted", "HS": "", "C1": "", "C2": ""}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			out, log, called := runSelect(t, script, env)
+			if out != self {
+				t.Errorf("outputs %q, want the self-hosted pool lists\n%s", out, log)
+			}
+			if called {
+				t.Errorf("curl called, want no call\n%s", log)
+			}
+			if !strings.Contains(log, "CI_RUNNER_POOL=self-hosted") {
+				t.Errorf("log lacks the self-hosted notice:\n%s", log)
 			}
 		})
 	}

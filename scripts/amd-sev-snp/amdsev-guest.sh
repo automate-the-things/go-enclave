@@ -3,8 +3,8 @@
 #
 # Usage: scripts/amd-sev-snp/amdsev-guest.sh [--dry-run] [flags] snp|sev-es|plain
 #
-# Launches one QEMU/KVM guest on the SEV host (docs/backends/amd-sev-snp.md, "Test
-# plan", items 2, 4 and 5) and exits with the status of
+# Launches one QEMU/KVM guest on the SEV host (docs/backends/engineering.md,
+# "amd-sev-snp test plan", items 2, 4 and 5) and exits with the status of
 # the test binary the guest ran. QEMU drives KVM on the real CPU; nothing the
 # backend touches is emulated. The guest boots the pinned OVMF build and a
 # direct-boot kernel, initrd and command line, all from local paths: the

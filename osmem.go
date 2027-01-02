@@ -1,16 +1,18 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
 // The sys* primitives in the osmem_*.go files each make exactly one system
 // call, with no hidden wipe, protection change or advice, so every step a
-// mapping takes, and its failure policy, is written in mapping.go.
+// mapping takes, and its failure policy, is written in mapping.go. The one
+// exception is sysDisableCoreDumps on Unix: setrlimit, then a getrlimit
+// read-back that fails unless the limit is 0/0.
 
 // protection is a page-protection state; each platform file translates it with
 // a protectionTable.

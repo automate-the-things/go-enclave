@@ -280,8 +280,26 @@ func TestScriptsDevcontainer_BuilderReapRemovesOnlyOwnOldBuilders(t *testing.T) 
 	}
 }
 
+// TestScriptsDevcontainer_BuilderReapListFailureKeepsEverything holds the
+// bounded reap to keeping every builder, warning and exiting 0, when docker
+// cannot list the builder containers: a reap never fails the job.
+func TestScriptsDevcontainer_BuilderReapListFailureKeepsEverything(t *testing.T) {
+	out, code, log := runBuilderReap(t, reapFixture(), map[string]string{"FAKE_PS_FAIL": "1"})
+	if code != 0 {
+		t.Errorf("builder-reap exited %d, want 0:\n%s", code, out)
+	}
+	if !strings.Contains(out, "listing the buildx builder containers failed") {
+		t.Errorf("output lacks the listing warning:\n%s", out)
+	}
+	for _, l := range reapRemovals(log) {
+		if strings.Contains(l, "docker rm -f") || strings.Contains(l, "buildx rm") {
+			t.Errorf("builder-reap removed a builder with no container list: %s", l)
+		}
+	}
+}
+
 // TestScriptsDevcontainer_BuilderReapRefusals holds the reap to removing
-// nothing when it cannot list the builders or is given a bound it cannot read.
+// nothing when it is given a bound it cannot read.
 func TestScriptsDevcontainer_BuilderReapRefusals(t *testing.T) {
 	tests := []struct {
 		name string
@@ -289,8 +307,9 @@ func TestScriptsDevcontainer_BuilderReapRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"docker ps fails", map[string]string{"FAKE_PS_FAIL": "1"}, nil, "listing the buildx builder containers failed"},
 		{"age with a unit", nil, []string{"1h"}, "min-age-seconds must be a number"},
+		{"zero call timeout", map[string]string{"REAP_CMD_TIMEOUT": "0"}, nil, "REAP_CMD_TIMEOUT must be a positive number"},
+		{"budget with a unit", map[string]string{"REAP_BUDGET": "5m"}, nil, "REAP_BUDGET must be a number"},
 		{"negative age", nil, []string{"-5"}, "min-age-seconds must be a number"},
 		{"two ages", nil, []string{"60", "60"}, "usage:"},
 	}

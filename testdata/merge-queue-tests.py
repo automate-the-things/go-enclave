@@ -11,7 +11,8 @@ is held by preflight (M18-M20), and automerge re-runs a held run when a hold
 label comes off (M22). automerge v13.6 also restarts a held run on its CI run's
 completion, each such run in its own concurrency group (M22c), and v13.7
 re-runs only the newest CI run on the head (M22d), with no schedule and no
-job that merges (M23).
+job that merges (M23). v13.8 counts zero open PRs without failing the step
+(M22e).
 
   python3 -I software/templates/github-actions/testdata/merge-queue-tests.py
 """
@@ -88,13 +89,20 @@ def main():
     # file matches INTEGRATION_PATTERN; the output is false on no other event.
     integ = re.search(r"\n  integration:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n", text)
     out = pre and "integration_paths: ${{ steps.diff.outputs.integration_paths }}" in pre.group(1)
-    check(integ is not None and integ.group(1).endswith("&& needs.preflight.outputs.integration_paths != 'false'") and out
-          and re.search(r"\n  INTEGRATION_PATTERN: '\.'\n", text) is not None,
-          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN defaults to every file")
+    check(integ is not None and "&& needs.preflight.outputs.integration_paths != 'false'" in integ.group(1) and out
+          and re.search(r"\n  INTEGRATION_PATTERN: '[^'\n]+'\n", text) is not None,
+          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN is a non-empty pattern (CUSTOMIZE)")
     diff = pre and re.search(r"integration_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
+    # v1.84.0, v1.86.0: one more place sets it false, on a pull request under
+    # the queue whose diff is docs-only, misses CODE_PATTERN or holds only docs
+    # and CI_COMPONENTS files, and nothing else does. CUSTOMIZE: this
+    # repository's ci.yml states MERGE_QUEUE in the condition itself.
+    v184 = ('          if [ "$MERGE_QUEUE" = true ] && { [ "$docs_only" = true ] || [ "$code_paths" = false ]'
+            ' || [ "$go_paths" = false ]; }; then\n            integration_paths=false\n          fi\n')
     check(diff is not None and diff.group(1).lstrip().startswith('if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then')
-          and diff.group(1).count("integration_paths=false") == 1,
-          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern")
+          and diff.group(1).count("integration_paths=false") == 1
+          and pre.group(1).count(v184) == 1 and pre.group(1).count("integration_paths=false") == 2,
+          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern, or (v1.84.0) on a pull request diff that is docs-only, code-less or component-only")
     check('elif [ "$3" = full ] && [ "${PULL}" = true ] && [ "${INTEGRATION_SEL}" != true ]; then' in text,
           "M24b CI Gate passes a skipped full job only on a pull request without integration paths")
 
@@ -111,11 +119,16 @@ def main():
         e = expr.replace("always()", "True").replace("cancelled()", "True")
         check(not evaluate(e, {"event_name": "push", "verdict": "run", "hold": "", "presult": "success"}), "M11 a cancelled push run keeps !cancelled()")
 
-    sel = re.search(r'if \[ "\$\{POOL:-\}" != balanced \]; then\n(.*?)\n *fi\n', text, re.S)
+    # v1.86.1 (owner order 12-11): CI_RUNNER_POOL is hosted, self-hosted or
+    # balanced; any other value fails preflight; hosted emits hosted and exits.
+    val = re.search(r'case "\$\{POOL:-\}" in\n *hosted \| self-hosted \| balanced\) ;;\n *\*\)\n(.*?);;\n *esac\n', text, re.S)
+    check(val is not None and "::error::" in val.group(1) and "exit 1" in val.group(1),
+          "M12a the selection fails on a CI_RUNNER_POOL that is not hosted, self-hosted or balanced")
+    sel = re.search(r'if \[ "\$POOL" = hosted \]; then\n(.*?)\n *fi\n', text, re.S)
     check(sel is not None and 'emit "$HOSTED" "$HOSTED"' in sel.group(1) and "exit 0" in sel.group(1),
-          "M12 the selection emits hosted and exits unless CI_RUNNER_POOL is balanced")
+          "M12 the selection emits hosted and exits when CI_RUNNER_POOL is hosted")
     check("POOL: ${{ vars.CI_RUNNER_POOL }}" in text, "M13 the selection reads vars.CI_RUNNER_POOL")
-    i_pool, i_fork = text.find('"${POOL:-}" != balanced'), text.find("v1.52", text.find('"${POOL:-}" != balanced'))
+    i_pool, i_fork = text.find('"$POOL" = hosted'), text.find("v1.52", text.find('"$POOL" = hosted'))
     check(0 < i_pool < i_fork, "M14 the hosted default comes before the v1.52 fork case")
 
     # v1.67: the tier split.
@@ -168,10 +181,12 @@ def main():
           and "github.event.workflow_run.event == 'pull_request'" in rj.group(1)
           and "format('ci-run-{0}', github.event.workflow_run.id)" in am,
           "M22c v13.6: a completed pull_request CI run reaches the restart, in a concurrency group of its own")
-    check(re.match(r"# automerge v13\.7\b", am) is not None and rj is not None
+    check(re.match(r"# automerge v13\.8\b", am) is not None and rj is not None
           and "HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}" in rj.group(1)
           and rj.group(1).index('newest=$(latest)') < rj.group(1).index("actions/runs/$id/rerun"),
           "M22d v13.7: the restart lists the head's CI runs before any re-run and reads the run's branch through env")
+    check(rj is not None and 'count=$(grep -c . <<<"$prs" || true)' in rj.group(1),
+          "M22e v13.8: counting zero open PRs does not end the step under bash -e")
     # M23 v13.7: event-only, one job, and nothing in it merges.
     on = re.search(r"\non:\n((?:  [^\n]*\n|\s*\n)*)", am)
     triggers = re.findall(r"^  ([a-z_]+):", on.group(1), re.M) if on else None

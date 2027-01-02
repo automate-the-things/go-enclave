@@ -1,0 +1,4 @@
+# go-enclave: the root package (secretmem, memlock, constanttime, harden,
+# allocator, nocopy) and every backend (amdsev, inteltdx, armtrustzone).
+^[^/]+\.go$
+^backends/

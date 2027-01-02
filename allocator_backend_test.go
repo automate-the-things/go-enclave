@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -180,6 +180,36 @@ func TestMemory_WithBytesRefusesANilFunc(t *testing.T) {
 		if m.IsAlive() || m.Size() != 0 {
 			t.Errorf("%s receiver reports a live enclave", name)
 		}
+	}
+}
+
+func TestMemory_WithBytesNilFuncOnADestroyedEnclave(t *testing.T) {
+	a, err := newBudgetAllocator(LockedSize(64))
+	if err != nil {
+		t.Fatalf("NewAllocator: %v", err)
+	}
+	makers := map[string]func() (ByteAccess, error){
+		"newMemory":      func() (ByteAccess, error) { return newMemory([]byte("destroyed then nil func")) },
+		"newMemorySized": func() (ByteAccess, error) { return newMemorySized(16) },
+		"Allocator.New":  func() (ByteAccess, error) { return a.New([]byte("destroyed then nil func")) },
+	}
+	for name, mk := range makers {
+		t.Run(name, func(t *testing.T) {
+			e, err := mk()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if err := e.Destroy(); err != nil {
+				t.Fatalf("Destroy: %v", err)
+			}
+			err = e.WithBytes(nil)
+			if !errors.Is(err, ErrEnclaveDestroyed) {
+				t.Errorf("WithBytes(nil) after Destroy = %v, want ErrEnclaveDestroyed", err)
+			}
+			if errors.Is(err, ErrNilFunc) {
+				t.Errorf("WithBytes(nil) after Destroy = %v, matches ErrNilFunc", err)
+			}
+		})
 	}
 }
 

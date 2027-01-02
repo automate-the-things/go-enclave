@@ -35,6 +35,9 @@
 !test/internal/**/*.go
 !build/docker/devcontainer/run-integration-tests.sh
 !scripts/coverage-gate.sh
+# The golden sealed blobs and their record: the integration suite's
+# TestPublicSurfaceStability_GoldenBlobsRecorded reads them from the tree.
+!testdata/golden-blobs/**
 # The root package's *_test.go files stay admitted (!*.go above): the `userns`
 # compose service runs TestMemlockRLimit_EnforcedInsideAnUnprivilegedUserNamespace
 # (memlock_userns_linux_test.go, -tags=userns) from this image, and it uses

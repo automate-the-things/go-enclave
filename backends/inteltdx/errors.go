@@ -8,9 +8,9 @@ import (
 
 // ErrTDXGuestUnavailable reports that this process could not prove it runs
 // inside an Intel TDX trust domain the host cannot debug: the guest device is
-// absent or refuses the process, its report request failed, the TD's
-// attributes allow debugging, or the platform is not Linux. Every
-// [GuestError] matches it.
+// absent or refuses the process, its report request failed, the report's
+// REPORTTYPE.TYPE is not 0x81 (TDX), the TD's attributes allow debugging, or
+// the platform is not Linux. Every [GuestError] matches it.
 var ErrTDXGuestUnavailable = errors.New("inteltdx: not an Intel TDX trust domain")
 
 // ErrDebugTD reports a TD whose TDREPORT has the TDINFO.ATTRIBUTES DEBUG bit

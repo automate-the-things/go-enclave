@@ -9,13 +9,14 @@
 //
 // [New] proves the TD from userspace before it returns a backend: the TDX
 // guest device, /dev/tdx_guest, must open and answer TDX_CMD_GET_REPORT0 with
-// a TDREPORT whose TDINFO.ATTRIBUTES has the DEBUG bit clear. A CPUID flag is
-// never taken as proof. On a host, a plain VM, an AMD guest, in a TD launched
-// with DEBUG set, or off Linux, New returns an error matching
+// a TDREPORT whose REPORTTYPE.TYPE is 0x81 (TDX) and whose TDINFO.ATTRIBUTES
+// has the DEBUG bit clear. A CPUID flag is never taken as proof. On a host, a
+// plain VM, an AMD guest, for a report that is not a TDX report, in a TD
+// launched with DEBUG set, or off Linux, New returns an error matching
 // [ErrTDXGuestUnavailable].
 //
 // Attestation and key protection are not in this module: the TDREPORT is read
-// only for its attributes, its MAC is not checked, and it is not returned.
+// only for its report type and attributes, its MAC is not checked, and it is not returned.
 //
 // Importing the package registers nothing; main calls enclave.Register with
 // the backend New returns.

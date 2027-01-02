@@ -35,6 +35,7 @@ func TestScriptsFeatures_PrintsTheFeaturesAChangeTouches(t *testing.T) {
 		"docs/alpha/a.md":              "a\n",
 		"docs/beta/deep/b.md":          "b\n",
 		"docs/gamma/c.md":              "c\n",
+		"docs/reference/x.txt":         "x\n",
 		"alpha.go":                     "package x\n",
 		"alpha_test.go":                "package x\n",
 		"alpha_linux_test.go":          "package x\n",
@@ -59,6 +60,9 @@ func TestScriptsFeatures_PrintsTheFeaturesAChangeTouches(t *testing.T) {
 		{"a doc of a feature", "docs/beta/deep/b.md", "beta\n"},
 		{"a new doc of a feature", "docs/alpha/new.md", "alpha\n"},
 		{"the docs index", "docs/README.md", ""},
+		// A docs/ directory the map does not list is not a feature.
+		{"a docs directory that is not a feature", "docs/reference/x.txt", ""},
+		{"a new docs directory that is not a feature", "docs/plans/new.md", ""},
 		{"a source file", "alpha.go", "alpha\n"},
 		{"its test", "alpha_test.go", "alpha\n"},
 		{"its platform test", "alpha_linux_test.go", "alpha\n"},
@@ -251,6 +255,7 @@ func TestScriptsLib_HelpersAreDefinedOnce(t *testing.T) {
 	templateScripts := map[string]bool{
 		"apk-index-sum.sh": true, "apk-mirror.sh": true, "ci-image-cache.sh": true,
 		"ci-image-history.sh": true, "ci-mask-lan.sh": true, "install-trivy.sh": true,
+		"ci-free-disk.sh": true, // ci-template v1.86.0
 	}
 	for _, s := range scripts {
 		body, err := os.ReadFile(s)

@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-10-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -26,8 +26,8 @@ type MemfdSecretError struct {
 | `NewSecretMemory` | Returns the backend over `a`, or `ErrNilAllocator` / `ErrAllocatorNotConstructed` for a nil or zero `a`, or `ErrMemfdSecretUnavailable` on a build without the syscall. It makes no system call. The backend is an `Importer` and a `Prober`. |
 | `Name` | `SecretMemoryBackendName`. |
 | `Rank` | 1: above locked memory, below every hardware backend. |
-| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, or a `*MemfdSecretError`. It leaves nothing behind, never panics, and is safe for concurrent use. |
-| `Import` | Wipes `material` on every return path. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping. |
+| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, a `*MemfdSecretError`, or, when the close or the unmap fails after another failure, a `*CleanupError` that holds both. It leaves nothing behind, never panics, and is safe for concurrent use. |
+| `Import` | Wipes `material` on every return path except one: a source this process cannot write, such as a frozen enclave's view inside its `WithBytes`, is refused with `ErrSourceReadOnly` and left as it was. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping, unless releasing the mapping is refused: then the pages and their charge stay held until `WipeAll` releases them. |
 | `MemfdSecretError` | A refused `memfd_secret`, `ftruncate`, `mmap`, `close` or `munmap`, with `Cause` the `*os.SyscallError` naming the call. For a fault at first touch, `Cause` is the recovered `runtime.Error`. |
 
 ## Invariants
@@ -62,7 +62,11 @@ type MemfdSecretError struct {
 | `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. `Cause` names the call and errno: `ENOSYS` disabled or too old, `EPERM` filtered, `EAGAIN` no `RLIMIT_MEMLOCK` headroom, `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
 | `*ProbeError` wrapping either | `Detect` passed the backend over. | `ErrBackendUnavailable` and the above. |
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
+| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. | `ErrLockedMemoryUnavailable`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
+| `ErrSourceReadOnly` | `Import` got material this process cannot write. Nothing is admitted and the material is left as it was. | — |
+| `ErrNilAllocator`, `ErrAllocatorNotConstructed` | `NewSecretMemory` got a nil `Allocator`, or one this package did not build. | — |
+| `*CleanupError` | An operation failed and releasing what it had mapped or opened failed too. | `ErrCleanupFailed` and each error it holds. |
 
 Texts are the sentinel's, then the cause's text. Match with `errors.Is` and
 `errors.As`, never the text.
@@ -83,18 +87,37 @@ None beyond the `Allocator` passed in. The backend keeps no state but the
 ## Test strategy
 
 `secretmem_linux_test.go` runs on any Linux kernel. It injects refusals through
-the `memfdSecret` seam: `ENOSYS`, `EPERM`, `ENOMEM` and `EMFILE` at the probe
-and at `Import`, with the budget refunded. A `memfd_create` file stands in for a
+the `memfdSecret` seam: `ENOSYS`, `EPERM`, `ENOMEM` and `EMFILE` at the probe,
+and `ENOSYS`, `EPERM` and `ENOMEM` at `Import`, with the budget refunded. A `memfd_create` file stands in for a
 secretmem one, so the success paths and the `ftruncate` and `mmap` refusals
 (by `F_SEAL_GROW` and `F_SEAL_WRITE`) run where the kernel refuses secretmem.
 It also covers the name and rank, construction without a system call, the
 probe's `ctx` check, `Detect` keeping locked memory on each refusal and ranking
 the backend between locked memory and a rank-2 backend, `Import`'s argument
 checks, a budget refusal, the handle lifecycle, `WipeAll`, and a touch fault
-caught as a typed error. One test uses the real syscall and skips, naming the
-errno, where the host refuses it. It checks that `/proc/self/mem` cannot read
-the material. `make test-linux-secretmem` runs these tests with the rest of
-the root package.
+caught as a typed error. One test uses the real syscall and checks that
+`/proc/self/mem` cannot read the material. Where the host refuses the syscall
+it fails, naming the errno and the prerequisite: `memfd_secret` enabled, not
+filtered by seccomp or an LSM, and memlock headroom
+([prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)).
+
+`secretmem_direct_linux_test.go` (`TestSecretmemDirect_*`) drives the system
+call helpers directly over the `memfdSecret` seam: `secretFile` sizing the
+file, a refused seam, and an `ftruncate` failure closing the descriptor;
+`closeSecret` on an open and on a closed descriptor; `mapSecret` over a
+`memfd_create` file, a refused seam and an unaligned length; and
+`touchSecret` on an empty range. `secretmem_held_linux_test.go` covers a
+refused `munmap`: after a failed `Import` and after `Destroy`, the pages and
+their charge stay held, `munlock` is never called on them, and the sweep or a
+second `Destroy` releases them. `secretmem_open_linux_test.go` covers
+`Sealed.OpenIn` into secretmem: it decrypts into secret pages, refuses
+tampered and forged values, honours cancellation, refuses with a typed error
+and no fallback, refuses on the budget, and opens into a real
+`memfd_secret`, failing with the prerequisite where the host refuses it. `secretmem_open_unsupported_test.go`
+checks that the stub refuses construction and that `OpenIn` into it is
+`ErrMemfdSecretUnavailable` with the budget untouched and the sealed value
+alive. `make test-linux-secretmem` runs these tests with the rest of the root
+package.
 
 `backendtest`'s `TestBackendConformance_SecretMemory` and the integration
 suite's `TestLinuxSecretmem_PassesBackendConformance` run the
@@ -103,8 +126,13 @@ backend. The residue sweep is skipped, because it reads through
 `/proc/self/mem`, which secretmem refuses. In an isolated child,
 `TestLinuxSecretmem_DetectSelectsItAboveLockedMemory` registers the backend,
 checks that `Detect` selects it, and checks that a handle reports it.
-`make integration-test-linux-secretmem` runs the integration tests. Each skips
-in the parent, naming the refusal, where the host refuses `memfd_secret`.
+`TestLinuxSecretmem_OpenInDecryptsIntoSecretmem` seals material imported into
+secretmem, opens it with `Sealed.OpenIn` into the backend, checks that the
+handle is the backend's and holds the material, and checks that an ended
+context is `ErrOpenFailed` carrying the context's error.
+`make integration-test-linux-secretmem` runs the integration tests. Each checks
+`memfd_secret` in the parent and fails, naming the refusal and the
+prerequisite, where the host refuses it.
 
 ## Observability
 

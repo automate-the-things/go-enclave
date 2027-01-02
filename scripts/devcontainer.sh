@@ -1,7 +1,7 @@
 #!/bin/sh
 # devcontainer.sh — build, run and name the devcontainer images.
 #
-# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]
+# Usage: scripts/devcontainer.sh tag | it-tag | inputs | build | build-it | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]
 #
 #   tag     print the toolchain image's content-addressed reference,
 #           go-enclave-toolchain:<12 hex> (`make toolchain-image`; lane-verify's
@@ -21,6 +21,10 @@
 #           <it-tag>). A stage whose content tag the daemon holds already
 #           is not built (the toolchain's :latest is still set), and a build
 #           that fails while another job tags the same content counts as built.
+#   build-it
+#           build the integration image alone (`make docker-build-it`), as
+#           `build` builds it. Its stage starts FROM base, so the toolchain
+#           image is neither built nor needed.
 #   run     run a command in the toolchain image with the checkout mounted,
 #           offline, as the invoking user (`make docker-run CMD='make lint'`);
 #           the command is one string, run by bash -c. Without one, the
@@ -37,12 +41,19 @@
 #           remove the builders go-enclave's CI left behind when a runner was
 #           killed: each buildx_buildkit_go-enclave-ci-*0 container, its _state
 #           volume and its buildx record, created at least min-age-seconds ago
-#           (default 11100, the longest job timeout plus five minutes, as
-#           scripts/reap-stale-ci-stacks.sh). The runner hosts are shared, and
+#           (default 11100, as scripts/reap-stale-ci-stacks.sh: at least the
+#           longest timeout of a job that reaps, plus five minutes). The
+#           runner hosts are shared, and
 #           a builder carries no label of ours, so the name prefix
 #           go-enclave-ci- (every CI_BUILDER in ci.yml) is the scope: a younger
 #           builder, or any container, volume or builder not so named (another
-#           repository's ci-* builders included), is never touched.
+#           repository's ci-* builders included), is never touched. Bounded
+#           as the stack reaper: every docker call runs under
+#           REAP_CMD_TIMEOUT seconds (default 30), no new item starts once
+#           REAP_BUDGET seconds (default 300) have passed, an object it
+#           cannot inspect in time is kept, and a listing that fails or
+#           does not answer is a warning: the reap exits 0 and the next
+#           job's reap takes what is left.
 #
 # Runs from the repository root, wherever it is called from.
 set -eu
@@ -130,7 +141,23 @@ held() {
   docker image inspect "$1" >/dev/null 2>&1
 }
 
-[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]"
+# build_it builds the integration image alone, tagged GO_ENCLAVE_IT_IMAGE when
+# set and its content tag otherwise, unless the daemon already holds that tag.
+# Its stage starts FROM base, not the toolchain image, so it needs no toolchain
+# build. compose build loads its result into the image store with any builder;
+# the check after it holds it to that. Sets it to the tag.
+build_it() {
+  if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
+  if held "$it"; then
+    echo "$it is already held"
+  elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
+    held "$it" || die "building $it failed"
+    echo "$it was built by another job meanwhile"
+  fi
+  held "$it" || die "$it was built but is not in the daemon's image store"
+}
+
+[ $# -ge 1 ] || die "usage: $0 tag | it-tag | inputs | build | build-it | run [command] | builder-create <name> | builder-rm <name> | builder-reap [min-age-seconds]"
 case $1 in
   tag)
     [ $# -eq 1 ] || die "usage: $0 tag"
@@ -170,17 +197,14 @@ case $1 in
       echo "$ref was built by another job meanwhile; tagged $repo:latest"
     fi
     held "$ref" || die "$ref was built but is not in the daemon's image store"
-    if [ -n "${GO_ENCLAVE_IT_IMAGE:-}" ]; then it=$GO_ENCLAVE_IT_IMAGE; else it=$(it_image); fi
-    # compose build loads its result into the image store with any builder;
-    # the check after it holds it to that.
-    if held "$it"; then
-      echo "$it is already held"
-    elif ! GO_ENCLAVE_IT_IMAGE=$it docker compose -f "$compose" -p "$project" build integration; then
-      held "$it" || die "building $it failed"
-      echo "$it was built by another job meanwhile"
-    fi
-    held "$it" || die "$it was built but is not in the daemon's image store"
+    build_it
     echo "built $ref ($repo:latest) and $it"
+    ;;
+  build-it)
+    [ $# -eq 1 ] || die "usage: $0 build-it"
+    docker_ok build-it
+    build_it
+    echo "built $it"
     ;;
   run)
     [ $# -le 2 ] || die "usage: $0 run [command]"
@@ -233,26 +257,55 @@ case $1 in
   builder-reap)
     [ $# -le 2 ] || die "usage: $0 builder-reap [min-age-seconds]"
     docker_ok builder-reap
-    # The age bound is scripts/reap-stale-ci-stacks.sh's: the longest job
-    # timeout in ci.yml (180 minutes) plus five, so no live job's builder is
-    # ever old enough. Only go-enclave's own builders, named
-    # $ci_builder_prefix*, are candidates; the hosts are shared.
+    # The age bound is scripts/reap-stale-ci-stacks.sh's, and at least the
+    # longest timeout-minutes of any workflow job that runs builder-create or
+    # builder-reap plus five minutes, so no live job's builder is ever old
+    # enough. Two buildgates tests fail when it is not:
+    # ci_builder_reap_test.go holds it to the stack reaper's bound, and
+    # ci_builder_reap_bound_test.go to the longest job timeout. Only
+    # go-enclave's own builders, named $ci_builder_prefix*, are candidates;
+    # the hosts are shared.
     min_age=${2:-11100}
     matches "$min_age" '^[0-9]+$' || die "min-age-seconds must be a number: $min_age"
+    cmd_timeout=${REAP_CMD_TIMEOUT:-30}
+    matches "$cmd_timeout" '^[1-9][0-9]*$' || die "REAP_CMD_TIMEOUT must be a positive number: $cmd_timeout"
+    budget=${REAP_BUDGET:-300}
+    matches "$budget" '^[0-9]+$' || die "REAP_BUDGET must be a number: $budget"
     now=$(date +%s)
     reaped=0
+    budget_spent=0
+    listed=1
     # older <RFC 3339 time>: 0 when the time is at least min_age seconds ago.
     older() {
       _t=$(date -d "$1" +%s 2>/dev/null) || return 1
       [ $((now - _t)) -ge "$min_age" ]
     }
+    # dk <args...>: docker under the per-call bound; a call that does not
+    # answer in time fails like any other failed call.
+    dk() { timeout -k 5 "$cmd_timeout" docker "$@"; }
+    # in_budget: 0 while REAP_BUDGET lasts; else a warning, once, and 1.
+    in_budget() {
+      [ $(($(date +%s) - now)) -lt "$budget" ] && return 0
+      if [ "$budget_spent" = 0 ]; then
+        echo "::warning::builder-reap: the ${budget}s budget is spent; what is left goes on the next job's reap"
+        budget_spent=1
+      fi
+      return 1
+    }
     # A docker-container builder <name> runs as buildx_buildkit_<name>0 and
     # keeps its state in the volume buildx_buildkit_<name>0_state.
-    containers=$(docker ps -a --filter "name=buildx_buildkit_$ci_builder_prefix" --format '{{.Names}}') ||
-      die "listing the buildx builder containers failed"
+    if ! containers=$(dk ps -a --filter "name=buildx_buildkit_$ci_builder_prefix" --format '{{.Names}}'); then
+      echo "::warning::builder-reap: listing the buildx builder containers failed or did not answer within ${cmd_timeout}s; every builder and state volume is kept"
+      containers=
+      listed=0
+    fi
     for c in $containers; do
       case $c in "buildx_buildkit_$ci_builder_prefix"*0) ;; *) continue ;; esac
-      created=$(docker inspect -f '{{.Created}}' "$c" 2>/dev/null) || continue
+      in_budget || break
+      if ! created=$(dk inspect -f '{{.Created}}' "$c" 2>/dev/null); then
+        echo "warn  builder container $c kept (inspect failed or did not answer within ${cmd_timeout}s)"
+        continue
+      fi
       if ! older "$created"; then
         echo "keep  builder container $c (created within ${min_age}s)"
         continue
@@ -261,25 +314,30 @@ case $1 in
       name=${name%0}
       echo "reap  builder $name"
       # The runner that made it may have left its buildx record here too.
-      if docker buildx inspect "$name" >/dev/null 2>&1; then
-        docker buildx rm "$name" >/dev/null 2>&1 || echo "warn  docker buildx rm $name failed"
+      if dk buildx inspect "$name" >/dev/null 2>&1; then
+        dk buildx rm "$name" >/dev/null 2>&1 || echo "warn  docker buildx rm $name failed"
       fi
-      if docker inspect "$c" >/dev/null 2>&1; then
-        docker rm -f "$c" >/dev/null || { echo "warn  container $c not removed"; continue; }
+      if dk inspect "$c" >/dev/null 2>&1; then
+        dk rm -f "$c" >/dev/null || { echo "warn  container $c not removed"; continue; }
       fi
-      if docker volume inspect "${c}_state" >/dev/null 2>&1; then
-        docker volume rm "${c}_state" >/dev/null || echo "warn  volume ${c}_state not removed"
+      if dk volume inspect "${c}_state" >/dev/null 2>&1; then
+        dk volume rm "${c}_state" >/dev/null || echo "warn  volume ${c}_state not removed"
       fi
       reaped=$((reaped + 1))
     done
-    # A state volume whose container is gone.
-    volumes=$(docker volume ls -q --filter "name=buildx_buildkit_$ci_builder_prefix") ||
-      die "listing the buildx builder state volumes failed"
+    # A state volume whose container is gone; none when the containers could
+    # not be listed, since its container may be live.
+    volumes=
+    if [ "$listed" = 1 ] && in_budget && ! volumes=$(dk volume ls -q --filter "name=buildx_buildkit_$ci_builder_prefix"); then
+      echo "::warning::builder-reap: listing the buildx builder state volumes failed or did not answer within ${cmd_timeout}s; every volume is kept"
+      volumes=
+    fi
     for v in $volumes; do
       case $v in "buildx_buildkit_$ci_builder_prefix"*0_state) ;; *) continue ;; esac
-      created=$(docker volume inspect -f '{{.CreatedAt}}' "$v" 2>/dev/null) || continue
+      in_budget || break
+      created=$(dk volume inspect -f '{{.CreatedAt}}' "$v" 2>/dev/null) || continue
       older "$created" || continue
-      if docker volume rm "$v" >/dev/null 2>&1; then
+      if dk volume rm "$v" >/dev/null 2>&1; then
         echo "reap  builder state volume $v"
         reaped=$((reaped + 1))
       else
@@ -289,6 +347,6 @@ case $1 in
     echo "reaped $reaped stale $ci_builder_prefix* buildx builder(s) or volume(s) older than ${min_age}s"
     ;;
   *)
-    die "unknown command '$1' (tag, it-tag, inputs, build, run, builder-create, builder-rm, builder-reap)"
+    die "unknown command '$1' (tag, it-tag, inputs, build, build-it, run, builder-create, builder-rm, builder-reap)"
     ;;
 esac

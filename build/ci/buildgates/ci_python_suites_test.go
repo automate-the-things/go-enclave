@@ -32,6 +32,19 @@ var ciPythonSuites = []string{
 	// The CI Gate name and the trigger list (v1.81.1): no labeled or
 	// unlabeled trigger, and the gate is named CI Gate.
 	"testdata/ci-trigger-gate-name-tests.py",
+	// The SPEC and ROADMAP agreement check: the lint job's step, the script's
+	// cases on fixture trees, and this repository's own SPEC and ROADMAP.
+	"testdata/spec-roadmap-check-tests.py",
+	// The code path scope (v1.84.0): CODE_PATTERN, the ci:full scopes under
+	// the merge queue, and CI Gate's code skips.
+	"testdata/ci-v184-tests.py",
+	// The image built at most once per run (v1.85.0): the toolchain and
+	// integration image handovers, ci-image-cache.sh v6, the hosted Go cache
+	// and the cache trust classes.
+	"testdata/ci-v185-tests.py",
+	// Artifact downloads (v1.86.2, v1.86.3): the ten-minute limit, the one
+	// retry, the summary line and the gated IMAGE_TAR.
+	"testdata/ci-download-timeout-tests.py",
 }
 
 // TestCIPythonSuitesShip fails when a suite lint-gates must run is not in the

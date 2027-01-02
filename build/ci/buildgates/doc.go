@@ -9,13 +9,13 @@
 // `go test all`, where there is no git index to read.
 //
 // `go test ./...` at the root does not reach this module. The make targets
-// that run it, all part of `make ci-fast`:
+// that run it, all part of `make ci-fast`, select its tests by name prefix,
+// not by file:
 //
-//   - check-releasability: TestReleasability* (releasability_test.go)
-//   - check-changelog-assembly: TestChangelogAssemble* (changelog_assemble_test.go)
-//   - check-scripts: TestScripts* (scripts_test.go)
-//   - check-buildgates: every other test (action_pins_test.go
-//     and the rest); check-action-pins is its deprecated alias
+//   - check-releasability: TestReleasability* (for example releasability_test.go)
+//   - check-changelog-assembly: TestChangelogAssemble*
+//   - check-scripts: TestScripts*, in many files
+//   - check-buildgates: every other test
 //
 // gosec's ./... never reaches this module, and trivy still scans it: these
 // dependencies run in CI jobs that hold a token.

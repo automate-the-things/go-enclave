@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package enclave
 
@@ -102,8 +102,8 @@ func (e *UnwipedReleaseError) Is(target error) bool { return target == ErrReleas
 func (e *UnwipedReleaseError) Unwrap() error { return e.Cause }
 
 // pagesHeldError marks, transparently, a failure that left the pages mapped.
-// locked says they are still mlock'd, so a failed constructor keeps its
-// Allocator charge; orphan is the mapping a failed construction gives up.
+// locked says they are still locked, by mlock or, for secretmem, by the
+// kernel, so a failed constructor keeps its Allocator charge; orphan is the mapping a failed construction gives up.
 type pagesHeldError struct {
 	err    error
 	locked bool
@@ -118,8 +118,9 @@ func (e *pagesHeldError) Unwrap() error { return e.err }
 
 // Locked-memory budget.
 var (
-	// ErrBudgetExhausted is returned by [Allocator.New] and
-	// [Allocator.NewSized] when an allocation would exceed the budget. Every
+	// ErrBudgetExhausted is returned by [Allocator.New], [Allocator.NewSized],
+	// [Allocator.Import], a budgeted [Backend]'s Import and [Sealed.OpenIn]
+	// when an allocation would exceed the budget. Every
 	// [BudgetError] matches it. It is returned before any locked memory is
 	// requested.
 	ErrBudgetExhausted = errors.New("enclave: locked-memory budget exhausted")
@@ -381,6 +382,19 @@ var (
 	// It is refused before any key is touched or anything is decrypted.
 	ErrUnknownSealedVersion = errors.New("enclave: sealed envelope version is unknown")
 
+	// ErrUnsupportedAlgorithm reports a sealing AEAD or KEK derivation
+	// identifier outside the allowed set, given to [WithAEAD] or
+	// [WithKEKDerivation] or named by an envelope's header. An envelope is
+	// refused before any key is touched. Errors carrying it are an
+	// [*AlgorithmError].
+	ErrUnsupportedAlgorithm = errors.New("enclave: sealing algorithm is not in the allowed set")
+
+	// ErrAlgorithmUnavailable reports an allowed sealing AEAD this build does
+	// not provide (ChaCha20-Poly1305 today). Sealing and opening both refuse
+	// it before any key is touched.
+	// Errors carrying it are an [*AlgorithmError].
+	ErrAlgorithmUnavailable = errors.New("enclave: sealing algorithm is not available in this build")
+
 	// ErrPlaintextEscaped reports that the AEAD wrote recovered plaintext
 	// somewhere other than the locked destination. It is unreachable while
 	// every decryption hands crypto/cipher a destination of exact capacity,
@@ -420,9 +434,9 @@ var (
 	ErrOpenabilityUnknown = errors.New("enclave: a shutdown sweep has run since this value was sealed and its provider reports no sealing-state health, so openability cannot be determined; open the value to find out")
 
 	// ErrInvalidProvider is returned by [NewSealer] when a provider option is
-	// given a nil or typed-nil provider, or when both [WithKeyProtector] and
-	// [WithRootUnsealer] are given. A nil provider is a lost configuration
-	// step, not a request for the software default.
+	// given a nil or typed-nil provider, or when more than one provider option
+	// ([WithKeyProtector] or [WithRootUnsealer]) is given. A nil provider is a
+	// lost configuration step, not a request for the software default.
 	ErrInvalidProvider = errors.New("enclave: a sealer takes exactly one non-nil provider, from WithKeyProtector or WithRootUnsealer")
 
 	// ErrSealerExhausted is the cause of the [SealError] a seal returns on a
@@ -470,6 +484,14 @@ var (
 	// is touched and data is left as it was. Seal the enclave itself with
 	// [Sealer.SealFrom] or [NewSealedFrom], which borrow it and never wipe it.
 	ErrSealSourceReadOnly = errors.New("enclave: material to seal is read-only and cannot be wiped; seal its enclave with SealFrom")
+
+	// ErrSourceReadOnly is returned by [NewMemory], [Allocator.New],
+	// [Allocator.Import] and the Import of [NewSecretMemory]'s backend for
+	// data this process cannot write, such as a view into a frozen memory
+	// enclave passed from inside its WithBytes. Each of them wipes its input,
+	// and a write to a read-only page kills the process, so the input is
+	// refused before anything is mapped and is left as it was. [NewMemoryCopy] copies its input and never wipes it.
+	ErrSourceReadOnly = errors.New("enclave: source is read-only and cannot be wiped; copy it with NewMemoryCopy")
 
 	// ErrKeyScheduleExposed is returned by [NewSealer] with
 	// [WithRequireKeyScheduleErasure] when a class of the sealer's keys would
@@ -616,9 +638,13 @@ var (
 
 	// ErrCapabilityUnsupported reports that an operation needs a capability
 	// the handle or backend it was given does not provide, such as byte access
-	// to material that never leaves its device. Nothing was attempted: a
-	// missing capability is never a panic and never a fallback to another
-	// backend. Every [CapabilityError] matches it.
+	// to material that never leaves its device. A missing capability is never
+	// a panic and never a fallback to another backend. A capability the
+	// operation can check up front is refused before anything runs. A handle
+	// a backend's [Importer.Import] returned without the capability the
+	// operation needs is refused after the import: it is destroyed, or kept
+	// for the [Sealer]'s Destroy to retry and reported as a [CleanupError],
+	// and never returned. Every [CapabilityError] matches it.
 	ErrCapabilityUnsupported = errors.New("enclave: the backend does not provide a capability this operation needs")
 
 	// ErrInvalidImport is returned by [NewImportSpec], and so by every
@@ -663,6 +689,31 @@ func (e *BackendExistsError) Error() string { return nameText(ErrBackendExists, 
 
 // Is reports every BackendExistsError as [ErrBackendExists].
 func (e *BackendExistsError) Is(target error) bool { return target == ErrBackendExists }
+
+// AlgorithmError names the sealing AEAD or KEK derivation refused. Match on
+// [ErrUnsupportedAlgorithm] or [ErrAlgorithmUnavailable].
+type AlgorithmError struct {
+	// Name is the algorithm's name, or its identifier when it has none.
+	Name string
+	// Unavailable is true for an allowed algorithm this build does not
+	// provide ([ErrAlgorithmUnavailable]), false for one outside the
+	// allowed set ([ErrUnsupportedAlgorithm]).
+	Unavailable bool
+}
+
+func (e *AlgorithmError) sentinel() error {
+	if e.Unavailable {
+		return ErrAlgorithmUnavailable
+	}
+	return ErrUnsupportedAlgorithm
+}
+
+// Error names the sentinel and the algorithm.
+func (e *AlgorithmError) Error() string { return nameText(e.sentinel(), e.Name) }
+
+// Is reports the error as [ErrAlgorithmUnavailable] or
+// [ErrUnsupportedAlgorithm], as Unavailable says.
+func (e *AlgorithmError) Is(target error) bool { return target == e.sentinel() }
 
 // CapabilityError reports which capability an operation needed and which
 // backend's handle or backend lacked it. Match on [ErrCapabilityUnsupported].

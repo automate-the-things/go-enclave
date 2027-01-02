@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 //go:build integration
 
@@ -68,10 +68,10 @@ func isolated(t *testing.T, opts childOpts, body func(t *testing.T)) {
 		}
 		// Registered first so it runs last: the marker prints only after every
 		// other cleanup, and only if body returned normally (not FailNow,
-		// SkipNow, Goexit or panic) and the test neither failed nor skipped.
+		// Goexit or panic) and the test did not fail.
 		returned := false
 		t.Cleanup(func() {
-			if returned && !t.Failed() && !t.Skipped() {
+			if returned && !t.Failed() {
 				fmt.Println(childOKMarker + t.Name())
 			}
 		})

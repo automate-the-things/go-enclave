@@ -17,7 +17,8 @@ const Name = "tdx"
 //
 // It returns [enclave.ErrAllocatorNotConstructed] for a nil a, and a
 // [*GuestError] matching [ErrTDXGuestUnavailable] on a host, a plain VM, an
-// AMD guest, in a TD launched with DEBUG set, or off Linux.
+// AMD guest, for a report that is not a TDX report, in a TD launched with
+// DEBUG set, or off Linux.
 //
 // The backend is not an [enclave.Prober]: its handles are the same locked
 // memory the default backend makes, so [enclave.Detect] has no reason to

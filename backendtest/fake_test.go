@@ -35,6 +35,15 @@ type faults struct {
 	// sweepKeepsMaterial makes Sweep report every handle dead but keep its
 	// material, so Size and every capability still work.
 	sweepKeepsMaterial bool
+	// sweepWaitsOnHeld makes Sweep destroy a handle with a borrow open
+	// whatever the context, so it waits for the borrow to end.
+	sweepWaitsOnHeld bool
+	// sweepHidesHeld makes Sweep leave a handle with a borrow open alive
+	// but report it released: Sweep returns at once with 0 held.
+	sweepHidesHeld bool
+	// sweepReportsEnded makes Sweep under an ended context return the
+	// context's error, as if its ending were a failure.
+	sweepReportsEnded bool
 	// importRefusalLive makes an Import refused with ErrInvalidImport also
 	// return a live handle holding the material.
 	importRefusalLive bool
@@ -337,7 +346,7 @@ func (f *fakeBackend) refuse(material []byte, err error) (enclave.Handle, error)
 	return f.track(&memHandle{handleCore: c}), err
 }
 
-func (f *fakeBackend) Sweep(context.Context) (int, error) {
+func (f *fakeBackend) Sweep(ctx context.Context) (int, error) {
 	f.mu.Lock()
 	handles := f.handles
 	f.handles = nil
@@ -356,14 +365,28 @@ func (f *fakeBackend) Sweep(context.Context) (int, error) {
 		}
 		return 0, nil
 	}
+	// Under a nil or ended ctx a handle with a borrow open is held: it stays
+	// for the next Sweep or Destroy. Under a live ctx Destroy waits it out.
+	noWait := ctx == nil || ctx.Err() != nil
+	held := 0
 	for _, h := range handles {
+		if isBorrowed(h) && !f.sweepWaitsOnHeld && (noWait || f.sweepHidesHeld) {
+			f.track(h)
+			if !f.sweepHidesHeld {
+				held++
+			}
+			continue
+		}
 		// A refused release is resumed by the next Destroy.
 		err := h.Destroy()
 		for errors.Is(err, enclave.ErrLockedMemoryUnavailable) {
 			err = h.Destroy()
 		}
 	}
-	return 0, nil
+	if f.sweepReportsEnded {
+		return held, ended(ctx, false)
+	}
+	return held, nil
 }
 
 func (f *fakeBackend) ConfinesProcess() bool {
@@ -620,6 +643,17 @@ type memHandle struct {
 	// once Freeze has protected its first page.
 	view   atomic.Pointer[[]byte]
 	frozen sync.Once
+	// borrows counts this handle's WithBytes calls under way, for Sweep.
+	borrows atomic.Int32
+}
+
+// borrowed reports a WithBytes call on h under way.
+func (h *memHandle) borrowed() bool { return h.borrows.Load() > 0 }
+
+// isBorrowed reports a handle with a borrow open.
+func isBorrowed(h enclave.Handle) bool {
+	b, ok := h.(interface{ borrowed() bool })
+	return ok && b.borrowed()
 }
 
 func (h *memHandle) WithBytes(fn func([]byte) error) error {
@@ -630,6 +664,8 @@ func (h *memHandle) WithBytes(fn func([]byte) error) error {
 	// the suite holds one open while it calls Destroy, so no sleep is needed.
 	n := h.backend.inFlight.Add(1)
 	defer h.backend.inFlight.Add(-1)
+	h.borrows.Add(1)
+	defer h.borrows.Add(-1)
 	if h.backend.panicConcurrent && n > 1 {
 		panic("fake: WithBytes under concurrent use")
 	}

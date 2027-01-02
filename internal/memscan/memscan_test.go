@@ -1,10 +1,10 @@
 // Copyright (c) 2025 Jeremy Hahn
 // Copyright (c) 2025 Automate The Things, LLC
 //
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 //
 // This file is part of go-enclave. Use of this source code is governed by the
-// MIT license that can be found in the LICENSE file.
+// Apache License, Version 2.0, that can be found in the LICENSE file.
 
 package memscan
 
@@ -81,6 +81,13 @@ func TestParseMapsHeader(t *testing.T) {
 			line:   "08048000-08049000 r-xp 00000000 08:01 1234 /bin/true",
 			lo:     0x08048000,
 			hi:     0x08049000,
+			wantOK: true,
+		},
+		{
+			name:   "an empty range, low bound equal to high bound",
+			line:   "7f0c00021000-7f0c00021000 rw-p 00000000 00:00 0",
+			lo:     0x7f0c00021000,
+			hi:     0x7f0c00021000,
 			wantOK: true,
 		},
 		{name: "empty", line: "", wantOK: false},

@@ -28,7 +28,7 @@
 #
 # WHAT IS IN BASE, AND WHY NOTHING ELSE IS
 #
-#   * The Go toolchain the module declares (go.mod: `go 1.27.4`), from the
+#   * The Go toolchain the module declares (go.mod: `go 1.27.5`), from the
 #     official image PINNED BY DIGEST. The digest is the multi-arch index, so
 #     amd64 and arm64 runners resolve the same release; a tag alone is an
 #     unpinned toolchain (devops §9a: how the Go 1.27.0/swiss breakage entered
@@ -49,8 +49,10 @@
 #     at build time into /gomodcache, so a run needs no network (GOPROXY=off).
 #     A mounted GOMODCACHE replaces it whole.
 #   * A build cache at /gocache pre-warmed with the race-instrumented standard
-#     library, plain and FIPS 140-3 (GOFIPS140=latest), so a cold run compiles
-#     only this module. Writable by every uid: the toolchain's user is
+#     library in three configurations: plain, and FIPS 140-3 with the pinned
+#     module (GOFIPS140=v1.26.0) and with GOFIPS140=latest. A cold run compiles
+#     only this module. The pinned module is unpacked into /gomodcache by the
+#     same step: only root can write there at run time. Writable by every uid: the toolchain's user is
 #     whoever runs it (`docker run --user <host uid>`). compose mounts a volume
 #     over it; Docker seeds an empty named volume from the image, so a run
 #     starts warm.
@@ -102,7 +104,7 @@
 # the toolchain's content tag (scripts/devcontainer.sh inputs); build/ci/buildgates
 # fails when the two disagree.
 
-ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 # The module proxy is the BuildKit secret `goproxy` (docker build --secret
 # id=goproxy,env=GO_BUILD_PROXY), never a build argument: Docker records a
@@ -176,13 +178,18 @@ RUN --mount=type=secret,id=goproxy set -eux; \
     chmod -R a+rX /gomodcache; \
     find /gomodcache/cache -type d -exec chmod a+w {} +
 
-# Pre-warm the build cache: the race-instrumented standard library, in both
-# FIPS configurations the suites run under. GOFIPS140 selects a different
-# Go Cryptographic Module build, which is a different cache key. Then open it
-# to every uid (see above).
+# Pre-warm the build cache: the race-instrumented standard library, in the
+# three configurations the suites run under: plain and the Makefile's
+# FIPS_MODULES. GOFIPS140 selects a different Go Cryptographic Module build,
+# which is a different cache key; a pinned one is also unpacked from GOROOT
+# into /gomodcache, which only root can do. Then open both to every uid, the
+# module cache for reading only (see above).
 RUN set -eux; \
     go build -race std; \
+    GOFIPS140=v1.26.0 go build -race std; \
     GOFIPS140=latest go build -race std; \
+    chmod -R a+rX /gomodcache; \
+    find /gomodcache/cache -type d -exec chmod a+w {} +; \
     chmod -R a+rwX /gocache
 
 WORKDIR /src
@@ -208,9 +215,12 @@ COPY --from=tools /out/ /usr/local/bin/
 WORKDIR /build
 COPY build/ci/buildgates/go.mod build/ci/buildgates/go.sum ./
 # The download retries: a transient proxy error must not fail the image (m850).
+# It downloads all, as the TPM backend does below: go mod tidy there loads the
+# tests of golang.org/x/exp/apidiff, whose test dependencies (go-cmp, x/tools'
+# packagestest) the bare download leaves out of the cache.
 RUN --mount=type=secret,id=goproxy set -eux; \
     proxy=https://proxy.golang.org; [ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); \
-    n=0; until GOPROXY="$proxy" go mod download -x; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
+    n=0; until GOPROXY="$proxy" go mod download -x all; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
     go mod verify; \
     chmod -R a+rX /gomodcache; \
     find /gomodcache/cache -type d -exec chmod a+w {} +
@@ -290,6 +300,7 @@ COPY --chown=root:root providertest/ providertest/
 COPY --chown=root:root internal/ internal/
 COPY --chown=root:root test/integration/ test/integration/
 COPY --chown=root:root test/internal/ test/internal/
+COPY --chown=root:root testdata/golden-blobs/ testdata/golden-blobs/
 COPY --chown=root:root scripts/lib.sh scripts/coverage-gate.sh scripts/
 COPY --chown=root:root build/docker/devcontainer/run-integration-tests.sh build/docker/devcontainer/
 
