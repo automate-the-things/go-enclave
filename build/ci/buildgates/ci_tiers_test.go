@@ -276,6 +276,12 @@ var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasa
 // with a network.
 const publicSurfaceTarget = "check-public-surface"
 
+// publicSurfaceIf is the whole condition of the exported-API diff's step. The
+// gate compares all of it: ifTerms splits on && alone, so an || at the end of
+// the condition, which lets another event run the step, leaves the pull
+// request test a term of its own.
+const publicSurfaceIf = "${{ !" + cancelFunc + " && github.event_name == 'pull_request' && steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}"
+
 // ciPullRequestTypes are ci.yml's pull_request activity types. `labeled` is
 // absent: a pull request's runs share one concurrency group, where a newer run
 // cancels the older, so each label change would start a run that cancels the
@@ -592,8 +598,8 @@ func ciTierViolations(src []byte) ([]string, error) {
 				if got := st.Env["IN_IMAGE_NETWORK"]; got != "bridge" {
 					bad = append(bad, fmt.Sprintf("job %s: `make %s` runs with network %q, want bridge: it reads the module proxy", name, publicSurfaceTarget, got))
 				}
-				if !strings.Contains(fmt.Sprint(st.If), "github.event_name == 'pull_request'") {
-					bad = append(bad, fmt.Sprintf("job %s: `make %s` has if (%v), want pull requests only: a merge queue run depends on nothing outside the tree", name, publicSurfaceTarget, st.If))
+				if fmt.Sprint(st.If) != publicSurfaceIf {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s` has if (%v), want %s, pull requests only: a merge queue run depends on nothing outside the tree", name, publicSurfaceTarget, st.If, publicSurfaceIf))
 				}
 				for _, v := range surfaceForgeViolations(st.Env) {
 					bad = append(bad, fmt.Sprintf("job %s: `make %s`: %s", name, publicSurfaceTarget, v))
@@ -1314,6 +1320,9 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"the API diff with the runner's GOPRIVATE", "          GOPRIVATE: ''\n", ""},
 		{"the API diff with a GOPRIVATE", "          GOPRIVATE: ''\n", "          GOPRIVATE: forge.example\n"},
 		{"the API diff on every event", surfaceHead + surfaceEvent, surfaceHead},
+		{"the API diff on a merge queue run too", surfaceHead + surfaceEvent, surfaceHead + "(github.event_name == 'pull_request' || github.event_name == 'merge_group') && "},
+		{"the API diff on every event but a pull request", surfaceHead + surfaceEvent, surfaceHead + "!(github.event_name == 'pull_request') && "},
+		{"the API diff with a merge queue run ored at the end", surfaceStep, strings.Replace(surfaceStep, " }}\n", " || github.event_name == 'merge_group' }}\n", 1)},
 		{"the API diff's failure ignored", surfaceStep, surfaceStep + " || true"},
 		{"the API diff continues on error", surfaceStep, surfaceStep + "\n        continue-on-error: true"},
 		{"the API diff in another job too", "      - name: make build\n", surfaceStep + "\n      - name: make build\n"},
