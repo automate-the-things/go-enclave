@@ -401,7 +401,9 @@ git -C "$R" commit -q -m first
 git -C "$R" branch old
 echo 1.2.3 > "$R/VERSION"
 printf '# Changelog\n\n## [Unreleased]\n\n## [v1.2.3] - 2026-01-01\n\n### Added\n\n- A thing.\n' > "$R/CHANGELOG.md"
-git -C "$R" add VERSION CHANGELOG.md
+mkdir -p "$R/docs/public-surface-stability"
+printf '{\n  "breaks": [],\n  "released": []\n}\n' > "${R:?}/docs/public-surface-stability/approved-breaks.json"
+git -C "$R" add VERSION CHANGELOG.md docs
 git -C "$R" commit -q -m release
 
 run "$R" "$SH" "$rv"
@@ -693,7 +695,8 @@ lib_suites='check-changelog-assembly check-ci-python-suites check-in-toolchain-i
 all_suites='check-changelog-assembly check-ci-python-suites check-fuzz-runner check-in-toolchain-image check-it-runner check-project-scripts check-scripts'
 # TestScripts reads every script under scripts/, so each of them runs
 # check-scripts beside its own suite. A script another suite's script runs
-# (release-verify.sh runs release-check-tag.sh, which runs release-notes.sh;
+# (release-verify.sh runs release-check-tag.sh, which runs release-notes.sh
+# and approved-breaks.sh;
 # verify-pr.sh and the integration runner run coverage-gate.sh) runs that
 # suite too.
 for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
@@ -701,6 +704,7 @@ for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
   'scripts/platform-build.sh:check-project-scripts check-scripts' \
   'scripts/release-check-tag.sh:check-project-scripts check-scripts' \
   'scripts/release-notes.sh:check-project-scripts check-scripts' \
+  'scripts/approved-breaks.sh:check-project-scripts check-scripts' \
   'scripts/in-toolchain-image.sh:check-in-toolchain-image check-scripts' \
   'scripts/in-toolchain-image_test.sh:check-in-toolchain-image check-scripts' \
   'scripts/other.sh:check-scripts' 'scripts/features.map:check-scripts' \

@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034
-# lib.sh: helpers the shell scripts in scripts/ share by sourcing it (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, module_path, module_requires, version_anchor, unreleased_pending, golden_blobs_recorded).
+# lib.sh: helpers the shell scripts in scripts/ share by sourcing it (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, semver_order, module_path, module_requires, version_anchor, unreleased_pending, golden_blobs_recorded).
 LC_ALL=C
 export LC_ALL
 
@@ -38,6 +38,47 @@ VERSION_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 # vX.Y.Z-alpha or vX.Y.Z-rc.N, with no leading zeros, and N from 1. Anything
 # else is a typo or an unsanctioned kind.
 RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-alpha|-rc\.[1-9][0-9]*)?$'
+
+# semver_order <version>: read lines that start with a version and print each
+# behind 1, 0 or -1: <version> has higher, equal or lower SemVer 2.0.0
+# precedence than the line's. The caller checks that every version is valid.
+semver_order() {
+  NEW=$1 awk '
+function strip(v) { sub(/^v/, "", v); sub(/\+.*/, "", v); return v }
+function isnum(s) { return s ~ /^[0-9]+$/ }
+# Every comparison goes through cmpstr: split() yields strnums, which AWK
+# compares as doubles ("1e10" vs "1e2", numerics past 2^53).
+function cmpstr(a, b) {
+  a = a ""; b = b ""
+  return a < b ? -1 : (a > b ? 1 : 0)
+}
+# cmpnum compares two decimal strings without leading zeros, of any length.
+function cmpnum(a, b) {
+  if (length(a) != length(b)) return length(a) < length(b) ? -1 : 1
+  return cmpstr(a, b)
+}
+function cmp(a, b,    pa, pb, ca, cb, na, nb, ia, ib, i, n, c) {
+  a = strip(a); b = strip(b)
+  pa = index(a, "-"); pb = index(b, "-")
+  ca = pa ? substr(a, 1, pa - 1) : a
+  cb = pb ? substr(b, 1, pb - 1) : b
+  split(ca, na, "."); split(cb, nb, ".")
+  for (i = 1; i <= 3; i++) if ((c = cmpnum(na[i], nb[i])) != 0) return c
+  if (!pa && !pb) return 0
+  if (!pa) return 1
+  if (!pb) return -1
+  n = split(substr(a, pa + 1), ia, "."); m = split(substr(b, pb + 1), ib, ".")
+  for (i = 1; i <= n && i <= m; i++) {
+    if (isnum(ia[i]) && isnum(ib[i])) { if ((c = cmpnum(ia[i], ib[i])) != 0) return c; continue }
+    if (isnum(ia[i])) return -1
+    if (isnum(ib[i])) return 1
+    if ((c = cmpstr(ia[i], ib[i])) != 0) return c
+  }
+  return n < m ? -1 : (n > m ? 1 : 0)
+}
+{ print cmp(ENVIRON["NEW"], $1), $0 }
+'
+}
 
 # module_path <go.mod>: the module path the go.mod declares, or nothing.
 module_path() {

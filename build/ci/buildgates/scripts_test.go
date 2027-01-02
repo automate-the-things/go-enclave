@@ -252,6 +252,7 @@ func checkTagTree(t *testing.T, version, changelog string, extra map[string]stri
 		"VERSION":              version,
 		"CHANGELOG.md":         changelog,
 		"changelog.d/.gitkeep": "",
+		approvedBreaksFile:     noApprovedBreaks,
 	}
 	for k, v := range extra {
 		files[k] = v
@@ -1650,6 +1651,7 @@ func newReleaseRepo(t *testing.T) *releaseRepo {
 		"CHANGELOG.md":         "# Changelog\n\n## [Unreleased]\n\n## [v1.4.0-alpha] - 2026-02-01\n\n### Added\n\n- a thing\n",
 		"changelog.d/.gitkeep": "",
 		"changelog.d/134-x.md": "### Added\n\n- a candidate\n",
+		approvedBreaksFile:     noApprovedBreaks,
 	})
 	bare := t.TempDir()
 	wrapper := filepath.Join(t.TempDir(), "agent-git")
@@ -2997,7 +2999,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
-	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/cloud-config.sh>\n<scripts/amd-sev-snp/cloud-run.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
+	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/cloud-config.sh>\n<scripts/amd-sev-snp/cloud-run.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/approved-breaks.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
 		t.Fatalf("lint-scripts (ok=%v) passed shellcheck:\n%s\noutput:\n%s", ok, logged, out)
 	}
 
