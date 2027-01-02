@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestNewSealer_ReturnsTheInterface pins that NewSealer returns a [Sealer]
@@ -907,7 +908,7 @@ func TestSealer_CancellationReachesTheProvider(t *testing.T) {
 			// Inside the provider, blocked on the caller's context.
 			receiveBounded(t, p.entered, "the provider call of "+name)
 			cancel(why)
-			err = <-result
+			err = receiveBounded(t, result, "the return of "+name+" after its context was canceled")
 
 			sentinel := ErrSealFailed
 			if tc.isOpen {
@@ -1038,8 +1039,8 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 	}
 
 	release()
-	e := <-opened
-	if err := <-openErr; err != nil {
+	e := receiveBounded(t, opened, "the Open to return after the provider's release")
+	if err := receiveBounded(t, openErr, "the error of the Open in flight across Destroy"); err != nil {
 		t.Fatalf("the open in flight across Destroy: %v", err)
 	}
 	defer e.Destroy()
@@ -1129,15 +1130,46 @@ func TestSealed_OnlyTheLastOpenOutWipes(t *testing.T) {
 	secondCtx, cancelSecond := context.WithCancel(t.Context())
 	defer cancelSecond()
 
-	go func() { e, err := v.Open(t.Context()); firstOut <- result{e, err} }()
-	firstGate := <-p.arrivals
-	go func() { e, err := v.Open(secondCtx); secondOut <- result{e, err} }()
-	secondGate := <-p.arrivals
+	// A test that ends early leaves no open parked in the provider: every gate
+	// is closed, and so is that of an open that arrives late.
+	var (
+		opens sync.WaitGroup
+		gates []chan error
+	)
+	t.Cleanup(func() {
+		for _, gate := range gates {
+			close(gate)
+		}
+		returned := make(chan struct{})
+		go func() {
+			opens.Wait()
+			close(returned)
+		}()
+		limit := time.After(awaitLimit)
+		for {
+			select {
+			case gate := <-p.arrivals:
+				close(gate)
+			case <-returned:
+				return
+			case <-limit:
+				t.Errorf("waited %s for both opens to return after their release, which did not happen", awaitLimit)
+				return
+			}
+		}
+	})
+
+	opens.Go(func() { e, err := v.Open(t.Context()); firstOut <- result{e, err} })
+	firstGate := receiveBounded(t, p.arrivals, "the first Open's call to Unprotect")
+	gates = append(gates, firstGate)
+	opens.Go(func() { e, err := v.Open(secondCtx); secondOut <- result{e, err} })
+	secondGate := receiveBounded(t, p.arrivals, "the second Open's call to Unprotect")
+	gates = append(gates, secondGate)
 
 	v.Destroy()
 
 	firstGate <- nil
-	r := <-firstOut
+	r := receiveBounded(t, firstOut, "the first Open to return after its release")
 	if r.err != nil {
 		t.Fatalf("the first open in flight across Destroy: %v", r.err)
 	}
@@ -1151,7 +1183,7 @@ func TestSealed_OnlyTheLastOpenOutWipes(t *testing.T) {
 
 	cancelSecond()
 	secondGate <- secondCtx.Err()
-	r = <-secondOut
+	r = receiveBounded(t, secondOut, "the second Open to return after its cancellation")
 	requireOpenCanceled(t, r.e, r.err, context.Canceled)
 	if !zero(sealed) || !zero(blob) {
 		t.Error("the last open out — leaving through a cancellation — did not wipe the envelope")
