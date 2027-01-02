@@ -277,9 +277,9 @@ var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasa
 const publicSurfaceTarget = "check-public-surface"
 
 // publicSurfaceIf is the whole condition of the exported-API diff's step. The
-// gate compares all of it: ifTerms splits on && alone, so an || at the end of
-// the condition, which lets another event run the step, leaves the pull
-// request test a term of its own.
+// gate compares all of it, not the one term ifTerms would find: no tier says
+// which terms a step may hold, so a check for the pull request test alone
+// would pass a condition with a term added, dropped or changed beside it.
 const publicSurfaceIf = "${{ !" + cancelFunc + " && github.event_name == 'pull_request' && steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}"
 
 // ciPullRequestTypes are ci.yml's pull_request activity types. `labeled` is
@@ -558,6 +558,19 @@ func ciTierViolations(src []byte) ([]string, error) {
 		bad = append(bad, fmt.Sprintf("job %s: no step fails on a draft pull request first: env DRAFT: %s and a `%s` block that exits 1 before check() runs", ciGateJob, gateDraftEnv, gateDraftCheck))
 	}
 
+	// An `if:` with text outside its expression is always true, whatever terms
+	// it names.
+	for name, job := range wf.Jobs {
+		if cond, ok := ifExpression(job.If); !ok {
+			bad = append(bad, fmt.Sprintf("job %s: if (%q) has text outside one ${{ }}: Actions reads it as a string, which is always true", name, cond))
+		}
+		for i, st := range job.Steps {
+			if cond, ok := ifExpression(st.If); !ok {
+				bad = append(bad, fmt.Sprintf("job %s step %d: if (%q) has text outside one ${{ }}: Actions reads it as a string, which is always true", name, i+1, cond))
+			}
+		}
+	}
+
 	// v1.26: a PR-tier job is skipped on a draft by its own `if:` or by a
 	// needed job that is, so no job of a draft run reaches a docker daemon.
 	// v1.67: the guard's run verdict skips it too, since preflight holds a
@@ -798,23 +811,63 @@ func ciTierViolations(src []byte) ([]string, error) {
 	return bad, nil
 }
 
-// ifTerms splits an `if:` into its top-level && terms, each without its outer
-// parentheses; nil when there is no `if:`.
+// quotedText is a quoted string of an Actions expression. A quote inside one
+// is written twice, which reads here as two strings side by side.
+var quotedText = regexp.MustCompile(`'[^']*'`)
+
+// maskQuoted blanks the quoted strings of s and keeps its length, so that an
+// operator or a parenthesis in the result is syntax, at its index in s.
+func maskQuoted(s string) string {
+	return quotedText.ReplaceAllStringFunc(s, func(q string) string { return strings.Repeat("_", len(q)) })
+}
+
+// ifExpression returns the expression an `if:` holds, without its expression
+// marks, and true when the `if:` is that one expression: bare, or whole inside
+// one ${{ }}. Otherwise it returns the condition as written, and false. Actions
+// joins an expression and the text outside it into a string, and a string that
+// is not empty is true, so the job always runs. A space or a newline is such
+// text too, so the newline that ends a `|` or `>` block counts. An end mark in
+// a quoted string is text. An opening mark is text only inside an expression:
+// Actions looks for the first one before it reads any quotes.
+func ifExpression(v any) (string, bool) {
+	s := fmt.Sprint(v)
+	if !strings.Contains(s, "${{") {
+		return s, true
+	}
+	body, ok := strings.CutPrefix(s, "${{")
+	_, rest, closed := strings.Cut(maskQuoted(body), "}}")
+	if !ok || !closed || rest != "" {
+		return s, false
+	}
+	return strings.TrimSuffix(body, "}}"), true
+}
+
+// ifTerms returns the terms of an `if:` that must all hold for it to hold,
+// each without its outer parentheses; nil when there is no `if:`. They are its
+// top-level && terms. && binds tighter than ||, so with a top-level || no term
+// beside it must hold, and the whole condition is the one term. A condition
+// that is not one expression has no term that must hold: it comes back whole,
+// with its expression marks, which no term the gate requires has.
 func ifTerms(v any) []string {
 	if v == nil {
 		return nil
 	}
-	s := strings.TrimSpace(fmt.Sprint(v))
-	s = strings.TrimSuffix(strings.TrimPrefix(s, "${{"), "}}")
+	s, ok := ifExpression(v)
+	if !ok {
+		return []string{s}
+	}
+	syntax := maskQuoted(s)
 	var terms []string
 	depth, start := 0, 0
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(syntax); i++ {
 		switch {
-		case s[i] == '(':
+		case syntax[i] == '(':
 			depth++
-		case s[i] == ')':
+		case syntax[i] == ')':
 			depth--
-		case depth == 0 && strings.HasPrefix(s[i:], "&&"):
+		case depth == 0 && strings.HasPrefix(syntax[i:], "||"):
+			return []string{unparen(s)}
+		case depth == 0 && strings.HasPrefix(syntax[i:], "&&"):
 			terms = append(terms, unparen(s[start:i]))
 			start = i + 2
 		}
@@ -826,9 +879,10 @@ func ifTerms(v any) []string {
 func unparen(s string) string {
 	s = strings.TrimSpace(s)
 	for len(s) > 1 && s[0] == '(' && s[len(s)-1] == ')' {
+		syntax := maskQuoted(s)
 		depth := 0
 		for i := 0; i < len(s)-1; i++ {
-			switch s[i] {
+			switch syntax[i] {
 			case '(':
 				depth++
 			case ')':
@@ -841,6 +895,47 @@ func unparen(s string) string {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
 	return s
+}
+
+func TestIfTerms_ReturnsOnlyTermsThatMustAllHold(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   any
+		want []string
+	}{
+		{"no if", nil, nil},
+		{"one term", "${{ a }}", []string{"a"}},
+		{"and", "${{ a && b && c }}", []string{"a", "b", "c"}},
+		{"or after and", "${{ a && b || c }}", []string{"a && b || c"}},
+		{"or before and", "${{ a || b && c }}", []string{"a || b && c"}},
+		{"or after a group", "${{ (a && b) || c }}", []string{"(a && b) || c"}},
+		{"or in a group", "${{ a && (b || c) }}", []string{"a", "b || c"}},
+		{"or in a call", "${{ a && f(b || c) }}", []string{"a", "f(b || c)"}},
+		{"operators in a quoted string", "${{ a == 'x || y && z' && b }}", []string{"a == 'x || y && z'", "b"}},
+		{"a quote in a quoted string", "${{ a == 'it''s || (' && b }}", []string{"a == 'it''s || ('", "b"}},
+		{"an open parenthesis in a quoted string", "${{ a == '(' && b || c }}", []string{"a == '(' && b || c"}},
+		{"a close parenthesis in a quoted string", "${{ (a == ')' || b) && c }}", []string{"a == ')' || b", "c"}},
+		{"groups with a quoted parenthesis", "${{ (a == '(') || (b) }}", []string{"(a == '(') || (b)"}},
+		{"no expression marks", "a && (b || c)", []string{"a", "b || c"}},
+		{"no expression marks, in a block", "a &&\nb\n", []string{"a", "b"}},
+		{"not a string", true, []string{"true"}},
+		{"quoted marks in an expression", "${{ a == '}}' && b == '${{ x }}' && c }}", []string{"a == '}}'", "b == '${{ x }}'", "c"}},
+		{"a quoted end mark without expression marks", "a == '}}' && b", []string{"a == '}}'", "b"}},
+		{"a term between two expressions", "${{ a }} && b && ${{ c }}", []string{"${{ a }} && b && ${{ c }}"}},
+		{"two expressions", "${{ a && b }}${{ c }}", []string{"${{ a && b }}${{ c }}"}},
+		{"text before the expression", "a && ${{ b && c }}", []string{"a && ${{ b && c }}"}},
+		{"text after the expression", "${{ a && b }} && c", []string{"${{ a && b }} && c"}},
+		{"a brace after the expression", "${{ a && b }}}", []string{"${{ a && b }}}"}},
+		{"a newline after the expression", "${{ a && b }}\n", []string{"${{ a && b }}\n"}},
+		{"a space before the expression", " ${{ a && b }}", []string{" ${{ a && b }}"}},
+		{"an expression in a quoted string", "a == '${{ x }}' && b", []string{"a == '${{ x }}' && b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ifTerms(tc.in); !slices.Equal(got, tc.want) {
+				t.Fatalf("ifTerms(%v) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
 }
 
 // runsMakeTarget reports whether a step's script runs target through make.
@@ -1239,6 +1334,12 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const surfaceRun = "        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make check-public-surface"
 	const surfaceForge = "          GIT_CONFIG_COUNT: ''\n          GIT_CONFIG_KEY_0: ''\n          GIT_CONFIG_VALUE_0: ''\n          GOPRIVATE: ''\n"
 	const surfaceStep = surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: bridge\n" + surfaceForge + surfaceRun
+	const publishTail = " && " + publishGuard + " }}\n"
+	// publishHead opens the publish job's if.
+	const publishHead = "    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && "
+	const oredMergeGroup = " || github.event_name == 'merge_group' }}\n"
+	gitleaksRest := termDraft + " && " + termRun + " && " + mqSkipTerm(gitleaksJob)
+	gitleaksIf := "    if: ${{ (" + termDiff + ") && " + gitleaksRest + " }}\n"
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
@@ -1284,6 +1385,10 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"toolchain builds on a docs-only push", " && " + termOnceMiss + " && " + termDocsPush, " && " + termOnceMiss},
 		{"full job runs a refused dispatch", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " }}\n"},
 		{"full job's run verdict ored away", fullIf, "    if: ${{ ((" + termFull + ") && " + termDraft + ") || " + termRun + " }}\n"},
+		{"full job on a merge queue run, ored after its run verdict", fullIf, strings.Replace(fullIf, " }}\n", oredMergeGroup, 1)},
+		{"full job's tier terms without their parentheses", fullIf, "    if: ${{ " + termFull + " && " + termPRFull + " && " + termDraft + " && " + termRun + " && " + termDocsPush + " }}\n"},
+		{"nightly job's tier term without its parentheses", nightlyIf, strings.Replace(nightlyIf, "("+termNightly+")", termNightly, 1)},
+		{"gitleaks on a merge queue run, ored after its run verdict", gitleaksIf, "    if: ${{ " + gitleaksRest + " && github.event_name == 'pull_request'" + oredMergeGroup},
 		{"fips without the guard in needs", "    name: FIPS\n    needs: [preflight, toolchain]   # v1.34; v1.85.0: the run's one toolchain image\n", "    name: FIPS\n"},
 		{"swtpm without the guard in needs", fullIf + "    needs: preflight   # v1.34\n", fullIf + "    needs: lint\n"},
 		{"optee guarded through the image job only", "    needs: [preflight, toolchain]   # v1.34; optee reports on a docs-only PR; v1.85.0: the run's one toolchain image, which make integration-test-arm-trustzone compiles the test binary in\n", "    needs: [image]\n"},
@@ -1350,6 +1455,15 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate uses an action", "      - name: Fail closed on any non-success\n", "      - uses: actions/checkout@abc # v7\n      - name: Fail closed on any non-success\n"},
 		{"publish-images runs", " && " + publishGuard + " }}\n", " }}\n"},
 		{"publish-images guard ored away", " && " + publishGuard + " }}\n", " || " + publishGuard + " }}\n"},
+		{"publish-images on a merge queue run, ored after the guard", publishTail, " && " + publishGuard + oredMergeGroup},
+		{"publish-images on a merge queue run, ored after a term behind the guard", publishTail, " && " + publishGuard + " && " + termRun + oredMergeGroup},
+		{"publish-images on a merge queue run, ored before the guard", publishHead, strings.Replace(publishHead, "${{ ", "${{ github.event_name == 'merge_group' || ", 1)},
+		{"publish-images guard between two expressions", publishTail, " }} && " + publishGuard + " && ${{ true }}\n"},
+		{"publish-images with text before its expression", publishHead, strings.Replace(publishHead, "${{ ", "true && ${{ ", 1)},
+		{"publish-images with text after its expression", publishTail, " && " + publishGuard + " && true }} && true\n"},
+		{"lint job's expression in a literal block, which ends in a newline", lintHead, lintNeeds + strings.Replace(lintIf, "if: ", "if: |\n      ", 1)},
+		{"lint job's expression in a folded block, which ends in a newline", lintHead, lintNeeds + strings.Replace(lintIf, "if: ", "if: >\n      ", 1)},
+		{"govulncheck step with text after its expression", " && needs.preflight.outputs.gomod == 'true' }}", " && needs.preflight.outputs.gomod == 'true' }} && true"},
 		{"publish-images back on RELEASE_RUNNER", " && " + publishGuard + " }}\n", " && (" + publishGuard + " || vars.RELEASE_RUNNER == 'true') }}\n"},
 		{"publish-images dropped", "  publish-images:\n", "  publish-images-x:\n"},
 		{"timeout off its value", "    timeout-minutes: 56 ", "    timeout-minutes: 90 "},
