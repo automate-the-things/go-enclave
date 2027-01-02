@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,6 +134,29 @@ func receive[T any](t *testing.T, ch <-chan T, what string) T {
 	case <-time.After(waitLimit):
 		t.Fatalf("did not happen within %v: %s", waitLimit, what)
 		panic("unreachable")
+	}
+}
+
+// workLimit bounds a wait for workers that share out many seals, opens or
+// allocations. Each such loop takes about a second under -race on one CPU, so
+// five minutes allows for a machine hundreds of times slower, and it is a
+// small part of the 30 minutes the suite's run is given.
+const workLimit = 5 * time.Minute
+
+// workersReturned waits for wg and reports whether it finished within
+// workLimit. After false the workers may still be running: the caller reads
+// what they write only under the lock they write it under, and ends the test.
+func workersReturned(wg *sync.WaitGroup) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(workLimit):
+		return false
 	}
 }
 
