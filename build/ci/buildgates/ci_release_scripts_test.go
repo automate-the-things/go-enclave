@@ -61,7 +61,8 @@ func newCIFakes(t *testing.T) ciFakes {
 	return ciFakes{path: path, logDir: logDir}
 }
 
-// log returns what the named fake logged, or "" when it never ran.
+// log returns the content of the log file name in logDir, or "" when no fake
+// wrote it.
 func (f ciFakes) log(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(f.logDir, name))

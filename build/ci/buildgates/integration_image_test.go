@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// The userns, default and FIPS integration suites run on the one image that
-// scripts/integration-image.sh built and scanned. These tests drive the real
+// The userns, default and FIPS integration suites run on one image, which
+// scripts/integration-image.sh builds when the daemon does not hold it and
+// scans unless IT_SCAN is 0. These tests drive the real
 // scripts against a fake docker and trivy that log what they are asked.
 
 // fakeImageWorld puts a fake docker and trivy first on PATH. docker logs every
@@ -72,8 +73,8 @@ esac
 	}, filepath.Join(bin, "trivy")), log, idFile
 }
 
-// fakeTrivy is a trivy that reports the pinned version, logs a scan and exits
-// with scanRC.
+// fakeTrivy is a trivy that reports the version fakeImageWorld pins, logs a
+// scan and exits 0, or 1 when scanRC is not 0.
 func fakeTrivy(scanRC int) string {
 	rc := "0"
 	if scanRC != 0 {
@@ -259,7 +260,7 @@ func TestIntegrationImage_AHeldImageIsNotRebuilt(t *testing.T) {
 }
 
 // A suite refuses an image that is no longer the one that was scanned, and the
-// script builds the image itself rather than being handed one.
+// script refuses to start when GO_ENCLAVE_IT_IMAGE is already set.
 func TestIntegrationImage_SuiteRefusesAnImageThatWasNotScanned(t *testing.T) {
 	env, log, idFile := fakeImageWorld(t)
 	swap := "echo sha256:" + strings.Repeat("b", 64) + " > " + idFile + " && sh scripts/integration-test.sh enclave github.com/jeremyhahn/go-enclave"
@@ -279,8 +280,6 @@ func TestIntegrationImage_SuiteRefusesAnImageThatWasNotScanned(t *testing.T) {
 	}
 }
 
-// A scan that fails stops the run: no suite starts. The image stays under its
-// content tag, as every image does, for the reap step to remove.
 // TestCIIntegrationAndSoakRunWithoutTheLiveScan holds every ci.yml make call
 // that runs the integration suite or a soak target to IT_SCAN=0: scans.yml
 // scans the integration image, and a live advisory scan on every Integration
@@ -307,6 +306,8 @@ func TestCIIntegrationAndSoakRunWithoutTheLiveScan(t *testing.T) {
 	}
 }
 
+// A scan that fails stops the run: no suite starts. The image stays under its
+// content tag, as every image does, for the reap step to remove.
 func TestIntegrationImage_AFailedScanRunsNoSuite(t *testing.T) {
 	env, log, _ := fakeImageWorld(t)
 	trivy := filepath.Join(strings.SplitN(env["PATH"], ":", 2)[0], "trivy")

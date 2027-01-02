@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -15,8 +16,9 @@ import (
 // shipped (scripts/golden-blobs.sh, testdata/golden-blobs/RECORD.md).
 const goldenBlobsDir = "testdata/golden-blobs"
 
-// goldenVectors returns every vector under goldenBlobsDir, named
-// <release>/<vector>.
+// goldenVectors returns every vector in the release directories under dir,
+// named <release>/<vector>. It refuses a release that gives two vectors one
+// name, since the map would hold only the second.
 func goldenVectors(dir string) (map[string]contractVector, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -40,8 +42,12 @@ func goldenVectors(dir string) (map[string]contractVector, error) {
 				return nil, fmt.Errorf("%s/%s holds no vectors", e.Name(), name)
 			}
 			for _, v := range f.Vectors {
+				key := e.Name() + "/" + v.Name
+				if _, ok := out[key]; ok {
+					return nil, fmt.Errorf("%s/%s: %s already holds a vector named %q", e.Name(), name, e.Name(), v.Name)
+				}
 				v.DerivedKey = contractRef{}.derive(v)
-				out[e.Name()+"/"+v.Name] = v
+				out[key] = v
 			}
 		}
 	}
@@ -151,30 +157,50 @@ func openGoldenSealed(v contractVector, dek *lockedRegion) error {
 // root-key and software-provider envelopes, each at envelope versions 1 and 2.
 const goldenVectorsPerRelease = 4
 
-// TestGoldenBlobs_Open is the golden sealed-blob guard: the current code opens
-// every sealed value an earlier release produced to its plaintext. A blob it
-// cannot open fails the test whatever SURFACE_FREEZE says: the freeze setting
-// governs only the exported-API diff gate.
-func TestGoldenBlobs_Open(t *testing.T) {
-	entries, err := os.ReadDir(goldenBlobsDir)
+// checkGoldenReleases counts vectors, which goldenVectors read from dir, for
+// each release directory under dir. It returns the number of releases, and an
+// error that names every release with fewer than goldenVectorsPerRelease.
+func checkGoldenReleases(dir string, vectors map[string]contractVector) (int, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
 	releases := 0
+	var short []error
 	for _, e := range entries {
-		if e.IsDir() {
-			releases++
+		if !e.IsDir() {
+			continue
+		}
+		releases++
+		held := 0
+		for name := range vectors {
+			if strings.HasPrefix(name, e.Name()+"/") {
+				held++
+			}
+		}
+		if held < goldenVectorsPerRelease {
+			short = append(short, fmt.Errorf("release %s holds %d vector(s); want at least %d", e.Name(), held, goldenVectorsPerRelease))
 		}
 	}
 	if releases == 0 {
-		t.Fatalf("%s holds no release", goldenBlobsDir)
+		return 0, fmt.Errorf("%s holds no release", dir)
 	}
+	return releases, errors.Join(short...)
+}
+
+// TestGoldenBlobs_Open is the golden sealed-blob guard: the current code opens
+// every sealed value recorded under goldenBlobsDir to its plaintext, and every
+// release there holds at least goldenVectorsPerRelease of them. A blob it
+// cannot open fails the test whatever SURFACE_FREEZE says: the freeze setting
+// governs only the exported-API diff gate.
+func TestGoldenBlobs_Open(t *testing.T) {
 	vectors, err := goldenVectors(goldenBlobsDir)
 	if err != nil {
 		t.Fatalf("loading the golden blobs: %v", err)
 	}
-	if len(vectors) < releases*goldenVectorsPerRelease {
-		t.Fatalf("%d vectors across %d release(s); want at least %d per release", len(vectors), releases, goldenVectorsPerRelease)
+	releases, err := checkGoldenReleases(goldenBlobsDir, vectors)
+	if err != nil {
+		t.Fatal(err)
 	}
 	opened := 0
 	for name, v := range vectors {
@@ -191,8 +217,76 @@ func TestGoldenBlobs_Open(t *testing.T) {
 	t.Logf("opened %d of %d golden blobs across %d release(s)", opened, len(vectors), releases)
 }
 
-// TestGoldenBlobs_TamperedBlob shows the guard catches a blob the current code
-// cannot open.
+// TestGoldenBlobs_MinimumPerRelease shows the minimum holds for each release
+// on its own: the vectors one release has to spare do not make up for those
+// another lost, and neither does a vector name given twice.
+func TestGoldenBlobs_MinimumPerRelease(t *testing.T) {
+	var software, rootKey contractFile
+	readContractFile(t, softwareFile, &software)
+	readContractFile(t, rootKeyFile, &rootKey)
+	if len(software.Vectors) < 2 || len(rootKey.Vectors) < 3 {
+		t.Fatalf("%s holds %d software-provider and %d root-key vectors; want at least 2 and 3",
+			contractV1Dir, len(software.Vectors), len(rootKey.Vectors))
+	}
+	record := func(t *testing.T, dir, release string, software, rootKey []contractVector) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, release), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, vectors := range map[string][]contractVector{softwareFile: software, rootKeyFile: rootKey} {
+			data := marshalContract(t, contractFile{Vectors: vectors})
+			if err := os.WriteFile(filepath.Join(dir, release, name), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const first, second = "v0.0.1", "v0.0.2"
+
+	t.Run("4 and 4", func(t *testing.T) {
+		dir := t.TempDir()
+		record(t, dir, first, software.Vectors[:2], rootKey.Vectors[:2])
+		record(t, dir, second, software.Vectors[:2], rootKey.Vectors[:2])
+		vectors, err := goldenVectors(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if releases, err := checkGoldenReleases(dir, vectors); err != nil || releases != 2 {
+			t.Errorf("checkGoldenReleases = %d, %v; want 2 releases and no error", releases, err)
+		}
+	})
+	t.Run("3 and 5", func(t *testing.T) {
+		dir := t.TempDir()
+		record(t, dir, first, software.Vectors[:2], rootKey.Vectors[:1])
+		record(t, dir, second, software.Vectors[:2], rootKey.Vectors[:3])
+		vectors, err := goldenVectors(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = checkGoldenReleases(dir, vectors)
+		if err == nil {
+			t.Fatalf("a release with 3 vectors passed beside one with 5; want an error that names %s", first)
+		}
+		if msg := err.Error(); !strings.Contains(msg, first+" holds 3 ") || strings.Contains(msg, second) {
+			t.Errorf("error %q; want it to name %s with 3 vectors, and not %s", msg, first, second)
+		}
+	})
+	t.Run("one name twice", func(t *testing.T) {
+		dir := t.TempDir()
+		twice := append(rootKey.Vectors[:2:2], rootKey.Vectors[1])
+		record(t, dir, first, software.Vectors[:2], twice)
+		if _, err := goldenVectors(dir); err == nil || !strings.Contains(err.Error(), rootKey.Vectors[1].Name) {
+			t.Errorf("goldenVectors = %v; want an error that names %q", err, rootKey.Vectors[1].Name)
+		}
+	})
+	t.Run("no release", func(t *testing.T) {
+		if _, err := checkGoldenReleases(t.TempDir(), nil); err == nil {
+			t.Error("a directory with no release passed")
+		}
+	})
+}
+
+// TestGoldenBlobs_TamperedBlob shows the guard catches a sealed value that does
+// not authenticate and an envelope version the current code does not know.
 func TestGoldenBlobs_TamperedBlob(t *testing.T) {
 	vectors, err := goldenVectors(goldenBlobsDir)
 	if err != nil {

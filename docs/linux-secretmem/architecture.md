@@ -1,6 +1,6 @@
 # Linux secretmem backend — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -28,7 +28,7 @@ a hardware backend that detection can select still ranks above it.
 
 | Path to the material | Memory enclave | secretmem |
 |---|---|---|
-| Swap | locked (`mlock`) | locked: the mapping is `VM_LOCKED` |
+| Swap | locked (`mlock`) | never swapped: the kernel marks the pages unevictable |
 | Core dump | `MADV_DONTDUMP` | `VM_DONTDUMP`, set by the kernel |
 | `fork` child | `MADV_DONTFORK` | a `MAP_SHARED` mapping a child would share: needs `MADV_DONTFORK` too |
 | `/proc/<pid>/mem`, `ptrace` peek, `process_vm_readv` | readable | refused: the pages refuse GUP |
@@ -64,18 +64,31 @@ and its [kernel-parameters](https://www.kernel.org/doc/html/latest/admin-guide/k
   `memfd_secret` refuses it (`EPERM` or `ENOSYS`, as the filter chooses).
   Docker's default seccomp profile allows it on the toolchain image's host
   (Linux 7.0); other runtimes' profiles may not.
-- **Counted against `RLIMIT_MEMLOCK`.** `mmap` of a secretmem file is refused
-  (`EAGAIN`) past the limit, as `mlock` is, unless the process has
-  `CAP_IPC_LOCK`.
-- **Locked by the kernel, never by `mlock`.** The mapping is `VM_LOCKED` from
-  `mmap`, and `mlock` on it fails `ENOMEM`: its populate step is the GUP path
-  secretmem refuses. The backend therefore does not `mlock` or `munlock` the
-  material pages; `munmap` drops the lock.
+- **Counted against `RLIMIT_MEMLOCK`,** in one of two ways. The fix for
+  CVE-2026-93243, in mainline and in the stable series that carry it, changed
+  the accounting:
+
+  | | Kernels without the fix | Kernels with the fix |
+  |---|---|---|
+  | Charged | at `mmap`, for the whole mapping | page by page, at each page's first fault |
+  | Counted in | the process's locked memory (`VmLck`) | the user's locked-page count, which all the user's processes share; `VmLck` does not show it |
+  | Past the limit | `mmap` fails `EAGAIN` | the fault raises `SIGBUS` |
+  | `CAP_IPC_LOCK` | lifts the limit | does not lift it |
+  | Charge ends | at `munmap` | when the file's last descriptor and mapping are gone |
+
+- **Never swapped, on any version.** The kernel marks the file's pages
+  unevictable, so reclaim never writes them to swap. Kernels without the fix
+  also set `VM_LOCKED` on the mapping (`lo` in `smaps`); kernels with it do
+  not, and the pages stay out of swap all the same.
+- **Never `mlock`'d.** `mlock` on the mapping fails `ENOMEM` on every version:
+  its populate step is the GUP path secretmem refuses. The backend therefore
+  does not `mlock` or `munlock` the material pages.
 - **Shared mapping only.** The file is sized with `ftruncate` and mapped
   `MAP_SHARED`; a private mapping is `EINVAL`.
 - **Allocation at first touch.** A page is allocated and removed from the
-  direct map when first faulted. A failure there (no memory, or the direct map
-  cannot be split) is a `SIGBUS`, not an error return, so the backend touches
+  direct map when first faulted. A failure there (no memory, the direct map
+  cannot be split or, on kernels with the fix above, `RLIMIT_MEMLOCK` is
+  reached) is a `SIGBUS`, not an error return, so the backend touches
   every page while Go's `debug.SetPanicOnFault` turns the fault into a
   recoverable panic, as `Seal` already does for a read-only source
   ([sealing](../backends/architecture.md#sealer-and-sealed)).
@@ -111,7 +124,10 @@ flowchart LR
   fd is opened `O_CLOEXEC` and closed once mapped. [`WipeAll`](../shutdown-sweep/user.md)
   sweeps each handle.
 - Each handle is admitted through an `Allocator`, so one budget covers this
-  backend and locked memory, and the charge matches `RLIMIT_MEMLOCK`'s.
+  backend and locked memory. The charge is the material's whole pages, which is
+  what the kernel counts against `RLIMIT_MEMLOCK`. The budget cannot see what
+  the user's other processes hold, which kernels with the CVE-2026-93243 fix
+  count too ([kernel requirements](#kernel-requirements)).
 - Rank 1 ([D3](#d3-rank-1)); the package runs the probe only from `Detect` ([D4](#d4-the-detection-probe)).
 - It passes `backendtest`.
 - It builds on every GOOS of the platform contract: off Linux, and on a Linux
@@ -128,19 +144,24 @@ holds.
 | Failure | Where | Error |
 |---|---|---|
 | `memfd_secret` unimplemented or disabled (`ENOSYS`), filtered (`EPERM`), out of descriptors (`EMFILE`, `ENFILE`) or memory (`ENOMEM`) | probe, `Import`, `OpenIn` | `*MemfdSecretError{Cause}` matching `ErrMemfdSecretUnavailable`; `Cause` is the `*os.SyscallError` |
-| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused, `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, `Import`, `OpenIn` | the same, `Cause` naming the call |
-| A page fault at first touch (`SIGBUS` caught as a panic) | probe, `Import`, `OpenIn` | the same, its `Cause` the recovered fault as an error |
+| `ftruncate`, `mmap`, `close` or the probe's `munmap` refused; on kernels without the CVE-2026-93243 fix, `mmap` past `RLIMIT_MEMLOCK` included (`EAGAIN`) | probe, `Import`, `OpenIn` | the same, `Cause` naming the call |
+| A page fault at first touch (`SIGBUS` caught as a panic); on kernels with the fix, past `RLIMIT_MEMLOCK` included | probe, `Import`, `OpenIn` | the same, its `Cause` the recovered fault, a `runtime.Error` that names no call or errno |
 | Non-Linux build, or a Linux architecture without the syscall | `NewSecretMemory` | `ErrMemfdSecretUnavailable` with no cause |
 | Budget refused by an `Allocator` | `Import`, `OpenIn` | the existing `*BudgetError` |
 | Anonymous guard reservation refused; `MADV_DONTDUMP`, `MADV_DONTFORK`, the canary fill or a guard `mprotect` failed; the final freeze refused | `Import`, `OpenIn` | the memory enclave's existing `*LockedMemoryError`, matching `ErrLockedMemoryUnavailable` |
 | `mprotect`, `munmap` refused; canary mismatch | `Freeze`, `Destroy` | the memory enclave's existing `ErrLockedMemoryUnavailable`, `ErrReleasedWithoutWipe`, `ErrEnclaveCorrupted` |
 
 A probe failure reaches `main` wrapped in `Detect`'s `*ProbeError`, and
-`Detect` does not select the backend. `OpenIn` returns a failure to allocate its
-destination wrapped in an `*OpenError`, which matches `ErrOpenFailed`; a refused
-final freeze, or a refused lock for the data key, is an unwrapped
-`*LockedMemoryError`. `Import` and `OpenIn` never fall back to the
-memory enclave: a backend that probed usable and then fails returns its error
+`Detect` does not select the backend. When `OpenIn` cannot allocate its
+destination, it wraps a `*MemfdSecretError` or a `*BudgetError` in an
+`*OpenError`, which matches `ErrOpenFailed`. Every `*LockedMemoryError` in the
+table is returned unwrapped: a refused guard reservation, a failed `madvise`,
+canary fill or guard `mprotect`, and a refused final freeze. So is a refused
+lock for the data key, and a `*CleanupError` that holds a `*LockedMemoryError`,
+as when the `munmap` after a refused `memfd_secret` is refused too.
+
+`Import` and `OpenIn` never fall back to the memory enclave: a backend that
+probed usable and then fails returns its error
 ([a missing capability](../backends/architecture.md#a-missing-capability)),
 and the budget it charged is refunded, unless a refused `munmap` leaves the
 pages held until `WipeAll` releases them.
@@ -172,7 +193,7 @@ There is no boundary inside the process.
 | Read them in a core dump or in swap | `MADV_DONTDUMP`, whose refusal fails the allocation; the kernel keeps the pages out of swap | `TestExcludeFromCoreDump_ReportsRefusal`, `TestNewMapping_EveryConstructionStepRollsBack` (a refusal fails the allocation). Swap: none, a kernel property |
 | Make the host refuse `memfd_secret`, to get weaker memory | `Import` and `OpenIn` return a typed error and never fall back; `Detect` selects the memory enclave and reports why | `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded`, `TestLinuxSecretmem_OpenInRefusalIsTypedAndFallsBackToNothing`, `TestLinuxSecretmem_DetectKeepsLockedMemoryOnRefusal` |
 | Exhaust memory, so that the first touch faults | Every page is touched, with the fault recovered, before material is written | `TestLinuxSecretmem_TouchFaultIsTyped` (the recovered fault, not the order) |
-| Exhaust the lock limit | The budget is checked before anything is mapped; a refused allocation is refunded unless its pages are still held | `TestLinuxSecretmem_ImportBudgetRefusal`, `TestLinuxSecretmem_OpenInBudgetRefusal`, `TestLinuxSecretmem_HeldImportKeepsItsCharge` |
+| Exhaust the lock limit | The budget is checked before anything is mapped; a refused allocation is refunded unless its pages are still held. Where the kernel counts per user, another process of the same user can use up the limit: the call then fails with a typed error before material is written | `TestLinuxSecretmem_ImportBudgetRefusal`, `TestLinuxSecretmem_OpenInBudgetRefusal`, `TestLinuxSecretmem_HeldImportKeepsItsCharge` |
 | Find a copy in the caller's buffer | A read-only source is refused first and left as it was; every other source is wiped on every path | `TestLinuxSecretmem_ImportRefusesAReadOnlySource`, `TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded` (wiped on refusal), `TestLinuxSecretmem_HandleLifecycle` (wiped on success) |
 | Find a copy of the plaintext made during `OpenIn` | It decrypts straight into the pages, with no scratch enclave or heap buffer; a result outside them is wiped and refused (`ErrPlaintextEscaped`) | `TestLinuxSecretmem_OpenInDecryptsIntoSecretPages`, `TestOpenInto_Guards` (`ErrPlaintextEscaped`) |
 | Alter the sealed bytes | They are authenticated; on failure the destination is wiped and destroyed | `TestLinuxSecretmem_OpenInRefusesTamperedAndForgedValues`, `TestOpenInto_Guards` (the wipe) |
@@ -246,9 +267,11 @@ calls it only from `Detect`. A refused system call returns `*MemfdSecretError` n
 call and its errno, and a fault on the first touch returns one whose `Cause`
 is the recovered fault and names neither, so the `ProbeResult` says why the
 memory enclave was kept (`ENOSYS`: disabled or too old; `EPERM`: filtered;
-`EAGAIN`, `ENOMEM`: no memory or no lock headroom). An ended context returns
-`ctx.Err()`. It costs one locked page and one split of the
-direct map once per `Detect`. A syscall-only probe was rejected: it passes a
+`EAGAIN`: no lock headroom, on kernels without the CVE-2026-93243 fix;
+`ENOMEM`: no memory; a recovered fault: no memory, a direct map that cannot be
+split or, on kernels with the fix, no lock headroom). An ended context returns
+`ctx.Err()`. It costs one secretmem page, charged against `RLIMIT_MEMLOCK`
+until the probe unmaps it, and one split of the direct map once per `Detect`. A syscall-only probe was rejected: it passes a
 host whose `mmap` or first fault would fail, such as one at its
 `RLIMIT_MEMLOCK`. The probe cannot see whether the host hibernates; a
 deployment that does must not register the backend ([user guide](user.md#prerequisites)).

@@ -12,7 +12,9 @@ import (
 // needle could match by chance, and a hit would prove nothing.
 const residueNeedleMin = 16
 
-// checkResidue requires no copy of a handle's material to be findable in the process after Destroy or Sweep.
+// checkResidue requires that, for each case that claims CapabilityBytes, the
+// sweep finds no whole, byte-exact copy of the handle's material after Destroy
+// and, for a backend that claims CapabilitySweep, after Sweep.
 func checkResidue(r *report, cfg Config) {
 	const property = "residue"
 	if cfg.SkipResidueSweep != "" {
@@ -83,14 +85,15 @@ func checkCaseResidue(r *report, property string, cfg Config, hc HandleCase, who
 	if !ok {
 		return
 	}
-	if h.Size() < residueNeedleMin {
+	size := h.Size()
+	if size < residueNeedleMin {
 		r.unmeasured(property, "%s: residue sweep not run: the material is %d bytes, under the %d a sweep can tell from chance",
-			who, h.Size(), residueNeedleMin)
+			who, size, residueNeedleMin)
 		return
 	}
 
 	// The needle is a locked copy: a heap copy would be found by the sweep.
-	needle, err := enclave.NewMemorySized(h.Size())
+	needle, err := enclave.NewMemorySized(size)
 	if err != nil {
 		r.unmeasured(property, "%s: residue sweep not run: locked memory is unavailable (%v)", who, err)
 		return
@@ -98,18 +101,26 @@ func checkCaseResidue(r *report, property string, cfg Config, hc HandleCase, who
 	defer release(r, "needle", needle)
 	var home uintptr
 	uniform := false
+	viewLen := size
 	if err := needle.WithBytes(func(n []byte) error {
 		var aerr error
 		if home, aerr = memscan.Addr(n); aerr != nil {
 			return aerr
 		}
 		return ba.WithBytes(func(m []byte) error {
+			if viewLen = len(m); viewLen != size {
+				return nil
+			}
 			copyByByte(n, m)
 			uniform = isUniform(n)
 			return nil
 		})
 	}); err != nil {
 		r.fail(property, "%s: copying the material into the needle: %v", who, err)
+		return
+	}
+	if viewLen != size {
+		r.fail(property, "%s: residue sweep not run: WithBytes lent a view of %d bytes, but Size is %d", who, viewLen, size)
 		return
 	}
 	// One repeated byte, such as a fresh zeroed region, is everywhere in a
@@ -172,9 +183,11 @@ func copyByByte(dst, src []byte) {
 	}
 }
 
-// residueHandle makes hc's handle without leaving a copy of its material
-// outside locked memory: imported material is generated in a locked source,
-// which Import wipes and which is released before the sweep.
+// residueHandle makes hc's handle. For an imported case it makes no copy of
+// the material outside locked memory itself: it generates the material in a
+// locked source, which it releases before the sweep. A case with New makes its
+// own material. A copy that Import or New leaves where the sweep reads is a
+// finding.
 func residueHandle(r *report, b enclave.Backend, hc HandleCase) (enclave.Handle, error) {
 	if hc.New != nil {
 		h, _, err := newHandleFromBackend(r.ctx, b, hc)
@@ -210,8 +223,10 @@ func residueHandle(r *report, b enclave.Backend, hc HandleCase) (enclave.Handle,
 // reports the sweep unmeasured.
 var sweepProcess = memscan.Sweep
 
-// sweepOutsideHome reports every mapping outside home that holds the needle,
-// and the kernel guard pages the sweep skipped.
+// sweepOutsideHome reports every mapping the sweep reads, other than the one
+// that contains home, that holds the needle, and the kernel guard pages the
+// sweep skipped. The sweep does not read unreadable mappings or read-only
+// views of files on disk.
 func sweepOutsideHome(probe enclave.ByteAccess, home uintptr) (memscan.Result, error) {
 	var res memscan.Result
 	var scanErr error

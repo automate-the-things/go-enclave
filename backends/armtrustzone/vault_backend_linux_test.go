@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +27,8 @@ func vaultBackend(t *testing.T, f *fakeTEE) *Backend {
 	return b
 }
 
-// invokeCount is how many commands f has run, on any session.
+// invokeCount is how many commands f has recorded, on any session, whether or
+// not the TA ran them.
 func invokeCount(f *fakeTEE) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -292,10 +294,12 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 		in, release, out := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		endRead := sync.OnceFunc(func() { close(release) })
+		defer endRead() // the backend's Close waits out the read
 		go func() {
 			out <- busy.(enclave.ByteAccess).WithBytes(func([]byte) error { close(in); <-release; return nil })
 		}()
-		<-in
+		receive(t, in, "the read to enter its callback")
 		for _, ctx := range []context.Context{noCtx, ended} {
 			free, err := b.importer.Import(t.Context(), []byte("free"), material)
 			if err != nil {
@@ -312,8 +316,8 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 				t.Errorf("after Sweep: free %v, random %v, busy %v alive; want only busy", free.IsAlive(), r.IsAlive(), busy.IsAlive())
 			}
 		}
-		close(release)
-		if err := <-out; err != nil {
+		endRead()
+		if err := receive(t, out, "the released read to return"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -328,7 +332,7 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 			dst := make([]byte, len("busy"))
 			out <- b.vault.vaultFetch(fetchCtx, busy.(*vaultHandle).name, dst)
 		}()
-		<-entered
+		receive(t, entered, "the fetch to reach the TA")
 		if held, err := sweepNow(ended, t, b); held != 2 || err != nil {
 			t.Errorf("Sweep with the session held = %d, %v; want 2, nil", held, err)
 		}
@@ -336,7 +340,7 @@ func TestBackend_SweepNeverWaits(t *testing.T) {
 			t.Error("Sweep destroyed an item while the session was held")
 		}
 		stop()
-		if err := <-out; !errors.Is(err, context.Canceled) {
+		if err := receive(t, out, "the canceled fetch to return"); !errors.Is(err, context.Canceled) {
 			t.Errorf("the blocked fetch = %v; want context.Canceled", err)
 		}
 		if held, err := sweepNow(noCtx, t, b); held != 0 || err != nil {
@@ -359,10 +363,12 @@ func TestBackend_CloseWaitsOutARead(t *testing.T) {
 			t.Fatal(err)
 		}
 		in, release, read := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		endRead := sync.OnceFunc(func() { close(release) })
+		defer endRead()
 		go func() {
 			read <- h.(enclave.ByteAccess).WithBytes(func([]byte) error { close(in); <-release; return nil })
 		}()
-		<-in
+		receive(t, in, "the read to enter its callback")
 		closed := make(chan error, 1)
 		go func() { closed <- b.Close() }()
 		select {
@@ -370,11 +376,11 @@ func TestBackend_CloseWaitsOutARead(t *testing.T) {
 			t.Fatalf("Close returned %v with a read in flight; want it to wait the read out", err)
 		case <-time.After(50 * time.Millisecond):
 		}
-		close(release)
-		if err := <-read; err != nil {
+		endRead()
+		if err := receive(t, read, "the released read to return"); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-closed; err != nil {
+		if err := receive(t, closed, "Close to return once the read ended"); err != nil {
 			t.Fatalf("Close = %v", err)
 		}
 		if h.IsAlive() || f.itemCount() != 0 {
@@ -403,7 +409,7 @@ func TestBackend_ImportRacingClose(t *testing.T) {
 			for range importers {
 				go func() {
 					<-start
-					h, err := b.importer.Import(context.Background(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
+					h, err := b.importer.Import(t.Context(), []byte("item"), enclave.WithPurpose(enclave.PurposeMaterial))
 					results <- result{h, err}
 				}()
 			}
@@ -413,11 +419,11 @@ func TestBackend_ImportRacingClose(t *testing.T) {
 				closed <- b.Close()
 			}()
 			close(start)
-			if err := <-closed; err != nil {
+			if err := receive(t, closed, "Close to return while Imports race it"); err != nil {
 				t.Fatalf("round %d: Close = %v", round, err)
 			}
 			for range importers {
-				r := <-results
+				r := receive(t, results, "every Import racing Close to return")
 				switch {
 				case r.err == nil:
 					if r.h.IsAlive() {

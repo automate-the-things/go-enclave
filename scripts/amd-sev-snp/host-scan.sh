@@ -4,11 +4,13 @@
 # Usage: scripts/amd-sev-snp/host-scan.sh <qemu-pid> <hex-needle>   (as root)
 #
 # Reads every readable mapping in /proc/<pid>/maps through /proc/<pid>/mem,
-# the scan internal/memscan does in-process, done here across the process
-# boundary. In an SEV-SNP guest the needle the guest holds must not be found;
-# in the plain KVM control of the same image it must be. Exits 0 when the
-# needle is not found, 1 when it is (naming each mapping), 2 on an error,
-# including when no mapping could be read.
+# except the kernel's own [vvar], [vvar_vclock] and [vsyscall]. In an SEV,
+# SEV-ES or SEV-SNP guest the needle the guest holds must not be found; in the
+# plain KVM control of the same image it must be. Exits 0 when every one of
+# those mappings was read and the needle is not found, 1 when it is found
+# (naming each mapping that holds it, even when another could not be read), 2 on
+# an error, including when a mapping could not be read and the needle was not
+# found in the others.
 #
 # The scan is backends/amdsev/integration/cmd/amdsev-hostscan: the script runs
 # $AMDSEV_HOSTSCAN when it is set, and otherwise builds the helper from this

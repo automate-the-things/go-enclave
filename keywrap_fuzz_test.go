@@ -138,14 +138,15 @@ const (
 )
 
 // fuzzDeviceMarker is the plaintext a misbehaving fuzzDeviceKey writes:
-// neither fuzzUntouched nor zero, so refusedCleanly sees every byte of it.
+// neither fuzzUntouched nor zero, so refusedAsDocumented sees every byte of it.
 const fuzzDeviceMarker byte = 0x3C
 
 // errFuzzDevice is the device failure of a fuzzDeviceKey that fails.
 var errFuzzDevice = errors.New("fuzz: device key failed")
 
 // deviceFailures are the errors a failing fuzzDeviceKey returns: its own
-// device failure and the two AEAD errors openOnDeviceInto maps.
+// device failure, and the two errors openOnDeviceInto does not report as an
+// *OpenError.
 var deviceFailures = [...]error{errFuzzDevice, ErrAEADAuthentication, ErrEnclaveDestroyed}
 
 // FuzzOpenOnDeviceInto checks openOnDeviceInto against honest and misbehaving device keys.

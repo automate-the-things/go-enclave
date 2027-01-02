@@ -79,8 +79,8 @@ func FuzzParseBlob(f *testing.F) {
 		if !bytes.Equal(encodeBlob(pub, priv), in) {
 			t.Fatal("the accepted blob is not the framing of its two areas")
 		}
-		if len(priv) > maxPrivateBytes {
-			t.Fatalf("accepted a %d-byte private area, bound %d", len(priv), maxPrivateBytes)
+		if len(priv) > largestPrivateBytes {
+			t.Fatalf("accepted a %d-byte private area, bound %d", len(priv), largestPrivateBytes)
 		}
 		decoded, err := tpm2.Unmarshal[tpm2.TPMTPublic](pub)
 		if err != nil {

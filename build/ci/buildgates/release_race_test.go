@@ -95,6 +95,7 @@ func TestScriptsReleaseTag_SetsTheReleaseLockAndMovesIt(t *testing.T) {
 	r.git(r.dir, "add", "-A")
 	r.git(r.dir, "commit", "-q", "-m", "fix")
 	r.git(r.dir, "push", "-q", "dev", "main")
+	r.recordGoldenBlobs("v1.5.0-rc.1")
 	r.cut("candidate", "v1.5.0-rc.2")
 	lockAt("v1.5.0-rc.2")
 }

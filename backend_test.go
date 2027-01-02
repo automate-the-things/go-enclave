@@ -10,6 +10,7 @@ package enclave
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -48,15 +49,18 @@ func mustReturn(what string, fn func()) {
 	fn()
 }
 
-// lookupNamer is a backend whose Name reads the registry, so it deadlocks if
-// Register calls it with the registry locked.
-type lookupNamer struct{ lookupErr error }
+// lookupNamer is a backend whose Name reads the registry and calls Register,
+// so it deadlocks if Register calls it with the registry locked, for reading
+// or for writing.
+type lookupNamer struct{ lookupErr, registerErr error }
 
 const lookupNamerName = "test-name-uses-registry"
 
 func (b *lookupNamer) Name() string {
 	_, b.lookupErr = Lookup(LockedMemoryBackendName)
 	_ = BackendNames()
+	// The name is taken, so this takes the write lock and changes nothing.
+	b.registerErr = Register(&fakeBackend{name: LockedMemoryBackendName})
 	return lookupNamerName
 }
 
@@ -75,6 +79,9 @@ func TestRegister_CallsNameWithTheRegistryUnlocked(t *testing.T) {
 	}
 	if b.lookupErr != nil {
 		t.Fatalf("Lookup from inside Name = %v", b.lookupErr)
+	}
+	if !errors.Is(b.registerErr, ErrBackendExists) {
+		t.Fatalf("Register of a taken name from inside Name = %v, want ErrBackendExists", b.registerErr)
 	}
 	if got, err := Lookup(lookupNamerName); err != nil || got != b {
 		t.Fatalf("Lookup(%q) = (%v, %v), want the registered instance", lookupNamerName, got, err)
@@ -104,6 +111,8 @@ func TestRegister_ConcurrentRegistrationsAndLookups(t *testing.T) {
 			errs[i] = Register(b)
 			if got, err := Lookup(b.name); err == nil && got != b {
 				errs[i] = errors.New("lookup returned another backend")
+			} else if err != nil && errs[i] == nil {
+				errs[i] = fmt.Errorf("lookup after its Register returned nil: %w", err)
 			}
 			_ = BackendNames()
 		})
@@ -173,6 +182,7 @@ func TestCapability_NamesAreDistinct(t *testing.T) {
 	for _, c := range []Capability{
 		CapabilityBytes, CapabilityFreeze, CapabilitySign, CapabilityDecrypt, CapabilityAEAD,
 		CapabilityDerive, CapabilityAttest, CapabilityImport, CapabilitySweep, CapabilityConfine,
+		CapabilityProbe,
 	} {
 		if c == "" || seen[c] {
 			t.Errorf("capability %q is empty or named twice", c)

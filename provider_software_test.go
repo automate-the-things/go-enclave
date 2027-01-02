@@ -281,15 +281,27 @@ func TestSoftwareProvider_Destroy(t *testing.T) {
 	}
 }
 
-// TestSoftwareProvider_OpenableDoesNotGenerateARoot pins that Openable has no
-// side effects: it does not generate a root for a provider that sealed
-// nothing.
+// TestSoftwareProvider_OpenableDoesNotGenerateARoot pins that Health, which
+// Openable asks, does not generate a root for a provider that sealed nothing.
 func TestSoftwareProvider_OpenableDoesNotGenerateARoot(t *testing.T) {
 	p := newSoftwareProvider()
 
 	if err := p.Health(); err != nil {
 		t.Errorf("Health on a fresh provider = %v, want nil: nothing was sealed through it, "+
 			"so nothing it holds is unopenable", err)
+	}
+
+	// Sealing would generate the root, so the value is built by hand.
+	s, err := newEnvelopeSealer(WithKeyProtector(p))
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	v := &sealedValue{sealedState: &sealedState{
+		sealer: s, sealed: []byte("ciphertext"), blob: []byte("blob"), size: 1,
+		version: sealedVersionCurrent, params: s.params, sealedAtGen: sweepGeneration(),
+	}}
+	if err := v.Openable(); err != nil {
+		t.Errorf("Openable through a fresh provider = %v, want nil", err)
 	}
 
 	p.s.mu.Lock()

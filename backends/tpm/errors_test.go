@@ -12,7 +12,7 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// Format-one response code fields, TPM 2.0 Part 2 section 6.6.3.
+// Format-one response code fields, TPM 2.0 Part 2 section 6.6.2.
 const (
 	rcParameterBit = 0x040
 	rcNumberShift  = 8
@@ -238,7 +238,7 @@ func TestErrors_Unwrap(t *testing.T) {
 	}
 }
 
-// TestCommand_String names every command constant and an out-of-range value.
+// TestCommand_String names every command constant and out-of-range values.
 func TestCommand_String(t *testing.T) {
 	cases := []struct {
 		cmd  command

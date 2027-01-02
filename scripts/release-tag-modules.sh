@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing the tags with the release lock atomically (make release-tag-modules VERSION=vX.Y.Z-alpha).
+# release-tag-modules.sh: after the root release, tag every backend module backends/<m>/VERSION on main's HEAD, whose go.mod requires the root at VERSION, pushing at most three tags at a time, each push atomic with the release lock; a rerun on the same commit pushes the tags dev lacks, and accepts one dev has only when it is annotated, names itself in its tag object and is signed by a key .github/allowed_signers registers at HEAD (make release-tag-modules VERSION=vX.Y.Z-alpha).
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -52,18 +52,73 @@ done
 tags=
 refs=
 for m in $modules; do
-  ! git rev-parse -q --verify "refs/tags/$m/$version" >/dev/null || die "tag $m/$version already exists locally"
   tags="$tags $m/$version"
-  refs="$refs refs/tags/$m/$version"
+  refs="$refs refs/tags/$m/$version refs/tags/$m/$version^{}"
 done
 rc=0
 # shellcheck disable=SC2086 # refs is a list of tag refs, none holding a space
 found=$("$agent_git" "$repo_name" ls-remote --exit-code --tags dev $refs 2>/dev/null) || rc=$?
 case $rc in
-  0) die "a module tag already exists on dev: $(printf '%s\n' "$found" | awk '{ sub("^refs/tags/", "", $2); printf "%s%s", sep, $2; sep = ", " }')" ;;
-  2) ;;
+  0) ;;
+  2) found= ;;
   *) die "could not query dev for the module tags (git ls-remote exit $rc) — refusing to tag on an unanswered check" ;;
 esac
+
+# remote_object REF: the object dev's REF names, or nothing. An annotated
+# tag's REF^{} names what it peels to.
+remote_object() {
+  printf '%s\n' "$found" | awk -v r="$1" '$2 == r { print $1 }'
+}
+
+# check_signature TAG OBJECT: refuse TAG unless dev still has it as OBJECT, a
+# tag object that names TAG in its header and is signed by a key HEAD's
+# .github/allowed_signers registers. The fetch writes FETCH_HEAD and no local tag. git picks the verifier from the
+# signature's own format, so the gpg programs are set to one that always fails:
+# only an ssh signature is checked against the registry.
+check_signature() {
+  "$agent_git" "$repo_name" fetch --quiet --no-tags --refmap= dev "refs/tags/$1" || die "could not fetch tag $1 from dev; refusing to accept it unchecked"
+  fetched=$(git rev-parse -q --verify FETCH_HEAD) || die "dev answered the fetch of tag $1 with no object"
+  [ "$fetched" = "$2" ] || die "tag $1 on dev changed from $2 to $fetched since it was listed"
+  git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+    -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false \
+    verify-tag "$2" >/dev/null 2>&1 || die "tag $1 on dev has no valid signature by a key .github/allowed_signers registers"
+  object=$(git cat-file tag "$2") || die "could not read the tag object $2 of tag $1"
+  named=$(printf '%s\n' "$object" | awk '/^$/ { exit } /^tag / { print substr($0, 5) }')
+  [ "$named" = "$1" ] || die "tag $1 on dev is a tag object that names ${named:-no tag}"
+}
+
+signers=$(mktemp) || die "could not create a temporary file"
+trap 'rm -f -- "${signers:?}"' EXIT
+git show HEAD:.github/allowed_signers > "${signers:?}" || die "main has no .github/allowed_signers to check the module tags against"
+
+# A module tag that is on dev must be on this commit, annotated and signed by a
+# registered key: an earlier run pushed it before a later push was refused. A
+# local tag must be the same object as dev's; one dev lacks is refused.
+on_dev=
+missing=
+elsewhere=
+for t in $tags; do
+  theirs=$(remote_object "refs/tags/$t")
+  ours=$(git rev-parse -q --verify "refs/tags/$t") || ours=
+  if [ -z "$theirs" ]; then
+    [ -z "$ours" ] || die "tag $t already exists locally"
+    missing="$missing $t"
+    continue
+  fi
+  commit=$(remote_object "refs/tags/$t^{}")
+  if [ "${commit:-$theirs}" != "$head_sha" ]; then
+    elsewhere="$elsewhere${elsewhere:+, }$t"
+  elif [ -n "$ours" ] && [ "$ours" != "$theirs" ]; then
+    die "tag $t exists locally and is not dev's"
+  elif [ -z "$commit" ]; then
+    die "tag $t on dev is lightweight; a module tag is annotated and signed"
+  else
+    check_signature "$t" "$theirs"
+  fi
+  on_dev="$on_dev $t"
+done
+[ -z "$elsewhere" ] || die "a module tag already exists on dev: $elsewhere, on a commit other than $head_sha"
+[ -n "$missing" ] || die "every module tag already exists on dev:$on_dev; there is nothing to tag"
 
 # The release lock is one ref on dev, moved with the tags in a leased push.
 lock_ref=refs/heads/release-lock
@@ -73,20 +128,44 @@ lock=$(printf '%s\n' "$lock_line" | awk -v r="$lock_ref" '$2 == r { print $1 }')
 
 sh "$here/release-ci-gate.sh" main "$head_sha" >/dev/null
 
-made=
 untag() {
-  for t in $made; do git tag -d "$t" >/dev/null 2>&1 || true; done
+  for t in "$@"; do git tag -d "$t" >/dev/null 2>&1 || true; done
 }
-for t in $tags; do
+made=
+for t in $missing; do
   "$agent_git" "$repo_name" tag -s -m "$t" "$t" "$head_sha" || {
-    untag
+    # shellcheck disable=SC2086 # made is a list of tags, none holding a space
+    untag $made
     die "could not create the signed tag $t; nothing was pushed"
   }
   made="$made $t"
 done
-# shellcheck disable=SC2086 # refs is a list of tag refs, none holding a space
-"$agent_git" "$repo_name" push --atomic --force-with-lease="$lock_ref:$lock" dev $refs "$head_sha:$lock_ref" || {
-  untag
-  die "dev refused the module tags and the move of $lock_ref; nothing was written. If another release moved the lock since it was read, run make release-tag-modules again"
-}
-echo "Tagged$tags on $head_sha (signed, annotated) and pushed them with dev's $lock_ref, atomically; run make consumer-check for each module at its tag"
+
+# GitHub creates no event for tags when a push carries more than three, and
+# release.yml would then run for none of them. The first push is leased on the
+# lock value read above and leaves the lock on this commit; each later push is
+# leased on this commit, so it is refused once the lock has moved.
+wrote=
+# shellcheck disable=SC2086 # missing is a list of tags, none holding a space
+set -- $missing
+while [ $# -gt 0 ]; do
+  group=
+  refs=
+  n=0
+  while [ $# -gt 0 ] && [ "$n" -lt 3 ]; do
+    group="$group $1"
+    refs="$refs refs/tags/$1"
+    n=$((n + 1))
+    shift
+  done
+  # shellcheck disable=SC2086 # refs and group are lists, no entry holding a space
+  "$agent_git" "$repo_name" push --atomic --force-with-lease="$lock_ref:$lock" dev $refs "$head_sha:$lock_ref" || {
+    untag $group "$@"
+    [ -n "$wrote" ] || die "dev refused the module tags and the move of $lock_ref; nothing was written. If another release moved the lock since it was read, run make release-tag-modules again"
+    die "dev refused a later push of the module tags. pushed:$on_dev; not pushed:$group${*:+ $*}; run make release-tag-modules again while main is at $head_sha to push the rest"
+  }
+  wrote=1
+  on_dev="$on_dev$group"
+  lock=$head_sha
+done
+echo "Tagged$missing on $head_sha (signed, annotated) and pushed them with dev's $lock_ref, at most three tags to an atomic push; run make consumer-check for each module at its tag"

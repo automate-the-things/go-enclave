@@ -34,6 +34,8 @@ const (
 	refNonceLen         = 12
 	refTagLen           = 16
 	refKeyLen           = 32
+	refSaltLen          = 32
+	refMessageLimit     = 1 << 31 // DEKs per KEK, KEK generations, Protect calls
 	refWrappingInfo     = "go-enclave v1 ModeRootKey KEK-wrapping key"
 	refProtectInfo      = "go-enclave v1 SoftwareProvider Protect key"
 	refEnvelopeV1       = 0
@@ -494,11 +496,16 @@ func TestContractV1_PackageConstants(t *testing.T) {
 		{"dekBytes", int(dekBytes), refKeyLen},
 		{"kekBytes", int(kekBytes), refKeyLen},
 		{"RootKeyBytes", int(RootKeyBytes), refKeyLen},
+		{"wrappingSaltBytes", int(wrappingSaltBytes), refSaltLen},
+		{"kekMessageLimit", uint64(kekMessageLimit), uint64(refMessageLimit)},
+		{"maxKEKGenerations", uint64(maxKEKGenerations), uint64(refMessageLimit)},
+		{"softwareProtectLimit", uint64(softwareProtectLimit), uint64(refMessageLimit)},
 		{"wrappingKeyInfo", wrappingKeyInfo, refWrappingInfo},
 		{"softwareProtectKeyInfo", softwareProtectKeyInfo, refProtectInfo},
 		{"sealedVersionV1", int(sealedVersionV1), refEnvelopeV1},
 		{"sealedVersionV2", int(sealedVersionV2), refEnvelopeV2},
 		{"sealedVersionV3", int(sealedVersionV3), refEnvelopeV3},
+		{"sealedVersionCurrent", int(sealedVersionCurrent), refEnvelopeV3},
 		{"AEADAES256GCM", int(AEADAES256GCM), refAEADAES256GCM},
 		{"KEKDerivationNone", int(KEKDerivationNone), refKDFNone},
 		{"KEKDerivationHKDFSHA256", int(KEKDerivationHKDFSHA256), refKDFSHA256},
@@ -687,6 +694,32 @@ func TestContractV1_PackageOpens(t *testing.T) {
 				t.Fatalf("envelopeOf: %v", err)
 			}
 			openWhole(t, v, e)
+		})
+	}
+
+	// Headers the refusal file does not hold, each under a valid tag.
+	for _, c := range []struct {
+		name, base    string
+		version, kind byte
+	}{
+		{"header-version-0", "software-provider-envelope-v2", 0, refKindProvider},
+		{"kind-2", "software-provider-envelope-v2", refBlobVersion, refKindKEK},
+		{"header-version-0", "root-key-envelope-v2", 0, refKindDEK},
+	} {
+		base := vectors[c.base]
+		wrapping := base.DerivedKey
+		if base.KEK != nil {
+			wrapping = base.KEK
+		}
+		header := []byte{c.version, c.kind, 0, 0, 0, 0}
+		binary.BigEndian.PutUint32(header[2:], base.KEKGeneration)
+		body, err := sealWithKey(mustRegion(t, wrapping), base.DEK, header)
+		if err != nil {
+			t.Fatalf("sealWithKey: %v", err)
+		}
+		refusals.Refusals = append(refusals.Refusals, contractRefusal{
+			Name: c.base + "-" + c.name, Base: c.base,
+			Blob: append(header, body...), Expect: "ErrSealedAuthentication",
 		})
 	}
 

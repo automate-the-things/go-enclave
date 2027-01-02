@@ -87,6 +87,12 @@ func TestReviewGuard_MergeGuardWorkflowsAreProtected(t *testing.T) {
 }
 
 func TestReviewGuard_GuardedMatchesTheScript(t *testing.T) {
+	// The condition guarded mirrors; a changed one needs guarded changed too.
+	const condition = "if stem in [x.lower() for x in PROTECTED] or any(w in stem for w in PROTECTED_WORDS):\n"
+	src := readFile(t, filepath.Join(repoRoot(t), ".github/workflows/code-review.yml"))
+	if n := strings.Count(src, condition); n != reviewGuardCopies {
+		t.Errorf("code-review.yml: the condition guarded mirrors is there %d times, want %d: %s", n, reviewGuardCopies, condition)
+	}
 	protected := []string{"code-review"}
 	words := []string{"release"}
 	for _, tc := range []struct {
@@ -97,6 +103,7 @@ func TestReviewGuard_GuardedMatchesTheScript(t *testing.T) {
 		{"release", true},
 		{"pre-release", true},
 		{"signatures", false},
+		{"code-review-on-ci", false},
 	} {
 		if got := guarded(tc.stem, protected, words); got != tc.want {
 			t.Errorf("guarded(%q) = %v, want %v", tc.stem, got, tc.want)

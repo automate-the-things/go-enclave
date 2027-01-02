@@ -18,11 +18,12 @@ import (
 // state volume stay on the host under a name no later run repeats. Every job
 // that creates a CI image builder first runs `sh scripts/devcontainer.sh
 // builder-reap`, which removes go-enclave's own builders (named
-// ciBuilderPrefix*) older than the longest job timeout, on the same
-// self-hosted condition as the create step.
+// ciBuilderPrefix*) older than its age bound, on the same self-hosted
+// condition as the create step.
 
 // builderReapViolations lists the jobs of one workflow that create a CI image
-// builder without reaping stale builders before it.
+// builder without reaping stale builders before it, or whose reap step lacks
+// the self-hosted condition.
 func builderReapViolations(src []byte) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
@@ -282,7 +283,7 @@ func TestScriptsDevcontainer_BuilderReapRemovesOnlyOwnOldBuilders(t *testing.T) 
 
 // TestScriptsDevcontainer_BuilderReapListFailureKeepsEverything holds the
 // bounded reap to keeping every builder, warning and exiting 0, when docker
-// cannot list the builder containers: a reap never fails the job.
+// cannot list the builder containers: a failed listing does not fail the job.
 func TestScriptsDevcontainer_BuilderReapListFailureKeepsEverything(t *testing.T) {
 	out, code, log := runBuilderReap(t, reapFixture(), map[string]string{"FAKE_PS_FAIL": "1"})
 	if code != 0 {
@@ -299,7 +300,7 @@ func TestScriptsDevcontainer_BuilderReapListFailureKeepsEverything(t *testing.T)
 }
 
 // TestScriptsDevcontainer_BuilderReapRefusals holds the reap to removing
-// nothing when it is given a bound it cannot read.
+// nothing when an argument, REAP_CMD_TIMEOUT or REAP_BUDGET is not valid.
 func TestScriptsDevcontainer_BuilderReapRefusals(t *testing.T) {
 	tests := []struct {
 		name string
@@ -330,8 +331,8 @@ func TestScriptsDevcontainer_BuilderReapRefusals(t *testing.T) {
 }
 
 // TestScriptsDevcontainer_BuilderReapAgeIsTheStackReapersBound holds
-// builder-reap's default age to scripts/reap-stale-ci-stacks.sh's: the
-// longest job timeout plus five minutes, so no live job's builder is reaped.
+// builder-reap's default age to scripts/reap-stale-ci-stacks.sh's, 11100 s.
+// ci_builder_reap_bound_test.go holds that age to the job timeouts.
 func TestScriptsDevcontainer_BuilderReapAgeIsTheStackReapersBound(t *testing.T) {
 	root := repoRoot(t)
 	const stackAge = "min_age=${2:-11100}"

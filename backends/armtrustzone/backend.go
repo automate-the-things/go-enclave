@@ -144,8 +144,9 @@ func (b *Backend) Name() string { return Name }
 // Rank is above the secretmem backend's.
 func (b *Backend) Rank() int { return rank }
 
-// Probe runs GET_INFO and accepts interface version 1 with flags 0 only. ctx
-// bounds the call; a nil ctx never ends.
+// Probe runs GET_INFO and accepts interface version 1 with flags 0 only. A
+// ctx that ends stops the wait for the session and asks the TA to cancel a
+// call under way, which still waits for the TA's answer; a nil ctx never ends.
 func (b *Backend) Probe(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -194,13 +195,13 @@ func (b *Backend) Random(ctx context.Context, n int) (enclave.Handle, error) {
 // ends the TA session and the vault session, if one is open, and closes the
 // device. It waits out a call in flight. A second Close, and any later call
 // that reaches the TA, returns [ErrBackendClosed]. An item whose wipe fails
-// stays in the vault, and Close returns that error.
+// may stay in the vault, and Close returns that error.
 //
 // Close leaves [Backend.Random] handles usable by design: their bytes are in
 // normal-world locked memory, not in the TA, so they outlive the sessions.
 // Destroying them in Close, or tracking them with weak references, would
 // change what callers see. Their locked pages stay until the caller's
-// Destroy, a Sweep, or process exit.
+// Destroy, a Sweep, [enclave.WipeAll], or process exit.
 func (b *Backend) Close() error {
 	var verr error
 	if b.vault != nil {
@@ -209,7 +210,8 @@ func (b *Backend) Close() error {
 		b.imports.Lock()
 		b.closing = true
 		b.imports.Unlock()
-		// Nothing but WIPE removes an item before reboot.
+		// Closing the session removes no item: one not wiped here can stay
+		// in the vault until a reboot.
 		_, werr := b.sweep(true)
 		verr = errors.Join(werr, b.vault.close())
 	}

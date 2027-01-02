@@ -61,6 +61,16 @@ head_sha=$(git rev-parse HEAD)
 [ "$head_sha" = "$remote_main" ] || die "local main ($head_sha) is not dev/main ($remote_main); update it first (git pull --ff-only dev main)."
 
 sh "$here/release-version-check.sh" "$version"
+# The release before this one must have its golden sealed blobs on main. A
+# version whose pull request merged but was never tagged shipped nothing.
+previous="v$(cat VERSION)"
+rc=0
+"$agent_git" "$repo_name" ls-remote --exit-code --tags dev "refs/tags/$previous" >/dev/null 2>&1 || rc=$?
+case $rc in
+  0) sh "$here/golden-blobs-check.sh" "$previous" ;;
+  2) echo "$prog: $previous was never tagged on dev; it has no golden blobs to record" ;;
+  *) die "could not query dev for tag $previous (git ls-remote exit $rc) — refusing to release on an unanswered check" ;;
+esac
 sh "$here/changelog-assemble.sh" "$version" "$(date -u +%Y-%m-%d)"
 printf '%s\n' "${version#v}" > VERSION
 # The upgrade steps written since the last release sit under

@@ -26,13 +26,13 @@ x-posture: &posture
 
 x-integration: &integration_service
   <<: *posture
-  # The content-named image scripts/integration-image.sh builds and scans; this default is for a hand-run compose only.
+  # The content-named image scripts/integration-image.sh builds when it is missing and scans unless IT_SCAN=0; this default is for a hand-run compose only.
   image: ${GO_ENCLAVE_IT_IMAGE:-go-enclave-it:local}
   build:
     context: ../../..
     dockerfile: build/docker/devcontainer/Dockerfile
     target: integration
-    # The Alpine package index checksum the image tag hashes; empty outside CI.
+    # The Alpine package index checksum the image tag hashes; CI sets it, and it is empty when unset.
     args:
       APK_INDEX_SUM: ${APK_INDEX_SUM:-}
   user: "10001:10001"
@@ -48,7 +48,7 @@ x-integration: &integration_service
     GOFIPS140: "off"
     GO_ENCLAVE_IT_FIPS_MODE: "off"
     GO_ENCLAVE_IT_FIPS_MODULE: "off"
-    # Must equal ulimits.memlock above (see there).
+    # These two must equal ulimits.memlock and ulimits.core above; the suite compares them with the process's limits.
     GO_ENCLAVE_IT_MEMLOCK_BYTES: "16777216"
     GO_ENCLAVE_IT_CORE_BYTES: "1048576"
 

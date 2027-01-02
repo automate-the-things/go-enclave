@@ -147,6 +147,15 @@ func TestAmdSev_ContainsAcrossTheChunkBoundary(t *testing.T) {
 	if err != nil || found {
 		t.Fatalf("contains past it = %v, %v; want not found", found, err)
 	}
+	// Every split of the needle between the first read, [0, 16), and the next.
+	for at := len(buf) - len(n) + 1; at < len(buf); at++ {
+		mem := bytes.Repeat([]byte{'.'}, 64)
+		copy(mem[at:], n)
+		found, err := contains(bytes.NewReader(mem), 0, uint64(len(mem)), n, buf)
+		if err != nil || !found {
+			t.Errorf("needle at %d: contains = %v, %v; want found", at, found, err)
+		}
+	}
 }
 
 type failingReader struct{ err error }

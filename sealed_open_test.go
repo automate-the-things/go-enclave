@@ -6,6 +6,7 @@ package enclave
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,13 @@ var sealedOpenMaterial = []byte("sealed open targets material")
 // the value and the sealer that answers its opens.
 func sealForOpenTest(t *testing.T) (*sealedValue, *envelopeSealer) {
 	t.Helper()
-	sealer, err := NewSealer()
+	return sealForOpenTestWith(t)
+}
+
+// sealForOpenTestWith is sealForOpenTest under a sealer built with opts.
+func sealForOpenTestWith(t *testing.T, opts ...SealerOption) (*sealedValue, *envelopeSealer) {
+	t.Helper()
+	sealer, err := NewSealer(opts...)
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
 	}
@@ -91,7 +98,8 @@ func (h *fakeOpaqueHandle) IsAlive() bool    { return !h.destroyed.Load() }
 func (h *fakeOpaqueHandle) Destroy() error   { h.destroyed.Store(true); return nil }
 func (h *fakeOpaqueHandle) Backend() Backend { return h.backend }
 
-// openTestImporter answers Import with do, after wiping the material.
+// openTestImporter answers Import with do, keeping a copy of the material in
+// seen and wiping the material once do returns.
 type openTestImporter struct {
 	do   func(ctx context.Context, material []byte) (Handle, error)
 	seen []byte
@@ -248,6 +256,115 @@ func TestSealedOpenTargets_OpenImportedContextCanceled(t *testing.T) {
 	}
 }
 
+// TestSealedOpenTargets_OpenImportedContextEndsDuringASuccessfulImport pins
+// that a context ending while Import runs fails the open even when Import
+// succeeds, and that the imported handle is destroyed.
+func TestSealedOpenTargets_OpenImportedContextEndsDuringASuccessfulImport(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts func(t *testing.T) []SealerOption
+	}{
+		{"root-key", func(*testing.T) []SealerOption { return nil }},
+		{"per-operation", func(t *testing.T) []SealerOption {
+			p := NewSoftwareProvider()
+			t.Cleanup(func() { _ = p.Destroy() })
+			return []SealerOption{WithKeyProtector(p)}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := sealForOpenTestWith(t, tc.opts(t)...)
+			a := openTestAllocator(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var got Handle
+			imp := &openTestImporter{do: func(ctx context.Context, material []byte) (Handle, error) {
+				h, err := a.Import(context.WithoutCancel(ctx), append([]byte(nil), material...), WithPurpose(PurposeMaterial))
+				if err != nil {
+					return nil, err
+				}
+				got = h
+				cancel()
+				return h, nil
+			}}
+
+			h, err := v.openImported(ctx, imp)
+			if got == nil {
+				t.Fatalf("the import did not succeed: openImported error = %v", err)
+			}
+			defer func() { _ = got.Destroy() }()
+			if h != nil {
+				t.Errorf("openImported under a context that ended during Import returned a handle, error = %v", err)
+			}
+			if !errors.Is(err, ErrOpenFailed) || !errors.Is(err, context.Canceled) {
+				t.Errorf("openImported error = %v, want ErrOpenFailed and context.Canceled", err)
+			}
+			if errors.Is(err, ErrSealedAuthentication) {
+				t.Errorf("openImported error = %v, matches ErrSealedAuthentication", err)
+			}
+			if got.IsAlive() {
+				t.Error("the handle imported under an ended context is still alive")
+			}
+
+			again, err := v.openImported(t.Context(), a)
+			if err != nil {
+				t.Fatalf("openImported under a live context afterwards = %v", err)
+			}
+			if err := again.Destroy(); err != nil {
+				t.Errorf("Destroy = %v", err)
+			}
+		})
+	}
+}
+
+// TestSealedOpenTargets_OpenImportedContextEndRetainsAHandleThatRefusesDestroy
+// pins that a handle imported under a context that ended, and whose Destroy
+// refuses, is reported and kept for the sealer's next Destroy.
+func TestSealedOpenTargets_OpenImportedContextEndRetainsAHandleThatRefusesDestroy(t *testing.T) {
+	v, sealer := sealForOpenTest(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	b := newStickyImporter()
+	release := sync.OnceFunc(b.parked())
+	defer release() // a failed wait leaves no goroutine parked in Import
+	type result struct {
+		h   Handle
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		h, err := v.OpenIn(ctx, b)
+		done <- result{h, err}
+	}()
+	// A hang detector only: it expires when the open is stuck, not slow.
+	const hangBound = 30 * time.Second
+	select {
+	case <-b.entered:
+	case r := <-done:
+		t.Fatalf("OpenIn returned without reaching the importer (handle returned: %t, err %v)", r.h != nil, r.err)
+	case <-time.After(hangBound):
+		t.Fatalf("OpenIn did not reach the importer within %s", hangBound)
+	}
+	cancel()
+	b.refuse.Store(true)
+	release()
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(hangBound):
+		t.Fatalf("OpenIn did not return within %s of the import's release", hangBound)
+	}
+
+	if r.h != nil {
+		t.Fatalf("OpenIn under a context that ended during Import returned a handle (err %v)", r.err)
+	}
+	requireCleanupFailure(t, r.err, ErrOpenFailed, context.Canceled)
+	if live := b.live(); len(live) != 1 {
+		t.Fatalf("%d handles hold material, want the one whose Destroy was refused", len(live))
+	}
+	destroyRetried(t, sealer, b)
+}
+
 func TestSealedOpenTargets_OpenImportedNilHandle(t *testing.T) {
 	v, _ := sealForOpenTest(t)
 	imp := &openTestImporter{do: func(context.Context, []byte) (Handle, error) { return nil, nil }}
@@ -284,7 +401,10 @@ func TestSealedOpenTargets_OpenImportedSealerDestroyedMeanwhile(t *testing.T) {
 	a := openTestAllocator(t)
 	var got Handle
 	imp := &openTestImporter{do: func(ctx context.Context, material []byte) (Handle, error) {
-		h, err := a.Import(ctx, append([]byte(nil), material...))
+		h, err := a.Import(ctx, append([]byte(nil), material...), WithPurpose(PurposeMaterial))
+		if err != nil {
+			t.Fatalf("Import: %v; the sealer check after the import is never reached", err)
+		}
 		got = h
 		go func() { _ = sealer.Destroy() }()
 		deadline := time.Now().Add(5 * time.Second)
@@ -302,6 +422,9 @@ func TestSealedOpenTargets_OpenImportedSealerDestroyedMeanwhile(t *testing.T) {
 	}
 	if err == nil {
 		t.Error("openImported under a destroyed sealer = nil error")
+	}
+	if !errors.Is(err, ErrSealerDestroyed) {
+		t.Errorf("openImported under a destroyed sealer = %v, want ErrSealerDestroyed", err)
 	}
 	if got != nil && got.IsAlive() {
 		t.Error("the handle opened under a destroyed sealer is still alive")

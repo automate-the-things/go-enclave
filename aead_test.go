@@ -71,15 +71,14 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 		t.Fatalf("aes.NewCipher: %v", err)
 	}
 
-	// A crypto/aes that does not return the expanded-schedule struct
-	// (BoringCrypto, say) leaves the documented exposure unmeasured, so this fails
-	// rather than skips. Every toolchain this repository builds with, including
+	// A crypto/aes that does not return a pointer to a struct leaves the
+	// documented exposure unmeasured, so this fails rather than skips. Every toolchain this repository builds with, including
 	// make test-fips, returns the struct.
 	v := reflect.ValueOf(block)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
 		t.Fatalf("crypto/aes returned %T, which is not the expanded-schedule struct this measurement reads: "+
-			"the key-schedule exposure withAEAD documents is unmeasured under this toolchain. Re-measure it "+
-			"and update the documentation before building with it", block)
+			"the exposure that docs/sealing/engineering.md documents in \"Key-schedule heap exposure\" is "+
+			"unmeasured under this toolchain. Re-measure it and update that section before building with it", block)
 	}
 	expanded := v.Elem()
 
@@ -99,8 +98,9 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 		t.Logf("master key present as BIG-ENDIAN WORDS at offset %d of the %d-byte expanded schedule (generic path)", beWords, len(raw))
 	default:
 		t.Errorf("the master key is in NEITHER form inside the %d-byte expanded AES schedule. "+
-			"The documented threat model on withAEAD says it is, and every concession that model makes "+
-			"follows from it — re-measure the exposure and rewrite the comment before trusting this suite again", len(raw))
+			"The threat model in docs/sealing/engineering.md, section \"Key-schedule heap exposure\", says it is, "+
+			"and every concession that model makes follows from it — re-measure the exposure and rewrite that "+
+			"section before trusting this suite again", len(raw))
 	}
 
 	// And the schedule is a heap allocation rather than a stack temporary: it
@@ -120,7 +120,8 @@ func TestSealed_KeyScheduleReachesTheHeapAsDocumented(t *testing.T) {
 	}
 }
 
-// TestSealed_KeysAreDrawnFromTheCSPRNG pins that newKeyEnclave fills keys from the CSPRNG.
+// TestSealed_KeysAreDrawnFromTheCSPRNG checks that two keys from newKeyEnclave
+// differ and that the first is not all zeroes.
 func TestSealed_KeysAreDrawnFromTheCSPRNG(t *testing.T) {
 	a, err := newKeyEnclave(dekBytes)
 	if err != nil {
@@ -172,7 +173,8 @@ func TestSealableWithin_BoundsTheSealedLengthByInt(t *testing.T) {
 // sealableWithin.
 const fuzzSealMax = 64 << 10
 
-// FuzzSealOpenRoundTrip checks that Open(Seal(p)) returns p exactly, through
+// FuzzSealOpenRoundTrip checks that Open(Seal(p)) returns a non-empty p
+// exactly and that sealing an empty p is refused with ErrEmptyEnclave, through
 // one Sealer for the whole target, and that sealableWithin accepts every size
 // up to its limit and refuses every size over it with ErrMaterialTooLarge,
 // for any int width from 32 to 64 bits.

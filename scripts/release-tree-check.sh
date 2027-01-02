@@ -16,7 +16,8 @@ case $ref in
 esac
 
 # Both must name commits: a tree object (or a tag pointing at one) has a tree
-# but is not the one published commit criterion 8 asks for.
+# but is not a published commit, which release criterion 8 in docs/SPEC.md
+# requires.
 tag_commit=$(git rev-parse --verify --quiet --end-of-options "refs/tags/$tag^{commit}") ||
   die "TAG '$tag' does not name a commit in this clone"
 ref_commit=$(git rev-parse --verify --quiet --end-of-options "$ref^{commit}") ||

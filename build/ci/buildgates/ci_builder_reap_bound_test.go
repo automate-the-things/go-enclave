@@ -165,18 +165,23 @@ func TestLongestBuilderJobTimeout(t *testing.T) {
 		{"expression timeout", "jobs:\n  a:\n    timeout-minutes: ${{ inputs.t }}\n    steps:\n" + reap, 0, "", true},
 		{"creating job counts without a reap", "jobs:\n  a:\n    timeout-minutes: 60\n    steps:\n" + reap + "  b:\n    timeout-minutes: 500\n    steps:\n" + create, 500, "b", false},
 		{"fractional timeout rounds up", "jobs:\n  a:\n    timeout-minutes: 60.5\n    steps:\n" + reap, 61, "a", false},
+		{"first name wins a tie", "jobs:\n  c:\n    timeout-minutes: 90\n    steps:\n" + reap + "  a:\n    timeout-minutes: 90\n    steps:\n" + reap + "  d:\n    timeout-minutes: 90\n    steps:\n" + reap + "  b:\n    timeout-minutes: 90\n    steps:\n" + reap, 90, "a", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, job, err := longestBuilderJobTimeout([]byte(tc.yaml))
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
-			}
-			if tc.wantErr {
-				return
-			}
-			if got != tc.want || job != tc.wantJob {
-				t.Errorf("got %d (%s), want %d (%s)", got, job, tc.want, tc.wantJob)
+			// The jobs are ranged over as a map, so one call can return the
+			// right job of a tie by chance.
+			for range 50 {
+				got, job, err := longestBuilderJobTimeout([]byte(tc.yaml))
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+				}
+				if tc.wantErr {
+					return
+				}
+				if got != tc.want || job != tc.wantJob {
+					t.Fatalf("got %d (%s), want %d (%s)", got, job, tc.want, tc.wantJob)
+				}
 			}
 		})
 	}

@@ -36,6 +36,8 @@ func TestEnvUint64(t *testing.T) {
 		{val: "0", wantErr: `GO_ENCLAVE_IT_TEST_UINT="0": want a positive integer (set by compose.yaml)`},
 		{val: "-1", wantErr: `GO_ENCLAVE_IT_TEST_UINT="-1": want a positive integer (set by compose.yaml)`},
 		{val: "64k", wantErr: `GO_ENCLAVE_IT_TEST_UINT="64k": want a positive integer (set by compose.yaml)`},
+		{val: "0x4000000", wantErr: `GO_ENCLAVE_IT_TEST_UINT="0x4000000": want a positive integer (set by compose.yaml)`},
+		{val: "1_000", wantErr: `GO_ENCLAVE_IT_TEST_UINT="1_000": want a positive integer (set by compose.yaml)`},
 		{val: "9223372036854775808", want: 1 << 63},
 		{val: "18446744073709551615", want: 1<<64 - 1},
 		{val: "18446744073709551616", wantErr: `GO_ENCLAVE_IT_TEST_UINT="18446744073709551616": want a positive integer (set by compose.yaml)`},
@@ -59,6 +61,8 @@ func TestEnvInt64(t *testing.T) {
 		{val: "0", wantErr: `GO_ENCLAVE_IT_TEST_INT="0": want a positive integer (set by compose.yaml)`},
 		{val: "-5", wantErr: `GO_ENCLAVE_IT_TEST_INT="-5": want a positive integer (set by compose.yaml)`},
 		{val: "1MiB", wantErr: `GO_ENCLAVE_IT_TEST_INT="1MiB": want a positive integer (set by compose.yaml)`},
+		{val: "0x4000000", wantErr: `GO_ENCLAVE_IT_TEST_INT="0x4000000": want a positive integer (set by compose.yaml)`},
+		{val: "1_000", wantErr: `GO_ENCLAVE_IT_TEST_INT="1_000": want a positive integer (set by compose.yaml)`},
 		{val: "9223372036854775807", want: 1<<63 - 1},
 		{val: "9223372036854775808", wantErr: `GO_ENCLAVE_IT_TEST_INT="9223372036854775808": want a positive integer (set by compose.yaml)`},
 		{val: "18446744073709551616", wantErr: `GO_ENCLAVE_IT_TEST_INT="18446744073709551616": want a positive integer (set by compose.yaml)`},
@@ -92,6 +96,8 @@ func TestCheckFIPS(t *testing.T) {
 			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=false Enforced()=false: GOFIPS140=v1.26.0 and GODEBUG=fips140=only did not reach the test binary"},
 		{name: "only but not enforced", mode: "only", module: "latest", enabled: true, version: "latest",
 			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=true Enforced()=false: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary"},
+		{name: "only, enforced but not enabled", mode: "only", module: "latest", enforced: true, version: "latest",
+			want: "GO_ENCLAVE_IT_FIPS_MODE=only but fips140.Enabled()=false Enforced()=true: GOFIPS140=latest and GODEBUG=fips140=only did not reach the test binary"},
 		{name: "pinned promised, latest linked", mode: "only", module: "v1.26.0", enabled: true, enforced: true, version: "latest",
 			want: `GO_ENCLAVE_IT_FIPS_MODULE="v1.26.0" but fips140.Version()="latest": the test binary is not built on the promised module`},
 		{name: "latest promised, pinned linked", mode: "only", module: "latest", enabled: true, enforced: true, version: "v1.26.0",
@@ -203,12 +209,26 @@ func TestProblemsFrom(t *testing.T) {
 		{name: "CapAmb non-zero", change: func(_ map[string]string, in *inputs) {
 			in.status = withStatus("CapAmb", "0000000000000001")
 		}, want: []string{"CapAmb = 0x1, want 0 (compose.yaml drops ALL capabilities)"}},
+		{name: "CapInh without CAP_IPC_LOCK", change: func(_ map[string]string, in *inputs) {
+			in.status = withStatus("CapInh", "0000000000000400")
+		}, want: []string{"CapInh = 0x400, want 0 (compose.yaml drops ALL capabilities)"}},
+		// Only an effective CAP_IPC_LOCK lifts RLIMIT_MEMLOCK, so an inheritable
+		// one is refused without the vacuous-tests line.
+		{name: "CapInh holds CAP_IPC_LOCK", change: func(_ map[string]string, in *inputs) {
+			in.status = withStatus("CapInh", "0000000000004000")
+		}, want: []string{"CapInh = 0x4000, want 0 (compose.yaml drops ALL capabilities)"}},
 		{name: "CapEff malformed", change: func(_ map[string]string, in *inputs) {
 			in.status = withStatus("CapEff", "zz")
 		}, want: []string{`/proc/self/status CapEff="zz": strconv.ParseUint: parsing "zz": invalid syntax`}},
 		{name: "CapAmb line missing", change: func(_ map[string]string, in *inputs) {
 			in.status = withoutStatus("CapAmb")
 		}, want: []string{"/proc/self/status has no CapAmb line"}},
+		{name: "CapInh malformed", change: func(_ map[string]string, in *inputs) {
+			in.status = withStatus("CapInh", "zz")
+		}, want: []string{`/proc/self/status CapInh="zz": strconv.ParseUint: parsing "zz": invalid syntax`}},
+		{name: "CapInh line missing", change: func(_ map[string]string, in *inputs) {
+			in.status = withoutStatus("CapInh")
+		}, want: []string{"/proc/self/status has no CapInh line"}},
 		{name: "NoNewPrivs 0", change: func(_ map[string]string, in *inputs) {
 			in.status = withStatus("NoNewPrivs", "0")
 		}, want: []string{"NoNewPrivs is not set (compose.yaml: no-new-privileges)"}},
@@ -220,7 +240,7 @@ func TestProblemsFrom(t *testing.T) {
 		}, want: []string{`/proc/self/status NoNewPrivs="yes": strconv.ParseInt: parsing "yes": invalid syntax`}},
 		{name: "status unreadable", change: func(_ map[string]string, in *inputs) {
 			in.status, in.statusErr = "", errors.New("open /proc/self/status: permission denied")
-		}, want: slices.Repeat([]string{"open /proc/self/status: permission denied"}, 5)},
+		}, want: slices.Repeat([]string{"open /proc/self/status: permission denied"}, 6)},
 		{name: "memlock soft differs", change: func(_ map[string]string, in *inputs) {
 			in.memlock.Cur = 65536
 		}, want: []string{"RLIMIT_MEMLOCK is 65536/67108864, want 67108864/67108864 (compose.yaml ulimits.memlock)"}},
@@ -254,7 +274,8 @@ func TestProblemsFrom(t *testing.T) {
 			want: []string{"GO_ENCLAVE_IT_FIPS_MODE=off but FIPS 140-3 mode is enabled: the default run must use Go's defaults"}},
 		{name: "every refusal at once", change: func(env map[string]string, in *inputs) {
 			in.euid = 0
-			in.status = withStatus("CapEff", "0000000000004000")
+			in.status = "CapInh:\t0000000000000008\nCapPrm:\t0000000000000001\nCapEff:\t0000000000004000\n" +
+				"CapBnd:\t0000000000000002\nCapAmb:\t0000000000000004\nNoNewPrivs:\t0\n"
 			in.memlock.Cur = 1
 			env[EnvCoreBytes] = "-1"
 			env[EnvFIPSMode] = "on"
@@ -262,6 +283,11 @@ func TestProblemsFrom(t *testing.T) {
 			"running as root: the devcontainer runs as an unprivileged user",
 			"CapEff = 0x4000, want 0 (compose.yaml drops ALL capabilities)",
 			"CapEff holds CAP_IPC_LOCK: RLIMIT_MEMLOCK would not bind and the admission tests would be vacuous",
+			"CapPrm = 0x1, want 0 (compose.yaml drops ALL capabilities)",
+			"CapBnd = 0x2, want 0 (compose.yaml drops ALL capabilities)",
+			"CapAmb = 0x4, want 0 (compose.yaml drops ALL capabilities)",
+			"CapInh = 0x8, want 0 (compose.yaml drops ALL capabilities)",
+			"NoNewPrivs is not set (compose.yaml: no-new-privileges)",
 			"RLIMIT_MEMLOCK is 1/67108864, want 67108864/67108864 (compose.yaml ulimits.memlock)",
 			`GO_ENCLAVE_IT_CORE_BYTES="-1": want a positive integer (set by compose.yaml)`,
 			`GO_ENCLAVE_IT_FIPS_MODE="on": want "off" or "only" (set by compose.yaml and the Makefile)`,

@@ -29,7 +29,7 @@ func TestWithAEAD_ErasesTheKeyScheduleUnderRuntimeSecret(t *testing.T) {
 		t.Fatal("KeyScheduleErasure() = false in a build constrained to the erasing configuration")
 	}
 
-	// sealOnce performs one AES-GCM seal under a fresh random key held in
+	// sealOnce seals 64 times with AES-GCM under one fresh random key held in
 	// locked memory, through run, and returns probe enclaves holding the key in
 	// both stored forms so the needle is never a heap value.
 	sealOnce := func(t *testing.T, run func(ByteAccess, func(cipher.AEAD) error) error) (exact, swapped *lockedRegion) {
@@ -73,8 +73,8 @@ func TestWithAEAD_ErasesTheKeyScheduleUnderRuntimeSecret(t *testing.T) {
 				t.Fatalf("sealing: %v", err)
 			}
 		}
-		// The locked copy is gone: the key can only survive in what the AES
-		// operation left behind.
+		// The key's own enclave is gone: outside the probes, the key can only
+		// survive in what the AES operations left behind.
 		if err := key.Destroy(); err != nil {
 			t.Fatalf("destroying the key: %v", err)
 		}

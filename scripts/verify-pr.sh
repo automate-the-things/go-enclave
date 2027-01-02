@@ -1,15 +1,17 @@
 #!/bin/sh
 # verify-pr.sh: the checks a branch passes before its pull request opens; run
 # from the repository root (make verify-pr). Six steps, in order, stopping at
-# the first failure; each prints one line: ran, skipped (and why) or FAIL.
+# the first failure; each prints what it ran, skipped (and why) or FAIL.
 #   1 fmt       make fmt-check
 #   2 lint      golangci-lint --new-from-rev=<merge base>, root and every
-#               touched nested module; a full lint when no base ref exists
+#               touched nested module; the whole root module, and no nested
+#               one, when there is no merge base
 #   3 spec      make changelog-check: changelog.d/ against docs/SPEC.md; a
 #               changelog: line also notes shipped Go code changed with no
 #               fragment, and never fails for it
 #   4 workflows make check-ci-python-suites check-buildgates, only when the
-#               diff touches .github/ or testdata/*-tests.*
+#               diff touches .github/ or testdata/*-tests.*, or when there
+#               is no merge base (steps 5 and 6 are then skipped)
 #   5 coverage  each root-module package new since the merge base meets the
 #               floor (coverage-gate.sh), as in make coverage; a new backend
 #               or test-only package is left to step 6
@@ -26,8 +28,9 @@
 #               check-project-scripts, check-scripts). Any change runs
 #               check-buildgates and check-releasability, whose tests read
 #               files across the tree, once
-# Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI (the
-# pinned golangci-lint binary), GOLANGCI_FLAGS, COVERAGE_THRESHOLD (90),
+# Environment: VERIFY_BASE (default main, then origin/main), GOLANGCI
+# (golangci-lint; make verify-pr passes the pinned binary), GOLANGCI_FLAGS
+# (run), COVERAGE_THRESHOLD (90),
 # VERIFY_TEST_TIMEOUT (120s), GOCMD (go), MAKE (make).
 set -eu
 # shellcheck source=lib.sh
@@ -45,7 +48,7 @@ say() { printf 'verify-pr: %s\n' "$*"; }
 fail() { say "$1: FAIL${2:+ ($2)}"; exit 1; }
 
 # The merge base of HEAD and VERIFY_BASE, else origin/main; empty when
-# neither names a commit.
+# neither names a commit that shares history with HEAD.
 base=
 for ref in "${VERIFY_BASE:-main}" origin/main; do
   if git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1; then
@@ -300,7 +303,7 @@ done
 # test and coverage-gate.sh, which it runs, check-fuzz-runner for build/fuzz/,
 # check-project-scripts for the scripts project-scripts_test.sh drives and
 # those they run (coverage-gate.sh, release-check-tag.sh, release-notes.sh);
-# lib.sh, which every script but the fuzz runner sources, runs all but
+# lib.sh, which most of the scripts source, runs all but
 # check-fuzz-runner, and the Makefile all of them. TestScripts reads every
 # script under scripts/, so any change there runs check-scripts as well.
 # check-changelog-assembly and check-scripts are left out when the buildgates
@@ -317,7 +320,7 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
     build/docker/devcontainer/run-integration-tests.sh|build/docker/devcontainer/run-integration-tests_test.sh) echo check-it-runner ;;
     build/fuzz/*) echo check-fuzz-runner ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
-    scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
+    scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/platform-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
     scripts/release-verify.sh|scripts/release-check-tag.sh|scripts/release-notes.sh) echo check-project-scripts ;;
     scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
   esac

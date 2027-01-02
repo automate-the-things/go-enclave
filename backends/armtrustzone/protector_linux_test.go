@@ -184,6 +184,57 @@ func TestSealRoundTrip(t *testing.T) {
 	})
 }
 
+// TestSealRoundTripLargeKey seals keys up to the trusted application's
+// plaintext bound, TFW_TA_SEAL_MAX, and opens each blob again.
+func TestSealRoundTripLargeKey(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, f *fakeTEE) {
+		ctx := context.Background()
+		p := connectFake(t, f)
+		for _, tc := range []struct{ key, head, blob int }{
+			{4068, 0, 4096},
+			{4069, 0, 4097},
+			{8192, 0, 8220},
+			{8192, 18, 8238}, // TFW_TA_SEAL_BLOB_MAX
+		} {
+			f.sealHead(tc.head)
+			key := testKey(tc.key)
+			blob, err := p.Protect(ctx, key)
+			if err != nil {
+				t.Errorf("Protect(%d bytes): %v", tc.key, err)
+				continue
+			}
+			if len(blob) != tc.blob {
+				t.Errorf("Protect(%d bytes) = a %d-byte blob; want %d", tc.key, len(blob), tc.blob)
+			}
+			dst := make([]byte, tc.key)
+			if err := p.Unprotect(ctx, blob, dst); err != nil {
+				t.Errorf("Unprotect of a %d-byte blob: %v", len(blob), err)
+			} else if !bytes.Equal(dst, key) {
+				t.Errorf("Unprotect of a %d-byte blob wrote another key", len(blob))
+			}
+		}
+	})
+}
+
+// TestProtectRefusesOversizedBlob gives SEAL a buffer with room for a blob
+// one byte above TFW_TA_SEAL_BLOB_MAX. SEAL succeeds at its first call, and
+// Protect returns no blob, because Unprotect would refuse it.
+func TestProtectRefusesOversizedBlob(t *testing.T) {
+	f := newFakeTEE(t, false)
+	p := connectFake(t, f)
+	f.sealHead(19)
+	blob, err := p.Protect(context.Background(), testKey(8192))
+	if blob != nil || !errors.Is(err, ErrCommandFailed) {
+		t.Errorf("Protect = a %d-byte blob, %v; want none, ErrCommandFailed", len(blob), err)
+	}
+	if n := len(f.calls(taCmdSeal)); n != 1 {
+		t.Errorf("Protect ran SEAL %d times; want 1", n)
+	}
+	if n := f.live(); n != 0 {
+		t.Errorf("%d shared-memory objects are still live", n)
+	}
+}
+
 func TestSealTransportReleasesSharedMemory(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, f *fakeTEE) {
 		ctx := context.Background()

@@ -8,12 +8,14 @@
 #                `make security` and `make deps-check` run here, in CI too
 #                (scripts/in-toolchain-image.sh). The checkout is MOUNTED or
 #                COPIED in, never baked: every gate runs in it as any non-root
-#                uid, offline. `make docker-run CMD='make lint'`;
+#                uid, offline except the scans and `make deps-check`, which
+#                need a network. `make docker-run CMD='make lint'`;
 #                `make toolchain-image` prints its content-addressed tag.
-#   integration  base + the source only, BAKED IN: the ONLY place the
-#                integration suite runs, so it never measures or changes the
-#                host. `make integration-test` builds it through compose.yaml
-#                beside this file; nothing else should.
+#   integration  base + the source, BAKED IN, and bash, git, tar and node: the
+#                ONLY place the integration suite runs, so it never measures or
+#                changes the host. `make docker-build`, `make docker-build-it`
+#                and `make integration-test`, which builds it when its tag is
+#                missing, build it through compose.yaml beside this file.
 #
 # Build with `make docker-build`. There is no modules stage: the one
 # dependency resolves from the public proxy, so base downloads it with no forge
@@ -37,7 +39,7 @@
 #     the tag AND the digest together, in the same change that moves go.mod.
 #   * gcc + musl-dev: `-race` is the suite's concurrency oracle (the shutdown
 #     sweep's waits, the admission CAS) and the race runtime requires cgo on
-#     linux. The library itself is pure Go. Pinned to the Alpine 3.24 branch's
+#     linux. The library itself is pure Go. Pinned to the Alpine 3.25 branch's
 #     major.minor with `~`, which takes that branch's security rebuilds and
 #     never a new compiler; an exact `=x.y.z-rN` pin stops building the day
 #     Alpine supersedes the revision, which turns a distro security fix into a
@@ -52,19 +54,22 @@
 #     library in three configurations: plain, and FIPS 140-3 with the pinned
 #     module (GOFIPS140=v1.26.0) and with GOFIPS140=latest. A cold run compiles
 #     only this module. The pinned module is unpacked into /gomodcache by the
-#     same step: only root can write there at run time. Writable by every uid: the toolchain's user is
+#     same step: at run time only root can write there outside
+#     /gomodcache/cache. /gocache is writable by every uid: the toolchain's user is
 #     whoever runs it (`docker run --user <host uid>`). compose mounts a volume
 #     over it; Docker seeds an empty named volume from the image, so a run
 #     starts warm.
 #
-# FETCHING happens only at build time and only through the goproxy secret
+# FETCHING A MODULE at build time goes only through the goproxy secret
 # (default the public proxy, with no `direct` entry, so no module is fetched
-# straight from its origin), mounted in each step that downloads. The images'
+# straight from its origin), mounted in each step that downloads modules. The images'
 # ENV is GOPROXY=off, so a gate or the suite that
-# reaches for a module fails instead of fetching it.
+# reaches for a module fails instead of fetching it, unless
+# scripts/in-toolchain-image.sh runs the gate with IN_IMAGE_NETWORK=bridge,
+# which sets a proxy.
 #
 # THE TOOLCHAIN adds, for the Makefile and scripts/:
-#   * bash, make, git, curl, jq, node, and the GNU userland (coreutils, grep,
+#   * bash, make, git, curl, jq, node, python3, and the GNU userland (coreutils, grep,
 #     sed, gawk, findutils, diffutils, tar, xz) the CI runners have, so a
 #     script behaves here as it does there. The base digest fixes the Alpine
 #     branch, and a branch moves a package only by security rebuilds, so these
@@ -75,12 +80,13 @@
 #     tool.sh uses a verified copy on PATH, so a gate here builds and downloads
 #     nothing. gosec builds in a throwaway module against XTOOLS_VERSION: the
 #     x/tools its go.mod names cannot read the export data Go 1.27 writes.
-#   * build/ci/buildgates' dependencies, beside the root module's.
+#   * The dependencies of build/ci/buildgates and of the backend modules,
+#     beside the root module's.
 #   * HOME=/tmp: nothing a gate needs lives under a home directory.
 #
-# BOTH STAGES carry node, git, bash and tar: CI runs each stage's jobs with
-# `container:` set to this image, so the runner's JavaScript actions
-# (checkout, cache, upload) execute inside it.
+# BOTH STAGES carry node, git, bash and tar. No CI job sets `container:` to
+# either image: CI runs the gates through scripts/in-toolchain-image.sh and the
+# suite through compose.yaml.
 #
 # THE INTEGRATION STAGE adds the source, BAKED IN rather than bind-mounted. On
 # the CI runners `docker compose` reaches the HOST daemon through the job
@@ -94,7 +100,7 @@
 # of it, so the toolchain's inputs stay out.
 #
 # Both run as an unprivileged user with every capability dropped (compose.yaml
-# says why each setting is what it is). Nothing here needs root at run time.
+# holds the settings). Nothing here needs root at run time.
 #
 # There is deliberately no `# syntax=` directive: it would make every build
 # pull a frontend image by a floating tag — an unpinned input, and a network
@@ -105,7 +111,7 @@
 # the toolchain's content tag (scripts/devcontainer.sh inputs); build/ci/buildgates
 # fails when the two disagree.
 
-ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+ARG GO_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 
 # The module proxy is the BuildKit secret `goproxy` (docker build --secret
 # id=goproxy,env=GO_BUILD_PROXY), never a build argument: Docker records a
@@ -152,7 +158,7 @@ ENV GOTOOLCHAIN=local \
 # `apk upgrade` first: the base is pinned by digest for a reproducible
 # toolchain, but a digest also freezes its OS packages, and the image gate
 # (`trivy image --ignore-unfixed`) correctly refuses a known-fixable
-# HIGH/CRITICAL advisory in them — measured on this base: libcrypto3/libssl3
+# HIGH/CRITICAL advisory in them — measured on an earlier base: libcrypto3/libssl3
 # 3.5.7-r0, fixed in 3.5.8-r0. Applying the distribution's security updates at
 # build time keeps the Go toolchain pinned while the OS layer carries every
 # published fix; the scan then verifies the result rather than trusting it.
@@ -167,8 +173,8 @@ RUN set -eux; \
 
 # Dependencies first: a source-only change reuses this layer. The module
 # files are copied to a scratch directory and removed. The cache is read-only
-# to everyone but root, as Go leaves it; the download directory's lock files
-# are the exception.
+# to everyone but root, as Go leaves it; the directories under
+# /gomodcache/cache are the exception, so any uid can create Go's lock files.
 WORKDIR /build
 COPY go.mod go.sum ./
 # The download retries: a transient proxy error must not fail the image.
@@ -196,7 +202,8 @@ RUN set -eux; \
 WORKDIR /src
 RUN rm -rf /build
 
-# From here on, and in both images, nothing fetches a module.
+# From here on, and in both images, a module is fetched only by a step that
+# sets GOPROXY itself.
 ENV GOPROXY=off
 
 # ---------------------------------------------------------------------------
@@ -231,7 +238,7 @@ RUN --mount=type=secret,id=goproxy set -eux; \
 # root is a public module: it comes through the goproxy secret, which in CI on a
 # GitHub-hosted runner is the default public proxy, so no forge
 # credential reaches this build. The public checksum database cannot know the root, so
-# GONOSUMDB skips it for this RUN alone; go.sum still verifies every module.
+# GONOSUMDB skips it in each backend's RUN alone; go.sum still verifies every module.
 WORKDIR /build/backends/armtrustzone
 COPY backends/armtrustzone/go.mod backends/armtrustzone/go.sum ./
 RUN --mount=type=secret,id=goproxy set -eu; \
@@ -276,12 +283,13 @@ CMD ["go", "version"]
 # ---------------------------------------------------------------------------
 FROM base AS integration
 
-# The user `dev` with its own home; the source is baked in and owned by root,
-# so the suite cannot rewrite what it tests.
+# The user `dev` with its own home; the source is baked in, its files owned by
+# root. /src itself belongs to `dev`: compose.yaml's read-only root filesystem
+# is what keeps the suite from rewriting what it tests.
 ENV HOME=/home/dev
 RUN install -d -o dev -g dev -m 0700 /home/dev
-# For the CI `container:` job's actions only (see the header); the suite's
-# scripts are /bin/sh and use none of them. `apk upgrade` first, as in the
+# No CI job runs in this image as its `container:` (see the header), and the
+# suite's scripts are /bin/sh and use none of these packages. `apk upgrade` first, as in the
 # base stage (see its comment): these packages pull in libcurl and friends.
 # APK_INDEX_SUM (scripts/apk-index-sum.sh) is the Alpine
 # package index checksum the image's tag hashes: a new sum misses the cache

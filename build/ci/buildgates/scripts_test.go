@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -577,6 +582,101 @@ func TestScriptsConsumerCheck_TheWorkingTreeServesAWorkingConsumer(t *testing.T)
 	}
 	if len(left) != 0 {
 		t.Fatalf("the scratch consumer was not removed: %v", left)
+	}
+}
+
+// publicPackages lists the import paths of the root module's public packages:
+// the directories of its tracked non-test Go files whose package is not main,
+// outside the nested modules and the directories that publish nothing.
+func publicPackages(t *testing.T, root string) []string {
+	t.Helper()
+	files, err := trackedFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nested []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "/go.mod") {
+			nested = append(nested, strings.TrimSuffix(f, "go.mod"))
+		}
+	}
+	unpublished := []string{"internal", "testdata", "test", "scripts", "docs", "build"}
+	var pkgs []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		dirs := strings.Split(path.Dir(f), "/")
+		if slices.Contains(unpublished, dirs[0]) || slices.Contains(dirs, "internal") || slices.Contains(dirs, "testdata") {
+			continue
+		}
+		if slices.ContainsFunc(nested, func(n string) bool { return strings.HasPrefix(f, n) }) {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(f)), nil, parser.PackageClauseOnly)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted in the working tree, not yet in the index
+		}
+		if err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		if file.Name.Name != "main" {
+			pkgs = append(pkgs, path.Join(modulePath, path.Dir(f)))
+		}
+	}
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs)
+}
+
+// TestScriptsConsumerCheck_ProgramUsesEverySDKPackage keeps the consumer
+// program importing every public package of the root module and running both
+// conformance suites. A new public package is added to want on purpose, and to
+// the program with it.
+func TestScriptsConsumerCheck_ProgramUsesEverySDKPackage(t *testing.T) {
+	root := repoRoot(t)
+	want := []string{modulePath, modulePath + "/backendtest", modulePath + "/providertest"}
+	if got := publicPackages(t, root); !slices.Equal(got, want) {
+		t.Fatalf("the root module's public packages are %q, want %q; add a new one here and to scripts/testdata/consumer/main.go", got, want)
+	}
+
+	prog, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "scripts", "testdata", "consumer", "main.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse the consumer program: %v", err)
+	}
+	imported := map[string]string{} // the name the program uses, by import path
+	for _, spec := range prog.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatalf("import %s: %v", spec.Path.Value, err)
+		}
+		imported[p] = path.Base(p)
+		if spec.Name != nil {
+			imported[p] = spec.Name.Name
+		}
+	}
+	for _, p := range want {
+		if name, ok := imported[p]; !ok || name == "_" {
+			t.Errorf("the consumer program does not use %s", p)
+		}
+	}
+	called := map[string]bool{}
+	ast.Inspect(prog, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok {
+					called[x.Name+"."+sel.Sel.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	for _, suite := range []struct{ pkg, fn string }{
+		{modulePath + "/backendtest", "TestBackend"},
+		{modulePath + "/providertest", "TestProvider"},
+	} {
+		if !called[imported[suite.pkg]+"."+suite.fn] {
+			t.Errorf("the consumer program does not call %s.%s", suite.pkg, suite.fn)
+		}
 	}
 }
 
@@ -1521,6 +1621,11 @@ func TestScriptsRelease_ChecksTheVersionBeforeWritingAnything(t *testing.T) {
 			t.Fatalf("release.sh runs %q before the version check:\n%s", write, script)
 		}
 	}
+	// The previous release's golden blobs are checked before the first write.
+	blobs := strings.Index(script, `"$here/golden-blobs-check.sh"`)
+	if blobs < 0 || blobs > strings.Index(script, `"$here/changelog-assemble.sh"`) {
+		t.Fatalf("release.sh does not run golden-blobs-check.sh before changelog-assemble.sh:\n%s", script)
+	}
 }
 
 // releaseRepo is a scratch repository on main for scripts/release.sh: a dev
@@ -2137,6 +2242,7 @@ func TestScriptsRelease_CandidatesFollowOneAnother(t *testing.T) {
 	r.git(r.dir, "add", "-A")
 	r.git(r.dir, "commit", "-q", "-m", "fix")
 	r.git(r.dir, "push", "-q", "dev", "main")
+	r.recordGoldenBlobs("v1.5.0-rc.1")
 	r.cut("candidate", "v1.5.0-rc.2")
 	if got := r.git(r.bare, "tag", "-l"); got != "v1.5.0-rc.1\nv1.5.0-rc.2" {
 		t.Fatalf("dev holds tags %q", got)
@@ -2248,8 +2354,12 @@ func requireNoMarkers(t *testing.T, marker, context, out string) {
 // TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish reads release.yml: the
 // gate job builds the SBOM bundle for the tag in the toolchain image and
 // uploads it, the publish job downloads it and checks its sums, and no job
-// attaches a file to the release. The two scripts also run here, against a
-// stand-in image runner and against a good and a tampered bundle.
+// attaches a file to the release. The SBOM of build/ci/buildgates has a rule of
+// its own, because that module ships nothing: a step that creates a release or
+// uploads to one names neither build-ci-buildgates.cdx.json nor a pattern that
+// matches it, whatever other SBOM a release attaches. The two scripts also run
+// here, against a stand-in image runner and against a good and a tampered
+// bundle.
 func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 	wf := loadReleaseWorkflow(t)
 	find := func(job, what string, match func(releaseStep) bool) (int, releaseStep) {
@@ -2363,8 +2473,25 @@ func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
 		}
 	}
 
+	const unpublished = "build-ci-buildgates.cdx.json"
+	shellWord := regexp.MustCompile(`[^\s"'(){}|;&<>=,]+`)
 	for name, job := range wf.Jobs {
 		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release create") || strings.Contains(step.Run, "gh release upload") {
+				text := step.Run
+				for _, value := range step.Env {
+					text += "\n" + value
+				}
+				if strings.Contains(text, strings.TrimSuffix(unpublished, ".cdx.json")) {
+					t.Errorf("%s step %d publishes a release and names %s, which no release attaches", name, i, unpublished)
+				}
+				for _, word := range shellWord.FindAllString(text, -1) {
+					pattern := word[strings.LastIndex(word, "/")+1:]
+					if matched, err := filepath.Match(pattern, unpublished); err == nil && matched && pattern != unpublished {
+						t.Errorf("%s step %d publishes a release and holds the pattern %s, which matches %s, which no release attaches", name, i, word, unpublished)
+					}
+				}
+			}
 			if strings.Contains(step.Run, "gh release upload") {
 				t.Errorf("%s step %d runs gh release upload", name, i)
 			}
@@ -2453,6 +2580,53 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScriptsMakeCoverage_RefusedFloorStartsNoSuite pins that a refused
+// coverage floor stops `make coverage` before any suite starts, also under -j,
+// where make runs independent prerequisites together. test-backend-modules on
+// its own has no floor to check: there the same value is ignored and the
+// suites run, which also shows that the stub go records them.
+func TestScriptsMakeCoverage_RefusedFloorStartsNoSuite(t *testing.T) {
+	for _, sel := range []struct{ name, pkgs string }{
+		{"every package", ""},
+		{"GO_TEST_PKGS", "./providertest ./backends/tpm/..."},
+	} {
+		for _, tc := range []struct {
+			target   string
+			runsTest bool
+		}{
+			{"coverage", false},
+			{"test-backend-modules", true},
+		} {
+			t.Run(tc.target+" "+sel.name, func(t *testing.T) {
+				bin := t.TempDir()
+				calls := filepath.Join(t.TempDir(), "calls")
+				// `go list` must print something, or GO_TEST_PKGS matches no package.
+				writeExecutable(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\necho \"$*\" >> \"$GO_CALLS\"\necho stub\n"))
+				env := map[string]string{
+					"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+					"GOCMD":    "go",
+					"GO_CALLS": calls,
+				}
+				out, ok := runMake(t, env, tc.target, "-j4", "COVERAGE_THRESHOLD=ninety", "GO_TEST_PKGS="+sel.pkgs)
+				if ok != tc.runsTest {
+					t.Errorf("make -j4 %s COVERAGE_THRESHOLD=ninety: succeeded = %t, want %t:\n%s", tc.target, ok, tc.runsTest, out)
+				}
+				refused := strings.Contains(out, "the coverage floor must be a number")
+				if refused == tc.runsTest {
+					t.Errorf("make -j4 %s: refused the floor = %t, want %t:\n%s", tc.target, refused, !tc.runsTest, out)
+				}
+				log, err := os.ReadFile(calls)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("read the recorded go calls: %v", err)
+				}
+				if ran := regexp.MustCompile(`(?m)^test `).Match(log); ran != tc.runsTest {
+					t.Errorf("make -j4 %s: started go test = %t, want %t; go calls:\n%s", tc.target, ran, tc.runsTest, log)
+				}
+			})
+		}
 	}
 }
 
@@ -2823,7 +2997,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
-	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
+	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/cloud-config.sh>\n<scripts/amd-sev-snp/cloud-run.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
 		t.Fatalf("lint-scripts (ok=%v) passed shellcheck:\n%s\noutput:\n%s", ok, logged, out)
 	}
 

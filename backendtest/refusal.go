@@ -51,9 +51,12 @@ const (
 //
 // It returns a [*ConfigError] ([ErrInvalidConfig]) when New or Step is nil,
 // nil when the module refuses cleanly, and otherwise a [*FindingsError]
-// holding a [*PropertyError] for each property broken. It reads the
-// process-wide registry and budget, so it must not run in parallel with a
-// test that registers a backend or changes the budget. A nil ctx never ends.
+// holding a [*PropertyError] for each failure found, a
+// [*BudgetNotMeasuredError] when the budget cannot be read, and an
+// [*AbortedError] when ctx ended before the calls to New and Probe were done.
+// It reads the process-wide registry and budget, so it must not run in
+// parallel with a test that registers a backend or changes the budget. A nil
+// ctx never ends.
 func CheckRefusal(ctx context.Context, cfg RefusalConfig) error {
 	if cfg.New == nil {
 		return &ConfigError{Field: "New", Reason: "is nil; CheckRefusal needs the module's constructor"}
@@ -64,7 +67,7 @@ func CheckRefusal(ctx context.Context, cfg RefusalConfig) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// No check starts once ctx has ended, New included.
+	// Neither New nor Probe is called once ctx has ended.
 	if err := ctx.Err(); err != nil {
 		return findingsOf([]error{&AbortedError{Cause: err}})
 	}

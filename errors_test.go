@@ -252,7 +252,8 @@ func TestWithCleanupFailureStaysFlat(t *testing.T) {
 }
 
 // TestCleanupErrorShape pins CleanupError's text and Unwrap: the failure
-// first, then the sentinel and each cause, nil ones skipped.
+// first, then each cause, nil ones skipped. The text has the sentinel between
+// them; Unwrap leaves it out, and errors.Is still matches it.
 func TestCleanupErrorShape(t *testing.T) {
 	a, b := errors.New("a"), errors.New("b")
 	for _, tc := range []struct {
@@ -291,9 +292,9 @@ func TestPagesHeldErrorIsTransparent(t *testing.T) {
 	}
 }
 
-// TestCanceledSealIsATypedSealError drives the public path a caller sees: a
-// canceled context yields a *SealError that still matches ctx.Err() and the
-// context's cause.
+// TestCanceledSealIsATypedSealError drives newSealed, whose error NewSealed
+// returns: a canceled context yields a *SealError that still matches ctx.Err()
+// and the context's cause.
 func TestCanceledSealIsATypedSealError(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	why := errors.New("shutting down")
@@ -370,9 +371,9 @@ func (e *providerWrapError) Error() string { return "device: call aborted: " + e
 func (e *providerWrapError) Unwrap() error { return e.err }
 
 // TestProviderOpenFailure pins the open-side shaping: a verdict on the blob
-// and this package's own sentinels pass through untouched, and an
-// infrastructure failure is joined under ErrOpenFailed — reachable, and never
-// readable as a forgery.
+// and the other sentinels providerVerdicts lists pass through untouched, and an
+// infrastructure failure is wrapped so that it matches ErrOpenFailed —
+// reachable, and never readable as a forgery.
 func TestProviderOpenFailure(t *testing.T) {
 	if providerFailure[OpenError](nil) != nil {
 		t.Error("providerFailure[OpenError](nil) is not nil")
@@ -406,8 +407,8 @@ func TestErrSealerDestroyed_PassesThroughProviderShaping(t *testing.T) {
 const errorsFile = "errors.go"
 
 // TestErrorLayout pins the typed-error layer: every sentinel and every
-// ...Error type is declared in errors.go, no ...Error type is an alias (go doc
-// would hide its fields and methods), no production code builds an
+// ...Error type is declared in errors.go, no exported ...Error type is an alias
+// (go doc would hide its fields and methods), no production code builds an
 // errors.Join composite, and nothing calls fmt.Errorf.
 func TestErrorLayout(t *testing.T) {
 	entries, err := os.ReadDir(".")

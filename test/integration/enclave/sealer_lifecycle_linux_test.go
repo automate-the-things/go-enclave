@@ -27,6 +27,7 @@ func TestSealing_SealerDestroyReportsAndRetriesARefusedRelease(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		ctx := context.Background()
 		f := installFaultInjector(t, 0)
+		before := vmLck(t)
 		s, err := enclave.NewSealer()
 		if err != nil {
 			t.Fatalf("NewSealer: %v", err)
@@ -41,6 +42,9 @@ func TestSealing_SealerDestroyReportsAndRetriesARefusedRelease(t *testing.T) {
 		if err == nil || err.Error() == "" {
 			t.Fatalf("Destroy with munlock refused = %v, want the refused release reported", err)
 		}
+		if !errors.Is(err, enclave.ErrLockedMemoryUnavailable) || !errors.Is(err, unix.EPERM) {
+			t.Errorf("Destroy with munlock refused = %v, want ErrLockedMemoryUnavailable carrying EPERM", err)
+		}
 		if got := vmLck(t); got != base {
 			t.Errorf("VmLck = %d with the release refused, want %d: the pages are still held", got, base)
 		}
@@ -54,6 +58,8 @@ func TestSealing_SealerDestroyReportsAndRetriesARefusedRelease(t *testing.T) {
 		}
 		if got := vmLck(t); got >= base {
 			t.Errorf("VmLck = %d after the retried Destroy, want below %d", got, base)
+		} else if got != before {
+			t.Errorf("VmLck = %d after the retried Destroy, want the %d from before the sealer: a key's pages are still held", got, before)
 		}
 		if held, err := enclave.WipeAll(ctx); held != 0 || err != nil {
 			t.Errorf("WipeAll = (%d, %v), want (0, nil)", held, err)

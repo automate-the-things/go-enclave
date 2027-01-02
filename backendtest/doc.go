@@ -4,12 +4,13 @@
 // A backend author supplies a Config whose New function returns a fresh backend
 // and whose handle cases describe the handles that backend can make. TestBackend
 // checks the core Handle lifecycle, exact capability claims, context refusal,
-// concurrent use under the race detector, and the contract of every capability
-// the backend and its cases declare: ByteAccess, Freezer, Deriver,
-// crypto.Signer, crypto.Decrypter, AEAD, Attester, Importer, Sweeper,
-// Confiner and Prober, each in normal use and, for a handle, again after Destroy. On
-// Linux it also sweeps the process for a handle's material after Destroy and,
-// for a Sweeper, after Sweep.
+// concurrent use (run with -race to detect data races), and the contract of
+// every capability the backend and its cases declare: ByteAccess, Freezer,
+// Deriver, crypto.Signer, crypto.Decrypter, AEAD, Attester, Importer, Sweeper,
+// Confiner and Prober, each in normal use and, for a handle, again after
+// Destroy. On Linux it also sweeps the process for a ByteAccess handle's
+// material after Destroy and, for a Sweeper, after Sweep, unless
+// Config.SkipResidueSweep is set.
 //
 // A declared capability whose contract the suite cannot exercise is refused
 // with an [*UncheckedCapabilityError], never passed. An Attester is one such

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,10 +144,36 @@ func TestRegistrySweepAdmitCanceledWhileWaiting(t *testing.T) {
 	sweepSlot <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sweepAdmissionWaitForTest = cancel
+	// Cancel once admitSweep is blocked, not before it blocks.
+	sweepAdmissionWaitForTest = func() { time.AfterFunc(20*time.Millisecond, cancel) }
 
-	if admitSweep(ctx) {
-		t.Fatal("admitSweep with a context canceled while waiting = true")
+	admitted := make(chan bool, 1)
+	go func() { admitted <- admitSweep(ctx) }()
+	select {
+	case got := <-admitted:
+		if got {
+			t.Fatal("admitSweep with a context canceled while waiting = true")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("admitSweep kept waiting after its context was canceled")
+		// Free the slot, so a waiter that ignores only its context finishes
+		// before the cleanup runs.
+		select {
+		case <-sweepSlot:
+		default:
+		}
+		// A waiter that does not finish may still use the variables the cleanup
+		// restores. The test ends without it: the test has already failed, and
+		// waiting for ever would replace that failure with a package timeout.
+		select {
+		case <-admitted:
+		case <-time.After(5 * time.Second):
+			t.Error("admitSweep kept waiting after the slot was freed")
+		}
+		return
+	}
+	if ctx.Err() == nil {
+		t.Fatal("admitSweep gave up before its context was canceled")
 	}
 	if len(sweepSlot) != 1 {
 		t.Fatal("admitSweep changed the held slot")
@@ -156,11 +183,20 @@ func TestRegistrySweepAdmitCanceledWhileWaiting(t *testing.T) {
 func TestRegistrySweepAdmitSlotFreedWhileWaiting(t *testing.T) {
 	isolateSweepSlot(t)
 	sweepSlot <- struct{}{}
-	sweepAdmissionWaitForTest = func() { <-sweepSlot }
+	// Free the slot once admitSweep is blocked, not before it blocks.
+	var freeing sync.WaitGroup
+	sweepAdmissionWaitForTest = func() {
+		freeing.Go(func() {
+			time.Sleep(20 * time.Millisecond)
+			<-sweepSlot
+		})
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if !admitSweep(ctx) {
+	admitted := admitSweep(ctx)
+	freeing.Wait()
+	if !admitted {
 		t.Fatal("admitSweep with the slot freed while waiting = false")
 	}
 	if len(sweepSlot) != 1 {
@@ -212,6 +248,7 @@ func TestRegistrySweepSettleRelease(t *testing.T) {
 		{name: "released without wipe", err: ErrReleasedWithoutWipe, wantReleased: true},
 		{name: "corrupted", err: fmt.Errorf("wipe: %w", ErrEnclaveCorrupted), wantReleased: true, wantNoted: true},
 		{name: "refusal", err: refusal, wantReleased: false},
+		{name: "refusal, orphan", err: refusal, orphan: true, wantReleased: false},
 		{name: "corrupted refusal", err: &pagesHeldError{err: ErrEnclaveCorrupted}, wantReleased: false, wantNoted: true},
 	}
 	for _, tc := range tests {

@@ -29,10 +29,11 @@ import (
 	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
-// testMemlockRequirement is the locked memory this suite needs at once: about
-// 1 MiB measured, doubled for headroom. Checked once, so a short environment
-// fails with one actionable message rather than conformance failures that read
-// as provider defects. An unbounded limit satisfies it.
+// testMemlockRequirement is the soft RLIMIT_MEMLOCK this suite asks for. The
+// peak of VmLck sampled over a run is 188 KiB with 4 KiB pages, so 2 MiB is
+// about ten times that. Checked once, so a short environment fails with one
+// actionable message rather than conformance failures that read as provider
+// defects. An unbounded limit satisfies it.
 const testMemlockRequirement = 2 << 20
 
 func TestMain(m *testing.M) {
@@ -55,10 +56,6 @@ func TestMain(m *testing.M) {
 // violates exactly that property and nothing else, and the test asserts the
 // suite fails and names the right property. A check whose planted violator
 // still passes is a check that does not exist.
-
-// ---------------------------------------------------------------------------
-// The conforming baseline
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Harness

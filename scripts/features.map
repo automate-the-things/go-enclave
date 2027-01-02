@@ -10,8 +10,10 @@
 #                 tests
 #   test-prefix   every integration test of the feature is named
 #                 <test-prefix>..., so `-run ^<test-prefix>` selects it and
-#                 `make integration-test-<feature>` runs nothing else. It ends
-#                 in an underscore, so no prefix is the start of another.
+#                 `make integration-test-<feature>` runs nothing else of the
+#                 suite (for locked-memory-budget it first runs
+#                 integration-test-userns). It ends in an underscore, so no
+#                 prefix is the start of another.
 #   source-glob   the non-test .go files of the feature, from the repository
 #                 root; a shell pattern, where `*` also crosses `/`
 #

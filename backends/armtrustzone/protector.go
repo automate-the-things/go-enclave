@@ -20,16 +20,23 @@ const (
 )
 
 // keyProtectorLabel is the associated data on every SEAL and UNSEAL, so a
-// blob the trusted application sealed for another client never opens as a
-// go-enclave key.
+// blob the trusted application sealed under other associated data does not
+// open as a go-enclave key.
 const keyProtectorLabel = "go-enclave v1 TrustZone KeyProtector"
 
 // sealOverhead is how much larger than the key SEAL's first output buffer
-// is; sealMaxBlob is the largest sealed blob SEAL may ask for, and the
-// largest Unprotect hands to UNSEAL.
+// is. sealMaxPlaintext is the trusted application's bound on SEAL's
+// plaintext.
+//
+// sealMaxBlob is the size of that plaintext's blob, the largest Protect
+// returns and the largest Unprotect hands to UNSEAL. It is the sum the
+// header gives for TFW_TA_SEAL_BLOB_MAX: 27 bytes before the ciphertext, the
+// ciphertext's 3-byte length head, the plaintext and a 16-byte tag, 8238
+// bytes in all.
 const (
-	sealOverhead = 64
-	sealMaxBlob  = 4096
+	sealOverhead     = 64
+	sealMaxPlaintext = 8192 // TFW_TA_SEAL_MAX
+	sealMaxBlob      = 27 + 3 + sealMaxPlaintext + 16
 )
 
 var (
@@ -43,8 +50,9 @@ var (
 // "go-enclave v1 TrustZone KeyProtector". A blob is opaque to this package.
 //
 // Calls are safe for concurrent use; the backend's session lock serializes
-// them at the TA. A KeyProtector is usable while its [Backend] is open, and
-// its calls fail with [ErrBackendClosed] after the Backend's Close.
+// them at the TA. A KeyProtector is usable while its [Backend] is open; after
+// the Backend's Close, a Protect or Unprotect that would reach the TA fails
+// with [ErrBackendClosed].
 type KeyProtector struct {
 	b *Backend
 }
@@ -55,6 +63,9 @@ func (b *Backend) KeyProtector() *KeyProtector { return &KeyProtector{b: b} }
 // Protect seals key with the trusted application and returns a fresh blob.
 // The key is copied into driver shared memory for the call and that copy is
 // wiped before Protect returns; key itself is neither kept nor modified.
+//
+// The TA seals at most 8192 bytes. A blob Unprotect would refuse for its size
+// is never returned: Protect fails with an error matching [ErrCommandFailed].
 //
 // A context already ended is refused before the TA is called, with an error
 // matching ctx.Err(). A TA or driver failure is a [CommandError],
@@ -102,11 +113,15 @@ func (*KeyProtector) Health() error { return nil }
 // sealNext decides what follows a SEAL call that had an output buffer of
 // size bytes and reported got: 0 with a nil error when the blob is done, a
 // larger size to retry at once after TEE_ERROR_SHORT_BUFFER, or the error.
-// A short buffer is retried once, and only up to sealMaxBlob.
+// A short buffer is retried once, and only up to sealMaxBlob. A finished blob
+// above sealMaxBlob is an error, because Unprotect would refuse it.
 func sealNext(err error, size int, got uint64, retried bool) (int, error) {
 	if err == nil {
 		if got == 0 || got > uint64(size) { //nolint:gosec // size is a buffer length, never negative
 			return 0, fmt.Errorf("%w: SEAL returned %d bytes into a %d-byte buffer", ErrCommandFailed, got, size)
+		}
+		if got > sealMaxBlob {
+			return 0, fmt.Errorf("%w: SEAL returned a %d-byte blob, above the %d bytes UNSEAL takes", ErrCommandFailed, got, sealMaxBlob)
 		}
 		return 0, nil
 	}

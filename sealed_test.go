@@ -43,7 +43,7 @@ func freshProcessSealer(t *testing.T) {
 
 // TestSealed_RoundTrip covers the contract in one pass: the material
 // survives sealing and opening, the caller's slice is wiped on the way in, and
-// the opened enclave is an independent one the caller owns.
+// the opened enclave has the material's exact size.
 func TestSealed_RoundTrip(t *testing.T) {
 	freshProcessSealer(t)
 	src := append([]byte(nil), sealedMaterial...)
@@ -288,9 +288,10 @@ func TestNewSealed_ReturnsTheInterface(t *testing.T) {
 	}
 }
 
-// TestSealed_SealIsNonDeterministic pins the nonce: sealing the same
-// material twice must produce different bytes, since a repeated GCM nonce is a
-// break. A zeroed-nonce mutant passes every other test in this file.
+// TestSealed_SealIsNonDeterministic pins that sealing the same material twice
+// produces different bytes and different wrapped DEKs. Each value has its own
+// DEK, so the bytes would differ under a constant nonce too: this test does
+// not show that the nonce is fresh.
 func TestSealed_SealIsNonDeterministic(t *testing.T) {
 	freshProcessSealer(t)
 	first, err := newSealed(t.Context(), append([]byte(nil), sealedMaterial...))
@@ -561,8 +562,9 @@ func TestSealed_Sizes(t *testing.T) {
 			if !holds(e, want) {
 				t.Errorf("round trip failed at %d bytes", n)
 			}
-			// Skip needles short enough to occur by chance in the 28 bytes of nonce
-			// and tag; TestSealed_NoPlaintextAtRest covers residency.
+			// Skip needles short enough to occur by chance in the nonce,
+			// ciphertext and tag; TestSealed_NoPlaintextInProcessMemory covers
+			// residency.
 			if n >= 8 && bytes.Contains(s.sealed, want) {
 				t.Errorf("plaintext of %d bytes found in the sealed value", n)
 			}
@@ -646,7 +648,7 @@ func TestSealed_SizeMismatchIsRejected(t *testing.T) {
 
 // TestSealed_OversizedMaterialIsRefusedNotPanicked pins that AES-GCM's
 // per-message bound, which crypto/cipher enforces by panicking, arrives as
-// ErrMaterialTooLarge. It passes lengths to sealableLength rather than
+// ErrMaterialTooLarge. It passes lengths to sealableWithin rather than
 // allocating 64 GiB.
 func TestSealed_OversizedMaterialIsRefusedNotPanicked(t *testing.T) {
 	if maxSealedPlaintext != (1<<32-2)*16 {
@@ -882,7 +884,8 @@ func TestSealed_OpenableOnDestroyedAndNilValues(t *testing.T) {
 func TestSealed_OpenableSplitsByMode(t *testing.T) {
 	t.Run("deviceHeldKeySurvivesTheSweep", func(t *testing.T) {
 		// The provider reports its health, so its answer overrides the
-		// sweep-generation fallback; compare reportsNothingAfterASweep below.
+		// sweep-generation fallback; compare
+		// TestSealed_OpenableClosesTheExternalProviderFailOpen below.
 		s, err := newEnvelopeSealer(
 			WithKeyProtector(healthyProtector{newMapKeyProtector(t)}),
 		)
@@ -939,6 +942,34 @@ func TestSealed_OpenableSplitsByMode(t *testing.T) {
 		}
 		if _, err := v.Open(t.Context()); !errors.Is(err, ErrSealerWiped) {
 			t.Errorf("Open after the sweep = %v, want ErrSealerWiped", err)
+		}
+	})
+
+	t.Run("rootKeyHierarchyDoesNot", func(t *testing.T) {
+		// ModeRootKey: the provider still holds its root, but the wrapping key
+		// and the KEK are in-process enclaves, so the sweep ends the value.
+		s, err := newEnvelopeSealer(WithRootUnsealer(&gatedRootUnsealer{}))
+		if err != nil {
+			t.Fatalf("NewSealer: %v", err)
+		}
+		v, err := s.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
+		if err != nil {
+			t.Fatalf("Seal: %v", err)
+		}
+		defer v.Destroy()
+
+		if err := v.Openable(); err != nil {
+			t.Fatalf("Openable before the sweep = %v, want nil", err)
+		}
+
+		sweepForOpenableTest(t)
+
+		if err := v.Openable(); !errors.Is(err, ErrSealerWiped) {
+			t.Errorf("Openable after the sweep in ModeRootKey = %v, want ErrSealerWiped: the sweep "+
+				"destroyed the hierarchy the value opens through", err)
+		}
+		if _, err := v.Open(t.Context()); !errors.Is(err, ErrSealerWiped) {
+			t.Errorf("Open after the sweep in ModeRootKey = %v, want ErrSealerWiped", err)
 		}
 	})
 }
@@ -1134,7 +1165,7 @@ func TestSealed_OpenableUnknownOnlyAfterASweep(t *testing.T) {
 
 // TestSealed_OpenableGenerationDoesNotAffectModeRootKey pins that the unknown fallback applies only to ModePerOperation.
 func TestSealed_OpenableGenerationDoesNotAffectModeRootKey(t *testing.T) {
-	// Bump the generation before sealing so a value exists that was sealed
+	// Seal, then bump the generation, so a value exists that was sealed
 	// under an older generation than the current one — the precondition the
 	// fallback triggers on — without wiping this sealer's own hierarchy.
 	s, err := newEnvelopeSealer()
@@ -1304,11 +1335,11 @@ func TestSealed_OpenableSuspectsASealThatOverlappedASweep(t *testing.T) {
 	}
 
 	// And it still reports unknown once the sweep has completed, where the
-	// changed count is what carries it.
+	// changed count shows the sweep as well as the recorded odd parity.
 	if got := v.Openable(); !errors.Is(got, ErrOpenabilityUnknown) {
 		t.Errorf("Openable for a value sealed mid-sweep = %v, want ErrOpenabilityUnknown: the "+
-			"sequence reads equal at both ends, and only its parity records that a sweep "+
-			"was in flight when this was sealed", got)
+			"sequence has moved on since this was sealed, and the odd value recorded at the seal "+
+			"shows that a sweep was in flight then", got)
 	}
 }
 
@@ -1399,9 +1430,9 @@ func TestWipeAll_ConcurrentSweepsKeepTheParityInvariant(t *testing.T) {
 	}
 }
 
-// openBudget is a budget generous enough for one open of sealedMaterial —
-// destination plus the transient key page, with slack — expressed in pages so
-// it is correct on any page size.
+// openBudget is a budget of the given number of pages, so it is correct on any
+// page size. An open of sealedMaterial is charged one page, its destination;
+// the transient key page is not charged.
 func openBudget(pages int64) int64 {
 	return LockedSize(1) * pages
 }
@@ -1477,8 +1508,9 @@ func TestSealed_OpenInReturnsTheReservationOnDestroy(t *testing.T) {
 		t.Fatalf("NewAllocator: %v", err)
 	}
 
-	// Several sequential opens, each destroyed: a budget that leaked one
-	// reservation per open would be exhausted well before the last of these.
+	// Several sequential opens, each destroyed. The budget holds more pages
+	// than there are rounds, so a leaked reservation shows in the InUse check
+	// after each Destroy, not as a refused open.
 	const rounds = 6
 	for i := 0; i < rounds; i++ {
 		e, err := openInAllocator(t.Context(), v, a)
@@ -1697,7 +1729,7 @@ func TestSealed_OpenInGatesOnTheDestination(t *testing.T) {
 }
 
 // TestSealed_OpenInConcurrentCallersDoNotStarveEachOther pins that
-// goroutines sharing a budget sized for one open let exactly one succeed.
+// of goroutines sharing a budget sized for one open, at least one succeeds.
 // Charging the transient key page as a second reservation would let callers
 // fragment the budget so none succeeds.
 func TestSealed_OpenInConcurrentCallersDoNotStarveEachOther(t *testing.T) {
@@ -1882,8 +1914,8 @@ func TestSealed_OpenInOnADestroyedValue(t *testing.T) {
 
 // TestSealed_OpenInPerOperationMode pins that the budget reaches the
 // other mode too. ModePerOperation's unprotect allocates nothing itself, so
-// what this proves is that the DEK and the destination are still admitted when
-// a device — not an in-process hierarchy — supplies the key.
+// what this proves is that the destination, and only the destination, is still
+// admitted when a device — not an in-process hierarchy — supplies the key.
 func TestSealed_OpenInPerOperationMode(t *testing.T) {
 	s, err := newEnvelopeSealer(WithKeyProtector(newMapKeyProtector(t)))
 	if err != nil {
@@ -2003,12 +2035,21 @@ func TestSealed_NilContextNeverEnds(t *testing.T) {
 	}
 }
 
-// TestSealed_NoForeignBytesConstructor pins that no exported API turns caller bytes into a *sealedValue.
+// TestSealed_NoForeignBytesConstructor pins that no exported function or method outside its allowlist takes a []byte, string or io.Reader and returns a Sealed.
 func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 	// The sanctioned constructors take plaintext.
 	allowed := map[string]bool{
 		"NewSealed": true, // package-level, process sealer
 		"Seal":      true, // (*envelopeSealer), explicit sealer
+	}
+
+	// The concrete types behind Sealed and Sealer, and the state a sealer
+	// embeds, whose methods are promoted. The value records that a method was
+	// seen; sealedState has none today, so it is only named in the check.
+	sealedTypes := map[string]bool{
+		"sealedValue":    false,
+		"envelopeSealer": false,
+		"sealerState":    false,
 	}
 
 	entries, err := os.ReadDir(".")
@@ -2031,12 +2072,20 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || !fn.Name.IsExported() {
+			if !ok {
+				continue
+			}
+			recv := receiverTypeName(fn)
+			_, onSealedType := sealedTypes[recv]
+			if onSealedType {
+				sealedTypes[recv] = true
+			}
+			if !fn.Name.IsExported() {
 				continue
 			}
 
 			// Decoder-shaped methods on the sealed types are refused by name.
-			if recv := receiverTypeName(fn); recv == "sealedValue" || recv == "Sealer" {
+			if onSealedType || recv == "sealedState" {
 				switch fn.Name.Name {
 				case "UnmarshalBinary", "UnmarshalText", "UnmarshalJSON", "GobDecode", "DecodeMsgpack", "UnmarshalCBOR":
 					flagged++
@@ -2045,7 +2094,7 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 				}
 			}
 
-			if !returnsSealed(fn) || !takesForeignBytes(fn) {
+			if !returnsSealed(fn) || !takesForeignBytes(file, fn) {
 				continue
 			}
 			if allowed[fn.Name.Name] {
@@ -2067,6 +2116,11 @@ func TestSealed_NoForeignBytesConstructor(t *testing.T) {
 	// allowlist entry matching nothing and the guard checking nothing.
 	if checkedFiles == 0 {
 		t.Fatal("the guard parsed no files; it is checking nothing")
+	}
+	for name, seen := range sealedTypes {
+		if !seen {
+			t.Errorf("no method has the receiver %q; update the receiver list with the rename", name)
+		}
 	}
 	if flagged == 0 {
 		for name := range allowed {
@@ -2092,46 +2146,223 @@ func receiverTypeName(fn *ast.FuncDecl) string {
 	return ""
 }
 
-// returnsSealed reports whether any result is *sealedValue or
-// Sealed.
+// returnsSealed reports whether any result holds a sealed value, by its
+// interface or its concrete type, in any shape [holdsType] walks.
 func returnsSealed(fn *ast.FuncDecl) bool {
 	if fn.Type.Results == nil {
 		return false
 	}
 	for _, res := range fn.Type.Results.List {
-		expr := res.Type
-		if star, ok := expr.(*ast.StarExpr); ok {
-			expr = star.X
-		}
-		if ident, ok := expr.(*ast.Ident); ok && ident.Name == "Sealed" {
+		if holdsType(res.Type, func(leaf ast.Expr) bool {
+			ident, ok := leaf.(*ast.Ident)
+			return ok && (ident.Name == "Sealed" || ident.Name == "sealedValue")
+		}) {
 			return true
 		}
 	}
 	return false
 }
 
-// takesForeignBytes reports whether any parameter is a []byte, a string, or
-// an io.Reader — the shapes through which caller-supplied bytes arrive.
-func takesForeignBytes(fn *ast.FuncDecl) bool {
+// ioReaderTypes are the types of package io that hand over caller-supplied
+// bytes: those they are read from, and WriterTo, which writes them out.
+var ioReaderTypes = map[string]bool{
+	"Reader": true, "ReaderAt": true, "ReadCloser": true, "ReadSeeker": true,
+	"ReadSeekCloser": true, "ReadWriter": true, "ReadWriteCloser": true,
+	"ReadWriteSeeker": true, "ByteReader": true, "ByteScanner": true,
+	"RuneReader": true, "RuneScanner": true, "LimitedReader": true,
+	"SectionReader": true, "PipeReader": true, "WriterTo": true,
+}
+
+// ioNames returns the names file gives package io, with "." for a dot import.
+func ioNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, spec := range file.Imports {
+		if path, err := strconv.Unquote(spec.Path.Value); err != nil || path != "io" {
+			continue
+		}
+		if spec.Name == nil {
+			names["io"] = true
+		} else {
+			names[spec.Name.Name] = true
+		}
+	}
+	return names
+}
+
+// takesForeignBytes reports whether any parameter of fn, declared in file,
+// holds bytes, a string or one of [ioReaderTypes] in any shape [holdsType]
+// walks: the shapes through which caller-supplied bytes arrive. A lone byte,
+// parenthesized or not, is a flag or a version, not material, and is not
+// reported.
+func takesForeignBytes(file *ast.File, fn *ast.FuncDecl) bool {
+	ioName := ioNames(file)
 	for _, param := range fn.Type.Params.List {
-		switch typ := param.Type.(type) {
-		case *ast.ArrayType:
-			if typ.Len == nil {
-				if ident, ok := typ.Elt.(*ast.Ident); ok && ident.Name == "byte" {
-					return true
-				}
+		if holdsType(param.Type, func(leaf ast.Expr) bool {
+			switch typ := leaf.(type) {
+			case *ast.Ident:
+				return typ.Name == "string" ||
+					(typ.Name == "byte" || typ.Name == "uint8") && leaf != ast.Unparen(param.Type) ||
+					ioName["."] && ioReaderTypes[typ.Name]
+			case *ast.SelectorExpr:
+				pkg, ok := typ.X.(*ast.Ident)
+				return ok && ioName[pkg.Name] && ioReaderTypes[typ.Sel.Name]
 			}
-		case *ast.Ident:
-			if typ.Name == "string" {
-				return true
-			}
-		case *ast.SelectorExpr:
-			if pkg, ok := typ.X.(*ast.Ident); ok && pkg.Name == "io" && typ.Sel.Name == "Reader" {
-				return true
-			}
+			return false
+		}) {
+			return true
 		}
 	}
 	return false
+}
+
+// holdsType reports whether match accepts expr, or a type expr reaches through
+// pointers, slices, arrays, variadic parameters, maps (key or element) and
+// channels.
+func holdsType(expr ast.Expr, match func(leaf ast.Expr) bool) bool {
+	switch typ := expr.(type) {
+	case *ast.ParenExpr:
+		return holdsType(typ.X, match)
+	case *ast.StarExpr:
+		return holdsType(typ.X, match)
+	case *ast.ArrayType:
+		return holdsType(typ.Elt, match)
+	case *ast.Ellipsis:
+		return holdsType(typ.Elt, match)
+	case *ast.MapType:
+		return holdsType(typ.Key, match) || holdsType(typ.Value, match)
+	case *ast.ChanType:
+		return holdsType(typ.Value, match)
+	}
+	return match(expr)
+}
+
+// TestSealed_ForeignBytesGuardShapes pins what the two helpers of
+// TestSealed_NoForeignBytesConstructor recognize, one signature per shape.
+func TestSealed_ForeignBytesGuardShapes(t *testing.T) {
+	check := func(t *testing.T, helper string, report func(*ast.File, *ast.FuncDecl) bool, imports, signature string, want bool) {
+		t.Helper()
+		t.Run(helper+"/"+strings.TrimSpace(imports+" "+signature), func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "shape.go", "package p\n"+imports+"\nfunc F"+signature, 0)
+			if err != nil {
+				t.Fatalf("parsing the signature: %v", err)
+			}
+			if got := report(file, file.Decls[len(file.Decls)-1].(*ast.FuncDecl)); got != want {
+				t.Errorf("%s(func F%s) with imports %q = %v, want %v", helper, signature, imports, got, want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		result string
+		want   bool
+	}{
+		{"Sealed", true},
+		{"*Sealed", true},
+		{"sealedValue", true},
+		{"*sealedValue", true},
+		{"(int, Sealed, error)", true},
+		{"(v *sealedValue, err error)", true},
+		{"[]Sealed", true},
+		{"[]*sealedValue", true},
+		{"[2]Sealed", true},
+		{"map[string]Sealed", true},
+		{"map[string][]*sealedValue", true},
+		{"chan Sealed", true},
+		{"<-chan *sealedValue", true},
+
+		{"", false},
+		{"error", false},
+		{"([]byte, error)", false},
+		{"Sealer", false},
+		{"[]Handle", false},
+		{"map[string]int", false},
+		{"other.Sealed", false},
+	} {
+		check(t, "returnsSealed", func(_ *ast.File, fn *ast.FuncDecl) bool { return returnsSealed(fn) },
+			"", "() "+tc.result, tc.want)
+	}
+
+	for _, tc := range []struct {
+		params string
+		want   bool
+	}{
+		{"b []byte", true},
+		{"b []uint8", true},
+		{"b *[]byte", true},
+		{"b [32]byte", true},
+		{"b *[32]byte", true},
+		{"b *byte", true},
+		{"b ...byte", true},
+		{"b ...[]byte", true},
+		{"b [][]byte", true},
+		{"b map[int][]byte", true},
+		{"b chan []byte", true},
+		{"s string", true},
+		{"s *string", true},
+		{"s []string", true},
+		{"s [2]string", true},
+		{"s ...string", true},
+		{"s map[int]string", true},
+		{"s map[string]int", true},
+		{"s <-chan string", true},
+		{"ctx context.Context, n int, b []byte", true},
+		{"r io.Reader", true},
+		{"r []io.Reader", true},
+		{"r ...io.Reader", true},
+		{"r io.ReaderAt", true},
+		{"r io.ReadCloser", true},
+		{"r io.ReadSeeker", true},
+		{"r io.ReadSeekCloser", true},
+		{"r io.ReadWriter", true},
+		{"r io.ReadWriteCloser", true},
+		{"r io.ReadWriteSeeker", true},
+		{"r io.ByteReader", true},
+		{"r io.ByteScanner", true},
+		{"r io.RuneReader", true},
+		{"r io.RuneScanner", true},
+		{"r *io.LimitedReader", true},
+		{"r *io.SectionReader", true},
+		{"r *io.PipeReader", true},
+		{"w io.WriterTo", true},
+		{"b *(byte)", true},
+
+		{"", false},
+		{"version byte", false},
+		{"version (byte)", false},
+		{"version ((uint8))", false},
+		{"n int", false},
+		{"n ...int", false},
+		{"n map[int]int", false},
+		{"ctx context.Context, src Handle", false},
+		{"w io.Writer", false},
+		{"w io.ReaderFrom", false},
+		{"r other.Reader", false},
+	} {
+		check(t, "takesForeignBytes", takesForeignBytes, `import "io"`, "("+tc.params+")", tc.want)
+	}
+
+	// The name in the signature is the one the file's imports give package io.
+	for _, tc := range []struct {
+		imports, params string
+		want            bool
+	}{
+		{`import stdio "io"`, "r stdio.ReaderAt", true},
+		{`import stdio "io"`, "r []*stdio.SectionReader", true},
+		{"import stdio `io`", "r stdio.Reader", true},
+		{`import . "io"`, "r Reader", true},
+		{`import . "io"`, "r *LimitedReader", true},
+		{`import ("io"; stdio "io")`, "r io.Reader", true},
+		{`import ("io"; stdio "io")`, "r stdio.Reader", true},
+
+		{`import stdio "io"`, "w stdio.Writer", false},
+		{`import . "io"`, "w Writer", false},
+		{`import io "example.com/other"`, "r io.Reader", false},
+		{`import "example.com/io"`, "r io.Reader", false},
+		{`import . "example.com/other"`, "r Reader", false},
+		{`import "io"`, "r Reader", false},
+	} {
+		check(t, "takesForeignBytes", takesForeignBytes, tc.imports, "("+tc.params+")", tc.want)
+	}
 }
 
 // functionExists reports whether an exported function or method of that name

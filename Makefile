@@ -1,6 +1,7 @@
 # go-enclave: locked-memory library. The Makefile is the contract: CI calls
 # these targets and carries no commands or flags of its own, so a red CI reproduces with the same `make` line locally. It stays
-# thin: the logic lives in scripts/, which share scripts/lib.sh.
+# thin: the logic lives in scripts/, where most shell scripts source
+# scripts/lib.sh.
 #
 # There is no binary and no protobuf: `proto` is a no-op, and docker-build /
 # docker-run build the devcontainer and run a gate in its toolchain stage.
@@ -22,12 +23,12 @@ REPO_NAME ?= go-enclave
 # Dependencies resolve from published tags; a stray go.work is ignored.
 export GOWORK := off
 
-# SURFACE_FREEZE arms the exported-API diff in lint-gates, the one
-# public-surface guard it controls (docs/public-surface-stability). Empty, as
-# on main until the release that cuts the version 1 release candidate sets it
-# to 1 here, the diff reports what it finds and passes; 1 fails the build on an
-# incompatible change. Any other value fails. The golden sealed blobs in
-# test-enclave and the release consumer check fail whatever its value.
+# SURFACE_FREEZE arms the exported-API diff in check-public-surface, the one
+# public-surface guard it controls (docs/public-surface-stability). Empty or 0
+# reports an incompatible change, 1 fails the build on one, any other value
+# fails. The release that the platform's production release of version 1 ships
+# sets it to 1 here; no release candidate does. The golden sealed blobs, the
+# deprecation check and the release consumer check fail whatever its value.
 SURFACE_FREEZE ?=
 export SURFACE_FREEZE
 
@@ -113,18 +114,18 @@ COVERAGE_THRESHOLD := 90
 # VALUES FROM OUTSIDE ARE DATA, NEVER SHELL OR MAKE SOURCE.
 #
 # TAG/SHA/MAIN_REF/REF come from a pushed tag or ref (git allows v`id`),
-# VERSION from a maintainer, the rest from a workflow or command line. $(TAG)
+# SURFACE_RELEASE from release.yml's tag, VERSION from a maintainer, the rest from a workflow or command line. $(TAG)
 # in a recipe is pasted into shell source before any validator runs, and a
 # command-line variable is recursively expanded on export, so $(shell ...) in
 # it runs inside make. raw_bind stores each unexpanded and exports it; recipes
 # read only "$$TAG" and the scripts validate the whole string. Never write
-# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL) or
-# $(COVERAGE_THRESHOLD) in a recipe.
+# $(TAG), $(SHA), $(MAIN_REF), $(REF), $(VERSION), $(MODULE), $(TOOL_INSTALL),
+# $(COVERAGE_THRESHOLD) or $(SURFACE_RELEASE) in a recipe.
 #
 # Paths are raw-bound the same way. Only operator flag lists (TESTFLAGS,
 # GOSEC_FLAGS, TRIVY_FS_FLAGS, INTEGRATION_TESTFLAGS, CROSS_TARGETS) and
 # constants defined here are spliced into recipes.
-EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD
+EXTERNAL_VARS := TAG SHA MAIN_REF REF VERSION MODULE TOOL_INSTALL COVERAGE_THRESHOLD SURFACE_RELEASE
 $(call raw_bind,$(EXTERNAL_VARS))
 
 # CI VARIABLES: ci.yml passes them, so they are
@@ -159,6 +160,11 @@ CROSS_TARGETS := linux/amd64 linux/arm64 linux/386 linux/arm \
 	darwin/amd64 darwin/arm64 freebsd/amd64 openbsd/amd64 netbsd/amd64 dragonfly/amd64 \
 	illumos/amd64 solaris/amd64 aix/ppc64 windows/amd64 windows/386 \
 	android/arm64
+# Built and vetted, with no test binary linked: Go links ios externally, which
+# needs Apple's toolchain, so ios cannot be in CROSS_TARGETS.
+BUILD_ONLY_TARGETS := ios/arm64
+# The build must fail, with the identifier osmem_unsupported.go names.
+UNSUPPORTED_TARGETS := js/wasm wasip1/wasm plan9/amd64
 
 # Per-package targets (test-, coverage-, bench-<pkg>). The root package is enclave;
 # memscan is internal/memscan, the process-memory sweep the Linux tests share.
@@ -288,9 +294,10 @@ lint-actions:
 
 ## lint-scripts: shellcheck (pinned) over scripts/*.sh, scripts/amd-sev-snp/*.sh, build/docker/devcontainer/*.sh, build/fuzz/*.sh and build/ci/*.sh
 # The scripts are POSIX sh, and release.yml runs them with a write token. -x
-# follows the `. lib.sh` every script sources. build/ci/*.sh are the workflows'
-# scripts, and CI_BASH_SCRIPTS the ci-template's bash ones, taken unchanged
-# from it; each names its own shell on its first line.
+# follows the `. lib.sh` of the scripts that source it, most of those under
+# scripts/. build/ci/*.sh are the workflows' scripts, and CI_BASH_SCRIPTS the
+# ci-template's bash ones, taken unchanged from it; each names its own shell on
+# its first line.
 CI_BASH_SCRIPTS := scripts/apk-index-sum.sh scripts/apk-mirror.sh scripts/ci-free-disk.sh scripts/ci-image-cache.sh scripts/ci-image-history.sh scripts/ci-mask-lan.sh scripts/in-toolchain-image.sh scripts/in-toolchain-image_test.sh scripts/install-trivy.sh scripts/reap-stale-ci-stacks.sh scripts/trim-ci-caches.sh
 .PHONY: lint-scripts
 # The amd-sev kit, scripts/amd-sev-snp/*.sh, is POSIX sh like scripts/*.sh;
@@ -398,6 +405,7 @@ endif
 ## test-backend-modules: unit tests of each backend module (BACKEND_MODULES; with GO_TEST_PKGS, the selected ones)
 .PHONY: test-backend-modules
 test-backend-modules:
+	$(if $(CHECK_FLOOR_FIRST),@sh scripts/coverage-gate.sh "$$COVERAGE_THRESHOLD")
 ifeq ($(strip $(GO_TEST_PKGS)),)
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && "$$GOCMD" test $(TEST_RACE) $(TESTFLAGS) $(PKG)) || exit 1; done
 else
@@ -440,6 +448,9 @@ coverage: $(COVERAGE_TARGETS) test-backend-modules
 else
 coverage: selected-coverage test-backend-modules
 endif
+# Under -j test-backend-modules starts beside coverage-threshold, so as part of
+# coverage it checks the floor itself before its suites; on its own it has none.
+coverage: CHECK_FLOOR_FIRST := 1
 
 .PHONY: coverage-threshold
 coverage-threshold:
@@ -613,12 +624,18 @@ integration-test-arm-trustzone: docker-build-toolchain
 ## integration-test-amd-sev: the AMD SEV hardware run on the host: records the host, builds the guest kit from pinned inputs, boots a fresh guest for each mode AMDSEV_GUESTS lists and a plain KVM control, runs the TestAmdSev_ tests of backends/amdsev/integration in and around them; fails naming what is missing where a listed mode is absent
 ## AMDSEV_GUESTS='<modes>': integration-test-amd-sev: the encrypted guests to boot, from sev, sev-es and snp (default "sev sev-es"); the SEV-SNP tests run only when snp is listed
 # scripts/amd-sev-snp/run.sh drives it. The suite is backends/amdsev/integration,
-# in the backends/amdsev module behind the amdsev build tag, so neither the
-# root module nor make test-backend-modules builds a test that needs the hardware.
+# in the backends/amdsev module behind the amdsev build tag. No target of the
+# root module builds it; make test-backend-modules compiles and vets it (kittest)
+# and never runs a test that needs the hardware.
 # AMDSEV_CACHE and AMDSEV_RESULTS place the kit and the consoles.
 .PHONY: integration-test-amd-sev
 integration-test-amd-sev:
 	@AMDSEV_GUESTS="$$AMDSEV_GUESTS" sh scripts/amd-sev-snp/run.sh
+
+## integration-test-amd-sev-cloud: the amd-sev-snp conformance inside a cloud provider's SEV-SNP guest; no provider is supported yet, so it fails saying so
+.PHONY: integration-test-amd-sev-cloud
+integration-test-amd-sev-cloud:
+	@sh scripts/amd-sev-snp/cloud-run.sh
 
 ## SWTPM_PORT=<port>: integration-test-tpm: the swtpm command port on 127.0.0.1 (default 2321)
 ## SWTPM_CTRL_PORT=<port>: integration-test-tpm: the swtpm control port on 127.0.0.1 (default 2322)
@@ -710,16 +727,19 @@ toolchain-image:
 build:
 	"$$GOCMD" build $(PKG)
 
-## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH
+## cross-build: compile, vet and link the test binaries of every package for every supported GOOS/GOARCH (ios: compile and vet the root module), and check that an unsupported GOOS fails to compile with the named error
 .PHONY: cross-build
 cross-build:
 	@sh scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh builds $(BUILD_ONLY_TARGETS) -- $(PKG)
+	@sh scripts/platform-build.sh refuses $(UNSUPPORTED_TARGETS) -- .
 	@for m in $(BACKEND_MODULES); do (cd "$$m" && sh ../../scripts/cross-build.sh $(CROSS_TARGETS) -- $(PKG)) || exit 1; done
 
 # BUILD GATES: their own module under build/ci/buildgates (it needs a YAML parser
 # the root module must not depend on). check-buildgates runs every test the
-# other gates do not claim.
-BUILDGATES_OTHER := ^(TestReleasability|TestChangelogAssemble|TestScripts)
+# other targets do not claim; the $$ keeps the exported-API diff's own helper
+# tests, TestPublicSurfaceAPIDiff_*, in it.
+BUILDGATES_OTHER := ^(TestReleasability|TestChangelogAssemble|TestScripts|TestPublicSurfaceAPIDiff$$)
 # gates TEST-FLAGS: run the gates module's tests. Every check-* target depends
 # on vet-buildgates, which make runs once per invocation.
 gates = cd build/ci/buildgates && "$$GOCMD" test -count=1 $(1) $(PKG)
@@ -732,6 +752,11 @@ vet-buildgates:
 .PHONY: check-buildgates
 check-buildgates: vet-buildgates
 	@$(call gates,-skip '$(BUILDGATES_OTHER)')
+
+## check-public-surface: every module's exported API against its previous release; needs the module proxy, so it is no part of lint-gates
+.PHONY: check-public-surface
+check-public-surface: vet-buildgates
+	@$(call gates,-v -run '^TestPublicSurfaceAPIDiff$$')
 
 ## check-releasability: no tracked file names the lab fleet or is agent-only
 # Every tracked file is published, so the scrub happens here. Rules and
@@ -759,13 +784,13 @@ changelog-check:
 check-scripts: vet-buildgates
 	@bin=$(call tool,cyclonedx-gomod,CYCLONEDX_GOMOD) && export CYCLONEDX_GOMOD="$$bin" && $(call gates,-run '^TestScripts')
 
-## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at the daemon's NCPU
+## check-in-toolchain-image: scripts/in-toolchain-image.sh caps the stage's CPU bound at IN_IMAGE_CPUS_MAX (default 8) and the daemon's NCPU
 # A stub docker on PATH; no daemon, no network.
 .PHONY: check-in-toolchain-image
 check-in-toolchain-image:
 	@bash scripts/in-toolchain-image_test.sh
 
-## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, lint-integration and release-verify pass and fail as they should
+## check-project-scripts: swtpm-fixture, test-runtimesecret, cross-build, platform-build, lint-integration and release-verify pass and fail as they should
 # Stub go, swtpm and swtpm_ioctl on PATH and a scratch git tree; no toolchain,
 # TPM, network or Docker.
 .PHONY: check-project-scripts
@@ -797,7 +822,7 @@ fuzz:
 check-fuzz-runner:
 	@sh build/fuzz/fuzz_test.sh
 
-## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.11 to v5.24.0 suites and its not-code list
+## check-ci-python-suites: the CI template's carried Python suites: the LAN mask and the job-output handoff, with the mask step's placement, the runner selection, the merge queue and its tested-tree proof, the artifact download limit and retry, the held run, the documentation-only push, the gate's cancel conditions, the toolchain image cache, the SPEC and ROADMAP agreement check and code-review.yml's v5.12.10 to v5.24.0 suites and its not-code list
 # Go does not discover Python under testdata/, so this target runs each suite,
 # isolated (python3 -I), against the tree's ci.yml and scripts; no network.
 .PHONY: check-ci-python-suites
@@ -807,6 +832,7 @@ check-ci-python-suites:
 	@python3 -I testdata/runner-select-tests.py
 	@python3 -I testdata/merge-queue-tests.py
 	@python3 -I testdata/hold-tests.py
+	@python3 -I testdata/ci-docs-push-tests.py
 	@python3 -I testdata/ci-gate-cancel-tests.py
 	@python3 -I testdata/toolchain-image-tests.py
 	@python3 -I testdata/concurrency-group-tests.py
@@ -819,6 +845,7 @@ check-ci-python-suites:
 	@python3 -I testdata/merge-queue-proof-tests.py
 	@python3 -I testdata/ci-trigger-gate-name-tests.py .github/workflows/ci.yml
 	@python3 -I testdata/spec-roadmap-check-tests.py
+	@python3 -I -B testdata/code-review-v51210-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51211-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51212-tests.py .github/workflows/code-review.yml
 	@python3 -I -B testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
@@ -876,15 +903,15 @@ sbom-bundle: licence-check
 ## lint-gates: the repository's own gates beside lint: check-buildgates, check-releasability, check-changelog-assembly, check-scripts, check-in-toolchain-image, check-project-scripts, check-it-runner, check-fuzz-runner, check-ci-python-suites, licence-check (CI's lint-gates job)
 # ci.yml runs this as its own job, in parallel with `make lint`, so make lint
 # does not list it. tidy-check, lint-runtimesecret and lint-integration stay
-# in the image job.
+# in the image job. ci-lint runs it for the release gate and the local gate.
 .PHONY: lint-gates
 lint-gates: check-buildgates check-releasability check-changelog-assembly check-scripts check-in-toolchain-image check-project-scripts check-it-runner check-fuzz-runner check-ci-python-suites licence-check
 	@echo "lint-gates completed successfully"
 
 ## verify-pr: the checks a branch passes before its pull request opens: fmt-check, golangci-lint on the diff, changelog-check against docs/SPEC.md, the workflow suites when .github/ or testdata/*-tests.* change, the floor on new packages, go test -race on touched packages (scripts/verify-pr.sh)
 ## VERIFY_BASE=<ref>: verify-pr: the branch the diff is taken against, at its merge base with HEAD (default main, then origin/main; neither: a full lint, no tests)
-# Runs on the committed tip; each step prints one line (ran, skipped and why,
-# or FAIL) and the first failure stops the run.
+# Runs on the committed tip; each step prints one line or more (ran, skipped
+# and why, or FAIL) and the first failure stops the run.
 $(call raw_bind,VERIFY_BASE)
 .PHONY: verify-pr
 verify-pr:
@@ -892,13 +919,14 @@ verify-pr:
 	GOLANGCI="$$bin" GOLANGCI_FLAGS='$(GOLANGCI_FLAGS)' MAKE='$(MAKE)' sh scripts/verify-pr.sh
 
 # CI AGGREGATES. ci.yml and release.yml each call these, one per job, so a job
-# is one `make` line and the two workflows cannot drift apart. Each target runs
+# is one `make` line and the two workflows cannot drift apart; only release.yml
+# calls ci-lint, and ci.yml runs its parts as separate jobs. Each target runs
 # once per invocation, however many others depend on it: lint-go carries vet,
 # staticcheck and gosec for lint and security alike.
 
-## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, the build gates, releasability, changelog assembly, the scripts
+## ci-lint: every static check: tidy, lint (staticcheck included), the integration suite's lint, lint-gates
 .PHONY: ci-lint
-ci-lint: tidy-check lint lint-runtimesecret lint-integration check-buildgates check-releasability check-changelog-assembly check-scripts
+ci-lint: tidy-check lint lint-runtimesecret lint-integration lint-gates
 	@echo "ci-lint completed successfully"
 
 ## ci-build: compile all packages, then for every supported GOOS/GOARCH
@@ -972,7 +1000,7 @@ release-candidate:
 release-alpha:
 	@sh scripts/release.sh alpha
 
-## release-tag: After the release pull request merged, tag main's HEAD and push only the tag (VERSION=vX.Y.Z[-alpha|-rc.N])
+## release-tag: After the release pull request merged, tag main's HEAD and push the tag and the release lock in one atomic push (VERSION=vX.Y.Z[-alpha|-rc.N])
 # See scripts/release-tag.sh: HEAD must be the merged release commit, and the
 # release pull request's head (not main's run) must have CI Gate success.
 .PHONY: release-tag

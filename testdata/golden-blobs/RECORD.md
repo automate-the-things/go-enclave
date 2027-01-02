@@ -1,6 +1,6 @@
 # Golden sealed blobs
 
-> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-10
+> **Status: REFERENCE** · Scope: go-enclave · Last verified: 2026-12-27
 
 Each directory holds the blob contract v1 vectors that one release of the
 root module shipped, copied from its module zip by
@@ -15,3 +15,4 @@ Releases before `v0.12.0-alpha` shipped no vectors, so none is here.
 | Directory | Produced by | Command |
 |---|---|---|
 | `v0.12.0-alpha` | `github.com/jeremyhahn/go-enclave@v0.12.0-alpha`, its testdata/contract-v1 vectors | `make golden-blobs TAG=v0.12.0-alpha` |
+| `v0.13.0-alpha` | `github.com/jeremyhahn/go-enclave@v0.13.0-alpha`, its testdata/contract-v1 vectors | `make golden-blobs TAG=v0.13.0-alpha` |

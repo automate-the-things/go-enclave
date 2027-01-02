@@ -31,7 +31,7 @@ The suite holds a backend to the contract in
 
 | Field | Contract |
 |---|---|
-| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it once, or once for each `HandleCase` it covers, so it must tolerate repeated calls. A nil backend, typed nil included, is a finding. |
+| `New func() (enclave.Backend, error)` | Required. Returns a fresh backend; a check calls it one or more times, often for each `HandleCase` it covers, so it must tolerate repeated calls. The suite does not close or release a backend. A nil backend, typed nil included, is a finding. |
 | `BackendCapabilities []enclave.Capability` | Exactly what the backend itself claims: `CapabilityImport`, `CapabilitySweep`, `CapabilityConfine`, `CapabilityAttest`, `CapabilityProbe`. |
 | `Handles []HandleCase` | Required, at least one. |
 | `SkipResidueSweep string` | If set, the residue sweep does not run and the reason goes to `Logf`; it is not a `*NotMeasuredError`. |
@@ -43,7 +43,7 @@ The suite holds a backend to the contract in
 | Field | Contract |
 |---|---|
 | `Name string` | Required, unique among the cases; names the case in every failure. |
-| `New func(ctx, b enclave.Backend) (enclave.Handle, error)` | Returns a live handle of `b`, such as a key the device generates. Exactly one of `New` and `Import` is set. |
+| `New func(ctx, b enclave.Backend) (enclave.Handle, error)` | Returns a live handle of `b`, such as a key the device generates. The suite ends the handle, with `Destroy` or the backend's `Sweep`; a check cut short by a panic, a timeout or an ended context can leave it live. A handle returned with an error is dropped, not destroyed. Exactly one of `New` and `Import` is set. |
 | `Import []enclave.ImportOption` | For an `Importer`: the option set the suite imports `ImportSize` random bytes with. The case then also checks the purpose's handle contract. |
 | `ImportSize int` | Positive for an imported case. |
 | `Capabilities []enclave.Capability` | Exactly what this case's handles claim: `CapabilityBytes`, `CapabilityFreeze`, `CapabilitySign`, `CapabilityDecrypt`, `CapabilityAEAD`, `CapabilityDerive`, `CapabilityAttest`. |
@@ -104,8 +104,8 @@ Each bold name is the `Property` of the `*PropertyError` the check reports;
 the `Property` of backend identity, backend capabilities are exact, handle
 capabilities are exact, handle lifecycle, concurrent use and residue is in
 lower case. A check that panics is reported as **panic safety**, including a
-panic in any goroutine a check starts, so the suite never panics on a backend's
-panic.
+panic in any goroutine a check starts. A panic in a goroutine the backend
+starts itself cannot be recovered and ends the test process.
 
 1. **Configuration**, before any check. `New` is set; `Handles` is not
    empty; case names are non-empty and unique; each case sets exactly one of
@@ -123,7 +123,9 @@ panic.
 4. **Handle lifecycle**, for every case. Making the handle succeeds (an
    imported case needs a backend that is an `Importer`) and returns a non-nil
    handle whose dynamic type is a pointer. `Backend()` is non-nil and is the
-   backend under test (by `As`), before and after `Destroy`. A new handle is
+   backend under test, before and after `Destroy`: the same value, or one that
+   `enclave.As` finds it in; a backend whose type is not comparable is matched
+   by `Name`. A new handle is
    alive with a positive `Size`, and an imported one is the material's size.
    After `Destroy` twice, `IsAlive` is false and `Size` is 0. The handle
    must be dead after `Destroy` returned nil or any error but one: a `Destroy`
@@ -191,7 +193,7 @@ panic.
      requires (`IsAlive`, `Size` and every error-returning method), and a
      second `Sweep` returns 0 and nil again. With a `ByteAccess` handle's
      borrow held open, `Sweep` under a nil and an ended `ctx` returns within
-     the bound, counts the held handle, leaves its material intact, and a
+     2 seconds, counts the held handle, leaves its material intact, and a
      later `Sweep` destroys it. When no case claims `CapabilityBytes` there is
    no borrow to hold: that probe does not run, and the suite leaves a note on
    `Logf` instead of a finding.
@@ -215,17 +217,34 @@ panic.
    state of item 4, `IsAlive`, `Size` and `Backend` apart from the
    error-returning methods. Run it under `-race`.
 7. **Residue** (Linux, [internal/memscan](../../internal/memscan/memscan_linux.go)),
-   for every case that claims `ByteAccess`. A locked copy of the material is
+   for every case that claims `CapabilityBytes`. A sweep reads the process's
+   readable mappings except a read-only view of a file on disk, the kernel's
+   `[vvar]`, `[vvar_vclock]` and `[vsyscall]`, and guard pages. A locked copy of the material is
    the needle. A control sweep with the handle alive must find the material
    outside the needle. After `Destroy`, a second sweep must find it nowhere. A
    backend that claims `CapabilitySweep` is measured again on a fresh handle
    ended by `Sweep` instead of `Destroy`. If the platform has no sweep, the
-   control misses, the sweep fails, locked memory for the needle is
+   control misses, either sweep fails, locked memory for the needle is
    unavailable, the material is under 16 bytes, or the
    material is one repeated byte (a needle that would match any fill), the
-   result is a `*NotMeasuredError`. For an imported case, locked memory
-   unavailable for the import source is a `*PropertyError` for residue instead:
-   raise `RLIMIT_MEMLOCK` first. With `SkipResidueSweep` set the sweep does not
+   result is a `*NotMeasuredError`. The result is a `*PropertyError` for
+   residue when:
+   - `Config.New` or the case's `New` or import returns an error or nil, or the
+     backend of an imported case is not an `Importer`;
+   - for an imported case, locked memory for the import source is unavailable:
+     raise `RLIMIT_MEMLOCK` first;
+   - copying the material into the needle fails, such as when `WithBytes`
+     returns an error;
+   - `WithBytes` lends a view whose length is not `Size`: the case is not
+     swept, and the finding gives both lengths;
+   - `Destroy` returns an error, or `Sweep` returns anything but 0 and nil: the
+     second sweep does not run;
+   - the second sweep finds the material.
+
+   None of these stops the sweep of a later case. A handle without
+   `ByteAccess`, or a backend that is not a `Sweeper`, ends its measurement
+   with no residue finding: item 3 reports the false claim. With
+   `SkipResidueSweep` set the sweep does not
    run at all, even where it could, and one note goes to `Logf`.
 
 ## What `CheckRefusal` checks
@@ -268,7 +287,7 @@ comparison and has its constants checked only.
 
 Linear in the number of cases: each case builds a handful of handles per
 check, plus 32 goroutines for the concurrency check and two scans of the
-process's readable mappings per residue measurement, one with the handle alive
+process's memory (item 7) per residue measurement, one with the handle alive
 and one after it ends. The concurrency check
 holds one borrow open for at most 20 ms per case.
 
@@ -278,8 +297,9 @@ None beyond `Config`. The suite persists nothing.
 
 ## Test strategy
 
-`backendtest/backendtest_test.go` runs the suite against the `Allocator` (the
-locked-memory backend) and against well-behaved fakes, and drives the invalid
+`backendtest/example_test.go` runs the suite against the locked-memory
+backend, which must pass. `backendtest/backendtest_test.go` runs it against
+well-behaved fakes, and drives the invalid
 config, unchecked capability, aborted run and residue paths.
 `backendtest/fake_test.go` holds a deliberately broken fake for each check, and
 the check must catch it;
@@ -294,10 +314,16 @@ budget in `New` or `Probe`) is caught under its property, an unreadable
 budget is `ErrBudgetNotMeasured`, an ended context aborts, and, in a
 re-executed child, the check neither installs the process allocator nor hides
 a `New` that does. `residue_test.go` proves the residue check plants no copy
-of the material of its own, and `guardpages_test.go` that its note reports
+of the material of its own, `residue_view_test.go` that it reports a view
+whose length is not `Size`, and `guardpages_test.go` that its note reports
 the kernel guard pages each sweep skipped.
-`frozenhead_unix_test.go` and `frozenhead_windows_test.go` are the
-per-platform probes of a frozen mapping's first page. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
+`import_purpose_test.go` runs backends that import only some purposes, which
+pass. `secretmem_linux_test.go` runs the suite against the `memfd_secret`
+backend, with the residue sweep waived because `/proc/self/mem` cannot read its
+pages, and `secretmem_unsupported_test.go` checks that the constructor refuses
+where the platform has no such backend.
+`frozenhead_unix_test.go` and `frozenhead_windows_test.go` map, per platform,
+the pages of the fake whose `Freeze` protects only the first. `make test-backend-conformance` (the `backendtest` package's `make test-backendtest`)
 runs them and `make coverage-backendtest` holds the package to the coverage
 floor. `make integration-test-backend-conformance` selects the integration
 tests named `TestBackendConformance_` in
@@ -357,8 +383,9 @@ binary.
   with `enclave.Lookup`. The root's optee-tagged harness,
   `test/integration/enclave/arm_trustzone_test.go`, is not run by the target:
   the root `go.mod` never requires the nested module, so nothing can register
-  the backend in that binary, and its conformance test can only refuse with a
-  `*backendtest.RegistrationError` (`ErrNoRegistration`).
+  the backend in that binary, and its conformance test can only refuse: with a
+  `*backendtest.EndpointError` when `GO_ENCLAVE_OPTEE_ENDPOINT` is empty, and
+  otherwise with a `*backendtest.RegistrationError` (`ErrNoRegistration`).
 - **What it asks of the backend.** The registered backend has
   `Connect(endpoint string) (enclave.Backend, error)`, and `Config.New` calls it
   for a fresh backend per check. The connected backend claims
