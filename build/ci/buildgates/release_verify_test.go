@@ -37,7 +37,7 @@ func fixtureGit(t *testing.T, dir string, args ...string) {
 // branch side one more commit on top of it. HEAD is on main.
 func releaseVerifyRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := writeTree(t, map[string]string{approvedBreaksFile: noApprovedBreaks})
 	files := map[string]string{
 		"VERSION":      strings.TrimPrefix(releaseVerifyTag, "v") + "\n",
 		"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n## [" + releaseVerifyTag + "] - 2026-11-12\n\n### Added\n\n- The first release.\n",
@@ -48,7 +48,7 @@ func releaseVerifyRepo(t *testing.T) string {
 		}
 	}
 	fixtureGit(t, dir, "init", "-q", "-b", "main")
-	fixtureGit(t, dir, "add", "VERSION", "CHANGELOG.md")
+	fixtureGit(t, dir, "add", "-A")
 	fixtureGit(t, dir, "commit", "-q", "-m", "release")
 	fixtureGit(t, dir, "checkout", "-q", "-b", "side")
 	fixtureGit(t, dir, "commit", "-q", "--allow-empty", "-m", "side work")

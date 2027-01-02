@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-check-tag.sh <tag>: refuse a release tag that disagrees with VERSION, CHANGELOG.md, changelog.d/ or the Upgrading notes in docs/README.md, reporting every failure.
+# release-check-tag.sh <tag>: refuse a release tag that disagrees with VERSION, CHANGELOG.md, changelog.d/, the Upgrading notes in docs/README.md or the list of approved breaks, reporting every failure.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -70,6 +70,8 @@ if [ -d changelog.d ]; then
     [ -e "$f" ] && fail "fragment $f was never folded into the $tag section (the release targets assemble before tagging)"
   done
 fi
+
+sh "$here/approved-breaks.sh" --check "$tag" || fail "the approved breaks of $tag are not settled (see above)"
 
 [ "$bad" -eq 0 ] || exit 1
 echo "$prog: $tag agrees with VERSION and CHANGELOG.md"
