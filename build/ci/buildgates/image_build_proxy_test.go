@@ -24,7 +24,41 @@ const (
 	toolchainBuildMakeCall = `make docker-build-toolchain GO_BUILD_PROXY="${GOPROXY:-}"`
 	itBuildMakeCall        = `make docker-build-it IT_IMAGE="$IT_IMAGE"`
 	buildProxyArg          = ` GO_BUILD_PROXY="${GOPROXY:-}"`
+	// publishCall builds the toolchain image, when the registry lacks it, with
+	// the make arguments that follow; the family may be named.
+	publishCall          = `scripts/ci-image-cache.sh publish` + buildProxyArg
+	publishToolchainCall = `scripts/ci-image-cache.sh publish toolchain` + buildProxyArg
 )
+
+// imageBuildCommand matches a command that builds an image: a docker-build make
+// target, docker build itself, or the cache script's publish. Its group matches
+// for "publish it", which publishes an image the run has already built.
+var imageBuildCommand = regexp.MustCompile(`docker-build|\bdocker(?:\s+(?:-\S+|buildx|image|compose|builder))*\s+build(?:[\s;&|)"']|$)|ci-image-cache\.sh["']?\s+publish\b(\s+it(?:[\s;&|)]|$))?`)
+
+// imageBuilds counts the image builds in one line of a step's script. A comment
+// line builds nothing.
+func imageBuilds(line string) int {
+	if strings.HasPrefix(strings.TrimSpace(line), "#") {
+		return 0
+	}
+	n := 0
+	for _, m := range imageBuildCommand.FindAllStringSubmatch(line, -1) {
+		if m[1] == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// imageBuildsTakeTheProxy reports whether each of the n image builds in line is
+// one of the calls above, with no other GO_BUILD_PROXY beside it.
+func imageBuildsTakeTheProxy(line string, n int) bool {
+	proxied := 0
+	for _, call := range []string{imageBuildMakeCall, toolchainBuildMakeCall, publishCall, publishToolchainCall} {
+		proxied += strings.Count(line, call)
+	}
+	return proxied+strings.Count(line, itBuildMakeCall) == n && strings.Count(line, "GO_BUILD_PROXY") == proxied
+}
 
 // proxyBuildCall is the proxied make call a workflow carries: both stages
 // (release.yml), or the toolchain alone (ci.yml since v1.86.0, whose
@@ -99,9 +133,12 @@ func wantRunsOn(runners map[string]string, job string) string {
 var moduleVariables = []string{"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB"}
 
 // goEnvSet matches a workflow line that sets one of the module variables with
-// a shell assignment or export. It does not match env keys: moduleEnvViolations
-// reads those from the parsed workflow.
-var goEnvSet = regexp.MustCompile(`(?:^|[\s;&|(])(?:` + strings.Join(moduleVariables, "|") + `)=`)
+// a shell assignment or export. The assignment may follow a quote, as in
+// echo "GOPROXY=direct" >> "$GITHUB_ENV", a \n in a printf format, or an option
+// joined to it, such as --env= or -e. It does not match a longer name that ends
+// in one of the variables, nor env keys: moduleEnvViolations reads those from
+// the parsed workflow.
+var goEnvSet = regexp.MustCompile(`(?:^|[\s;&|("']|\\n)(?:--[\w-]+=|-[A-Za-z]*e=?)?(?:` + strings.Join(moduleVariables, "|") + `)=`)
 
 var imageBuildWorkflows = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
 
@@ -360,7 +397,12 @@ type proxyStep struct {
 // string: it runs the exported-API diff, which reads public modules and so
 // takes no forge settings, and builds no image.
 func (st proxyStep) mayClearGoPrivate() bool {
-	return runsMakeTarget(st.Run, publicSurfaceTarget) && !strings.Contains(st.Run, "docker-build")
+	return runsMakeTarget(st.Run, publicSurfaceTarget) && !st.buildsImage()
+}
+
+// buildsImage reports whether a line of the step's script builds an image.
+func (st proxyStep) buildsImage() bool {
+	return slices.ContainsFunc(strings.Split(st.Run, "\n"), func(line string) bool { return imageBuilds(line) > 0 })
 }
 
 // moduleEnvViolations lists every module variable that is a key of an env map
@@ -440,7 +482,7 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 	for _, name := range names {
 		job := wf.Jobs[name]
 		for _, st := range job.Steps {
-			if !strings.Contains(st.Run, "make docker-build") {
+			if !st.buildsImage() {
 				continue
 			}
 			builds++
@@ -448,20 +490,14 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 				bad = append(bad, fmt.Sprintf("job %s: builds the image on runs-on %v, want %s", name, job.RunsOn, want))
 			}
 			for _, line := range strings.Split(st.Run, "\n") {
-				if strings.Contains(line, "make docker-build-it") {
-					if !strings.Contains(line, itBuildMakeCall) || strings.Contains(line, "GO_BUILD_PROXY") {
-						bad = append(bad, fmt.Sprintf("job %s: %q is not the integration image build; want %s, with no GO_BUILD_PROXY", name, strings.TrimSpace(line), itBuildMakeCall))
-					}
-					continue
-				}
-				if strings.Contains(line, "make docker-build") && !strings.Contains(line, imageBuildMakeCall) && !strings.Contains(line, toolchainBuildMakeCall) {
-					bad = append(bad, fmt.Sprintf("job %s: %q does not pass GO_BUILD_PROXY; want %s or %s", name, strings.TrimSpace(line), imageBuildMakeCall, toolchainBuildMakeCall))
+				if n := imageBuilds(line); n > 0 && !imageBuildsTakeTheProxy(line, n) {
+					bad = append(bad, fmt.Sprintf("job %s: %q is not an image build that passes the inherited GOPROXY as its one GO_BUILD_PROXY; want %s, %s, %s or, for the integration image, %s with no GO_BUILD_PROXY", name, strings.TrimSpace(line), imageBuildMakeCall, toolchainBuildMakeCall, publishCall, itBuildMakeCall))
 				}
 			}
 		}
 	}
 	if builds == 0 {
-		bad = append(bad, "no step runs make docker-build; the check would check nothing")
+		bad = append(bad, "no step builds an image; the check would check nothing")
 	}
 	return bad, nil
 }
@@ -581,6 +617,9 @@ func TestModuleEnvViolations(t *testing.T) {
 		{"API diff step sets GOPRIVATE", jobHead + "    steps:\n      - env: { GOPRIVATE: example.com }\n        run: make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
 		{"API diff step clears GOPROXY", jobHead + "    steps:\n      - env: { GOPROXY: '' }\n        run: make check-public-surface\n", []string{"job a step 1: GOPROXY"}},
 		{"API diff step that builds the image", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          make docker-build\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that publishes the image", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          scripts/ci-image-cache.sh publish GO_BUILD_PROXY=\"${GOPROXY:-}\"\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that runs docker build", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          docker build .\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that reads the image cache", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          # scripts/ci-image-cache.sh publish runs in another job\n          scripts/ci-image-cache.sh pull\n          make check-public-surface\n", nil},
 		{"job of the API diff step clears GOPRIVATE", jobHead + "    env: { GOPRIVATE: '' }\n    steps:\n      - run: make check-public-surface\n", []string{"job a: GOPRIVATE"}},
 		{"only the API diff step is exempt", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: make check-public-surface\n      - name: x\n        env:\n" + emptyGoPrivate + "\n        run: \"true\"\n", []string{"job a step 2 (x): GOPRIVATE"}},
 	} {
@@ -606,6 +645,118 @@ func TestModuleEnvViolations(t *testing.T) {
 	}
 	if got := moduleEnvViolations(wf); len(got) != 1 || !strings.Contains(got[0], "not a map") {
 		t.Errorf("container env from an expression: violations %q, want one that says it is not a map", got)
+	}
+}
+
+// TestGoEnvSet pins the shell forms that set a module variable, and the lines
+// that only read one or set another variable.
+func TestGoEnvSet(t *testing.T) {
+	for _, name := range moduleVariables {
+		for _, tc := range []struct {
+			line string
+			want bool
+		}{
+			{`NAME=direct go mod download`, true},
+			{`true;NAME=direct make x`, true},
+			{`docker run --env NAME=direct x`, true},
+			{`echo "NAME=direct" >> "$GITHUB_ENV"`, true},
+			{`env "NAME=direct" make x`, true},
+			{`printf 'NAME=direct\n' >> "$GITHUB_ENV"`, true},
+			{`printf 'A=1\nNAME=direct\n' >> "$GITHUB_ENV"`, true},
+			{`docker run --env=NAME=direct x`, true},
+			{`docker run --env="NAME=direct" x`, true},
+			{`docker run -eNAME=direct x`, true},
+			{`docker run -e=NAME=direct x`, true},
+			{`docker run -e"NAME=direct" x`, true},
+			{`docker run -iteNAME=direct x`, true},
+			{`make x P="${NAME:-}"`, false},
+			{`echo "$NAME"`, false},
+			{`docker run --env=NAME -eNAME x`, false},
+			{`make x GO_BUILD_PROXY="${NAME:-}"`, false},
+			{`echo "GO_BUILD_PROXY=x"`, false},
+			{`docker run -eGO_BUILD_PROXY=x y`, false},
+			{`echo "MY_NAME=x"`, false},
+			{`docker run --env=MY_NAME=x -eMY_NAME=x y`, false},
+			{`echo "NAME_2=x"`, false},
+		} {
+			line := strings.ReplaceAll(tc.line, "NAME", name)
+			if got := goEnvSet.MatchString(line); got != tc.want {
+				t.Errorf("%s: match %v, want %v", line, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestImageBuildProxyViolations_BuildCommands pins which commands count as an
+// image build and the arguments each must have.
+func TestImageBuildProxyViolations_BuildCommands(t *testing.T) {
+	const publish = "scripts/ci-image-cache.sh publish"
+	for _, tc := range []struct {
+		name, run string
+		want      string // a part of the one violation; empty when there is none
+	}{
+		{"both stages", imageBuildMakeCall + ` IT_IMAGE="$IT_IMAGE" || rc=$?`, ""},
+		{"integration image", itBuildMakeCall, ""},
+		{"publish", publish + buildProxyArg + "   # a comment", ""},
+		{"publish, family named", publish + " toolchain" + buildProxyArg, ""},
+		{"publish without the proxy", publish, "GO_BUILD_PROXY"},
+		{"publish, family named, without the proxy", publish + " toolchain", "GO_BUILD_PROXY"},
+		{"publish with the proxy in a comment only", publish + " #" + buildProxyArg, "GO_BUILD_PROXY"},
+		{"publish with another proxy", publish + ` GO_BUILD_PROXY="${{ vars.PROXY }}"`, "GO_BUILD_PROXY"},
+		{"publish with a second proxy", publish + buildProxyArg + " GO_BUILD_PROXY=direct", "GO_BUILD_PROXY"},
+		{"publish without the proxy beside a proxied build", imageBuildMakeCall + " && " + publish, "GO_BUILD_PROXY"},
+		{"make with an option, without the proxy", "make -s docker-build", "GO_BUILD_PROXY"},
+		{"integration image with a proxy", itBuildMakeCall + buildProxyArg, "GO_BUILD_PROXY"},
+		{"docker build", "docker build .", "GO_BUILD_PROXY"},
+		{"docker buildx build", "docker buildx build .", "GO_BUILD_PROXY"},
+		// These build nothing.
+		{"publish of the built integration image", publish + " it", "no step builds an image"},
+		{"other cache commands", "scripts/ci-image-cache.sh pull || scripts/ci-image-cache.sh hash toolchain", "no step builds an image"},
+		{"compose file under build/", "docker compose -f build/docker/compose.yaml down", "no step builds an image"},
+		{"comment", "# " + publish + "\n# docker build .", "no step builds an image"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{"a": map[string]any{
+				"runs-on": hostedRunner, "steps": []any{map[string]any{"run": tc.run}},
+			}}})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			bad, err := imageBuildProxyViolations(src, nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if tc.want == "" {
+				if len(bad) != 0 {
+					t.Errorf("violations %q, want none", bad)
+				}
+			} else if len(bad) != 1 || !strings.Contains(bad[0], tc.want) {
+				t.Errorf("violations %q, want one that contains %q", bad, tc.want)
+			}
+		})
+	}
+}
+
+// TestImageBuildUsesTheModuleProxy_RefusesAPublishWithoutTheProxy pins the
+// proxy of the cache script's publish call in the real ci.yml.
+func TestImageBuildUsesTheModuleProxy_RefusesAPublishWithoutTheProxy(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), ciWorkflowFile))
+	if err != nil {
+		t.Fatalf("read %s: %v", ciWorkflowFile, err)
+	}
+	const publish = "scripts/ci-image-cache.sh publish"
+	wf := string(src)
+	if !strings.Contains(wf, publish+buildProxyArg) {
+		t.Fatalf("%s no longer contains %q; update this test", ciWorkflowFile, publish+buildProxyArg)
+	}
+	for _, repl := range []string{publish, publish + ` GO_BUILD_PROXY="${{ vars.PROXY }}"`} {
+		bad, err := imageBuildProxyViolations([]byte(strings.ReplaceAll(wf, publish+buildProxyArg, repl)), templateRunners[ciWorkflowFile])
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if len(bad) != 1 || !strings.HasPrefix(bad[0], "job publish-images:") {
+			t.Errorf("%q: violations %q, want one, of job publish-images", repl, bad)
+		}
 	}
 }
 
