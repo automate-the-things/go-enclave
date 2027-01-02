@@ -1,5 +1,5 @@
 # shellcheck shell=sh disable=SC2034
-# lib.sh: helpers the shell scripts in scripts/ share by sourcing it (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, semver_order, module_path, module_requires, version_anchor, unreleased_pending).
+# lib.sh: helpers the shell scripts in scripts/ share by sourcing it (here, prog, NL, die, require_scanned_image, matches, VERSION_RE, RELEASE_TAG_RE, semver_order, module_path, module_requires, version_anchor, unreleased_pending, golden_blobs_recorded).
 LC_ALL=C
 export LC_ALL
 
@@ -102,6 +102,13 @@ module_requires() {
 # longer one that starts with it (v0.6.2 is not v0.6.20).
 version_anchor() {
   printf '^## +\\[?%s\\]?( |$)\n' "$(printf '%s' "$1" | sed 's/[.]/\\./g')"
+}
+
+# golden_blobs_recorded <tag> <RECORD.md>: whether a table row has the tag in
+# backquotes as its first cell. The tag is compared literally, at the start of
+# the line, so the tag in another cell or in prose is no record.
+golden_blobs_recorded() {
+  awk -v row="| \`$1\` |" 'index($0, row) == 1 { found = 1; exit } END { exit !found }' "$2"
 }
 
 # A bare `### ` heading is not an entry (assembly drops empty subsections), but

@@ -14,9 +14,27 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The KeyProtector and RootUnsealer fakes the package's tests share.
+
+// receiveLimit bounds receiveBounded. It detects a hang, not a slow machine.
+const receiveLimit = 30 * time.Second
+
+// receiveBounded returns the next value from ch, or fails the test when none
+// arrives within receiveLimit; what names the event the test waits for. It ends
+// the test, so only the test's own goroutine may call it.
+func receiveBounded[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(receiveLimit):
+		t.Fatalf("waited %s for %s, which did not happen", receiveLimit, what)
+		panic("unreachable")
+	}
+}
 
 // mapKeyProtector is a KeyProtector whose "device" is a map of locked
 // mappings outside the package ledger. Its key store survives a WipeAll, as a
