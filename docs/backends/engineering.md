@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -812,6 +812,29 @@ refusal, including a TDREPORT with `DEBUG` set and one whose report type is not
 TDX, through a fake `guestOS`, and the error texts and unwrapping. They run in
 `make test-backend-modules` and need no hardware.
 
+**Fixture acceptance.** These unit tests cover the row's fixture acceptance as
+far as it can be covered without a trust domain. A test that needs a report
+builds the 1024-byte TDREPORT in code (`fakeGuest`) and hands it to the backend
+through the `guestOS` seam:
+
+| Test | What it shows |
+|---|---|
+| `TestLayoutMatchesTheReference` | The offsets, the TDX type value, the `DEBUG` bit and the request size the code uses equal the values written in the test from the reference headers |
+| `TestDetectAcceptsTD` | A TDX report with `DEBUG` clear is accepted |
+| `TestDetectRefusesDebugTD` | A report with `DEBUG` set is refused at the `attributes` step with `ErrDebugTD` |
+| `TestDetectRefusesNonTDXReportType` | A report whose type is not TDX is refused at the `reporttype` step |
+| `TestDetectRefuses` | A device that does not open, or a report call that fails, is refused at its own step |
+| `TestNewRefusesOutsideTD` | Construction refuses with `ErrTDXGuestUnavailable` when the device does not open, the report call fails, or `DEBUG` is set |
+| `TestHostOSDeviceAbsent` | The real Linux calls refuse at the `open` step when the device is absent |
+| `TestNewOnThisHost` | `New` on the machine the tests run on refuses with `ErrTDXGuestUnavailable`, or confines when that machine is a TD |
+
+The reports are built, not captured: no report recorded inside a trust domain
+is in the tree. The tests and the code share one reading of the layout, the
+copied headers in [the reference index](../reference/README.md), so they do not
+show that a real TD reports what the headers say. The recorded samples the
+fixture acceptance asks for are still missing; they are recorded with the first
+run inside a provider's TDX guest.
+
 The hardware suite is planned. It follows the
 [amd-sev-snp test plan](#amd-sev-snp-test-plan):
 
@@ -846,8 +869,8 @@ run.
 **Acceptance.** The [SPEC row](../SPEC.md#features) names three
 acceptances. Fixture acceptance: guest detection and the debug-policy refusal
 pass against recorded trust-domain samples, and construction outside a TD
-refuses with the typed error. The unit tests drive detection with TDREPORTs
-they build, through a fake `guestOS`; the tree holds no recorded samples.
+refuses with the typed error. What covers it today, and what is still
+missing, is under **Fixture acceptance** above.
 Hardware acceptance: `backendtest` passes inside a TD with debugging off on a
 host of the project's own, and construction refuses in a debuggable TD; it
 waits for a TDX host, and `backendtest` has not run inside a TD. Cloud
