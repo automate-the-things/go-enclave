@@ -392,8 +392,8 @@ def main():
             a_bad.append(f"{server} {action} draft={draft} label={lab}: scope={ran['scope']} gate={ran['gate']}")
     check(not a_bad, f"A1 scope runs exactly when the gate runs, and a draft runs nothing ({n} cases; {len(a_bad)} bad: {a_bad[:2]})")
 
-    # v5.14.7: CI configuration that is not a workflow (a workflow is never no-code).
-    ci_only = [".github/actionlint.yaml"]
+    # CUSTOMIZE: CI configuration is code under this repository's NON_CODE_PATHS, so the no-code case is a document.
+    ci_only = ["docs/a.md"]
     for lab in UNRELATED:
         labels = ("code-review", "task:ready", lab)
         c = ctx_for("labeled", False, labels, lab, skip="true")

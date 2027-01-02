@@ -12,9 +12,9 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// ci.yml's private-pattern gate searches the tracked tree with RELEASABILITY_PATTERNS and prints only path and line.
+// ci.yml's private-pattern gate searches the tracked tree with RELEASABILITY_PATTERNS and prints only the path and line of a match.
 const (
-	ciTemplateHeader     = "# ci-template: v1.86.3 — canonical CI for all first-party Go repos."
+	ciTemplateHeader     = "# ci-template: v1.89.2 — canonical CI for all first-party Go repos."
 	privatePatternStep   = "Releasability (private patterns)"
 	privatePatternSecret = "${{ secrets.RELEASABILITY_PATTERNS }}"
 	privatePatternSearch = `git grep -n -I -i -E -f "$pf" -- .`
@@ -187,16 +187,13 @@ var privatePatternRuns = []privatePatternRun{
 // tracks privatePatternFile, and a bash start-up file whose `git` exits 2.
 type privatePatternFixture struct{ repo, gitExits2 string }
 
-// newPrivatePatternFixture builds the fixture. skip says why it could not,
-// and is "" when it could: the script needs bash and git to run.
-func newPrivatePatternFixture(t *testing.T) (fx privatePatternFixture, skip string) {
+// newPrivatePatternFixture builds the fixture. The script needs bash and git
+// to run.
+func newPrivatePatternFixture(t *testing.T) privatePatternFixture {
 	t.Helper()
-	for _, tool := range []string{"bash", "git"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			return fx, fmt.Sprintf("the step's script is not run: %v", err)
-		}
-	}
-	fx.repo = t.TempDir()
+	requireTool(t, "bash")
+	requireTool(t, "git")
+	fx := privatePatternFixture{repo: t.TempDir()}
 	file := filepath.Join(fx.repo, privatePatternFile)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		t.Fatal(err)
@@ -216,7 +213,7 @@ func newPrivatePatternFixture(t *testing.T) (fx privatePatternFixture, skip stri
 	if err := os.WriteFile(fx.gitExits2, []byte("git() { return 2; }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return fx, ""
+	return fx
 }
 
 // privatePatternEnv is the environment of the fixture's commands: the
@@ -295,10 +292,7 @@ func TestLintJobRunsThePrivatePatternGate(t *testing.T) {
 		t.Errorf("%s: %s", ciWorkflowFile, b)
 	}
 	t.Run("the script, run", func(t *testing.T) {
-		fx, skip := newPrivatePatternFixture(t)
-		if skip != "" {
-			t.Skip(skip)
-		}
+		fx := newPrivatePatternFixture(t)
 		script, err := privatePatternScript(src)
 		if err != nil {
 			t.Fatalf("%s: %v", ciWorkflowFile, err)
@@ -318,7 +312,7 @@ func TestLintJobRunsThePrivatePatternGate_RefusesWhatItMustRefuse(t *testing.T) 
 		t.Fatalf("read %s: %v", ciWorkflowFile, err)
 	}
 	wf := string(src)
-	fx, skip := newPrivatePatternFixture(t)
+	fx := newPrivatePatternFixture(t)
 	for _, tc := range []struct{ name, old, new string }{
 		{"header back at v1.33.2", ciTemplateHeader, "# ci-template: v1.33.2 (customized)"},
 		{"step renamed away", "- name: " + privatePatternStep, "- name: Releasability"},
@@ -349,9 +343,6 @@ func TestLintJobRunsThePrivatePatternGate_RefusesWhatItMustRefuse(t *testing.T) 
 			}
 			if len(bad) > 0 {
 				return
-			}
-			if skip != "" {
-				t.Skip(skip)
 			}
 			script, err := privatePatternScript(edited)
 			if err != nil {

@@ -26,20 +26,20 @@ type secretMemory struct {
 
 // NewSecretMemory returns the secretmem backend: an [Importer] and [Prober]
 // whose handles are memory enclaves, a [ByteAccess] and [Freezer] each, with
-// their material pages in memfd_secret(2) memory, which is locked, out of core
-// dumps and the kernel's direct map, and refused to /proc/<pid>/mem, ptrace
-// and process_vm_readv. Each handle keeps the memory enclave's guard pages,
-// canary, wipe, freeze and release rules, and [WipeAll] sweeps it.
+// their material pages in memfd_secret(2) memory, which is never swapped, out
+// of core dumps and the kernel's direct map, and refused to /proc/<pid>/mem,
+// ptrace and process_vm_readv. Each handle keeps the memory enclave's guard
+// pages, canary, wipe, freeze and release rules, and [WipeAll] sweeps it.
 //
 // a admits every handle against its budget, so one budget covers this backend
 // and locked memory; a nil or zero Allocator is [ErrNilAllocator] or
 // [ErrAllocatorNotConstructed]. Construction makes no system call: whether the
 // host allows memfd_secret is [Detect]'s question, through Probe. In an
-// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch
-// is a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze
-// steps it shares with locked memory matches [ErrLockedMemoryUnavailable].
-// Neither returns a memory enclave in its place. On a platform without memfd_secret it returns
-// [ErrMemfdSecretUnavailable].
+// [Importer.Import], a refused memfd_secret, ftruncate, mmap or first touch is
+// a [*MemfdSecretError]; a refusal in the madvise, guard-page or freeze steps
+// it shares with locked memory matches [ErrLockedMemoryUnavailable]. Neither
+// returns a memory enclave in its place. On a platform without memfd_secret it
+// returns [ErrMemfdSecretUnavailable].
 func NewSecretMemory(a Allocator) (Backend, error) {
 	if err := secretMemorySupported(); err != nil {
 		return nil, err
@@ -61,9 +61,10 @@ func (s *secretMemory) Rank() int { return secretMemoryRank }
 // releases it, leaving nothing behind. A refusal is a [*MemfdSecretError]
 // naming the call and its errno: ENOSYS (disabled or too old a kernel), EPERM
 // (filtered), EAGAIN or ENOMEM (no memory or no lock headroom). A fault on
-// the first touch (SIGBUS where the page cannot be allocated) is a
-// [*MemfdSecretError] that names no call or errno: its Cause is the
-// recovered runtime error.
+// the first touch (SIGBUS where the page cannot be allocated or, on kernels
+// that charge RLIMIT_MEMLOCK per page at the fault and not at mmap, where it
+// is over the limit) is a [*MemfdSecretError] that names no call or errno:
+// its Cause is the recovered runtime error.
 func (s *secretMemory) Probe(ctx context.Context) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -74,10 +75,10 @@ func (s *secretMemory) Probe(ctx context.Context) error {
 }
 
 // Import moves material into a new frozen handle in memfd_secret memory and
-// wipes the caller's slice on every return path, as the Allocator's Import
-// does. Material this process cannot write, such as a frozen enclave's view
-// inside its WithBytes, is refused with [ErrSourceReadOnly] before anything
-// is mapped, and is left as it was.
+// wipes the caller's slice on every return path but one, as the Allocator's
+// Import does: material this process cannot write, such as a frozen enclave's
+// view inside its WithBytes, is refused with [ErrSourceReadOnly] before
+// anything is mapped, and is left as it was.
 func (s *secretMemory) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
 	// First: every path below wipes material, and wiping a frozen view faults.
 	if readOnly(material) {

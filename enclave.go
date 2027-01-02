@@ -58,8 +58,8 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 // enclave, so callers constructing during shutdown must check IsAlive.
 //
 // The enclave is handed out as a [ByteAccess]; reach its [Freezer] capability
-// with [As]. On failure the result is a nil interface. Every method holds the
-// enclave's lock for the whole access, so Destroy and Freeze wait out
+// with [As]. On failure the result is a nil interface. Every method that reads or
+// changes the pages holds the enclave's lock for the whole access, so Destroy and Freeze wait out
 // in-flight borrows, and every copy of the handle is the same enclave, so one
 // Destroy reaches all of them. Beyond the [Handle], ByteAccess and Freezer
 // contracts:
@@ -81,10 +81,12 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 //   - String and GoString mask the contents.
 //
 // Destroy wipes the material, verifies the canary, and unlocks and unmaps the
-// pages. It is idempotent and never panics. It returns nil, or:
+// pages. It is idempotent and never panics. If mprotect is denied on an enclave
+// not yet frozen, the material is wiped and the pages are unmapped, but the
+// canary is not checked. It returns nil, or:
 //
-//   - [ErrReleasedWithoutWipe]: mprotect was denied, the pages were unmapped
-//     unwiped and are released.
+//   - [ErrReleasedWithoutWipe]: mprotect was denied on a frozen enclave, and
+//     the pages were unmapped unwiped and are released.
 //   - [ErrLockedMemoryUnavailable]: munlock or munmap was refused. The pages,
 //     the [WipeAll] ledger entry and any [Allocator] reservation are kept;
 //     Destroy again resumes. Once wiped, the enclave reads as destroyed.
@@ -92,8 +94,9 @@ func (e *lockedRegion) unset() bool { return e == nil || e.memoryState == nil }
 //     are still wiped and released; if the release was also refused the error
 //     matches ErrLockedMemoryUnavailable too and the retry reports it again.
 //
-// Test ErrReleasedWithoutWipe first. A discarded error loses nothing: the next
-// WipeAll retries held pages and reports every detected corruption.
+// Test ErrReleasedWithoutWipe first, and do not discard it: nothing reports it
+// again. The other two are not lost with a discarded error: the next WipeAll
+// retries held pages and reports every detected corruption.
 func NewMemory(data []byte) (ByteAccess, error) {
 	return byteAccess(newMemory(data))
 }
@@ -241,7 +244,7 @@ func (e *lockedRegion) WithBytes(fn func([]byte) error) error {
 
 // holdsMaterial reports whether the material is still there. It is false once
 // the pages are released, and once they are wiped but held for a retried
-// release, whose guard pages are already read-write. The caller holds e.mu.
+// release, whose guard pages may already be read-write. The caller holds e.mu.
 func (e *memoryState) holdsMaterial() bool {
 	return e.m != nil && !e.m.wiped
 }
@@ -323,16 +326,18 @@ func pagesHeld(err error) bool {
 	return errors.As(err, &held)
 }
 
-// lockedPagesHeld reports whether err left pages that are still locked, by
-// mlock or, for secretmem, by the kernel.
+// lockedPagesHeld reports whether err left pages that still count against a
+// locked-memory budget: mlock'd pages, or secretmem pages, which are never
+// swapped although not every kernel marks them VM_LOCKED. A constructor that
+// fails with such an error keeps its charge against the [Allocator]; any other
+// failure refunds it.
 func lockedPagesHeld(err error) bool {
 	var held *pagesHeldError
 	return errors.As(err, &held) && held.locked
 }
 
 // releaseLocked is the memory half of every release: Destroy's and the
-// sweep's. The caller holds e.mu, or is the sweep releasing an orphan no one
-// else can reach.
+// sweep's, orphans included. The caller holds e.mu.
 func (e *memoryState) releaseLocked() error {
 	if e.m == nil {
 		return nil

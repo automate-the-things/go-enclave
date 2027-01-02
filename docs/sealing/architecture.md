@@ -1,6 +1,6 @@
 # Sealing and the provider seam — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -20,8 +20,9 @@ ciphertext — and decrypts it into a fresh memory enclave only for an `Open`:
 - a per-value 32-byte **DEK**, generated into locked memory, seals the material
   with AES-256-GCM (`cipher.NewGCMWithRandomNonce`) and is destroyed before the
   seal returns;
-- a **blob**: that DEK protected by the `Sealer`. The blob is the AEAD's
-  additional authenticated data, so pairing one value's blob with another
+- a **blob**: that DEK protected by the `Sealer`. The envelope header (version,
+  AEAD and KEK derivation) and the blob are the AEAD's additional authenticated
+  data, so pairing one value's blob with another
   value's ciphertext fails the tag.
 
 The `Sealer` decides what protects the DEK, by **mode**:
@@ -38,7 +39,7 @@ flowchart TB
   subgraph PO["ModePerOperation"]
     KP["KeyProtector.Protect / Unprotect<br/>on every seal and open, DEK only"] --> DEK2["per-value DEK blob"]
   end
-  DEK1 --> ENV["Sealed envelope<br/>ciphertext + blob (AAD)"]
+  DEK1 --> ENV["Sealed envelope<br/>ciphertext + header and blob (AAD)"]
   DEK2 --> ENV
   ENV -- "Open(ctx)" --> ME["new memory enclave<br/>plaintext decrypted in place"]
 ```
@@ -85,7 +86,11 @@ only into locked pages, never onto the heap.
 
 ## Concurrency and lock ordering
 
-No mutex of a `Sealer` or `Sealed` is held across a provider call.
+No mutex of a `Sealer` or `Sealed` is held across a provider call. `Sealer.mu`
+is held across backend calls when `WithBackend` holds the keys: with an `AEAD`
+handle, shared while the device wraps or unwraps a key for a seal or an open and
+exclusive while a rotation wraps the new KEK; with any handle, exclusive while
+`Sealer.Destroy` or a cleanup destroys it. An import runs with it released.
 
 ```mermaid
 flowchart LR
@@ -101,8 +106,9 @@ provider writes into. A caller queued on the slot leaves when its own context
 ends, so a provider stalled in `UnsealRoot` stalls only callers that need the
 hierarchy it is producing, each for no longer than its own context allows.
 `Sealed` pins its envelope (an in-flight counter) instead of holding its
-lock across an open, so `Destroy` — which takes no context — never waits on a
-provider.
+lock across an open, so `Sealed.Destroy` — which takes no context — never waits
+on a provider. In `ModeRootKey` it takes `Sealer.mu`, so it can wait on a
+backend call that holds it.
 
 ### First seal in ModeRootKey
 
@@ -123,7 +129,7 @@ sequenceDiagram
   S->>S: mint KEK gen 1 (failure keeps root for retry of the mint only)
   S->>S: mu.Lock: publish root + KEK; mu.Unlock
   S->>S: release initSlot; re-check ctx
-  S->>S: wrap DEK under KEK (mu.RLock); seal data under DEK, blob as AAD
+  S->>S: wrap DEK under KEK (mu.RLock); seal data under DEK, header and blob as AAD
   S-->>C: Sealed (data wiped on every path but a read-only refusal)
 ```
 
@@ -140,14 +146,16 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   back from it at an open. Without the option, the wrapping key and the KEKs
   live in locked memory. In `ModePerOperation` the sealer holds no such key, so the option only
   feeds the strict-mode check of `WithRequireKeyScheduleErasure`, which refuses
-  a configuration where an AES key schedule would stay on the heap.
+  a sealer unless the build erases key schedules or `b` is a `Confiner` that
+  reports the whole process confined.
 - **`SealFrom(ctx, src)`** seals material that already sits in an enclave
   (`NewSealedFrom` for the process sealer). It borrows `src`, leaves it
   unwiped and undestroyed, and so also seals a frozen memory enclave that `Seal`
   refuses: `Seal` wipes its input, and writing to a read-only page kills the
   process.
-- **`OpenIn(ctx, b)`** opens into any backend that can hold the material
-  instead of only a new memory enclave. Locked memory, an `Allocator` and the
+- **`OpenIn(ctx, b)`** opens into a backend instead of a new memory enclave. The
+  backend must implement `Importer` and return a handle with `ByteAccess`;
+  otherwise the open fails with a `*CapabilityError`. Locked memory, an `Allocator` and the
   [linux-secretmem](../linux-secretmem/user.md) backend are decrypted into
   directly (the allocator or backend admits the destination against its
   budget), so plaintext opened into secretmem never touches direct-mapped
@@ -156,9 +164,8 @@ points carry the [backend seam](../backends/architecture.md) into sealing:
   lands on the heap.
 
 A provider over a device is described below: the [TPM provider](#tpm-provider),
-which ships in a nested module of its own, and the
-[secure-element provider](#secure-element-provider-outline), planned for
-go-xkms.
+which ships in a nested module of its own. Keys on a secure element belong to
+go-xkms ([SPEC scope](../SPEC.md#scope)).
 
 ## TPM provider
 
@@ -200,14 +207,16 @@ provider its own transient handle space and flushes whatever the provider left
 loaded when the file closes. Another device path such as `/dev/tpm0`, or a
 simulator's command socket, is accepted on Linux; there nothing flushes a
 closed stream's handles, so the provider must be the TPM's only user
-([TPM transports](engineering.md#tpm-transports)). One mutex per provider
-serializes its command sequences on that file
+([TPM transports](engineering.md#tpm-transports)). A one-slot semaphore per
+provider serializes its command sequences on that file, and a waiting call
+leaves when its context ends
 ([TPM concurrency](engineering.md#tpm-concurrency)).
 
 ### TPM parent
 
 Every call creates the parent with `TPM2_CreatePrimary` under the owner
-hierarchy and flushes it with `TPM2_FlushContext` before it returns
+hierarchy and flushes it with `TPM2_FlushContext` before it returns; a handle
+the TPM refuses to flush fails the call and is flushed by the next one
 (`parentAndSession` and `cleanup` in
 [protector.go](../../backends/tpm/protector.go)). The parent is an ECC P-256
 storage key in the shape of the storage template of the
@@ -290,8 +299,8 @@ policy option needs.
 
 ### TPM key residue
 
-The key is in clear only in locked buffers the provider owns, each wiped before
-the call returns. go-tpm v0.9.8 marshals `TPM2_Create`'s `inSensitive` in
+Outside the caller's own buffer, the key is in clear only in locked buffers the
+provider owns, each wiped before the call returns. go-tpm v0.9.8 marshals `TPM2_Create`'s `inSensitive` in
 clear into heap buffers before it applies parameter encryption, and decrypts
 `TPM2_Unseal`'s response in place in a heap buffer it does not hand back or
 wipe; a heap sweep over a fake TPM found the key resident after both calls. The
@@ -330,36 +339,6 @@ TPM keeps no object after the flush.
 | A password session for `TPM2_Unseal` | The key would cross the bus in clear. |
 | Wrapping with a TPM-resident AES key (`TPM2_EncryptDecrypt2`) | The command is optional and absent from some TPMs; sealed data objects are mandatory. |
 
-## Secure-element provider (outline)
-
-A PKCS#11 provider is planned for [go-xkms](https://github.com/jeremyhahn/go-xkms),
-not go-enclave: keys on a secure element belong to go-xkms only
-([SPEC scope](../SPEC.md#scope)). go-enclave ships no secure-element provider
-and gains no module, dependency or code for it. Nothing is decided beyond the
-shape; the questions go-xkms answers before it builds it are open there.
-
-- **Key:** one AES-256 secret key in the token, `CKA_TOKEN`, `CKA_SENSITIVE`,
-  `CKA_ENCRYPT` and `CKA_DECRYPT` true, `CKA_EXTRACTABLE` false, found by its
-  `CKA_ID`. The provider uses the key; it never reads it.
-- **Protect:** `C_EncryptInit` with `CKM_AES_GCM` (a 96-bit nonce, a 128-bit
-  tag, the label `go-enclave v1 PKCS#11 KeyProtector` as AAD), then
-  `C_Encrypt` of the key.
-- **Unprotect:** `C_DecryptInit` and `C_Decrypt` into a locked transient,
-  copied into `key` only when the tag verified and the length is `len(key)`.
-  A tag failure (`CKR_ENCRYPTED_DATA_INVALID`), a `CKA_ID` the token does not
-  hold, a wrong version byte and a malformed blob match
-  `ErrSealedAuthentication`; every other `CKR_` code is the provider's own
-  error.
-- **Health:** nil unconditionally.
-
-| Offset | Length | Field |
-| --- | --- | --- |
-| 0 | 1 | version = 1 |
-| 1 | 1 | k: length of the key's `CKA_ID` |
-| 2 | k | the key's `CKA_ID` |
-| 2 + k | 12 | GCM nonce |
-| 14 + k | n + 16 | ciphertext of the n-byte key, then the GCM tag |
-
 ## Data flow
 
 Where each byte goes, in the default `ModeRootKey`:
@@ -375,20 +354,20 @@ flowchart LR
   SRC -.->|"Seal: wiped unless refused as read-only"| GONE["zero"]
   ENV -->|"Open / OpenIn"| UNW["blob unwrapped: KEK, or wrapping key for a retired generation"]
   UNW --> DEK2["DEK, fresh, locked"]
-  DEK2 --> DEC["AES-256-GCM open, blob as AAD"]
+  DEK2 --> DEC["AES-256-GCM open, header and blob as AAD"]
   CT --> DEC
   DEC -->|"decrypted in place"| DST["memory enclave, a budgeted allocation,<br/>or a scratch enclave imported into another backend"]
 ```
 
 - **Seal.** The caller's slice (or the source enclave, read under its own
   borrow) is read once. The DEK is generated into locked memory, wrapped, and
-  the material is sealed under it with the blob as additional authenticated
-  data. The DEK is destroyed before the call returns; `Seal` also wipes the
+  the material is sealed under it with the envelope header and the blob as
+  additional authenticated data. The DEK is destroyed before the call returns; `Seal` also wipes the
   caller's slice on every path except the refusal of a read-only slice
   (`ErrSealSourceReadOnly`), which it leaves as it was; `SealFrom` does not
   touch its source.
-- **Provider calls.** `ModeRootKey` calls the `RootUnsealer` once, at the first
-  seal, then runs on the keys it derived: in locked memory, or in the backend
+- **Provider calls.** `ModeRootKey` calls the `RootUnsealer` at the first seal,
+  and again at a later one only if that call failed, then runs on the keys it derived: in locked memory, or in the backend
   `WithBackend` names (see the sequence above). `ModePerOperation`
   calls the `KeyProtector` for the DEK on every seal (`Protect`) and open
   (`Unprotect`); the material never reaches the provider, only the 32-byte DEK.
@@ -441,10 +420,11 @@ module) and the TrustZone host side
 the OP-TEE trusted application). The TPM and TrustZone providers are nested
 modules, so the root package gains no dependency from them; their removal to
 go-xkms is planned. go-enclave ships no
-secure-element provider: one is outlined for go-xkms
-([outline](#secure-element-provider-outline)). HSM and KMS providers come from outside go-enclave and are
-injected through `NewSealer(WithKeyProtector(p))`,
-`NewSealer(WithRootUnsealer(p))`, or `SetSealer`; hardware key-protector
+secure-element provider: keys on a secure element belong to go-xkms
+([SPEC scope](../SPEC.md#scope)). HSM and KMS providers come from outside go-enclave and are
+injected through `NewSealer(WithKeyProtector(p))` or
+`NewSealer(WithRootUnsealer(p))`, and `SetSealer` makes such a sealer the
+process one; hardware key-protector
 providers are out of go-enclave's [scope](../SPEC.md#scope), so the TPM and
 TrustZone ones are to leave it.
 

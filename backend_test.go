@@ -10,9 +10,12 @@ package enclave
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeBackend is a backend with a chosen name.
@@ -34,6 +37,65 @@ func registerForTest(t *testing.T, b Backend) {
 	})
 }
 
+// mustReturn runs fn and ends the process if fn does not return in time. A
+// stuck fn may hold the registry lock, which the test's cleanups need, and a
+// panic on the test's own goroutine runs those cleanups first. So the panic
+// comes from the timer's goroutine, where nothing recovers it.
+func mustReturn(what string, fn func()) {
+	timer := time.AfterFunc(10*time.Second, func() {
+		panic(what + " did not return: the registry lock is held across a call into a backend")
+	})
+	defer timer.Stop()
+	fn()
+}
+
+// lookupNamer is a backend whose Name reads the registry and calls Register,
+// so it deadlocks if Register calls it with the registry locked, for reading
+// or for writing.
+type lookupNamer struct{ lookupErr, registerErr error }
+
+const lookupNamerName = "test-name-uses-registry"
+
+func (b *lookupNamer) Name() string {
+	_, b.lookupErr = Lookup(LockedMemoryBackendName)
+	_ = BackendNames()
+	// The name is taken, so this takes the write lock and changes nothing.
+	b.registerErr = Register(&fakeBackend{name: LockedMemoryBackendName})
+	return lookupNamerName
+}
+
+func TestRegister_CallsNameWithTheRegistryUnlocked(t *testing.T) {
+	b := &lookupNamer{}
+	// Not registerForTest: its cleanup calls Name with the registry locked.
+	t.Cleanup(func() {
+		backendsMu.Lock()
+		delete(backends, lookupNamerName)
+		backendsMu.Unlock()
+	})
+	var err error
+	mustReturn("Register", func() { err = Register(b) })
+	if err != nil {
+		t.Fatalf("Register = %v", err)
+	}
+	if b.lookupErr != nil {
+		t.Fatalf("Lookup from inside Name = %v", b.lookupErr)
+	}
+	if !errors.Is(b.registerErr, ErrBackendExists) {
+		t.Fatalf("Register of a taken name from inside Name = %v, want ErrBackendExists", b.registerErr)
+	}
+	if got, err := Lookup(lookupNamerName); err != nil || got != b {
+		t.Fatalf("Lookup(%q) = (%v, %v), want the registered instance", lookupNamerName, got, err)
+	}
+}
+
+// TestImport_RegistersOnlyTheDefaultBackend checks what the registry held when
+// TestMain started: after every package initializer, before any test.
+func TestImport_RegistersOnlyTheDefaultBackend(t *testing.T) {
+	if want := []string{LockedMemoryBackendName}; !slices.Equal(backendsAtStart, want) {
+		t.Fatalf("importing the package registered %q, want %q", backendsAtStart, want)
+	}
+}
+
 func TestRegister_ConcurrentRegistrationsAndLookups(t *testing.T) {
 	const n = 16
 	var wg sync.WaitGroup
@@ -49,6 +111,8 @@ func TestRegister_ConcurrentRegistrationsAndLookups(t *testing.T) {
 			errs[i] = Register(b)
 			if got, err := Lookup(b.name); err == nil && got != b {
 				errs[i] = errors.New("lookup returned another backend")
+			} else if err != nil && errs[i] == nil {
+				errs[i] = fmt.Errorf("lookup after its Register returned nil: %w", err)
 			}
 			_ = BackendNames()
 		})
@@ -118,6 +182,7 @@ func TestCapability_NamesAreDistinct(t *testing.T) {
 	for _, c := range []Capability{
 		CapabilityBytes, CapabilityFreeze, CapabilitySign, CapabilityDecrypt, CapabilityAEAD,
 		CapabilityDerive, CapabilityAttest, CapabilityImport, CapabilitySweep, CapabilityConfine,
+		CapabilityProbe,
 	} {
 		if c == "" || seen[c] {
 			t.Errorf("capability %q is empty or named twice", c)

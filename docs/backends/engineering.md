@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -173,7 +173,7 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 | `ErrCapabilityUnsupported`, `CapabilityError{Backend; Capability}` | An operation needs a capability the handle or backend lacks. |
 | `ErrInvalidImport` | `NewImportSpec` refused the options, or an `Importer` refused the material's length for the algorithm. |
 | `ErrInvalidNonce`, `ErrAEADAuthentication` | An `AEAD` got a nonce that is not `NonceSize` bytes, or `Open` could not authenticate. |
-| `ErrCleanupFailed`, `CleanupError{Failure; Causes}` | A handle the sealer no longer needed refused its `Destroy`, or cleanup failed alongside another failure; the sealer keeps a refusing handle for retry ([sealing](../sealing/engineering.md#error-semantics)). |
+| `ErrCleanupFailed`, `CleanupError{Failure; Causes}` | A handle the operation no longer needed refused its `Destroy`, or cleanup, a release of locked memory included, failed alongside another failure; the sealer keeps a refusing handle for retry ([sealing](../sealing/engineering.md#error-semantics)). |
 
 ## Invariants
 
@@ -213,8 +213,9 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
    capability, and never falls back to another backend. A capability of the
    backend or of the source handle is refused before the operation does
    anything else. A capability of the handle `Import` returns (`ByteAccess`
-   for `OpenIn`, `AEAD` for a sealer's keys) can only be checked after
-   `Import`: that handle is destroyed and the operation refused.
+   for `OpenIn`, `AEAD` or `ByteAccess` for a sealer's keys) can only be checked after
+   `Import`: that handle is destroyed and the operation refused. A sealer keeps
+   a refused handle whose `Destroy` fails, for its own `Destroy` to retry.
 
 ## Error semantics
 
@@ -223,12 +224,13 @@ and `SecretMemoryBackendName` in [linux-secretmem](../linux-secretmem/engineerin
 | `*BackendNotRegisteredError` | `Lookup` | `ErrBackendNotRegistered`; `Name` is the name asked for. |
 | `*BackendExistsError` | `Register` | `ErrBackendExists`; `Name` is the taken name. |
 | `ErrInvalidBackend` | `Register`, `NewSealer` with `WithBackend`, and `OpenIn` | Itself. Returned bare: the name may be the problem, so it is not echoed. |
-| `*CapabilityError` | `NewSealer` with `WithBackend`, `OpenIn` and `SealFrom`: operations that need a capability | `ErrCapabilityUnsupported`; `Backend` and `Capability` name what was missing. |
+| `*CapabilityError` | `NewSealer` with `WithBackend`, `OpenIn`, `SealFrom`, and sealer operations that import or use a key: operations that need a capability; and `Detect`, in the `ProbeResult.Err` of a backend that is no `Prober` | `ErrCapabilityUnsupported`; `Backend` and `Capability` name what was missing. |
 | `ErrInvalidImport` | `NewImportSpec` and `Importer.Import`; `OpenIn` returns an importer's as it is | Itself: the options, or the material's length for the algorithm, were refused. |
-| `*CleanupError` | A sealer operation, `OpenIn` included, after a handle it no longer needed refused its `Destroy`, or a cleanup failed beside another failure | `ErrCleanupFailed`; `Failure` and `Causes` as the table above says. |
+| `*CleanupError` | A sealer operation, `OpenIn` included, after a handle it no longer needed refused its `Destroy`; or any operation whose cleanup, a release of locked memory included, failed beside another failure | `ErrCleanupFailed`; `Failure` and `Causes` as the table above says. |
 
 Texts are the sentinel's, then the detail with every name quoted
-(`strconv.Quote`), so a hostile name cannot forge a log line. Match with
+(`strconv.Quote`), so a hostile name cannot forge a log line. A
+`*CleanupError` with a `Failure` puts that error's text first. Match with
 `errors.Is` and `errors.As`, never the text.
 
 ## Cost
@@ -244,25 +246,28 @@ None. The registry lives for the process and is never persisted.
 
 ## Test strategy
 
-`backend_test.go` covers the default and its name, a memory enclave's backend
-(live, destroyed and nil), register and lookup, every refusal of `Register`,
-the name rule at both bounds, distinct capability names, concurrent registration of distinct and of
+`backend_test.go` covers `Register` calling `Name` with the registry
+unlocked, the default backend being the only one registered on import,
+concurrent registration of distinct and of
 identical names under `-race` (exactly one of the identical ones wins), `As`
-on direct matches, interface targets, wrappers, typed-nil values (direct and
-wrapper) and every input that would make `errors.As` panic, `NewImportSpec`
-on every valid shape and every refusal, valid purpose and algorithm names,
-and each error's text and sentinel. Compile-time assertions
+on a value's own `As` method, on nil and typed-nil values and on every target
+that would make `errors.As` panic, distinct capability names, valid purpose and
+algorithm names, and the text and sentinel of `BackendNotRegisteredError`,
+`BackendExistsError` and `CapabilityError`. `backend_importspec_test.go` covers
+`NewImportSpec` on valid shapes and refusals. Compile-time assertions
 in `backend.go` hold `*lockedRegion` to `Handle`, `ByteAccess` and `Freezer`, the
-default to `Prober`, and `Allocator` to `Backend`, `Importer` and `Prober`. `allocator_backend_test.go` covers
+default to `Prober`, and the backend an `Allocator` gives its memory enclaves
+to `Backend`, `Importer` and `Prober`. `allocator_backend_test.go` covers
 the admitting allocator as `Backend()`, `Import`, and copies of a memory enclave
 and of an `Allocator` sharing state; `enclave_test.go` covers `As` reaching
 `Freezer` through a constructor's `ByteAccess` and refusing a foreign one; `wipeall_backends_test.go` covers the sweep phase.
 
-Tests that register a backend remove it in `t.Cleanup` by editing the registry
-map directly; that is the only place a name is ever unbound.
+Unit tests that register a backend remove it in `t.Cleanup` by editing the
+registry map directly; that is the only place a name is ever unbound.
 `make integration-test-backends` runs the `TestBackends_` tests in
-`test/integration/enclave`: registration, lookup and `As` through the public
-API, `NewImportSpec`, and the `Allocator` as a backend that names itself,
+`test/integration/enclave`: the default backend of a memory enclave,
+registration and its refusals, the name rule at both bounds, lookup and `As`
+through the public API, `NewImportSpec`, and the `Allocator` as a backend that names itself,
 imports into its budget and refuses an import it cannot honour.
 
 ## Testing a backend
@@ -292,8 +297,8 @@ their identifiers and their errors are in [amd-sev-snp](#amd-sev-snp) and
 | `Backend.Random(ctx, n) (enclave.Handle, error)` | A `ByteAccess` memory enclave of `n` bytes filled by GET_RANDOM (0x2) in chunks of at most 4096 bytes. `n < 1` is a `*SizeError` before the TA is called. A `ctx` that ends during a TA call issues `TEE_IOC_CANCEL`; the call still waits for the TA to answer. It returns `ctx.Err()` if the TA answered `TEE_ERROR_CANCEL`, the ioctl failed or chunks remain. Another TA error is its `*CommandError`, and a last chunk that finished anyway still gives the handle. On any failure the handle is destroyed. `Close` leaves the handle usable by design: its bytes are in normal-world locked memory, not in the TA, so they outlive the sessions. Destroying Random handles in `Close`, or tracking them with weak references, was not done because it changes what callers see. Their locked pages stay until the caller's `Destroy`, a `Sweep`, or process exit. |
 | `Backend.Vault() (*VaultBackend, error)`, `Backend.As(target any) bool` | `Vault` returns the backend's `*VaultBackend` when a vault session opened, else `ErrVaultGroupUnset`; `As` sets a `**VaultBackend` target to it, so `enclave.As` finds it and a handle, which reports the `*Backend` as its maker, matches the `*VaultBackend` in backendtest. `*Backend` has no `Import` method: a backend that cannot import never satisfies `enclave.Importer`, and its exact backend capabilities are `probe` and `sweep`. `Connector.Connect` returns the `*VaultBackend` when a vault session opened and the `*Backend` otherwise. |
 | `VaultBackend.Import(ctx, material, opts...) (enclave.Handle, error)` | `VaultBackend` embeds `*Backend` and adds `Import`. `enclave.Importer`: STOREs (0x2) `material` in the vault and returns a `ByteAccess` handle holding only the item's name and size; `material` is wiped on every return, except that memory the process cannot write, such as a frozen enclave's view, is `enclave.ErrSourceReadOnly` before any other check or TA call and is left as it was. A nil option, an unknown purpose or an AES-256-GCM key not 32 bytes is `enclave.ErrInvalidImport`, a done `ctx` its error and an empty slice `enclave.ErrEmptyEnclave`, all before any TA call; a `VaultBackend` around a `*Backend` without a vault session is `ErrVaultGroupUnset`. `WithBytes` FETCHes (0x3) into a locked buffer destroyed when the callback returns. Reads of one handle run one at a time, and each can fail as `enclave.NewMemorySized` does. `Destroy` WIPEs (0x4). |
-| `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many it could not release: a handle a call in flight holds, an item whose wipe finds the vault session busy, and a wipe or destroy that fails, whose error is joined into the result. It waits for no lock, but it runs one WIPE for each item, and `ctx` does not shorten them: each is cancelled after 30 seconds and returns when the TA answers. `enclave.WipeAll` calls it when the connected `*Backend` or `*VaultBackend` is registered, not through a registered `Connector`. After `Close` it still releases `Random` handles and does not count vault items. |
-| `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each, then closes the sessions and the device. Each wipe has 30 seconds to get the vault session and finish, then is cancelled; `Close` as a whole has no time limit, since it waits for the TA to answer the cancel and for any call in flight. An item whose wipe fails stays in the vault and its error is in the result. Afterwards every call that reaches the TA, `Import` and a second `Close` return `ErrBackendClosed`; the second `Close` has no other effect. `Random` handles stay usable. |
+| `Backend.Sweep(ctx) (int, error)` | `enclave.Sweeper`: releases every live vault item and `Random` handle and returns how many it could not release: a handle a call in flight holds, an item whose wipe finds the vault session busy, and a wipe or destroy that fails, whose error is joined into the result. It waits for no lock, but it runs one WIPE for each item, and `ctx` does not shorten them: each is cancelled after 30 seconds and returns when the TA answers. `enclave.WipeAll` calls it when the connected `*Backend` or `*VaultBackend` is registered, not through a registered `Connector`. After `Close` it still releases `Random` handles, and counts a vault item only while a call holds it. |
+| `Backend.Close()` | Wipes the live vault items, waiting out a read in flight on each, then closes the sessions and the device. Each wipe has 30 seconds to get the vault session and finish, then is cancelled; `Close` as a whole has no time limit, since it waits for the TA to answer the cancel and for any call in flight. An item whose wipe fails may stay in the vault and its error is in the result. Afterwards every call that reaches the TA, `Import` and a second `Close` return `ErrBackendClosed`; the second `Close` has no other effect. `Random` handles stay usable. |
 | `Connector` | A registrable `Backend` whose `Connect(endpoint) (enclave.Backend, error)` is `Connect` with its `Options`. It is no `Prober`, so `Detect` passes it over. |
 | `Backend.KeyProtector() *KeyProtector` | An `enclave.KeyProtector` and `enclave.HealthReporter` for `ModePerOperation`: `Protect` runs SEAL (0x3), `Unprotect` runs UNSEAL (0x4), both under the associated data `go-enclave v1 TrustZone KeyProtector`. A failed or unauthenticated open matches `enclave.ErrSealedAuthentication`; calls after `Close` return `ErrBackendClosed` ([the KeyProtector](#the-arm-trustzone-keyprotector)). |
 | `OriginAPI` … `OriginTrustedApp` | The GP return origins a `SessionError` or `CommandError` reports. |
@@ -321,7 +326,7 @@ UUID's byte order is [RFC 9562](../reference/rfc9562.txt).
 | `ErrVaultGroupUnset` | Itself: no `WithVaultGroup`, so no vault session; `Backend.Vault` returns it, and so does `Import` on a `VaultBackend` built around such a backend. |
 | `*VaultGroupError{GID; Group; Member; Primary; Err}` | `ErrVaultGroupRefused`, and its cause (`fs.ErrNotExist` and the like for a database not read). Names the group and the extra member. |
 | `*VaultFullError{Origin}` | `ErrVaultFull`: STORE answered `TEE_ERROR_OUT_OF_MEMORY`. |
-| `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item outside 1 to 4096 bytes, refused before the TA is called. |
+| `*VaultItemSizeError{N}` | `ErrVaultItemSize`: an item above 4096 bytes, refused before the TA is called. `Import` refuses an empty item with the root package's `ErrEmptyEnclave` instead. |
 | `*VaultItemUnknownError{Command; Origin}` | `ErrVaultItemUnknown`: FETCH or WIPE answered `TEE_ERROR_ITEM_NOT_FOUND`. `Destroy` treats it as destroyed. |
 | `*UUIDError{Text}` | `ErrInvalidUUID` |
 | `ErrBackendClosed` | Itself. |
@@ -358,8 +363,9 @@ SEAL and UNSEAL return `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the size
 they needed in param 2's size; UNSEAL returns `TEE_ERROR_MAC_INVALID`
 (`0xFFFF3071`) for a tampered blob. A TA release without SEAL answers it as
 it answers any command it does not define. SEAL's plaintext is at most 8192
-bytes (`TFW_TA_SEAL_MAX`); the `KeyProtector` accepts a sealed blob of at most
-4096 bytes.
+bytes (`TFW_TA_SEAL_MAX`); the `KeyProtector` returns and accepts a
+sealed blob of at most 8238 bytes (`TFW_TA_SEAL_BLOB_MAX`), the blob of a
+plaintext that long.
 
 The client accepts only interface version 1 with flags 0, at `Connect` and in
 `Probe`. Anything else is an `*InterfaceError`, so a newer TA is never driven
@@ -399,9 +405,10 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
   client never opens as a go-enclave key.
 - **SEAL's output.** The output buffer starts at `len(key) + 64` bytes. On
   `TEE_ERROR_SHORT_BUFFER` it is retried once, at the size the TA reported,
-  and refused above 4096 bytes. Any other failure of the command is a
-  `*CommandError` (`ErrCommandFailed`). A reported size of zero or above the
-  buffer matches `ErrCommandFailed` but is not a `*CommandError`.
+  and refused above 8238 bytes. Any other failure of the command is a
+  `*CommandError` (`ErrCommandFailed`). When SEAL succeeds, a reported size of
+  zero, above the buffer or above 8238 bytes matches `ErrCommandFailed` but is
+  not a `*CommandError`.
 - **UNSEAL's output.** When the driver claims `TEE_GEN_CAP_REG_MEM` and
   registers `key`'s pages, the TA writes into the caller's `key` directly.
   Otherwise, a registration the driver refuses included, the plaintext lands
@@ -410,7 +417,7 @@ lives in the TA; the blob is a generic provider blob, opaque to go-enclave.
 - **Error mapping.** On UNSEAL, `TEE_ERROR_MAC_INVALID`,
   `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`), `TEE_ERROR_SHORT_BUFFER` and a
   plaintext of a length other than `len(key)` all match
-  `enclave.ErrSealedAuthentication`. So do an empty blob, a blob above 4096
+  `enclave.ErrSealedAuthentication`. So do an empty blob, a blob above 8238
   bytes and an empty `key`, which are refused before the TA is called. Any
   other result, `TEE_ERROR_BAD_PARAMETERS` among them, is a `*CommandError`.
   Driver failures are a `*DeviceError`, and a closed backend is
@@ -438,8 +445,8 @@ shared-memory register, mmap, munmap and close. An ordinary `go test`
 replaces it with a fake TEE driver (`faketee_linux_test.go`) whose TA seals
 with AES-GCM and whose vault keeps items. The fake runs the provider suite,
 the parameter wiring of SEAL and UNSEAL, the short-buffer retry, tampered
-blobs, cancellation, and `backendtest` over vault handles. It runs each with
-registered memory and with driver shared memory, and fails if any shared
+blobs, cancellation, and `backendtest` over vault handles. It runs each but the
+short-buffer retry with registered memory and with driver shared memory, and fails if any shared
 memory or session outlives the call. The fake proves the client's handling
 of the driver ABI; it does not stand in for the TEE in conformance.
 
@@ -611,10 +618,11 @@ SEV-SNP (Zen 3 or later: EPYC 7003, Milan, or later; EPYC 7002, Rome, has SEV
 and SEV-ES only). No simulator or emulated platform stands in for it. QEMU is
 the VMM driving KVM on that CPU, never TCG. `make integration-test-amd-sev`
 runs the plan; the SNP items need `snp` in `AMDSEV_GUESTS`, whose default is
-`sev sev-es` ([running the suite](#running-the-amd-sev-snp-suite)). Unit tests cover only what
-touches no device: every detection step and refusal, including a report with
+`sev sev-es` ([running the suite](#running-the-amd-sev-snp-suite)). Unit tests need no
+device: they cover every detection step and refusal, including a report with
 the `DEBUG` policy bit from each interface, through a fake of the kernel
-calls, and the error texts and unwrapping.
+calls, and the error texts and unwrapping. `TestNewOnThisHost` runs `New` on
+the real kernel and accepts either outcome.
 
 **Hardware.** The BIOS enables SME, SEV-SNP and the IOMMU, and the host
 kernel loads AMD Secure Processor firmware with SNP support; its version is
@@ -640,8 +648,9 @@ built for SNP.
    and the same run as a non-root user gets the `open` refusal, with the
    configfs-tsm step's refusal as its `Next`, where both deny it.
 4. **The host scan and its control.** In the SNP guest the test holds a fresh
-   random needle in an enclave from the backend, and signals readiness over
-   the serial console without writing the needle anywhere. On the host, as
+   random needle in an enclave from the backend, and signals readiness by
+   printing the needle's hex on the serial console. The scan looks for the raw
+   bytes, not the hex. On the host, as
    root, a scan of the VMM process's memory (`/proc/<pid>/maps` and
    `/proc/<pid>/mem`, the scan `internal/memscan` does in-process) must not
    find the needle. The control boots the same image as a plain KVM guest,
@@ -654,8 +663,9 @@ built for SNP.
 ### Running the amd-sev-snp suite
 
 The suite is `backends/amdsev/integration`, in the `backends/amdsev` module
-behind the `amdsev` build tag, so neither the root module nor
-`make test-backend-modules` builds a test that needs the hardware.
+behind the `amdsev` build tag. No target of the root module builds it;
+`make test-backend-modules` compiles and vets it (the `kittest` package) and
+never runs a test that needs the hardware.
 `make integration-test-amd-sev` runs it through `scripts/amd-sev-snp/run.sh`
 on the host. `AMDSEV_GUESTS` lists the encrypted guests to boot, from `sev`,
 `sev-es` and `snp` (default `sev sev-es`); the plain KVM control always boots
@@ -678,6 +688,20 @@ It starts only while the repository variable `AMD_SEV_SNP_RUNNER` is
 annotation, unless `kvm_amd` reports `sev_snp` as `Y` or `1`: a green run of
 it is an SNP run.
 
+Two more jobs, on hosted runners, carry the cloud acceptance.
+`amd-sev-snp-cloud-config` runs `scripts/amd-sev-snp/cloud-config.sh`, which
+reads the repository variables `AMD_SEV_CLOUD_ACCOUNT` and
+`AMD_SEV_CLOUD_COST_CEILING` and decides whether `amd-sev-snp-cloud` runs:
+
+| Variables set | Outcome |
+|---|---|
+| Neither | `amd-sev-snp-cloud` is skipped; a notice and the job summary say that the cloud acceptance did not run |
+| One | `amd-sev-snp-cloud-config` fails, naming the missing variable |
+| Both | `amd-sev-snp-cloud` runs `make integration-test-amd-sev-cloud`, which today fails because no provider is supported |
+
+The test entry for a provider's guest is `TestAmdSev_CloudGuestConformance`.
+No job runs it yet.
+
 **Acceptance.** The [SPEC row](../SPEC.md#features) names three
 acceptances. Hardware acceptance, SEV and SEV-ES, is what the `amd-sev` job
 checks: the refusal cases (item 5) on the host and in an SEV and an SEV-ES
@@ -688,9 +712,9 @@ with the plain KVM control. It runs once an SEV-SNP host is registered as that
 runner and the variable is set. Cloud acceptance is `backendtest.TestBackend`
 inside a provider's SEV-SNP guest, in a separately named job that runs only
 when an account and a cost ceiling are configured; with none configured it
-skips and says so, and neither fails nor passes. No such job is in
-`.github/workflows/amd-sev.yml` yet. There is no fixture acceptance: the
-backend returns no evidence.
+skips and says so, and neither fails nor passes. That job is
+`amd-sev-snp-cloud`; its acceptance is still open. There is no fixture
+acceptance: the backend returns no evidence.
 
 ### amd-sev-snp references
 

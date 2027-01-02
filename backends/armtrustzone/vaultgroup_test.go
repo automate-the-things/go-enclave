@@ -84,7 +84,8 @@ func TestCheckVaultGroup_UnreadableDatabase(t *testing.T) {
 
 func TestCheckVaultGroup_UnknownOwnAccount(t *testing.T) {
 	t.Parallel()
-	// An effective uid with no account cannot be the group's sole member.
+	// An effective uid with no account matches no member, so svc, in the
+	// group by its primary gid, is refused as another account.
 	err := checkVaultGroup(990, 4242, writeDB(t, "group", "vault:x:990:\n"), writeDB(t, "passwd", testPasswd))
 	var ge *VaultGroupError
 	if !errors.As(err, &ge) || ge.Member != "svc" || !ge.Primary {

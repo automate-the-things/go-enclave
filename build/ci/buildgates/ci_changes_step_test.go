@@ -3,7 +3,6 @@ package buildgates
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,7 +12,7 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// The changed-files step (ci.yml, job changes, step `diff`) decides what a
+// The changed-files step (ci.yml, job preflight, step `diff`) decides what a
 // pull request may skip: docs_only=true skips the build and test steps of the
 // PR tier, lint_gates=false skips the lint-gates job (CI Gate reads that skip
 // as passed) and tpm=false skips the TPM suite. Each answer is a search of
@@ -92,6 +91,9 @@ func changesStepViolations(src []byte) (script string, bad []string, err error) 
 				bad = append(bad, fmt.Sprintf("job %s, step %s: env %s is %q, want %q", changesJob, changesStep, e[0], got, e[1]))
 			}
 		}
+		if got, want := st.Env["MERGE_QUEUE"], "${{ vars.CI_MERGE_QUEUE }}"; got != want {
+			bad = append(bad, fmt.Sprintf("job %s, step %s: env MERGE_QUEUE is %q, want %q", changesJob, changesStep, got, want))
+		}
 	}
 	if found != 1 {
 		bad = append(bad, fmt.Sprintf("job %s: %d steps with id %q, want 1", changesJob, found, changesStep))
@@ -126,7 +128,7 @@ type changesRun struct {
 // so a ci:full row off these paths must answer integration_paths=false.
 const changesIntegrationPattern = `^(backends/|test/integration/)`
 
-// v1.76Answers are the answers v1.75 and v1.76 added, worked out from the
+// v176Answers are the answers v1.75 and v1.76 added, worked out from the
 // row: integration_paths is false only on a ci:full pull request whose diff
 // was read, is not empty and has no file matching changesIntegrationPattern;
 // workflows is false only on a pull request whose diff was read, is not
@@ -204,16 +206,13 @@ var changesRuns = []changesRun{
 // stub git, first in PATH.
 type changesFixture struct{ stubs string }
 
-// newChangesFixture builds the fixture. skip says why it could not, and is
-// "" when it could: the script needs bash to run.
-func newChangesFixture(t *testing.T) (fx changesFixture, skip string) {
+// newChangesFixture builds the fixture. The script needs bash to run.
+func newChangesFixture(t *testing.T) changesFixture {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		return fx, fmt.Sprintf("the changed-files script is not run: %v", err)
-	}
-	fx.stubs = t.TempDir()
+	requireTool(t, "bash")
+	fx := changesFixture{stubs: t.TempDir()}
 	writeExecutable(t, filepath.Join(fx.stubs, "git"), []byte(changesGitStub))
-	return fx, ""
+	return fx
 }
 
 // warns reports whether out holds a ::warning:: line that names variable.
@@ -289,6 +288,75 @@ func (fx changesFixture) violations(t *testing.T, script string) []string {
 			bad = append(bad, fmt.Sprintf("%s: a ::warning:: or ::error:: line, and every search of this row ran:\n%s", r.name, said))
 		}
 	}
+
+	// The same script with the merge queue on: the queue's own run skips
+	// nothing, and a pull request, labeled ci:full or not, runs only what its
+	// diff touches.
+	const codePattern = `\.go$`
+	queueOutputs := [6]string{"docs_only", "lint_gates", "tpm", "integration_paths", "workflows", "code_paths"}
+	for _, r := range []struct {
+		name, event string
+		files       []string // nil is a diff git cannot take
+		fullLabel   bool
+		code        string    // CODE_PATTERN
+		want        [6]string // in queueOutputs' order
+	}{
+		{"merge queue: its own run on a docs-only change", "merge_group", []string{"README.md"}, false,
+			codePattern, [6]string{"false", "true", "false", "true", "true", "true"}},
+		{"merge queue: a docs-only PR", "pull_request", []string{"README.md"}, false,
+			codePattern, [6]string{"true", "false", "false", "false", "false", "false"}},
+		{"merge queue: a docs-only ci:full PR", "pull_request", []string{"README.md"}, true,
+			codePattern, [6]string{"true", "false", "false", "false", "false", "false"}},
+		{"merge queue: a code PR", "pull_request", []string{"enclave.go"}, false,
+			codePattern, [6]string{"false", "false", "false", "true", "false", "true"}},
+		{"merge queue: a ci:full code PR off the integration paths", "pull_request", []string{"enclave.go"}, true,
+			codePattern, [6]string{"false", "false", "false", "false", "false", "true"}},
+		{"merge queue: a ci:full PR on every path", "pull_request", []string{"backends/tpm/tpm.go", "scripts/lib.sh", ".github/workflows/ci.yml"}, true,
+			codePattern, [6]string{"false", "true", "true", "true", "true", "true"}},
+		{"merge queue: a PR with neither docs nor code", "pull_request", []string{"LICENSE"}, false,
+			codePattern, [6]string{"false", "false", "false", "false", "false", "false"}},
+		{"merge queue: a diff that cannot be taken", "pull_request", nil, true,
+			codePattern, [6]string{"false", "true", "true", "true", "true", "true"}},
+		{"merge queue: a code pattern that is no regular expression", "pull_request", []string{"LICENSE"}, false,
+			unusablePattern, [6]string{"false", "false", "false", "true", "false", "true"}},
+	} {
+		tmp := t.TempDir()
+		output := filepath.Join(tmp, "github-output")
+		env := []string{
+			"PATH=" + fx.stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"GITHUB_OUTPUT=" + output, "RUNNER_TEMP=" + tmp,
+			"EVENT=" + r.event, "MERGE_QUEUE=true",
+			"BASE=0123456789abcdef0123456789abcdef01234567", "HEAD=89abcdef0123456789abcdef0123456789abcdef",
+			"CI_FULL_LABEL=" + strconv.FormatBool(r.fullLabel),
+			"DOCS_ONLY_PATTERN=" + changesDocsPattern, "LINT_GATES_PATTERN=" + changesLintPattern,
+			"TPM_PATTERN=" + changesTPMPattern, "INTEGRATION_PATTERN=" + changesIntegrationPattern,
+			"CODE_PATTERN=" + r.code,
+		}
+		if r.files != nil {
+			list := filepath.Join(tmp, "changed-files")
+			if err := os.WriteFile(list, []byte(strings.Join(r.files, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env = append(env, "CHANGED_FILES="+list)
+		}
+		out, failed := runStepScript(t, script, tmp, env)
+		if failed {
+			bad = append(bad, fmt.Sprintf("%s: the step failed. Output:\n%s", r.name, out))
+			continue
+		}
+		outs, err := stepOutputs(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, name := range queueOutputs {
+			if got := outs[name]; len(got) != 1 || got[0] != r.want[i] {
+				bad = append(bad, fmt.Sprintf("%s: %s written: %q, want one %q; output:\n%s", r.name, name, got, r.want[i], out))
+			}
+		}
+		if want := r.code == unusablePattern; warns(out, "CODE_PATTERN") != want {
+			bad = append(bad, fmt.Sprintf("%s: a ::warning:: line names the code pattern: %v, want %v; output:\n%s", r.name, !want, want, out))
+		}
+	}
 	return bad
 }
 
@@ -305,10 +373,7 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan(t *testing.T) {
 		t.Errorf("%s: %s", ciWorkflowFile, b)
 	}
 	t.Run("the script, run", func(t *testing.T) {
-		fx, skip := newChangesFixture(t)
-		if skip != "" {
-			t.Skip(skip)
-		}
+		fx := newChangesFixture(t)
 		for _, b := range fx.violations(t, script) {
 			t.Errorf("%s: %s", ciWorkflowFile, b)
 		}
@@ -344,7 +409,7 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 		t.Fatalf("read %s: %v", ciWorkflowFile, err)
 	}
 	wf := string(src)
-	fx, skip := newChangesFixture(t)
+	fx := newChangesFixture(t)
 	for _, tc := range []struct{ name, old, new string }{
 		{"the lint-gates answer is a constant", "lint_gates: ${{ steps.diff.outputs.lint_gates }}", "lint_gates: 'false'"},
 		{"the docs-only answer is another step's", "docs_only: ${{ steps.diff.outputs.docs_only }}", "docs_only: ${{ steps.optee.outputs.optee }}"},
@@ -357,6 +422,12 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 		{"the script skips the runner-label lint whatever it found", `echo "workflows=$workflows"` + "\n", `echo "workflows=false"` + "\n"},
 		{"the script writes no TPM answer", `echo "tpm=$tpm" >> "$GITHUB_OUTPUT"`, ":"},
 		{"a diff that cannot be taken skips the TPM suite", "tpm=true   # an unknown diff runs", "tpm=false   # an unknown diff runs"},
+		{"the step does not read the merge-queue variable", "MERGE_QUEUE: ${{ vars.CI_MERGE_QUEUE }}   # v1.84.0", "MERGE_QUEUE: 'false'"},
+		{"the merge queue's own run skips by its diff", `if [ "$EVENT" = pull_request ]; then` + "\n            if files=", `if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then` + "\n            if files="},
+		{"a ci:full PR under the merge queue is never docs only", `{ [ "$CI_FULL_LABEL" != true ] || [ "$MERGE_QUEUE" = true ]; } && ! found DOCS_ONLY_PATTERN -v`, `[ "$CI_FULL_LABEL" != true ] && ! found DOCS_ONLY_PATTERN -v`},
+		{"a ci:full PR under the merge queue never skips lint-gates", `{ [ "$CI_FULL_LABEL" != true ] || [ "$MERGE_QUEUE" = true ]; } && ! found LINT_GATES_PATTERN`, `[ "$CI_FULL_LABEL" != true ] && ! found LINT_GATES_PATTERN`},
+		{"a PR under the merge queue ignores the code paths", `if [ "$MERGE_QUEUE" = true ] && ! found CODE_PATTERN; then`, "if false; then"},
+		{"a PR under the merge queue with no code runs integration", `[ "$docs_only" = true ] || [ "$code_paths" = false ] || `, `[ "$docs_only" = true ] || `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if n := strings.Count(wf, tc.old); n != 1 {
@@ -369,9 +440,6 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 			if len(bad) > 0 {
 				return
 			}
-			if skip != "" {
-				t.Skip(skip)
-			}
 			if len(fx.violations(t, script)) == 0 {
 				t.Fatal("no violation; want a refusal")
 			}
@@ -380,9 +448,6 @@ func TestChangedFilesStepSkipsOnlyOnASearchThatRan_RefusesWhatItMustRefuse(t *te
 	// A script whose text of the job passes and whose searches read a failed
 	// search as no match: only a run shows it.
 	t.Run("a failed search reads as no match", func(t *testing.T) {
-		if skip != "" {
-			t.Skip(skip)
-		}
 		bad := fx.violations(t, changesNegatedSearches)
 		for _, variable := range []string{"LINT_GATES_PATTERN", "DOCS_ONLY_PATTERN", "TPM_PATTERN"} {
 			named := false

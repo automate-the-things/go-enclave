@@ -18,10 +18,10 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// Covers detection.go: Detect on the devcontainer's plain host, a host with no
-// TEE or secure element, through the public package. No test in this binary
-// registers a usable backend ranked above locked memory, so every Detect here
-// must select the default.
+// Covers detection.go: Detect with no usable backend registered above locked
+// memory, through the public package. The one test in this binary that
+// registers such a backend (secretmem_test.go) does it in a child process, so
+// every Detect here must select the default.
 
 // absentProber is a backend whose device this host lacks.
 type absentProber struct{ name string }
@@ -96,4 +96,23 @@ func TestBackendDetection_ReportsWhyItPassedABackendOver(t *testing.T) {
 	if !errors.As(r.Err, &ce) || ce.Capability != enclave.CapabilityProbe {
 		t.Fatalf("plain result = %+v, want a CapabilityError for %q", r, enclave.CapabilityProbe)
 	}
+}
+
+// TestBackendDetection_NothingRegisteredListsOnlyLockedMemory pins that Detect
+// covers only the backends the binary registered: with none, its one result is
+// locked memory. It runs in a fresh child, where no other test has registered
+// a backend.
+func TestBackendDetection_NothingRegisteredListsOnlyLockedMemory(t *testing.T) {
+	isolated(t, childOpts{}, func(t *testing.T) {
+		selected, results := enclave.Detect(t.Context())
+		if len(results) != 1 {
+			t.Fatalf("Detect with nothing registered = %+v, want the locked-memory result alone", results)
+		}
+		if r := results[0]; r.Backend != enclave.LockedMemoryBackendName || r.Rank != 0 || r.Err != nil {
+			t.Errorf("Detect result = %+v, want %q at rank 0, usable", r, enclave.LockedMemoryBackendName)
+		}
+		if selected != enclave.DefaultBackend() || selected.Name() != results[0].Backend {
+			t.Errorf("Detect selected %q, want its one result, %q", selected.Name(), results[0].Backend)
+		}
+	})
 }

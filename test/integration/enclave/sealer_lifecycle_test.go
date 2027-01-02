@@ -99,7 +99,8 @@ func TestSealing_DestroyedSealersReturnTheirLockedMemory(t *testing.T) {
 
 // TestSealing_SealerDestroyLeavesAnInjectedProviderToItsOwner: an injected
 // SoftwareProvider survives the sealer's Destroy, and its own Destroy then
-// fails every sealer that uses it closed.
+// fails closed a per-operation sealer over it and a root-key sealer that has
+// not unsealed its root yet.
 func TestSealing_SealerDestroyLeavesAnInjectedProviderToItsOwner(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		ctx := context.Background()
@@ -168,12 +169,12 @@ func TestSealing_SealerDestroyDuringABlockedUnseal(t *testing.T) {
 			_, err := s.Seal(ctx, heapBytes(needleLen))
 			result <- err
 		}()
-		<-g.entered
+		receive(t, g.entered, "the Seal's UnsealRoot starts")
 		if err := s.Destroy(); err != nil {
 			t.Fatalf("Destroy: %v", err)
 		}
 		close(g.release)
-		if err := <-result; !errors.Is(err, enclave.ErrSealerDestroyed) {
+		if err := receive(t, result, "the Seal that overlapped Destroy returns"); !errors.Is(err, enclave.ErrSealerDestroyed) {
 			t.Fatalf("Seal raced by Destroy = %v, want ErrSealerDestroyed", err)
 		}
 		if err := g.soft.Destroy(); err != nil {
@@ -203,6 +204,11 @@ func TestSealing_UnconstructedSealerAndRedactedFormatting(t *testing.T) {
 			t.Fatalf("NewSealer: %v", err)
 		}
 		defer func() { _ = s.Destroy() }()
+		// Installation is one-shot, so this succeeds only if the refusals
+		// above installed nothing.
+		if err := enclave.SetSealer(s); err != nil {
+			t.Errorf("SetSealer after the refusals = %v, want nil: a refusal installed a sealer", err)
+		}
 		v := sealNeedle(t, ctx, s, newNeedle(t))
 		o, err := v.Open(ctx)
 		if err != nil {
@@ -212,8 +218,8 @@ func TestSealing_UnconstructedSealerAndRedactedFormatting(t *testing.T) {
 			"Sealed": fmt.Sprintf("%#v", v),
 			"Memory": fmt.Sprintf("%#v", o),
 		} {
-			if got != what+"(sealed)" && got != what+"(redacted)" {
-				t.Errorf("%%#v of a %s = %q, want its redacted form", what, got)
+			if want := map[string]string{"Sealed": "Sealed(sealed)", "Memory": "Memory(redacted)"}[what]; got != want {
+				t.Errorf("%%#v of a %s = %q, want its redacted form %q", what, got, want)
 			}
 		}
 		_ = o.Destroy()

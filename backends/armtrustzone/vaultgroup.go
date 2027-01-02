@@ -27,7 +27,7 @@ type config struct {
 }
 
 // WithVaultGroup names the dedicated group whose GROUP login opens the
-// vault session. The group's only member must be the account of the
+// vault session. The group may have no member but the account of the
 // process's effective uid: [Connect] reads the group and account databases
 // and refuses with a [*VaultGroupError] when any other account is in the
 // group, by its member list or by its primary gid. Every process the TEE

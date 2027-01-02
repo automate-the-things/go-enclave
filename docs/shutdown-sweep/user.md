@@ -1,6 +1,6 @@
 # Shutdown sweep — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
@@ -140,7 +140,7 @@ already destroyed.
 | `0, nil` | When the count was read, nothing was on the ledgers (every registered enclave and orphaned mapping had been released), and every registered backend's `Sweep` returned a held count of zero. A constructor still running at that instant had pages mapped but not yet registered, so stop constructing before you sweep. |
 | `n > 0, nil` | `n` is the enclaves and mappings still held plus every held count a registered backend's `Sweep` returned: workers outlived the shutdown (still reading or constructing), or the kernel is refusing releases. Calling again immediately rarely helps — fix the shutdown ordering. |
 | `*SweepError` with `Corrupt > 0` | Something wrote into memory it did not own. Treat as a security incident. |
-| `*SweepError` with `Unwiped > 0` | `mprotect` is denied in this environment; those pages were unmapped without the in-process wipe. They were locked for their whole life (never swapped), and the kernel zeroes anonymous pages before reusing them. |
+| `*SweepError` with `Unwiped > 0` | The kernel refused the `mprotect` that makes a frozen enclave writable; those pages were unmapped without the in-process wipe. They were locked for their whole life (never swapped), and the kernel zeroes anonymous pages before reusing them. |
 | `*SweepError` with `Backends` | A registered backend's `Sweep` failed; each entry names the backend and carries its error, which `errors.Is`/`errors.As` on the `SweepError` reach. Its held count is in `n`. |
 | `ErrSweepInProgress` | This call swept nothing because another sweep was running and this call's context ended (or was nil). The count is the locked-memory ledgers' at that moment; it leaves out what registered backends hold. |
 
@@ -152,9 +152,9 @@ sweep's context ends is skipped and survives. In `ModeRootKey` (the default)
 the sealer needs **both** its root and its current KEK: if the sweep destroyed
 either one, every value that sealer sealed is permanently unopenable and
 further seals fail with `ErrSealerWiped`. Only if both survived does it keep
-working — and a sweep that overlapped a KEK rotation in progress leaves the
-sealer wiped even if the root survived it, because rotation discards its new
-generation and destroys the hierarchy when it detects the overlap. A `SoftwareProvider` used in `ModePerOperation` likewise keeps working
+working — and a sweep that overlapped the sealer's first seal or a KEK rotation in
+progress leaves the sealer wiped even if the root survived it, because each
+destroys the keys it holds when it detects the overlap. A `SoftwareProvider` used in `ModePerOperation` likewise keeps working
 only if its root survived. With a `ModePerOperation` provider whose key is held
 by a device, sealed values stay openable. Sealed values themselves are never destroyed by the sweep and keep
 reporting `IsAlive() == true`; use `Openable()` to ask. See
@@ -165,6 +165,7 @@ reporting `IsAlive() == true`; use `Openable()` to ask. See
 | Symptom | Cause | Fix |
 |---|---|---|
 | Shutdown hangs in `WipeAll` | `context.Background()` (or no deadline) and a goroutine is still borrowing an enclave, or `WipeAll` was called from inside a borrow | Pass a deadline; stop workers first; never call it inside `WithBytes`. |
+| `WipeAll` runs past its deadline | A registered backend's `Sweep` ignores the context it is given: `WipeAll` passes its own on and waits for each `Sweep` to return | Fix the backend; `Sweep` must stop waiting when its context ends. |
 | A crash (SIGSEGV) right after the sweep | A goroutine kept a slice past `WithBytes` and read it after the sweep unmapped it | Never retain borrowed slices; stop readers first. |
 | `ErrEnclaveDestroyed` in a component after shutdown began | The sweep destroyed its enclave | Expected; stop the component before the sweep. |
 | Count non-zero every time | A release the kernel keeps refusing (e.g. `vm.max_map_count` reached) | Inspect the host; the entries stay on the ledger and are retried. |

@@ -61,7 +61,6 @@ func sysDisableCoreDumps() error { return ErrCoreDumpLimitUnsupported }
 // HardenProcess has run, and after: there is no limit to lower.
 var coreDumpsBeforeHardening = ErrCoreDumpLimitUnsupported
 
-// windowsProtection translates a protection to a PAGE_* constant.
 // windowsProtections translates a protection to a PAGE_* constant.
 var windowsProtections = protectionTable[uint32]{
 	noAccess:  windows.PAGE_NOACCESS,

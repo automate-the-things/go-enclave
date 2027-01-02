@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# in-toolchain-image.sh <image> <command...>: run a command in the toolchain image against a copy of the checkout, with the job slot's CPU and memory bounds and named cache volumes.
+# in-toolchain-image.sh <image> <command...>: run a command in the toolchain image against a copy of the checkout, with the job slot's CPU and memory bounds and, unless CI_CACHE=off, named cache volumes or the directories under CI_GO_CACHE_DIR.
 set -euo pipefail
-# Every script shares scripts/lib.sh.
+# The helpers most scripts share.
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
 
@@ -45,9 +45,19 @@ if [ -z "$cpus" ]; then
     *) cpus=$(((quota + period - 1) / period)) ;;
   esac
 fi
-case $cpus in
-  "" | 0 | *[!0-9]*) echo "IN_IMAGE_CPUS must be a positive integer: $cpus" >&2; exit 2 ;;
-esac
+# require_cpu_count exits 2 unless $2 is a decimal integer from 1 to 999999
+# with no leading zero: a longer value would make the -gt below fail quietly.
+require_cpu_count() {
+  if ! [[ $2 =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "$1 must be a positive integer from 1 to 999999: $2" >&2
+    exit 2
+  fi
+}
+require_cpu_count IN_IMAGE_CPUS "$cpus"
+# The cap holds whatever the cgroup, nproc or IN_IMAGE_CPUS gives.
+cpus_max=${IN_IMAGE_CPUS_MAX:-8}
+require_cpu_count IN_IMAGE_CPUS_MAX "$cpus_max"
+if [ "$cpus" -gt "$cpus_max" ]; then cpus=$cpus_max; fi
 # Cap the CPU bound at the daemon's NCPU, since the daemon refuses --cpus above it.
 if ! daemon_cpus=$(docker info --format '{{.NCPU}}' 2>/dev/null); then daemon_cpus=; fi
 case $daemon_cpus in
@@ -142,7 +152,7 @@ if [ "$network" = bridge ]; then
   # A bridge stage gets a per-run GOPATH on the tmpfs and DEVCACHE_GOPROXY, when set, before the public proxy, with no direct entry.
   args+=(--env "GOPROXY=${DEVCACHE_GOPROXY:+$DEVCACHE_GOPROXY|}https://proxy.golang.org" --env "GOMODCACHE=$modcache"
     --env GOPATH=/tmp/gopath)
-  # The runner's Trivy database repositories travel with the stage.
+  # GOPRIVATE, the runner's git settings and its Trivy database repositories travel with the stage.
   for v in GOPRIVATE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 \
     TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
     if [ -n "${!v:-}" ]; then args+=(--env "$v"); fi

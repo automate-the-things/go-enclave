@@ -1,6 +1,6 @@
 # Backend conformance — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > The conformance suite for the [backend seam](../backends/architecture.md). Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -19,10 +19,12 @@ providers.
 
 A subpackage, `backendtest`, in the shape of `testing/fstest.TestFS` and of
 `providertest`: one call, `TestBackend(ctx, cfg)`. It does not import
-`testing`, adds no dependency, and nothing in go-enclave depends on it. It
+`testing`, adds no dependency, and in go-enclave only tests import it. It
 fails closed: a check that cannot run is a finding, not a pass, unless the
-config accepts that with a reason. The residue sweep of a handle without byte
-access is the exception: it is skipped without a finding or a note.
+config accepts that with a reason. There are two exceptions. The residue sweep
+of a handle without byte access is skipped without a finding or a note. The
+`Sweeper` check of a borrow held open needs a case with `CapabilityBytes`;
+without one it is skipped with a note on `Logf`.
 
 ```mermaid
 flowchart TD
@@ -36,8 +38,8 @@ flowchart TD
   R --> O["result: nil, or *FindingsError"]
 ```
 
-The checks run in that order; each one calls `Config.New` for a fresh backend,
-so a check that leaves a backend in a terminal state cannot change the meaning
+The checks run in that order; each one that needs a backend calls `Config.New`
+for its own, often once per handle case, so a check that leaves a backend in a terminal state cannot change the meaning
 of the next. Once `ctx` ends no further check starts, and an `*AbortedError`
 joins the findings.
 
@@ -55,11 +57,8 @@ joins the findings.
   party can tell evidence that binds a nonce from evidence that differs
   between calls, so the suite certifies `Attester` only when `VerifyEvidence`
   is set.
-- **Panics are findings.** A check that panics, including in a concurrent-use
-  goroutine, is reported as **panic safety** instead of crashing the caller.
-  The held-borrow probe of the `Sweeper` check is the exception: its `WithBytes`
-  and `Sweep` calls run on goroutines that do not recover, so a panic there ends
-  the test process.
+- **Panics are findings.** A check that panics, including in any goroutine it
+  starts, is reported as **panic safety** instead of crashing the caller.
 
 ## Rejected alternatives
 
@@ -70,7 +69,7 @@ joins the findings.
 | Certify `Attester` by checking that evidence differs between nonces | Evidence can differ between calls without binding the nonce. `VerifyEvidence` stays, and attestation binding is certified only with it. |
 | Drop `VerifyEvidence` and skip `Attester` silently | A green run would claim a capability it never measured. The unchecked capability is an error instead. |
 | A boolean to skip the residue sweep | A reason string is required and echoed to `Logf`, so a green run records what it did not measure. |
-| Report a failure seen after the context ended as a finding | A compliant backend fails its calls with the context's error after it ends, so a later failure is the abort, not a finding. |
+| Report a failure seen after the context ended as a finding | A compliant backend fails its calls with the context's error after it ends, so a later failure is the abort, not a finding. A panic is reported whenever it happens. |
 | Require `Config.New` to return the same backend each call | A hardware module opens its device in `New`; a fresh backend per check keeps one check from changing the next. |
 | Measure mid-call cancellation | Only the backend can hold a call open; the suite measures the refusal of already-ended contexts. |
 
@@ -90,16 +89,16 @@ sequenceDiagram
     S->>B: exercise capability, Destroy, exercise again
     B-->>S: results and typed errors
   end
-  S->>M: needle in locked pages, sweep readable mappings
+  S->>M: needle in locked pages, sweep the mappings that can hold a copy
   M-->>S: found / not found / not measured
   S-->>A: nil, or *FindingsError (PropertyError, NotMeasuredError,<br/>UncheckedCapabilityError, AbortedError)
 ```
 
 Everything happens in the author's process and test binary. Nothing is
-persisted or sent anywhere. The suite generates its own random material
-(imported material, nonces, derivation info) and does not wipe every copy
+persisted or sent anywhere. The suite generates its own random imported
+material and nonces, uses fixed derivation info, and does not wipe every copy
 it makes, so a case must hold no real key; the residue sweep reads this process's own mappings through `/proc/self/maps` and
-`/proc/self/mem`, and wipes its scan buffer so it cannot plant what it looks
+`/proc/self/mem`, tells kernel guard pages by `/proc/self/pagemap`, and wipes its scan buffer so it cannot plant what it looks
 for.
 
 ## Component boundaries

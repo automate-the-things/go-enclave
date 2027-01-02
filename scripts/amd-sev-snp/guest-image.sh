@@ -5,7 +5,8 @@
 #
 #   inputs  fetch the pinned OVMF, kernel and modules packages (pins.sh) into
 #           the cache, refuse any whose sha256 differs, and extract
-#           OVMF.amdsev.fd, the kernel and the guest modules into the kit
+#           OVMF.amdsev.fd, the kernel and the guest modules into the kit,
+#           which keeps what it had when any of them is missing
 #   qemu    build the pinned QEMU release from its tarball into the cache
 #           (once per version) and link the kit's qemu-system-x86_64 to it
 #   initrd  build the guest's initrd: /init (backends/amdsev/integration/guestinit,
@@ -16,10 +17,13 @@
 # --dry-run prints the pins and the paths and changes nothing.
 #
 # The kit directory is $AMDSEV_CACHE/kit (AMDSEV_CACHE defaults to
-# ~/.cache/go-enclave/amd-sev-snp); guest.sh and run.sh read it from there.
+# ~/.cache/go-enclave/amd-sev-snp). run.sh boots its guests from there; guest.sh
+# run by hand does not read AMDSEV_CACHE and takes another kit from --kit or
+# AMDSEV_KIT.
 # Every guest boots this kit fresh: the initrd is the guest's whole root and
-# nothing persists between boots. AMDSEV_SNAPSHOT and AMDSEV_QEMU_URL replace
-# the download bases (the pinned hashes still apply).
+# nothing persists between boots. AMDSEV_SNAPSHOT replaces the base URL of the
+# packages and AMDSEV_QEMU_URL the whole URL of the QEMU tarball (the pinned
+# hashes still apply).
 set -eu
 here=$(cd "${0%/*}" && pwd)
 # shellcheck source=../lib.sh
@@ -93,22 +97,30 @@ inputs() {
   fetch "$snapshot/$KERNEL_DEB" "$KERNEL_SHA256" "$dl/${KERNEL_DEB##*/}"
   fetch "$snapshot/$MODULES_DEB" "$MODULES_SHA256" "$dl/${MODULES_DEB##*/}"
   x=$cache/extract
-  rm -rf -- "$x"
-  mkdir -p "$x" "$kit/modules"
+  # Built beside the kit: a missing module or a full disk leaves the kit as it
+  # was, never a new kernel with part of its modules.
+  new=$kit.new
+  rm -rf -- "$x" "$new"
+  mkdir -p "$x" "$new/modules"
   dpkg-deb -x "$dl/${OVMF_DEB##*/}" "$x"
   dpkg-deb -x "$dl/${KERNEL_DEB##*/}" "$x"
   dpkg-deb -x "$dl/${MODULES_DEB##*/}" "$x"
-  cp -f -- "$x/$OVMF_FILE" "$kit/OVMF.amdsev.fd"
-  cp -f -- "$x/$KERNEL_FILE" "$kit/vmlinuz"
-  rm -f -- "$kit"/modules/*
+  cp -f -- "$x/$OVMF_FILE" "$new/OVMF.amdsev.fd"
+  cp -f -- "$x/$KERNEL_FILE" "$new/vmlinuz"
   n=0
   for m in $MODULES_LOAD; do
     src=$x/usr/lib/modules/$KERNEL_VERSION/$m
     [ -f "$src" ] || fail "$m is not in ${MODULES_DEB##*/}"
     n=$((n + 1))
-    cp -f -- "$src" "$kit/modules/$n-${m##*/}"
+    cp -f -- "$src" "$new/modules/$n-${m##*/}"
   done
-  rm -rf -- "$x"
+  # The modules leave first and arrive last: stopped between the renames, the
+  # kit has no modules directory and the initrd step refuses it.
+  mkdir -p "$kit"
+  rm -rf -- "${kit:?}/modules"
+  mv -f -- "$new/OVMF.amdsev.fd" "$new/vmlinuz" "$kit/"
+  mv -- "$new/modules" "$kit/modules"
+  rm -rf -- "$x" "$new"
   echo "inputs: ovmf $OVMF_VERSION, kernel $KERNEL_PKG_VERSION, $n modules"
 }
 

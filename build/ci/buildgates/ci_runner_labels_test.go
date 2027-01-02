@@ -10,9 +10,9 @@ import (
 )
 
 // runnerLabelsStep is the preflight step of ci.yml that checks every
-// workflow's runs-on. It fails every CI run on any finding, so a workflow of
-// this repository that it rejects turns the whole CI red before any other
-// job starts.
+// workflow's runs-on. It fails preflight on any finding. It does not run when
+// the run is held or a pull request changes no workflow file, so a workflow
+// it rejects can go unseen on those runs.
 const runnerLabelsStep = "Runner labels (ruling 633)"
 
 // runnerLabelsScript returns the run script of the one step named

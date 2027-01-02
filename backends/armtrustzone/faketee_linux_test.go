@@ -28,16 +28,20 @@ const (
 )
 
 // fakeTEE is a teeDriver that stands in for the Linux TEE driver and, behind
-// it, for a trusted application with GET_INFO, SEAL and UNSEAL. It checks
-// what the driver checks (the device and shared-memory fds, the buffer
-// sizes, each memref's shared memory and bounds) and what a SEAL-capable TA
-// checks (the parameter types), and reads and writes the memrefs in the
-// shared memory the client allocated or registered, as the kernel does.
+// it, for two trusted applications: the TA with GET_INFO, GET_RANDOM, SEAL
+// and UNSEAL, and, unless noVault is set, the vault TA. It checks what the
+// driver checks (the device and shared-memory fds, the buffer sizes, each
+// memref's shared memory and bounds) and what a SEAL-capable TA checks (the
+// parameter types), and reads and writes the memrefs in the shared memory
+// the client allocated or registered, as the kernel does.
 //
-// SEAL's blob is the TA's own: a 12-byte nonce, then AES-256-GCM of the
-// plaintext under a key only the fake holds, with the associated data as
-// the AAD. UNSEAL answers TEE_ERROR_BAD_FORMAT for a blob too short to be
-// one and TEE_ERROR_MAC_INVALID for one that does not open.
+// SEAL's blob is the fake's own format, not the one docs/reference/tfw_ta.h
+// sizes: a 12-byte nonce, then AES-256-GCM of the plaintext under a key only
+// the fake holds, with the associated data as the AAD. sealHead puts zero
+// bytes before the nonce, so a test can give a blob the length of the TA's.
+// UNSEAL skips them without checking them. It answers TEE_ERROR_BAD_FORMAT
+// for a blob too short to be one and TEE_ERROR_MAC_INVALID for one that does
+// not open.
 type fakeTEE struct {
 	regMem bool
 	aead   cipher.AEAD
@@ -56,6 +60,7 @@ type fakeTEE struct {
 	failures   map[uint32]uint32 // command → the code it answers with
 	shortSeals int               // SEALs still to answer TEE_ERROR_SHORT_BUFFER
 	shortSize  uint64            // the size those answers ask for
+	blobHead   int               // zero bytes SEAL puts before the nonce
 	blockCmd   uint32            // a command that waits for its cancel
 	blockSkip  int               // blockCmd calls still to let through first
 	nthCmd     uint32            // a command whose nth call fails
@@ -64,6 +69,7 @@ type fakeTEE struct {
 	nthErr     error             // the errno the INVOKE ioctl of that call returns
 	randoms    int               // GET_RANDOM calls answered
 	entered    chan struct{}     // closed when blockCmd arrives
+	ended      <-chan struct{}   // closed when the test ends, before its cleanup
 	cancels    map[uint32]chan struct{}
 	canceled   map[uint32]bool
 	faults     []string
@@ -81,9 +87,11 @@ type fakeShm struct {
 	mem        []byte
 	mapped     bool
 	registered bool
+	random     bool // a GET_RANDOM has used it as driver memory
 }
 
-// fakeInvoke records one TEE_IOC_INVOKE the TA ran.
+// fakeInvoke records one TEE_IOC_INVOKE that passed the driver's checks,
+// whether the TA then ran it or the test made it fail or wait.
 type fakeInvoke struct {
 	cmd    uint32
 	params [teeNumParams]fakeParam
@@ -134,6 +142,7 @@ func newFakeTEE(t testing.TB, regMem bool) *fakeTEE {
 		failures:  map[uint32]uint32{},
 		cancels:   map[uint32]chan struct{}{},
 		canceled:  map[uint32]bool{},
+		ended:     t.Context().Done(),
 	}
 	t.Cleanup(func() {
 		f.mu.Lock()
@@ -193,8 +202,16 @@ func (f *fakeTEE) shortSeal(times int, size uint64) {
 	f.shortSeals, f.shortSize = times, size
 }
 
+// sealHead makes every blob start with n zero bytes, which UNSEAL skips.
+func (f *fakeTEE) sealHead(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blobHead = n
+}
+
 // blockOn makes the next cmd wait for TEE_IOC_CANCEL on its cancel id and
-// then answer TEEC_ERROR_CANCEL. The channel is closed once cmd is waiting.
+// then answer TEEC_ERROR_CANCEL, as it also does when the test ends. The
+// channel is closed once cmd is waiting.
 func (f *fakeTEE) blockOn(cmd uint32) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -337,7 +354,10 @@ func (f *fakeTEE) ioctlBuf(fd int, req uintptr, p unsafe.Pointer, size uintptr) 
 		wait, err := f.invoke(fd, buf)
 		f.mu.Unlock()
 		if wait != nil {
-			<-wait
+			select {
+			case <-wait:
+			case <-f.ended: // no CANCEL came: let the test's cleanup run
+			}
 			buf.Arg.Ret, buf.Arg.RetOrigin = teecErrorCancel, OriginComms
 		}
 		return err
@@ -361,9 +381,10 @@ func (f *fakeTEE) openSession(fd int, b *teeOpenSessionBuf) error {
 	}
 	gid := binary.NativeEndian.Uint32(b.Arg.ClntUUID[:4])
 	f.logins = append(f.logins, fakeLogin{uuid: b.Arg.UUID, login: b.Arg.ClntLogin, gid: gid})
-	// The kernel's TEE core, before the driver: it computes a client
-	// identity for PUBLIC, USER and GROUP only, refuses any other login
-	// with EINVAL, and refuses a group the caller is not in with EPERM.
+	// The kernel's TEE core, before the TA is reached: of the logins the
+	// tests use, it computes a client identity for PUBLIC, USER and GROUP
+	// only, refuses the application logins with EINVAL, and refuses a
+	// group the caller is not in with EPERM.
 	switch b.Arg.ClntLogin {
 	case teeIOCtlLoginPublic, teeIOCtlLoginUser:
 	case teeIOCtlLoginGroup:
@@ -451,6 +472,12 @@ func (f *fakeTEE) invoke(fd int, b *teeInvokeBuf) (<-chan struct{}, error) {
 			f.faultf("param %d: [%d, +%d) is outside shared memory %d of %d bytes", i, p.A, p.B, id, len(s.mem))
 			return nil, unix.EINVAL
 		}
+		if b.Arg.Func == taCmdGetRandom && !f.vaultSess[b.Arg.Session] && !s.registered {
+			if s.random && len(bytes.TrimLeft(s.mem, "\x00")) != 0 {
+				f.faultf("shared memory %d was not wiped after a GET_RANDOM chunk", id)
+			}
+			s.random = true
+		}
 		w := s.mem[p.A : p.A+p.B : p.A+p.B]
 		mems[i] = w
 		rec.params[i] = fakeParam{attr: p.Attr, id: id, off: p.A, size: p.B, window: w, registered: s.registered}
@@ -523,11 +550,13 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 			params[2].B = f.shortSize
 			return teecErrorShortBuffer
 		}
-		need := ns + len(in) + tag
+		need := f.blobHead + ns + len(in) + tag
 		params[2].B = uint64(need)
 		if len(out) < need {
 			return teecErrorShortBuffer
 		}
+		clear(out[:f.blobHead])
+		out = out[f.blobHead:]
 		if _, err := rand.Read(out[:ns]); err != nil {
 			return fakeErrGeneric
 		}
@@ -538,9 +567,10 @@ func (f *fakeTEE) ta(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumPar
 		if types != sealTypes {
 			return fakeErrBadParameters
 		}
-		if len(blob) < ns+tag {
+		if len(blob) < f.blobHead+ns+tag {
 			return teecErrorBadFormat
 		}
+		blob = blob[f.blobHead:]
 		pt, err := f.aead.Open(nil, blob[:ns], blob[ns:], ad)
 		if err != nil {
 			return teecErrorMACInvalid
@@ -607,8 +637,11 @@ func (f *fakeTEE) itemCount() int {
 	return len(f.items)
 }
 
-// vault answers cmd as the vault TA of docs/reference/tfw_vault_ta.h
-// would, and returns the result code.
+// vault is the vault TA: it answers GET_INFO, STORE, FETCH and WIPE after
+// docs/reference/tfw_vault_ta.h and returns the result code. Unlike the real
+// vault it does not bind an item to the client that stored it, never runs out
+// of memory, and answers TEE_ERROR_NOT_SUPPORTED to LIST and the maintenance
+// commands.
 func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNumParams][]byte) uint32 {
 	var types [teeNumParams]uint64
 	for i := range params {
@@ -627,12 +660,8 @@ func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNum
 		return teecSuccess
 	case vaultCmdStore:
 		in, out := mems[0], mems[1]
-		if types != inOut || len(in) < vaultItemMin || len(in) > vaultItemMax {
+		if types != inOut || len(in) < vaultItemMin || len(in) > vaultItemMax || len(out) != vaultHandleSize {
 			return fakeErrBadParameters
-		}
-		params[1].B = vaultHandleSize
-		if len(out) < vaultHandleSize {
-			return teecErrorShortBuffer
 		}
 		var name itemName
 		if _, err := rand.Read(name[:]); err != nil {

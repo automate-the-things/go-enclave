@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,6 +216,24 @@ func TestLinuxSecretmem_OpenInRealMemfdSecret(t *testing.T) {
 	}
 	if eq, err := h.(ByteAccess).EqualTo([]byte("opened into memfd_secret pages")); !eq || err != nil {
 		t.Fatalf("EqualTo = %t, %v", eq, err)
+	}
+	// Only memfd_secret pages refuse a read through /proc/self/mem.
+	mem, err := os.Open("/proc/self/mem")
+	if err != nil {
+		t.Fatalf("/proc/self/mem is not readable here (%v); the unit suite needs a readable /proc", err)
+	}
+	defer mem.Close()
+	if err := h.(ByteAccess).WithBytes(func(p []byte) error {
+		addr, aerr := memscan.Addr(p)
+		if aerr != nil {
+			return aerr
+		}
+		if n, rerr := mem.ReadAt(make([]byte, len(p)), int64(addr)); rerr == nil {
+			t.Errorf("/proc/self/mem read %d bytes of the opened material, want a refusal", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes = %v", err)
 	}
 	if err := h.Destroy(); err != nil || a.InUse() != 0 {
 		t.Fatalf("Destroy = %v, InUse() = %d", err, a.InUse())

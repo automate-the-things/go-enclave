@@ -24,12 +24,12 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 func TestScriptsFeatures_PrintsTheFeaturesAChangeTouches(t *testing.T) {
 	const featureMap = "# a map of its own: the script reads FEATURES_MAP\n" +
-		"alpha pkga suitea TestAlpha_ alpha.go lib/*.go\n" +
-		"\n" +
-		"beta  pkgb suiteb TestBeta_  beta.go\n" +
 		// gamma owns a file named like alpha's with a word added: its test
 		// is gamma's, and the word is not a platform to strip.
-		"gamma pkgc suitec TestGamma_ gamma*.go alpha_software.go\n"
+		"gamma pkgc suitec TestGamma_ gamma*.go alpha_software.go\n" +
+		"alpha pkga suitea TestAlpha_ alpha.go lib/*.go\n" +
+		"\n" +
+		"beta  pkgb suiteb TestBeta_  beta.go\n"
 	tree := map[string]string{
 		"docs/README.md":               "index\n",
 		"docs/alpha/a.md":              "a\n",
@@ -71,6 +71,7 @@ func TestScriptsFeatures_PrintsTheFeaturesAChangeTouches(t *testing.T) {
 		{"a platform test of that file", "alpha_software_linux_test.go", "gamma\n"},
 		{"a glob crosses a directory", "lib/deep/d.go", "alpha\n"},
 		{"a glob with a wildcard", "gamma_linux.go", "gamma\n"},
+		{"a test its glob matches twice", "gamma_linux_test.go", "gamma\n"},
 		{"a file no feature owns", "unmapped.go", ""},
 		{"a file that is not Go", "README.md", ""},
 		{"the integration suite", "test/integration/s/x_test.go", "alpha\nbeta\ngamma\n"},
@@ -102,15 +103,28 @@ func TestScriptsFeatures_PrintsTheFeaturesAChangeTouches(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a file moved to another feature", func(t *testing.T) {
+		dir := writeTree(t, tree)
+		gitIn(t, dir, "init", "-q")
+		gitIn(t, dir, "add", "-A")
+		gitIn(t, dir, "commit", "-q", "-m", "base")
+		gitIn(t, dir, "mv", "alpha.go", "gamma_moved.go")
+		gitIn(t, dir, "commit", "-q", "-m", "move")
+		out, ok := runScript(t, dir, map[string]string{"FEATURES_MAP": filepath.Join(dir, "features.map")}, "features.sh", "HEAD~1", "HEAD")
+		if want := "alpha\ngamma\n"; !ok || out != want {
+			t.Fatalf("features.sh after a move = %q (ok=%v); want %q: the old owner and the new", out, ok, want)
+		}
+	})
 }
 
 func TestScriptsFeatures_ListAndFieldReadTheMap(t *testing.T) {
 	dir := writeTree(t, map[string]string{"features.map": "# header\n" +
-		"alpha pkga suitea TestAlpha_ alpha.go lib/*.go\n\n" +
-		"beta pkgb suiteb TestBeta_ beta.go\n"})
+		"beta pkgb suiteb TestBeta_ beta.go\n\n" +
+		"alpha pkga suitea TestAlpha_ alpha.go lib/*.go\n"})
 	env := map[string]string{"FEATURES_MAP": filepath.Join(dir, "features.map")}
 
-	if out, ok := runScript(t, dir, env, "features.sh", "list"); !ok || out != "alpha\nbeta\n" {
+	if out, ok := runScript(t, dir, env, "features.sh", "list"); !ok || out != "beta\nalpha\n" {
 		t.Errorf("list = %q (ok=%v), want the features in map order", out, ok)
 	}
 	for _, tc := range []struct{ feature, field, want string }{
@@ -150,6 +164,14 @@ func TestScriptsFeatures_RefusesAMalformedMap(t *testing.T) {
 			if out, ok := runScript(t, dir, env, "features.sh", "list"); ok {
 				t.Fatalf("list accepted %q:\n%s", line, out)
 			}
+			gitIn(t, dir, "init", "-q")
+			gitIn(t, dir, "add", "-A")
+			gitIn(t, dir, "commit", "-q", "-m", "base")
+			for _, args := range [][]string{{"field", "alpha", "suite"}, {"HEAD", "HEAD"}} {
+				if out, ok := runScript(t, dir, env, "features.sh", args...); ok {
+					t.Errorf("features.sh %q accepted %q:\n%s", args, line, out)
+				}
+			}
 		})
 	}
 	dir := writeTree(t, nil)
@@ -163,7 +185,7 @@ func TestScriptsFeatures_RefusesWhatIsNotARevision(t *testing.T) {
 	gitIn(t, dir, "init", "-q")
 	gitIn(t, dir, "add", "-A")
 	gitIn(t, dir, "commit", "-q", "-m", "base")
-	for _, args := range [][]string{{}, {"HEAD"}, {"HEAD", "no-such-ref"}, {"--output=x", "HEAD"}} {
+	for _, args := range [][]string{{}, {"HEAD"}, {"HEAD", "no-such-ref"}, {"HEAD", strings.Repeat("1", 40)}, {"--output=x", "HEAD"}} {
 		if out, ok := runScript(t, dir, nil, "features.sh", args...); ok {
 			t.Errorf("features.sh %q succeeded:\n%s", args, out)
 		}
@@ -176,17 +198,32 @@ func TestScriptsFeatures_RefusesWhatIsNotARevision(t *testing.T) {
 // TestFeatureMap_EveryDocsDirectoryIsAFeatureAndBack.)
 func TestScriptsMakefile_EveryFeatureIsMapped(t *testing.T) {
 	root := repoRoot(t)
+	dryRun := func(target string) (string, error) {
+		cmd := exec.Command("make", "-n", "--no-print-directory", target)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
 	for _, fl := range readFeatureMap(t, root) {
 		for _, prefix := range []string{"test-", "integration-test-"} {
-			cmd := exec.Command("make", "-n", "--no-print-directory", prefix+fl.Feature)
-			cmd.Dir = root
-			out, err := cmd.CombinedOutput()
+			out, err := dryRun(prefix + fl.Feature)
 			if err != nil {
 				t.Errorf("make %s%s: feature %s is not in the Makefile's feature mapping: %v\n%s", prefix, fl.Feature, fl.Feature, err, out)
 				continue
 			}
-			if prefix == "integration-test-" && !strings.Contains(string(out), "-run ^"+fl.Prefix) {
-				t.Errorf("make %s%s does not select its tests with -run ^%s:\n%s", prefix, fl.Feature, fl.Prefix, out)
+			if prefix == "integration-test-" && !strings.Contains(out, "-run ^"+fl.Prefix+"\"") {
+				t.Errorf("make %s%s does not select its tests, and only them, with -run ^%s:\n%s", prefix, fl.Feature, fl.Prefix, out)
+			}
+			if prefix == "integration-test-" && !strings.Contains(out, "scripts/integration-test.sh "+fl.Suite+" ") {
+				t.Errorf("make %s%s does not run the %s suite:\n%s", prefix, fl.Feature, fl.Suite, out)
+			}
+			if prefix == "test-" {
+				unit, err := dryRun(prefix + fl.Unit)
+				if err != nil {
+					t.Errorf("make %s%s: %v\n%s", prefix, fl.Unit, err, unit)
+				} else if out != unit {
+					t.Errorf("make %s%s runs:\n%swant what make %s%s runs:\n%s", prefix, fl.Feature, out, prefix, fl.Unit, unit)
+				}
 			}
 		}
 	}
@@ -198,7 +235,11 @@ func TestScriptsCoverageGate(t *testing.T) {
 		"example.com/m/a/x.go:3.1,4.2 1 0\n" +
 		"example.com/m/a/x.go:3.1,4.2 1 0\n" + // the same block twice counts once
 		"example.com/m/b/y.go:1.1,2.2 1 1\n" // b: all
-	dir := writeTree(t, map[string]string{"cover.out": profile, "empty.out": "mode: atomic\n"})
+	const other = "mode: atomic\n" +
+		"example.com/m/a/x.go:1.1,2.2 9 0\n" + // covered by the other profile only
+		"example.com/m/a/x.go:3.1,4.2 1 1\n"
+	dir := writeTree(t, map[string]string{"cover.out": profile, "empty.out": "mode: atomic\n",
+		"other.out": other, "both.out": profile + strings.TrimPrefix(other, "mode: atomic\n")})
 
 	for _, tc := range []struct {
 		name string
@@ -208,6 +249,7 @@ func TestScriptsCoverageGate(t *testing.T) {
 	}{
 		{"floor met", []string{"90", "cover.out"}, true, "example.com/m/a coverage: 90.00% (9 of 10 statements, floor 90%)"},
 		{"floor missed in one package", []string{"90.5", "cover.out"}, false, "FAIL: example.com/m/a coverage 90.00% is below the 90.5% floor"},
+		{"a block one profile covers", []string{"100", "both.out"}, true, "example.com/m/a coverage: 100.00% (10 of 10 statements, floor 100%)"},
 		{"named package met", []string{"100", "cover.out", "example.com/m/b"}, true, "example.com/m/b coverage: 100.00%"},
 		{"named package missed", []string{"100", "cover.out", "example.com/m/a"}, false, "is below the 100% floor"},
 		{"named package absent is zero", []string{"1", "cover.out", "example.com/m/c"}, false, "FAIL: example.com/m/c has no coverage at all"},
@@ -236,6 +278,12 @@ func TestScriptsCoverageGate(t *testing.T) {
 		if n := strings.Count(string(got), "mode:"); n != 1 || strings.Count(string(got), "\n") != 9 {
 			t.Fatalf("merged profile has the wrong shape:\n%s", got)
 		}
+		if out, ok := runScript(t, dir, nil, "coverage-gate.sh", "merge", "two.out", "cover.out", "other.out"); !ok {
+			t.Fatalf("merge: %s", out)
+		}
+		if got, want := readToolLog(t, filepath.Join(dir, "two.out")), readToolLog(t, filepath.Join(dir, "both.out")); got != want {
+			t.Fatalf("merge of two profiles:\n%swant:\n%s", got, want)
+		}
 	})
 }
 
@@ -248,7 +296,7 @@ func TestScriptsLib_HelpersAreDefinedOnce(t *testing.T) {
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no scripts: %v", err)
 	}
-	def := regexp.MustCompile(`(?m)^(die|matches|version_anchor|unreleased_pending)\(\)|^(NL|here|VERSION_RE)=`)
+	def := regexp.MustCompile(`(?m)^(die|require_scanned_image|matches|module_path|module_requires|version_anchor|unreleased_pending)\(\)|^(NL|here|VERSION_RE|RELEASE_TAG_RE)=`)
 	source := regexp.MustCompile(`(?m)^\. "\$\{0%/\*\}/lib\.sh"$`)
 	// These scripts ship with ci-template and are copied verbatim: the template,
 	// not lib.sh, governs their drift, so neither rule binds them.

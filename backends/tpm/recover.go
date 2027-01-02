@@ -13,11 +13,12 @@ import (
 // A command an interrupt cuts off may still run to completion in the TPM,
 // and the handle it creates is then known only to the TPM. Behind the
 // kernel's resource manager, reopening the device flushes it. On a device
-// without one, the provider holds the TPM's only connection, so a call
+// without one, the provider takes itself to be the TPM's only client: a call
 // lists the TPM's transient objects and loaded sessions before its first
 // command; after an interrupt, the reclaim reopens the stream, lists them
 // again, and flushes each handle the first list lacks. A reclaim that
-// fails stays due, and the next call finishes it before sending a command.
+// fails stays due, and the next call finishes it before its own commands, or
+// Close does.
 
 // maxListedHandles bounds one handle list: a TPM holds a few transient
 // objects and sessions, and this many leaves room for any TPM.
@@ -118,13 +119,13 @@ func (d *tpmDevice) handles(ctx context.Context) ([]tpm2.TPMHandle, error) {
 	return hs, nil
 }
 
-// listType lists the handles of one type, following MoreData.
 // errHandleOrder reports a handle listing that is not in the ascending
 // order the TPM defines. Such a listing cannot serve as an ownership
 // baseline: dropping a handle from it would let recovery flush an object
 // the call did not create.
 var errHandleOrder = errors.New("tpm: handle listing out of order")
 
+// listType lists the handles of one type, following MoreData.
 func (d *tpmDevice) listType(ctx context.Context, ht tpm2.TPMHT) ([]tpm2.TPMHandle, error) {
 	defer d.t.wipe()
 	var hs []tpm2.TPMHandle

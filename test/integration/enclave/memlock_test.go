@@ -23,9 +23,15 @@ import (
 // TestLockedMemoryBudget_LimitSourcesDescribeThemselves: every LimitSource an operator can see
 // in a log renders as a description, not a number.
 func TestLockedMemoryBudget_LimitSourcesDescribeThemselves(t *testing.T) {
-	for _, src := range []enclave.LimitSource{enclave.LimitUnknown, enclave.LimitRLimit, enclave.LimitUnlimited, enclave.LimitNotEnforced, enclave.LimitUnsupported} {
-		if s := src.String(); s == "" || strings.Contains(s, "%") {
-			t.Errorf("LimitSource(%d).String() = %q", int(src), s)
+	for src, want := range map[enclave.LimitSource]string{
+		enclave.LimitUnknown:     "unknown",
+		enclave.LimitRLimit:      "RLIMIT_MEMLOCK",
+		enclave.LimitUnlimited:   "RLIMIT_MEMLOCK unlimited",
+		enclave.LimitNotEnforced: "RLIMIT_MEMLOCK not enforced (CAP_IPC_LOCK)",
+		enclave.LimitUnsupported: "no locked-memory limit on this platform",
+	} {
+		if s := src.String(); s != want || strings.Contains(s, "%") {
+			t.Errorf("LimitSource(%d).String() = %q, want %q", int(src), s, want)
 		}
 	}
 }

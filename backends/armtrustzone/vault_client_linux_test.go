@@ -25,6 +25,21 @@ func eachMem(t *testing.T, fn func(t *testing.T, f *fakeTEE)) {
 	}
 }
 
+// receive returns the next value from ch, or the zero value once ch is closed.
+// It fails the test when neither comes within 30 seconds; what names the event
+// waited for. Call it from the test's own goroutine only: it ends the test.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	const limit = 30 * time.Second
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(limit):
+		t.Fatalf("waited %v for %s", limit, what)
+		panic("unreachable")
+	}
+}
+
 // openVault opens a vault client on f and closes it when the test ends.
 func openVault(t *testing.T, f *fakeTEE) *client {
 	t.Helper()
@@ -159,9 +174,9 @@ func TestVaultClient_SharedMemoryWiped(t *testing.T) {
 		cctx, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() { done <- c.vaultFetch(cctx, name, make([]byte, len(item))) }()
-		<-entered
+		receive(t, entered, "the fetch to reach the TA")
 		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
+		if err := receive(t, done, "the canceled fetch to return"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled vaultFetch = %v; want context.Canceled", err)
 		}
 
@@ -316,8 +331,8 @@ func TestVaultClient_WipeBounded(t *testing.T) {
 		if err != nil {
 			t.Fatalf("vaultStore: %v", err)
 		}
-		// A hung TA: the wipe gives up at its bound, even though the
-		// caller's context never ends.
+		// A TA that hangs until it is asked to cancel: the wipe gives up at
+		// its bound, even though the caller's context never ends.
 		c.wipeTimeout = 50 * time.Millisecond
 		f.blockOn(vaultCmdWipe)
 		done := make(chan error, 1)

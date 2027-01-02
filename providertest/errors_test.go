@@ -48,11 +48,11 @@ func TestAbortedError(t *testing.T) {
 // NotMeasuredError match their own sentinel only.
 func TestDetailErrorsMatchTheirSentinels(t *testing.T) {
 	ce := &ConfigError{Field: "New", Reason: "is nil"}
-	if !errors.Is(ce, ErrInvalidConfig) || errors.Is(ce, ErrNotMeasured) {
+	if !errors.Is(ce, ErrInvalidConfig) || errors.Is(ce, ErrNotMeasured) || errors.Is(ce, ErrAborted) {
 		t.Errorf("%v: want ErrInvalidConfig only", ce)
 	}
 	ne := &NotMeasuredError{Property: "p", Reason: "r"}
-	if !errors.Is(ne, ErrNotMeasured) || errors.Is(ne, ErrInvalidConfig) {
+	if !errors.Is(ne, ErrNotMeasured) || errors.Is(ne, ErrInvalidConfig) || errors.Is(ne, ErrAborted) {
 		t.Errorf("%v: want ErrNotMeasured only", ne)
 	}
 }
@@ -86,17 +86,22 @@ func TestFindingsError(t *testing.T) {
 // error types.
 const errorsFile = "errors.go"
 
-// TestErrorLayout pins the typed-error layer: every sentinel and every
-// ...Error type is declared in errors.go, no ...Error type is an alias (go doc
-// would hide its fields and methods), no production code builds an
-// errors.Join composite, and nothing calls fmt.Errorf.
-func TestErrorLayout(t *testing.T) {
+// sourceFile is one parsed non-test file of the package.
+type sourceFile struct {
+	name string
+	ast  *ast.File
+}
+
+// parseSources parses the package's non-test files. It fails the test when it
+// finds none, so no caller passes by checking nothing.
+func parseSources(t *testing.T) (*token.FileSet, []sourceFile) {
+	t.Helper()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read package dir: %v", err)
 	}
 	fset := token.NewFileSet()
-	checked := 0
+	var files []sourceFile
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -106,14 +111,25 @@ func TestErrorLayout(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
-		checked++
-		for _, decl := range f.Decls {
-			checkErrorDecl(t, fset, name, decl)
-		}
-		checkErrorCalls(t, fset, f)
+		files = append(files, sourceFile{name: name, ast: f})
 	}
-	if checked == 0 {
+	if len(files) == 0 {
 		t.Fatal("no production files found; the gate checked nothing")
+	}
+	return fset, files
+}
+
+// TestErrorLayout pins the typed-error layer: every sentinel and every
+// ...Error type is declared in errors.go, no ...Error type is an alias (go doc
+// would hide its fields and methods), no production code builds an
+// errors.Join composite, and nothing calls fmt.Errorf.
+func TestErrorLayout(t *testing.T) {
+	fset, files := parseSources(t)
+	for _, f := range files {
+		for _, decl := range f.ast.Decls {
+			checkErrorDecl(t, fset, f.name, decl)
+		}
+		checkErrorCalls(t, fset, f.ast)
 	}
 }
 
@@ -135,6 +151,11 @@ func checkErrorDecl(t *testing.T, fset *token.FileSet, file string, decl ast.Dec
 				t.Errorf("%s: error type %s declared outside %s", fset.Position(s.Pos()), s.Name.Name, errorsFile)
 			}
 		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if file != errorsFile && strings.HasPrefix(n.Name, "Err") {
+					t.Errorf("%s: sentinel %s declared outside %s", fset.Position(n.Pos()), n.Name, errorsFile)
+				}
+			}
 			for _, v := range s.Values {
 				if file != errorsFile && isCall(v, "errors", "New") {
 					t.Errorf("%s: sentinel declared outside %s", fset.Position(v.Pos()), errorsFile)

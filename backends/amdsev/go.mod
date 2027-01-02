@@ -1,6 +1,6 @@
 // The SEV-SNP backend lives in its own module on purpose: it requires the
 // root module, never the reverse, so the root's go.mod stays interface-only.
-// Do NOT add a replace or a go.work.
+// It has no replace directive and the repository has no go.work.
 module github.com/jeremyhahn/go-enclave/backends/amdsev
 
 go 1.27.5

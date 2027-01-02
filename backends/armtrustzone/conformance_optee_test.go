@@ -13,13 +13,13 @@ import (
 )
 
 // opteeEndpointVar names the TEE device, as the arm-trustzone harness sets
-// it in the guest: /dev/tee0.
+// it in the guest: /dev/tee0 by default.
 const opteeEndpointVar = "GO_ENCLAVE_OPTEE_ENDPOINT"
 
 // TestBackendConformance_OnOPTEE registers the backend in-process and runs
 // backendtest against the trusted application on OP-TEE, with the TA's
-// capabilities: the GET_INFO probe, Sweep and random-filled handles. It is the
-// optee-tagged binary the harness drops into the guest.
+// capabilities: the GET_INFO probe, Sweep and random-filled handles. It is in
+// the optee-tagged binary the harness runs in the guest.
 func TestBackendConformance_OnOPTEE(t *testing.T) {
 	endpoint := os.Getenv(opteeEndpointVar)
 	if endpoint == "" {

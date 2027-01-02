@@ -52,7 +52,8 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 `
 
-// cyclonedxGomod returns the pinned generator: CYCLONEDX_GOMOD, else PATH.
+// cyclonedxGomod returns the generator CYCLONEDX_GOMOD names, else the one on
+// PATH. It checks no version; make check-scripts passes the pinned one.
 // Without it the test fails; it does not skip.
 func cyclonedxGomod(t *testing.T) string {
 	t.Helper()
@@ -114,7 +115,8 @@ func writeLicensedModule(t *testing.T, proxy, path, licence string) {
 
 // licenceEnv is the go environment of a scratch module: the file proxy, a
 // private module cache (emptied before its directory is removed, since the
-// go command writes it read-only) and nothing from the caller's go env.
+// go command writes it read-only) and nothing from the caller's go env file. A
+// Go variable the caller exports and this map does not name still applies.
 func licenceEnv(t *testing.T, proxy string) map[string]string {
 	t.Helper()
 	cache := t.TempDir()

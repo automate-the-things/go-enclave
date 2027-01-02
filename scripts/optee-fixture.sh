@@ -6,7 +6,7 @@
 # The body of `make optee-fixture-check` (check) and of
 # `make integration-test-arm-trustzone` (harness). Both clone trusted-firmware
 # at TRUSTED_FIRMWARE_TAG into TRUSTED_FIRMWARE_CACHE/<tag>, outside the tree,
-# or use the checkout already there (in the CI optee job, the fixture image's
+# or use the checkout already there (in the fixture image, its
 # prebuilt stack: OPTEE_FIXTURE_PREBUILT=1 refuses to clone), and refuse unless the checkout's HEAD is TRUSTED_FIRMWARE_COMMIT: a moved tag
 # is refused, never followed. check runs the checkout's
 # `make integration-test-optee` (xtest and the TA's version and rng commands;
@@ -105,7 +105,8 @@ esac
 # the backend in that binary and its conformance test can only refuse.
 # make integration-test-arm-trustzone compiles the binary in the toolchain
 # image (the pinned Go and verified module cache, offline) and names it in
-# ARM_TRUSTZONE_BIN; only the QEMU orchestration below runs on the host.
+# ARM_TRUSTZONE_BIN; only the QEMU orchestration below runs
+# here, in OPTEE_FIXTURE_IMAGE, or on the host when that is empty.
 bin=${OPTEE_TEST_BIN:-}
 case $bin in
   '' | .* | *[!A-Za-z0-9._-]*) die "OPTEE_TEST_BIN '$bin' is not a file name; make integration-test-arm-trustzone sets it to armtrustzone.test" ;;

@@ -24,9 +24,11 @@ var (
 	suiteMakeRE    = regexp.MustCompile(`^(ci-integration|integration-test(-[a-z0-9-]+)?)$`)
 )
 
-// suiteMakeTarget reports whether a make target reaches integration-test.sh
-// or userns-test.sh: ci-integration and the integration-test targets, but not
-// the TPM and arm-trustzone suites, which start no compose project.
+// suiteMakeTarget reports whether a make target counts as one that reaches
+// integration-test.sh or userns-test.sh: ci-integration and the
+// integration-test targets, but not the TPM and arm-trustzone suites, which
+// start no compose project. integration-test-amd-sev counts too, though it
+// starts none.
 func suiteMakeTarget(target string) bool {
 	if target == "integration-test-tpm" || target == "integration-test-arm-trustzone" {
 		return false

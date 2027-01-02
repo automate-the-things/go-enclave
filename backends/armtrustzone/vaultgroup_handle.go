@@ -66,7 +66,8 @@ func (h *vaultHandle) Size() int {
 	return h.size
 }
 
-// IsAlive reports whether the vault still holds the item.
+// IsAlive reports whether the handle has not been destroyed. It does not ask
+// the vault, which may have lost the item.
 func (h *vaultHandle) IsAlive() bool { return !h.destroyed.Load() }
 
 // Backend is the backend that stored the item, also after Destroy.
@@ -149,10 +150,10 @@ type VaultBackend struct {
 // handle that is an [enclave.ByteAccess] whatever its purpose. material is
 // wiped on every return, except that memory this process cannot write, such
 // as a frozen enclave's view, is [enclave.ErrSourceReadOnly] before any other
-// check or TA call and is left as it was. A nil option, an unknown purpose or an AES-256-GCM
-// key that is not 32 bytes is [enclave.ErrInvalidImport], a done ctx its
-// error and an empty slice [enclave.ErrEmptyEnclave], all before any TA
-// call. A VaultBackend built around a [Backend] without a vault session
+// check or TA call and is left as it was. A nil option, an unknown purpose or
+// an AES-256-GCM key that is not 32 bytes is [enclave.ErrInvalidImport], a
+// done ctx its error and an empty slice [enclave.ErrEmptyEnclave], all before
+// any TA call. A VaultBackend built around a [Backend] without a vault session
 // returns [ErrVaultGroupUnset]. Once Close has begun, Import stores nothing
 // and returns [ErrBackendClosed]; an Import already storing finishes, and
 // Close wipes its item.
@@ -237,19 +238,23 @@ func rewrite(b *byte, v byte) {
 }
 
 // Sweep releases every live handle the backend made, vault items and
-// [Backend.Random] handles, and returns how many a call in flight kept. It
-// never waits, under any ctx, and returns 0, nil on a closed backend.
+// [Backend.Random] handles, and returns how many it could not release,
+// because a call in flight holds them or the vault session, or because their
+// wipe failed; a failed wipe is also in the error. It waits for no call in
+// flight and ignores ctx, but each vault item's wipe is a call to the TA and
+// takes that call's time. On a closed backend it still releases the Random
+// handles, and counts a vault item only while a call holds it.
 func (b *Backend) Sweep(ctx context.Context) (int, error) {
-	_ = ctx // Sweep never waits, so ctx bounds nothing.
+	_ = ctx // Sweep waits for no call in flight, so there is no wait for ctx to bound.
 	return b.sweep(false)
 }
 
 // sweep releases the live vault items and, unless closing, the live Random
-// handles. Sweep never waits: a handle a read in flight holds, or an item
-// whose wipe finds the session busy or fails, counts as held. Close
-// (closing) waits out a read in flight on each item, then waits for the
-// session within the wipe's bound. A closed vault
-// session is not an error.
+// handles. Sweep waits for no call in flight, but each item's wipe is a call
+// to the trusted application: a handle a read in flight holds, or an item
+// whose wipe finds the session busy or fails, counts as held. Close (closing)
+// waits out a read in flight on each item, then waits for the session as
+// vaultWipe does. A closed vault session is not an error.
 func (b *Backend) sweep(closing bool) (int, error) {
 	held := 0
 	var errs []error

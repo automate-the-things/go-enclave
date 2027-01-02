@@ -87,9 +87,10 @@ func refusesOpen(t *testing.T, v Sealed, want error) {
 	}
 }
 
-// The row's acceptance: a value sealed with a chosen AEAD and KEK
-// derivation opens under a sealer rebuilt from the same root, and reports
-// the parameters that opened it. Every supported pair is covered.
+// A value sealed with a chosen AEAD and KEK derivation opens under a sealer
+// rebuilt from the same root and random source, and reports the parameters
+// that opened it. AES-256-GCM, the AEAD this build provides, is covered with
+// every HKDF derivation.
 func TestAEADParameters_OpensAfterARebuiltSealer(t *testing.T) {
 	root := fixedRoot(bytes.Repeat([]byte{0x5a}, RootKeyBytes))
 	for _, kdf := range []KEKDerivation{KEKDerivationHKDFSHA256, KEKDerivationHKDFSHA384, KEKDerivationHKDFSHA512} {
@@ -208,7 +209,8 @@ func TestAEADParameters_HeaderRefusals(t *testing.T) {
 		{"zero AEAD", SealingParameters{0, KEKDerivationHKDFSHA256}, ErrUnsupportedAlgorithm},
 		{"unknown KEK derivation", SealingParameters{AEADAES256GCM, KEKDerivation(9)}, ErrUnsupportedAlgorithm},
 		{"ChaCha20-Poly1305", SealingParameters{AEADChaCha20Poly1305, KEKDerivationHKDFSHA256}, ErrAlgorithmUnavailable},
-		// A tampered identifier the sealer accepts cannot authenticate.
+		// An allowed KEK derivation other than the sealer's own is refused
+		// as unauthenticated.
 		{"tampered KEK derivation", SealingParameters{AEADAES256GCM, KEKDerivationHKDFSHA384}, ErrSealedAuthentication},
 		{"KEK derivation none", SealingParameters{AEADAES256GCM, KEKDerivationNone}, ErrSealedAuthentication},
 	} {

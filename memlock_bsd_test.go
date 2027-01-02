@@ -46,6 +46,9 @@ func TestDiscoverLockedMemoryLimit_BSDReportsSomething(t *testing.T) {
 	if limit.Source == LimitNotEnforced {
 		t.Fatal("LimitNotEnforced is a Linux capability case; the BSDs claim no mlock bypass")
 	}
+	if limit.Source == LimitUnknown {
+		t.Fatal("a BSD reported LimitUnknown without an error; every answer names its source")
+	}
 	if limit.Bounded != (limit.Source == LimitRLimit) {
 		t.Fatalf("Bounded = %v with Source = %v", limit.Bounded, limit.Source)
 	}

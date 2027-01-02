@@ -1,6 +1,6 @@
 # Backends — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 A backend is what holds an enclave's material. Locked memory, the
@@ -143,7 +143,9 @@ if signer, ok := h.(crypto.Signer); ok {
 
 Material in a secure element never reaches the process, so its handles sign
 (`crypto.Signer`), decrypt (`crypto.Decrypter`) or seal (`enclave.AEAD`)
-instead of offering their bytes. Once a handle is destroyed, each of those
+instead of offering their bytes. No backend in this repository returns such a
+handle today: every handle of those named on this page is an
+`enclave.ByteAccess`. Once a handle is destroyed, each of those
 operations returns `enclave.ErrEnclaveDestroyed`.
 
 ## Reach a backend's own API
@@ -160,6 +162,11 @@ if enclave.As(backend, &tz) {
 }
 ```
 
+`backend` here is the value `armtrustzone.Connect` returned. `enclave.As`
+reports false for a registered `armtrustzone.Connector`, which holds no session,
+and for a `*armtrustzone.VaultBackend`; for the latter, use it as the target type
+and read its embedded `Backend` field.
+
 ## Check a backend you wrote
 
 Run the conformance suite from your backend's tests:
@@ -171,8 +178,9 @@ Run the conformance suite from your backend's tests:
 Arm through the Linux TEE driver (`/dev/tee0`), in pure Go
 ([design](architecture.md#arm-trustzone)). It needs Linux, an OP-TEE kernel driver
 and the trusted application whose interface engineering describes
-([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)); elsewhere
-`Connect` returns `*armtrustzone.PlatformError` (with `WithVaultGroup`, the
+([the TA interfaces](engineering.md#the-arm-trustzone-ta-interfaces)). On Linux
+without the driver `Connect` returns `*armtrustzone.DeviceError`, and on any
+other system `*armtrustzone.PlatformError` (with `WithVaultGroup`, the
 group check runs first and can return `*VaultGroupError`). Its handles are byte-access memory
 enclaves filled from the TEE's random number generator. Install it with
 `go get github.com/jeremyhahn/go-enclave/backends/armtrustzone@v0.13.0-alpha`.
@@ -192,15 +200,20 @@ defer h.Destroy() // runs before b.Close
 ```
 
 To register it by name without connecting, pass `armtrustzone.Connector{}` to
-`enclave.Register` and call its `Connect` after `Lookup`. `Connector` is no
+`enclave.Register`. After `Lookup`, assert the backend to
+`armtrustzone.Connector` and call its `Connect`. `Connector` is no
 `Prober`, so `Detect` passes it over; for `Detect` to select the backend,
 register the connected `*armtrustzone.Backend`, which probes the TA and ranks
-2. A failure is the module's typed error:
-`*DeviceError` (the device or an ioctl failed; `Op` says which),
+2. A failure of the device or the TA is the module's typed error:
+`*DeviceError` (the device or an ioctl failed, or the TEE is not GlobalPlatform
+compliant; `Op` says which step),
 `*SessionError` (the TA is missing or refused the session), `*InterfaceError`
-(the TA speaks another interface version), `*CommandError` and
-`*ShortRandomError` (the TA failed or returned too few bytes), `*SizeError`
-(`Random` of fewer than 1 byte) and `ErrBackendClosed`. The `Origin` field of a
+(the TA reports an interface other than version 1 with flags 0), `*CommandError`
+(the TA failed), `*ShortRandomError` (the TA did not return the number of random
+bytes asked for, fewer or more), `*SizeError`
+(`Random` of fewer than 1 byte) and `ErrBackendClosed`. `Random` also returns the
+context's error, and the root module's errors when it cannot lock the handle's
+memory, such as `enclave.ErrLockedMemoryUnavailable`. The `Origin` field of a
 `*SessionError` or `*CommandError` says which layer answered: `OriginAPI`,
 `OriginComms`, `OriginTEE` or `OriginTrustedApp`.
 
@@ -245,9 +258,14 @@ account in the local files. Give the group no password (`!` in
 `/etc/gshadow`): with one, `newgrp` admits any account that knows it, and
 the check does not read `/etc/gshadow`. `Close` waits for every call in
 flight, an `Import`'s store included, and has no time limit if the trusted
-application hangs. A full store is `ErrVaultFull`, an item outside 1 to 4096 bytes
-`ErrVaultItemSize`, and an item the vault no longer holds
-`ErrVaultItemUnknown`.
+application hangs.
+
+`Import` needs a purpose: without one it returns `enclave.ErrInvalidImport`, as
+it does for an AES-256-GCM key that is not 32 bytes. A full store is
+`ErrVaultFull`. With `PurposeMaterial`, an item above 4096 bytes is
+`ErrVaultItemSize` and an empty one `enclave.ErrEmptyEnclave`. Reading an item the
+vault no longer holds returns `ErrVaultItemUnknown`; destroying its handle
+succeeds.
 
 The vault's boundary is the service account: every process in the group can
 list and fetch the group's items. Binding items to one executable waits on
@@ -298,8 +316,10 @@ are the root's locked-memory enclaves, drawn on the allocator you give it;
 what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true and which it holds with `CapabilityConfine` beside
 `CapabilityImport`. `New` returns `enclave.ErrAllocatorNotConstructed` for a
-nil allocator. It registers under `amdsev.Name`, `"sev-snp"`, which is
-also the `Backend` field of the `*enclave.CapabilityError` its `Import` returns.
+nil allocator. It registers under `amdsev.Name`, `"sev-snp"`. Its `Import`
+returns the allocator's errors, such as `enclave.ErrBudgetExhausted`; only over
+an `enclave.Allocator` of your own, whose handles lack byte access or freezing,
+does it return an `*enclave.CapabilityError`, with `"sev-snp"` as its `Backend`.
 Install it with `go get github.com/jeremyhahn/go-enclave/backends/amdsev@v0.13.0-alpha`.
 Construct it in `main` and register it:
 
@@ -346,9 +366,11 @@ process inside an Intel TDX trust domain, a TD ([design](architecture.md#intel-t
 handles are the root's locked-memory enclaves, drawn on the allocator you give
 it; what it adds is the claim, `enclave.Confiner`, whose `ConfinesProcess`
 reports true. It is also an `enclave.Importer`. Construct it in `main` and
-register it; it registers under `inteltdx.Name`, `"tdx"`, which is also the
-`Backend` field of the `*enclave.CapabilityError` its `Import` returns. Install
-it with `go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha`:
+register it; it registers under `inteltdx.Name`, `"tdx"`. Its `Import` returns
+the allocator's errors, such as `enclave.ErrBudgetExhausted`; only over an
+`enclave.Allocator` of your own, whose handles lack byte access or freezing, does
+it return an `*enclave.CapabilityError`, with `"tdx"` as its `Backend`. Install it
+with `go get github.com/jeremyhahn/go-enclave/backends/inteltdx@v0.13.0-alpha`:
 
 ```go
 a, err := enclave.NewAllocator(1 << 20)
@@ -401,7 +423,7 @@ claims confinement. Attestation and confidential-VM sealing are go-xkms's
 | `amdsev.ErrSNPGuestUnavailable`, `*GuestError` `Op` `open` on `/dev/sev-guest` | The device is missing (`ENOENT`: the host, a plain KVM guest, an SEV or SEV-ES guest without SNP) or refused this process (`EACCES`: it is root-only by default). Give the process read-write access to the device: run as root, or grant its group through a udev rule. Run it inside an SEV-SNP guest whose kernel has `CONFIG_SEV_GUEST`. The configfs-tsm step creates a directory under `/sys/kernel/config/tsm/report`, which normally needs root. `Next` carries the configfs-tsm step's refusal. |
 | `*GuestError` `Op` `report` | `SNP_GET_REPORT` failed, or the firmware answered with a non-zero status or a report of the wrong size (`ErrReportRefused`). Check the guest kernel and the host firmware. |
 | `*GuestError` `Op` `policy` (`ErrDebugPolicy`) | The guest was launched with the `DEBUG` policy bit, so the host can decrypt its memory. Launch it with debugging off. When the report came from configfs-tsm, this error is the `Next` of the device step's: match it with `errors.Is(err, amdsev.ErrDebugPolicy)`. |
-| `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read. It is the device step's `Next`. |
+| `*GuestError` `Op` `mkdir`, `provider` (`ErrWrongProvider`), `privlevel`, `inblob`, `outblob` or `rmdir` | The configfs-tsm step failed at that step, after the device step: configfs or `CONFIG_TSM_REPORTS` is missing, the provider is not `sev_guest` (a TDX guest), or the report could not be read or has the wrong size (`ErrReportRefused`). It is the device step's `Next`. |
 | `*GuestError` `Op` `platform` | Not Linux: the module builds everywhere, but only a Linux SEV-SNP guest can run it. |
 | `enclave.ErrAllocatorNotConstructed` from `amdsev.New` or `inteltdx.New` | `New` got a nil allocator. Pass one from `enclave.NewAllocator`. |
 | `inteltdx.ErrTDXGuestUnavailable`, `*inteltdx.GuestError` `Op` `open` on `/dev/tdx_guest` | The device is missing (the host, a plain VM, an AMD guest: the kernel registers it only in a TD) or refused this process (it is root-only by default). Give the process read-write access to the device: run as root, or grant its group through a udev rule. Run it inside a TD. |

@@ -23,7 +23,7 @@ const (
 	coreImportConfirmed = "import child: RLIMIT_CORE is the inherited limit"
 )
 
-// TestHardenProcess_CoreLimitNotLoweredAtImport pins M1: importing the package
+// TestHardenProcess_CoreLimitNotLoweredAtImport pins that importing the package
 // leaves RLIMIT_CORE as the process found it. A fresh child, which has run
 // only the package's initialisation, must see the limits this process passes
 // it, and CoreDumpsDisabled must say HardenProcess has not run.
@@ -57,8 +57,10 @@ func TestHardenProcess_CoreLimitNotLoweredAtImport(t *testing.T) {
 	}
 }
 
-// TestHardenProcess_ReportsFailure refuses each step through the seams, so the
-// test process itself is never changed.
+// TestHardenProcess_ReportsFailure fails the dumpable step at its set, its
+// read-back and its check while the core-limit step succeeds, then checks that
+// PR_SET_DUMPABLE is passed 0. It works through the seams, so the test process
+// itself is never changed.
 func TestHardenProcess_ReportsFailure(t *testing.T) {
 	setOK := func(uintptr) error { return nil }
 	coreOK := func() error { return nil }
@@ -100,7 +102,7 @@ func TestHardenProcess_ReportsFailure(t *testing.T) {
 	}
 }
 
-// TestHardenProcess_ReportsACoreLimitFailure pins M1's typed error: a refused
+// TestHardenProcess_ReportsACoreLimitFailure pins the typed error: a refused
 // or disagreeing RLIMIT_CORE step is a *ProcessHardeningError whose Cause is a
 // *CoreDumpLimitError, the other step still applies, and CoreDumpsDisabled
 // reports the same failure. When both steps fail the first is returned and

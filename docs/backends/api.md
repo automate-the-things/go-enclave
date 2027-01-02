@@ -1,6 +1,6 @@
 # Backends — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -68,7 +68,7 @@ the vault session with `GROUP` login on a dedicated group; `Backend.Sweep`;
 `Backend.Vault()` (`ErrVaultGroupUnset` without a vault group) and by
 `Connector.Connect` when a vault session opened; and the errors `ErrVaultGroupUnset`,
 `ErrVaultGroupRefused` (`*VaultGroupError`: `GID`, `Group`, `Member`,
-`Primary`, `Err`), `ErrVaultFull` (`*VaultFullError`), `ErrVaultItemSize`
+`Primary`, `Err`), `ErrVaultFull` (`*VaultFullError`: `Origin`), `ErrVaultItemSize`
 (`*VaultItemSizeError`: `N`) and `ErrVaultItemUnknown`
 (`*VaultItemUnknownError`: `Command`, `Origin`). The vault boundary is the
 service account: every process in the group can list and fetch its items
@@ -84,7 +84,9 @@ returns the `*VaultBackend`.
 
 `backends/armtrustzone` also exports `Name`, `Backend.Vault`, `Backend.As`,
 `Backend.Rank`, `Backend.Probe`, `Backend.Close` and the `KeyProtector` type
-with `Protect`, `Unprotect` and `Health`. The constants `OriginAPI`,
+with `Protect`, `Unprotect` and `Health`. The trusted application seals keys of
+at most 8192 bytes, and `Protect` never returns a blob that `Unprotect` would
+refuse for its size. The constants `OriginAPI`,
 `OriginComms`, `OriginTEE` and `OriginTrustedApp` name the layer in the
 `Origin` field of an error. Its other errors are `ErrUnsupportedPlatform`
 (`*PlatformError`: `GOOS`), `ErrDeviceUnavailable` and `ErrNotGlobalPlatform`

@@ -28,14 +28,15 @@ const (
 	// nonce, the default.
 	AEADAES256GCM SealingAEAD = 1
 
-	// AEADChaCha20Poly1305 is ChaCha20-Poly1305 (RFC 8439). It is in the
-	// allowed set outside FIPS 140 mode, but this build does not provide it:
-	// sealing and opening refuse it with [ErrAlgorithmUnavailable].
+	// AEADChaCha20Poly1305 is the reserved identifier of ChaCha20-Poly1305
+	// (RFC 8439). It is not in the allowed set and this package does not
+	// provide it: sealing and opening refuse it with
+	// [ErrAlgorithmUnavailable].
 	AEADChaCha20Poly1305 SealingAEAD = 2
 )
 
-// String returns the AEAD's name, or SealingAEAD(n) for an identifier
-// outside the allowed set.
+// String returns the AEAD's name, or SealingAEAD(n) for an identifier that
+// has none.
 func (a SealingAEAD) String() string {
 	switch a {
 	case AEADAES256GCM:
@@ -194,7 +195,7 @@ func sealWithKey(ke ByteAccess, plaintext, aad []byte) ([]byte, error) {
 	if err := withAEAD(ke, func(gcm cipher.AEAD) error {
 		// A nil nonce is legal only for an AEAD with NonceSize 0; cipher.NewGCM
 		// panics on it, so a change of AEAD fails loudly.
-		// TestSealed_SealIsNonDeterministic catches an explicit fixed nonce.
+		// TestSealWithKey_FreshNoncePerSeal catches an explicit fixed nonce.
 		/* #nosec G407 -- nil is required by NewGCMWithRandomNonce, which generates the nonce itself; see above */
 		sealed = gcm.Seal(nil, nil, plaintext, aad)
 		return nil

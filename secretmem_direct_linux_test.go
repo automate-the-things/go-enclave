@@ -119,7 +119,7 @@ func TestSecretmemDirect_SecretFileFtruncateClosesFD(t *testing.T) {
 
 func TestSecretmemDirect_SecretFileSizesTheFile(t *testing.T) {
 	memfdSeam(t)
-	fd, err := secretFile(int(pageSize))
+	fd, err := secretFile(2 * int(pageSize))
 	if err != nil {
 		t.Fatalf("secretFile: %v", err)
 	}
@@ -128,19 +128,22 @@ func TestSecretmemDirect_SecretFileSizesTheFile(t *testing.T) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		t.Fatalf("fstat: %v", err)
 	}
-	if st.Size != pageSize {
-		t.Fatalf("size = %d, want %d", st.Size, pageSize)
+	if st.Size != 2*pageSize {
+		t.Fatalf("size = %d, want %d", st.Size, 2*pageSize)
 	}
 }
 
 func TestSecretmemDirect_MapSecretOverMemfd(t *testing.T) {
 	memfdSeam(t)
-	page, err := sysMap(int(pageSize))
+	page, err := sysMap(2 * int(pageSize))
 	if err != nil {
 		t.Fatalf("sysMap: %v", err)
 	}
 	t.Cleanup(func() { _ = sysUnmap(page) })
 	page[0] = 0xAA
+	// mapSecret's touch zeroes the first byte of each page, so only the
+	// bytes after it show whether the page was replaced.
+	page[1], page[pageSize+1] = 0xAA, 0xAA
 	before := openFDs(t)
 	if err := mapSecret(page); err != nil {
 		t.Fatalf("mapSecret: %v", err)
@@ -150,6 +153,9 @@ func TestSecretmemDirect_MapSecretOverMemfd(t *testing.T) {
 	}
 	if page[0] != 0 {
 		t.Fatalf("page[0] = %#x, want 0 from the fresh shared mapping", page[0])
+	}
+	if page[1] != 0 || page[pageSize+1] != 0 {
+		t.Fatalf("bytes past the touch = %#x and %#x, want 0: both pages come from the memfd", page[1], page[pageSize+1])
 	}
 	page[len(page)-1] = 0x55
 	if page[len(page)-1] != 0x55 {

@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -29,8 +29,8 @@ scope; no pagination.
 ## Types
 
 `Allocator` (an interface: an `Importer` with the budget methods; the
-implementation is internal, and `SetAllocator` and `TransferTo` accept only an
-`Allocator` this package built), `LockedMemoryLimit` (fields `Bytes`,
+implementation is internal, and `SetAllocator`, `TransferTo` and
+`NewSecretMemory` accept only an `Allocator` this package built), `LockedMemoryLimit` (fields `Bytes`,
 `Bounded`, `Source`) and `LimitSource`; their
 contracts are in [engineering.md](engineering.md#exported-surface).
 
@@ -61,10 +61,11 @@ returned and what its fields hold: [engineering.md](engineering.md#error-semanti
 `ErrLockedMemoryUnavailable` also reaches this feature (admitted, then refused by
 the kernel); it belongs to [memory-enclave](../memory-enclave/api.md#errors).
 `Allocator.New` and `Import` also return `ErrSourceReadOnly` for material this
-process cannot write, leaving it as it was; `New` returns `ErrEmptyEnclave` and
-`NewSized` `ErrInvalidSize` as the unadmitted forms do (both
-[memory-enclave](../memory-enclave/api.md#errors)), and `Import` returns
-`ErrInvalidImport` ([backends](../backends/api.md#exported-symbols)).
+process cannot write, leaving it as it was, and `ErrEmptyEnclave` for no data;
+`NewSized` returns `ErrInvalidSize` as the unadmitted form does (both
+[memory-enclave](../memory-enclave/api.md#errors)). `Import` also returns
+`ErrInvalidImport` ([backends](../backends/api.md#exported-symbols)) and the
+context's error when its context has already ended.
 
 ## Versioning
 

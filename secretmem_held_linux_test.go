@@ -74,6 +74,9 @@ func TestLinuxSecretmem_HeldImportKeepsItsCharge(t *testing.T) {
 	if a.InUse() != 0 {
 		t.Fatalf("InUse() = %d after WipeAll released the pages, want 0", a.InUse())
 	}
+	if n := unlocks.Load(); n != 0 {
+		t.Fatalf("munlock called %d times on secretmem pages by the retry, want 0", n)
+	}
 }
 
 func TestLinuxSecretmem_HeldDestroyKeepsItsCharge(t *testing.T) {
@@ -106,5 +109,8 @@ func TestLinuxSecretmem_HeldDestroyKeepsItsCharge(t *testing.T) {
 	}
 	if a.InUse() != 0 {
 		t.Fatalf("InUse() = %d after Destroy, want 0", a.InUse())
+	}
+	if n := unlocks.Load(); n != 0 {
+		t.Fatalf("munlock called %d times on secretmem pages by the retry, want 0", n)
 	}
 }

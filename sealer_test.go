@@ -17,9 +17,9 @@ import (
 	"testing"
 )
 
-// TestSealer_ProviderOptionSelectsTheMode pins that the provider option fixes
-// the mode, and that two provider options are refused rather than resolved by
-// order.
+// TestNewSealer_ReturnsTheInterface pins that NewSealer returns a [Sealer]
+// backed by this package's implementation, in the mode its options select,
+// and a nil interface on failure.
 func TestNewSealer_ReturnsTheInterface(t *testing.T) {
 	ctx := t.Context()
 	p := newSoftwareProvider()
@@ -80,6 +80,9 @@ func TestNewSealer_ReturnsTheInterface(t *testing.T) {
 	}
 }
 
+// TestSealer_ProviderOptionSelectsTheMode pins that the provider option fixes
+// the mode, and that two provider options are refused rather than resolved by
+// order.
 func TestSealer_ProviderOptionSelectsTheMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -117,9 +120,9 @@ func TestSealer_ProviderOptionSelectsTheMode(t *testing.T) {
 	}
 }
 
-// TestSealer_DefaultIsSoftwareRootKey pins that no options means the
-// pure-software provider in ModeRootKey, that it round trips, and that the
-// process default NewSealed installs has the same shape.
+// TestSealer_DefaultIsSoftwareRootKey pins that no options means ModeRootKey,
+// that the sealer round trips, and that the process default NewSealed installs
+// has the same mode.
 func TestSealer_DefaultIsSoftwareRootKey(t *testing.T) {
 	freshProcessSealer(t)
 	s, err := newEnvelopeSealer()
@@ -192,12 +195,24 @@ func TestSealer_RefusesForeignProvider(t *testing.T) {
 			}
 			defer warm.Destroy()
 
-			foreign := &sealedValue{sealedState: &sealedState{sealer: b, sealed: v.sealed, blob: v.blob, size: v.size}}
+			foreign := &sealedValue{sealedState: &sealedState{sealer: b, sealed: v.sealed, blob: v.blob, size: v.size,
+				version: v.version, params: v.params}}
 			if e, err := foreign.Open(t.Context()); !errors.Is(err, ErrSealedAuthentication) {
 				t.Errorf("Open under a foreign provider = %v, want ErrSealedAuthentication", err)
 				if e != nil {
 					e.Destroy()
 				}
+			}
+
+			// The key unwrap refuses the blob by itself, before the data AEAD
+			// has a say.
+			dek, err := newMemorySized(dekBytes)
+			if err != nil {
+				t.Fatalf("allocating dek: %v", err)
+			}
+			defer func() { _ = dek.Destroy() }()
+			if err := b.unprotect(t.Context(), v.blob, dek); !errors.Is(err, ErrSealedAuthentication) {
+				t.Errorf("unwrapping a foreign provider's blob = %v, want ErrSealedAuthentication", err)
 			}
 
 			// Control: the same envelope opens under its own sealer.
@@ -215,8 +230,9 @@ func TestSealer_RefusesForeignProvider(t *testing.T) {
 
 // TestSealer_EnvelopeBindsBlobToCiphertext pins the AAD binding end to end.
 // The map provider files an alias blob that recovers the exact DEK the value
-// was sealed with, so the envelope differs only in the blob bytes; without
-// the AAD binding it would open.
+// was sealed with, so the refusal comes from the AAD and not from the key. The
+// rebuilt value also lacks the version, so its AAD differs in the header as
+// well as in the blob bytes.
 func TestSealer_EnvelopeBindsBlobToCiphertext(t *testing.T) {
 	kp := newMapKeyProtector(t)
 	s, err := newEnvelopeSealer(WithKeyProtector(kp))
@@ -268,7 +284,8 @@ func TestSealer_EnvelopeBindsBlobToCiphertext(t *testing.T) {
 		t.Fatal("the alias blob recovers a different DEK; the test setup is broken")
 	}
 
-	repaired := &sealedValue{sealedState: &sealedState{sealer: s, sealed: v.sealed, blob: aliasBlob, size: v.size}}
+	repaired := &sealedValue{sealedState: &sealedState{sealer: s, sealed: v.sealed, blob: aliasBlob, size: v.size,
+		version: v.version, params: v.params}}
 	if e, err := repaired.Open(t.Context()); !errors.Is(err, ErrSealedAuthentication) {
 		t.Errorf("Open with a re-paired (valid, same-DEK) blob = %v, want ErrSealedAuthentication: "+
 			"the ciphertext is not bound to the exact blob it was sealed with", err)
@@ -579,8 +596,7 @@ func TestSealer_NilProvidersAreRefusedAtConstruction(t *testing.T) {
 	}
 
 	// Control: the refusal is about nil, not about the option — the same
-	// call with live providers still constructs (the mismatch test covers
-	// the wrong-interface cases).
+	// call with a live provider still constructs.
 	if _, err := newEnvelopeSealer(WithRootUnsealer(newSoftwareProvider())); err != nil {
 		t.Errorf("NewSealer(live provider): %v", err)
 	}
@@ -878,6 +894,7 @@ func TestSealer_CancellationReachesTheProvider(t *testing.T) {
 			p.mu.Lock()
 			p.release = make(chan struct{})
 			p.mu.Unlock()
+			defer close(p.release) // a failed wait leaves no caller blocked in the provider
 			for len(p.entered) > 0 {
 				<-p.entered
 			}
@@ -887,7 +904,8 @@ func TestSealer_CancellationReachesTheProvider(t *testing.T) {
 			result := make(chan error, 1)
 			go func() { result <- call(ctx) }()
 
-			<-p.entered // inside the provider, blocked on the caller's context
+			// Inside the provider, blocked on the caller's context.
+			receiveBounded(t, p.entered, "the provider call of "+name)
 			cancel(why)
 			err = <-result
 
@@ -990,12 +1008,14 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	<-p.entered // the Protect
+	receiveBounded(t, p.entered, "the Seal's call to Protect")
 	sealed, blob := v.sealed, v.blob
 
 	p.mu.Lock()
 	p.release = make(chan struct{})
 	p.mu.Unlock()
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 
 	opened := make(chan ByteAccess, 1)
 	openErr := make(chan error, 1)
@@ -1004,7 +1024,7 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 		opened <- e
 		openErr <- err
 	}()
-	<-p.entered // the open is inside Unprotect
+	receiveBounded(t, p.entered, "the Open's call to Unprotect")
 
 	v.Destroy() // must return while the open is still blocked
 	if v.IsAlive() {
@@ -1017,7 +1037,7 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 		t.Fatal("Destroy wiped the ciphertext under an open still reading it")
 	}
 
-	close(p.release)
+	release()
 	e := <-opened
 	if err := <-openErr; err != nil {
 		t.Fatalf("the open in flight across Destroy: %v", err)

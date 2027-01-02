@@ -11,8 +11,9 @@
 #   snp    an SEV-SNP guest: the sev-snp-guest object with policy 0x30000
 #          (debug off, migration agent off, SMT allowed) and kernel-hashes=on,
 #          so the launch measurement covers the kernel, initrd and command line
-#   plain  the same image as a plain KVM guest, no SEV object: the refusal
-#          case, and the control in which the host scan must find the needle
+#   plain  the same image as a plain KVM guest, no SEV object: the backend
+#          refuses, as in sev and sev-es, and the host scan must find the
+#          needle (the control)
 #
 # Flags (or the environment variable after each):
 #   --kit DIR        AMDSEV_KIT      the kit guest-image.sh built (default
@@ -39,12 +40,15 @@
 # and exits with <status>; without that line, or on its own errors, it exits 2.
 # A real run refuses unless /dev/kvm exists, and for sev, sev-es and snp also
 # /dev/sev.
+#
+# For tests, AMDSEV_ROOT prefixes the two device paths in that check.
 set -eu
 # shellcheck source=../lib.sh
 . "${0%/*}/../lib.sh"
 
 fail() { echo "$prog: $*" >&2; exit 2; }
 
+root=${AMDSEV_ROOT:-}
 kit=${AMDSEV_KIT:-${HOME:-/nonexistent}/.cache/go-enclave/amd-sev-snp/kit}
 ovmf=${AMDSEV_OVMF:-}
 kernel=${AMDSEV_KERNEL:-}
@@ -158,9 +162,9 @@ if [ -n "$dry" ]; then
   exit 0
 fi
 
-[ -e /dev/kvm ] || fail "/dev/kvm is missing: the guest needs KVM on the host CPU"
+[ -e "$root/dev/kvm" ] || fail "/dev/kvm is missing: the guest needs KVM on the host CPU"
 if [ "$mode" != plain ]; then
-  [ -e /dev/sev ] || fail "/dev/sev is missing: an $mode guest needs the host's SEV firmware (the BIOS SEV setting on, and kvm_amd loaded with $mode enabled)"
+  [ -e "$root/dev/sev" ] || fail "/dev/sev is missing: an $mode guest needs the host's SEV firmware (the BIOS SEV setting on, and kvm_amd loaded with $mode enabled)"
 fi
 [ -x "$qemu" ] || fail "$qemu: not an executable; build the kit with scripts/amd-sev-snp/guest-image.sh"
 

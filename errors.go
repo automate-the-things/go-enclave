@@ -30,7 +30,9 @@ var (
 
 	// ErrInvalidSize is returned by [NewMemorySized] and
 	// [Allocator.NewSized], before anything is mapped, for a size that is
-	// non-positive or too large to map (the sizes [LockedSize] reports as 0).
+	// non-positive or too large to map (the sizes [LockedSize] reports as
+	// 0). [RootUnsealer.UnsealRoot] of a [SoftwareProvider] returns it for
+	// a destination that is not [RootKeyBytes] long.
 	ErrInvalidSize = errors.New("enclave: enclave size must be positive and small enough to map")
 
 	// ErrLockedMemoryUnavailable reports that the kernel refused to map, lock,
@@ -49,9 +51,8 @@ var (
 	// overwritten, detected at release. See Destroy in [NewMemory].
 	ErrEnclaveCorrupted = errors.New("enclave: canary verification failed; memory ahead of the enclave was overwritten")
 
-	// ErrNilFunc is returned by a memory enclave's [ByteAccess.WithBytes] for
-	// a nil function, which
-	// it never calls; the enclave is unchanged.
+	// ErrNilFunc is returned by a memory enclave's [ByteAccess.WithBytes]
+	// for a nil function, which it never calls; the enclave is unchanged.
 	ErrNilFunc = errors.New("enclave: WithBytes was given a nil function")
 
 	// ErrCoreDumpLimitUnsupported is what [CoreDumpsDisabled] reports on
@@ -102,8 +103,10 @@ func (e *UnwipedReleaseError) Is(target error) bool { return target == ErrReleas
 func (e *UnwipedReleaseError) Unwrap() error { return e.Cause }
 
 // pagesHeldError marks, transparently, a failure that left the pages mapped.
-// locked says they are still locked, by mlock or, for secretmem, by the
-// kernel, so a failed constructor keeps its Allocator charge; orphan is the mapping a failed construction gives up.
+// locked says they still count against the Allocator, so a failed constructor
+// keeps its charge: they are still mlock'd, or are held for the secretmem
+// backend, whose charge lasts until the unmap. orphan is the mapping a failed
+// construction gives up.
 type pagesHeldError struct {
 	err    error
 	locked bool
@@ -125,8 +128,9 @@ var (
 	// requested.
 	ErrBudgetExhausted = errors.New("enclave: locked-memory budget exhausted")
 
-	// ErrInvalidBudget is returned by [NewAllocator] for a non-positive budget,
-	// by [Allocator.SetLimit] and [Allocator.ForceLimit] for a negative one
+	// ErrInvalidBudget is returned by [NewAllocator] and
+	// [NewAllocatorWithinRLimit] for a non-positive budget, by
+	// [Allocator.SetLimit] and [Allocator.ForceLimit] for a negative one
 	// (zero is legal there), and by [Allocator.TransferTo] when the
 	// destination's budget would overflow int64.
 	ErrInvalidBudget = errors.New("enclave: allocator budget must be positive")
@@ -356,17 +360,27 @@ var (
 
 	// ErrOpenFailed reports that sealed material could not be recovered for a
 	// reason that says nothing about the material: the caller's context ended
-	// before or during the open, or a [ModePerOperation] provider failed with
-	// its own infrastructure error. Every [OpenError] matches it, and its
-	// cause is reachable with errors.Is and errors.As, so a canceled open
+	// before or during the open, a [ModePerOperation] provider or the
+	// [WithBackend] device holding a [ModeRootKey] sealer's keys failed with
+	// its own infrastructure error, or the backend [Sealed.OpenIn] opens into
+	// refused the destination or the import. Every [OpenError] matches it, and
+	// its cause is reachable with errors.Is and errors.As, so a canceled open
 	// also matches context.Canceled or context.DeadlineExceeded. The value is
 	// intact.
 	//
-	// [ErrSealedAuthentication], [ErrSealerWiped], [ErrLockedMemoryUnavailable]
-	// and the budget refusals are not wrapped in an OpenError, except that
-	// when a provider returns one of the first three after the caller's
-	// context has ended, the OpenError carries ctx.Err() and the provider's
-	// error, and matches all of them.
+	// While the context is live, [ErrSealedAuthentication], [ErrSealerWiped],
+	// [ErrSealerDestroyed], [ErrEnclaveDestroyed] and
+	// [ErrLockedMemoryUnavailable] from a provider or the target backend, the
+	// target's [ErrInvalidImport] and [CapabilityError], and an [Allocator]'s
+	// budget refusals are not wrapped in an OpenError; any other target
+	// backend's budget refusal is. An error from a provider or the target
+	// backend that already matches ErrOpenFailed is not wrapped again, so it
+	// need not be an OpenError. When a provider or an import returns an error
+	// after the caller's context has ended, the OpenError carries ctx.Err()
+	// and that error, and matches both. When the caller gave the context a
+	// cause of its own, as with context.WithCancelCause, the OpenError carries
+	// and matches context.Cause(ctx) too; a cause that itself matches
+	// ctx.Err() is not added.
 	ErrOpenFailed = errors.New("enclave: could not open sealed material")
 
 	// ErrSealedAuthentication reports that sealed material did not
@@ -378,21 +392,22 @@ var (
 	ErrSealedAuthentication = errors.New("enclave: sealed material failed authentication")
 
 	// ErrUnknownSealedVersion reports a [Sealed] envelope whose version this
-	// package does not read: neither contract v1 (version 0) nor version 2.
-	// It is refused before any key is touched or anything is decrypted.
+	// package does not read: not 0 (contract v1), 2 or 3. It is refused before
+	// any key is touched or anything is decrypted.
 	ErrUnknownSealedVersion = errors.New("enclave: sealed envelope version is unknown")
 
 	// ErrUnsupportedAlgorithm reports a sealing AEAD or KEK derivation
 	// identifier outside the allowed set, given to [WithAEAD] or
 	// [WithKEKDerivation] or named by an envelope's header. An envelope is
 	// refused before any key is touched. Errors carrying it are an
-	// [*AlgorithmError].
+	// [*AlgorithmError]. The reserved [AEADChaCha20Poly1305] is
+	// [ErrAlgorithmUnavailable] instead.
 	ErrUnsupportedAlgorithm = errors.New("enclave: sealing algorithm is not in the allowed set")
 
-	// ErrAlgorithmUnavailable reports an allowed sealing AEAD this build does
-	// not provide (ChaCha20-Poly1305 today). Sealing and opening both refuse
-	// it before any key is touched.
-	// Errors carrying it are an [*AlgorithmError].
+	// ErrAlgorithmUnavailable reports the reserved sealing AEAD identifier
+	// this package does not provide, [AEADChaCha20Poly1305]. Sealing and
+	// opening both refuse it before any key is touched. Errors carrying it are
+	// an [*AlgorithmError].
 	ErrAlgorithmUnavailable = errors.New("enclave: sealing algorithm is not available in this build")
 
 	// ErrPlaintextEscaped reports that the AEAD wrote recovered plaintext
@@ -474,8 +489,9 @@ var (
 	ErrSealerNotConstructed = errors.New("enclave: sealer was not constructed with NewSealer")
 
 	// ErrInvalidSealerOption is returned by [NewSealer] for a nil
-	// [SealerOption].
-	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil")
+	// [SealerOption], and for [WithKEKDerivation] in [ModePerOperation],
+	// which derives no KEK.
+	ErrInvalidSealerOption = errors.New("enclave: a sealer option is nil or does not apply to the sealer's mode")
 
 	// ErrSealSourceReadOnly is returned by [Sealer.Seal] and [NewSealed] for
 	// data this process cannot write, such as a view into a frozen memory enclave
@@ -488,9 +504,10 @@ var (
 	// ErrSourceReadOnly is returned by [NewMemory], [Allocator.New],
 	// [Allocator.Import] and the Import of [NewSecretMemory]'s backend for
 	// data this process cannot write, such as a view into a frozen memory
-	// enclave passed from inside its WithBytes. Each of them wipes its input,
-	// and a write to a read-only page kills the process, so the input is
-	// refused before anything is mapped and is left as it was. [NewMemoryCopy] copies its input and never wipes it.
+	// enclave passed from inside its WithBytes. Each of them wipes its
+	// input, and a write to a read-only page kills the process, so the
+	// input is refused before anything is mapped and is left as it was.
+	// [NewMemoryCopy] copies its input and never wipes it.
 	ErrSourceReadOnly = errors.New("enclave: source is read-only and cannot be wiped; copy it with NewMemoryCopy")
 
 	// ErrKeyScheduleExposed is returned by [NewSealer] with
@@ -541,8 +558,12 @@ func (e *SealError) Is(target error) bool { return target == ErrSealFailed }
 func (e *SealError) Unwrap() error { return e.Cause }
 
 // OpenError is the error behind [ErrOpenFailed], which errors.Is reports for
-// every OpenError. Its Cause is the caller's ended context or the provider's
-// infrastructure failure; Unwrap returns it.
+// every OpenError. Its Cause is the caller's ended context, with the cause the
+// caller gave it, unless that matches ctx.Err() itself, and any error the
+// provider or the import returned after it ended; the infrastructure failure
+// of a [ModePerOperation] provider or of the [WithBackend] device holding a
+// [ModeRootKey] sealer's keys; or the refusal of the destination or the import
+// by the backend [Sealed.OpenIn] opens into. Unwrap returns it.
 type OpenError struct {
 	// Cause is what failed, or nil.
 	Cause error
@@ -695,9 +716,9 @@ func (e *BackendExistsError) Is(target error) bool { return target == ErrBackend
 type AlgorithmError struct {
 	// Name is the algorithm's name, or its identifier when it has none.
 	Name string
-	// Unavailable is true for an allowed algorithm this build does not
-	// provide ([ErrAlgorithmUnavailable]), false for one outside the
-	// allowed set ([ErrUnsupportedAlgorithm]).
+	// Unavailable is true for a reserved identifier this package does not
+	// provide ([ErrAlgorithmUnavailable]), false for any other identifier
+	// outside the allowed set ([ErrUnsupportedAlgorithm]).
 	Unavailable bool
 }
 
@@ -1005,7 +1026,8 @@ func withCause[E causeShape, P causeError[E]](cause error) error {
 	return newCause[E, P](cause)
 }
 
-// withCleanupFailure joins failure and the cleanup failures after it into one flat [CleanupError].
+// withCleanupFailure joins failure and the cleanup failures after it into one
+// flat [CleanupError].
 func withCleanupFailure(failure error, cleanups ...error) error {
 	var causes []error
 	var last error
@@ -1053,7 +1075,8 @@ func destroyOnFailure(failure error, e *lockedRegion) error {
 	return withCleanupFailure(failure, e.Destroy())
 }
 
-// contextFailure returns nil while ctx is live, else the operation's error carrying a contextError.
+// contextFailure returns nil while ctx is live, else the operation's error
+// carrying a contextError.
 func contextFailure[E causeShape, P causeError[E]](ctx context.Context, cause error) error {
 	ended := ctx.Err()
 	if ended == nil {
@@ -1086,7 +1109,8 @@ var providerVerdicts = map[error][]error{
 	},
 }
 
-// providerFailure passes a provider verdict through and wraps anything else in a [SealError] or [OpenError].
+// providerFailure passes a provider verdict through and wraps anything else in
+// a [SealError] or [OpenError].
 func providerFailure[E causeShape, P causeError[E]](err error) error {
 	if err == nil {
 		return nil
