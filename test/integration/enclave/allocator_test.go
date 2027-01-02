@@ -338,8 +338,16 @@ func TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention(t *tes
 				}
 			}()
 		}
-		wg.Wait()
+		returned := workersReturned(&wg)
 		close(stop)
+		if !returned {
+			// A worker may still be running, so read its results under mu.
+			mu.Lock()
+			recorded, gotIn, turnedAway := append([]string(nil), failures...), admitted, refused
+			mu.Unlock()
+			t.Fatalf("did not happen within %v: all %d allocating workers return; so far %d admitted, %d refused, failures %q",
+				workLimit, workers, gotIn, turnedAway, recorded)
+		}
 		retunes := receive(t, retuned, "the retuning goroutine stops")
 
 		for _, f := range failures {
