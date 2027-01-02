@@ -47,8 +47,10 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
   difference fails the build; then it stays in the released part of the list as
   the record, for the guards that compare with older releases. The project
   owner approves each entry, and replacing a
-  golden sealed blob accepts no break. The list is planned
-  ([#912](../../../../issues/912));
+  golden sealed blob accepts no break. The list is
+  [approved-breaks.json](approved-breaks.json), and the exported-API diff reads
+  it; an entry for the sealing envelope, and release notes written from the
+  entries, are planned ([#912](../../../../issues/912));
 - when a draft standard a surface follows changes, the new form is added beside
   the old one, and both are written and tested until the old one may go.
 
