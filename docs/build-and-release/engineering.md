@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -918,6 +918,7 @@ pull request, and a run the schedule guard refused.
 | `scans.yml` | called by `nightly.yml` on its schedule, dispatch; `main` only | `make deps-check`, `make security` and `trivy image` on the integration image, in the toolchain image; a finding opens or updates one issue by a fixed title and fails the run, and the first clean run closes it |
 | `nightly.yml` | daily schedule (05:25 UTC), dispatch | Lint sweeps: `make -k lint-sweeps` in the toolchain image when the Makefile defines the target; this repository defines none, so the job prints `OK` and passes. Scans: calls `scans.yml` on `main`. Trivy: `trivy-misconfig`, `trivy-sarif` |
 | `amd-sev.yml` | dispatch; push to `main` and pull request, when `backends/amdsev/`, `scripts/amd-sev-snp/` or the workflow changed | `make integration-test-amd-sev` on self-hosted AMD EPYC runners: SEV and SEV-ES guests when the repository variable `AMD_SEV_RUNNER` is `online`, SEV-SNP guests when `AMD_SEV_SNP_RUNNER` is `online`. On hosted runners, `amd-sev-snp-cloud-config` decides whether `amd-sev-snp-cloud` (`make integration-test-amd-sev-cloud`) runs: with neither `AMD_SEV_CLOUD_ACCOUNT` nor `AMD_SEV_CLOUD_COST_CEILING` set it is skipped with a notice, with one set the configuration job fails, and with both set it runs and fails until a provider is supported. A fork's pull request never runs it |
+| `intel-tdx-cloud.yml` | dispatch only | The job `intel-tdx-cloud`: skipped unless the repository variables `INTEL_TDX_CLOUD_ACCOUNT` and `INTEL_TDX_CLOUD_COST_CEILING` are both set. The run inside a provider's TDX guest is not written yet, so a configured job fails and says so. Not a required check |
 | `ghcr-optee-fixture.yml` | dispatch only | Publishes the OP-TEE fixture image from a `docker save` archive (modes `placeholder` and `fixture`), checking its config digest before and after the push |
 | `failure-issue.yml` | called by the last job of `ci.yml` (its schedule runs), `nightly.yml`, `toolchain-image.yml` (its publish runs on `main`), `codeql.yml` (its schedule runs) and `ci-budget.yml` (merge queue and `main` runs, under `enforce` only); github.com only | Opens or updates one issue per failed workflow, by a fixed title, and closes it on the workflow's next green run; the handbook's failure-issue template |
 | `pr-closed.yml` | a pull request into `main` closed or merged (`pull_request_target`); github.com only | Cancels the closed pull request's own queued and running `ci.yml` and `code-review.yml` runs on its head commit, matched by run name; it checks out nothing. The handbook's pr-closed template |
