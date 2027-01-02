@@ -71,7 +71,15 @@ case $rc in
   2) echo "$prog: $previous was never tagged on dev; it has no golden blobs to record" ;;
   *) die "could not query dev for tag $previous (git ls-remote exit $rc) — refusing to release on an unanswered check" ;;
 esac
-sh "$here/changelog-assemble.sh" "$version" "$(date -u +%Y-%m-%d)"
+# The approved breaks of this release move to the released part of their list,
+# and each becomes a changelog entry that the assembly folds. An assembly that
+# refuses leaves the tree as it was: clean, as checked above.
+breaks=docs/public-surface-stability/approved-breaks.json
+sh "$here/approved-breaks.sh" "$version"
+sh "$here/changelog-assemble.sh" "$version" "$(date -u +%Y-%m-%d)" || {
+  git checkout -q -- CHANGELOG.md "$breaks"
+  exit 1
+}
 printf '%s\n' "${version#v}" > VERSION
 # The upgrade steps written since the last release sit under
 # `### Unreleased (from …)` in docs/README.md's Upgrading section; the release
@@ -89,11 +97,11 @@ if [ -f docs/README.md ]; then
     stamped=docs/README.md
   fi
 fi
-sh "$here/release-check-tag.sh" "$version" || die "the assembled tree would be refused by release.yml; nothing was committed (git checkout -- VERSION CHANGELOG.md changelog.d docs/README.md to start over)"
+sh "$here/release-check-tag.sh" "$version" || die "the assembled tree would be refused by release.yml; nothing was committed (git checkout -- VERSION CHANGELOG.md changelog.d docs/README.md $breaks to start over)"
 # The assembled tree carries over onto the new branch; main stays as fetched.
 git checkout -q -b "$release_branch"
 
-"$agent_git" "$repo_name" add -A -- VERSION CHANGELOG.md changelog.d ${stamped:+"$stamped"}
+"$agent_git" "$repo_name" add -A -- VERSION CHANGELOG.md changelog.d "$breaks" ${stamped:+"$stamped"}
 "$agent_git" "$repo_name" commit -m "chore(release): $version"
 "$agent_git" "$repo_name" push dev "refs/heads/$release_branch:refs/heads/$release_branch"
 git checkout -q main

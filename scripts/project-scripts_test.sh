@@ -401,7 +401,9 @@ git -C "$R" commit -q -m first
 git -C "$R" branch old
 echo 1.2.3 > "$R/VERSION"
 printf '# Changelog\n\n## [Unreleased]\n\n## [v1.2.3] - 2026-01-01\n\n### Added\n\n- A thing.\n' > "$R/CHANGELOG.md"
-git -C "$R" add VERSION CHANGELOG.md
+mkdir -p "$R/docs/public-surface-stability"
+printf '{\n  "breaks": [],\n  "released": []\n}\n' > "${R:?}/docs/public-surface-stability/approved-breaks.json"
+git -C "$R" add VERSION CHANGELOG.md docs
 git -C "$R" commit -q -m release
 
 run "$R" "$SH" "$rv"
