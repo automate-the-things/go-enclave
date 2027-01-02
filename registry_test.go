@@ -31,6 +31,25 @@ const sweepHangBound = 60 * time.Second
 // stretches the run, but it does not stop every worker for this long.
 const progressStallBound = 60 * time.Second
 
+// awaitLimit bounds awaitBounded. It is shorter than the limits of the waits
+// for a whole sweep, so a wait inside a sweep reports while its test still runs.
+const awaitLimit = 15 * time.Second
+
+// awaitBounded waits for ch to close and reports whether it did within
+// awaitLimit. Otherwise it marks the test failed and returns; what names the
+// event awaited. It does not end the test, so a cleanup, a seam or another
+// goroutine may call it where [receiveBounded] is not allowed.
+func awaitBounded(t *testing.T, ch <-chan struct{}, what string) bool {
+	t.Helper()
+	select {
+	case <-ch:
+		return true
+	case <-time.After(awaitLimit):
+		t.Errorf("waited %s for %s, which did not happen", awaitLimit, what)
+		return false
+	}
+}
+
 // sweep runs WipeAll and fails the test on any error, so an unexpected canary
 // failure is named rather than ignored.
 func sweep(t *testing.T) int {
@@ -448,6 +467,8 @@ func TestWipeAll_RetriesAReaderRatherThanAbandoningIt(t *testing.T) {
 		inBorrow := make(chan struct{})
 		release := make(chan struct{})
 		readerDone := make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(letGo) // a failed trial must not leave the reader parked
 		go func() {
 			defer close(readerDone)
 			// A read lock, exactly as IsAlive or Size would take. Held only
@@ -458,14 +479,14 @@ func TestWipeAll_RetriesAReaderRatherThanAbandoningIt(t *testing.T) {
 				return nil
 			})
 		}()
-		<-inBorrow
+		receiveBounded(t, inBorrow, "the reader's borrow to begin")
 
 		refund := gate.release
 		gate.release = func() {
 			refund()
 			// Let the reader go, then wait for the read lock to drop.
-			close(release)
-			<-readerDone
+			letGo()
+			awaitBounded(t, readerDone, "the reader's borrow to return after its release")
 		}
 
 		// Bounded: a tryRelease that blocked on the lock would deadlock here,
@@ -480,6 +501,9 @@ func TestWipeAll_RetriesAReaderRatherThanAbandoningIt(t *testing.T) {
 			t.Fatalf("trial %d: WipeAll did not return within 30s while an enclave was being read. "+
 				"It is WAITING for the read lock rather than trying for it, which deadlocks against a "+
 				"reader that this sweep is itself responsible for releasing", trial)
+		}
+		if t.Failed() {
+			t.FailNow() // the release reported its wait; the next trial would wait as long
 		}
 
 		if remaining != 0 {
@@ -734,6 +758,8 @@ func TestWipeAll_ABorrowEndingWakesTheSweep(t *testing.T) {
 	inBorrow := make(chan struct{})
 	release := make(chan struct{})
 	borrowDone := make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo) // a failed test must not leave the borrow parked
 	go func() {
 		defer close(borrowDone)
 		_ = e.WithBytes(func([]byte) error {
@@ -742,15 +768,15 @@ func TestWipeAll_ABorrowEndingWakesTheSweep(t *testing.T) {
 			return nil
 		})
 	}()
-	<-inBorrow
+	receiveBounded(t, inBorrow, "the borrow to begin")
 
 	var waits atomic.Int32
 	swapSeam(t, &sweepWaitingForTest, func() {
 		if waits.Add(1) == 1 {
 			// End the borrow inside the wait window: its wake-up is the only
 			// thing that can end a Background wait.
-			close(release)
-			<-borrowDone
+			letGo()
+			awaitBounded(t, borrowDone, "the borrow to return after its release")
 		}
 	})
 
@@ -792,11 +818,20 @@ func TestWipeAll_ABorrowEndingWakesTheSweep(t *testing.T) {
 // against endless construction, SweepError, and the holder handshake. None
 // sleeps; every ordering is made by a channel or a seam inside the sweep.
 
-// holdBorrow starts a WithBytes borrow on e in its own goroutine and returns
+// holdBorrow is startBorrow for the test's own goroutine: it returns once the
+// borrow has begun, and ends the test when it does not begin.
+func holdBorrow(t *testing.T, e *lockedRegion) (end func()) {
+	t.Helper()
+	inBorrow, end := startBorrow(t, e)
+	receiveBounded(t, inBorrow, "the borrow to begin")
+	return end
+}
+
+// startBorrow starts a WithBytes borrow on e in its own goroutine. began closes
 // once it is inside the borrow. end finishes the borrow and waits for it to
 // return; it is idempotent and also registered as cleanup, so a failing test
 // never leaves the borrow parked.
-func holdBorrow(t *testing.T, e *lockedRegion) (end func()) {
+func startBorrow(t *testing.T, e *lockedRegion) (began <-chan struct{}, end func()) {
 	t.Helper()
 	inBorrow := make(chan struct{})
 	release := make(chan struct{})
@@ -809,16 +844,12 @@ func holdBorrow(t *testing.T, e *lockedRegion) (end func()) {
 			return nil
 		})
 	}()
-	<-inBorrow
-	var once sync.Once
-	end = func() {
-		once.Do(func() {
-			close(release)
-			<-done
-		})
-	}
+	end = sync.OnceFunc(func() {
+		close(release)
+		awaitBounded(t, done, "the borrow to return after its release")
+	})
 	t.Cleanup(end)
-	return end
+	return inBorrow, end
 }
 
 // sweepResult is one WipeAll's return, carried over a channel.
@@ -1044,7 +1075,7 @@ func TestWipeAll_TerminatesAgainstALiveConstructorUnderBackground(t *testing.T) 
 		if !stopped {
 			stopped = true
 			close(stop)
-			<-done
+			awaitBounded(t, done, "the constructing goroutine to return after its stop")
 		}
 	}
 	t.Cleanup(stopConstructor)
@@ -1120,15 +1151,27 @@ func TestWipeAll_ALateBorrowIsNeverWaitedFor(t *testing.T) {
 		endMu  sync.Mutex
 		endFn  func()
 		lateOK = make(chan error, 1)
+		over   atomic.Bool
 	)
+	// If this test's sweep misses the trigger, a later test's sweep releases it,
+	// and must not start a borrow that nothing ends.
+	t.Cleanup(func() { over.Store(true) })
 	trigger.release = func() {
+		if over.Load() {
+			return
+		}
 		e, cerr := newMemorySized(32)
 		if cerr != nil {
 			lateOK <- cerr
 			return
 		}
 		late = e
-		end := holdBorrow(t, e)
+		// On the sweep's goroutine, so holdBorrow is not allowed here.
+		began, end := startBorrow(t, e)
+		if !awaitBounded(t, began, "the late enclave's borrow to begin") {
+			lateOK <- errors.New("its borrow did not begin")
+			return
+		}
 		endMu.Lock()
 		endFn = end
 		endMu.Unlock()
@@ -1140,7 +1183,7 @@ func TestWipeAll_ALateBorrowIsNeverWaitedFor(t *testing.T) {
 
 	r := sweepAsync(t, context.Background(),
 		"the sweep waited for a borrow on an enclave registered after it began; only owed entries are waited for")
-	if err := <-lateOK; err != nil {
+	if err := receiveBounded(t, lateOK, "the sweep to release the trigger enclave"); err != nil {
 		t.Fatalf("constructing the late enclave: %v", err)
 	}
 	if r.n != 1 || r.err != nil {
@@ -1494,9 +1537,9 @@ func parkSweepOnABorrow(t *testing.T, e *lockedRegion) (end func(), result <-cha
 	// Waits for the sweep to return.
 	t.Cleanup(func() {
 		end()
-		<-finished
+		awaitBounded(t, finished, "the parked sweep to return after the borrow ended")
 	})
-	<-parked
+	receiveBounded(t, parked, "the sweep to wait for the borrow")
 	return end, out
 }
 
@@ -1903,7 +1946,12 @@ func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAllocator: %v", err)
 	}
-	t.Cleanup(func() { _, _ = WipeAll(context.Background()) })
+	t.Cleanup(func() {
+		// Bounded: a sweeper that hangs below still holds the sweep slot.
+		ctx, cancel := context.WithTimeout(context.Background(), sweepHangBound)
+		defer cancel()
+		_, _ = WipeAll(ctx)
+	})
 
 	// reclaimed counts orphan releases the sweeps reached.
 	var reclaimed atomic.Int64
@@ -1953,6 +2001,8 @@ func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	sweeperDone := make(chan struct{})
+	workersDone := make(chan struct{})
+	stopSweeper := sync.OnceFunc(func() { close(done) })
 	swept := make(chan struct{}) // unbuffered: a tick reaches only a waiter
 	go func() {
 		defer close(sweeperDone)
@@ -1988,8 +2038,8 @@ func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 				adopted.Add(1)
 				// One worker, once, holds still until the concurrent sweeper has
 				// reclaimed an orphan, or three sweeps have finished without one.
-				// The sweeper loops until every worker is done, so this cannot
-				// wait on anything that is not running.
+				// The sweeper loops until every worker is done, or until the test
+				// has given up on one and closes done.
 				if waitedOnce.CompareAndSwap(false, true) {
 					for ticks := 0; ticks < 3; {
 						select {
@@ -1997,15 +2047,27 @@ func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 							ticks = 3
 						case <-swept:
 							ticks++
+						case <-done:
+							return
 						}
 					}
 				}
 			}
 		}()
 	}
-	wg.Wait()
-	close(done)
-	<-sweeperDone
+	go func() {
+		wg.Wait()
+		close(workersDone)
+	}()
+	// Before the seams are restored, after a failed wait too.
+	t.Cleanup(func() {
+		stopSweeper()
+		awaitBounded(t, sweeperDone, "the concurrent sweeper to return after its stop")
+		awaitBounded(t, workersDone, "the constructing workers to return after the sweeper's stop")
+	})
+	receiveBounded(t, workersDone, "the constructing workers to finish")
+	stopSweeper()
+	receiveBounded(t, sweeperDone, "the concurrent sweeper to return after its stop")
 	concurrent := reclaimed.Load()
 
 	if got := adopted.Load(); got != workers*perWorker {

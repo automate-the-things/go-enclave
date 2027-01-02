@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -266,6 +267,8 @@ func foreignFailureChild(t *testing.T) {
 	borrowed := make(chan struct{})
 	release := make(chan struct{})
 	borrowErr := make(chan error, 1)
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo) // a failed test must not leave the borrow parked
 	go func() {
 		borrowErr <- a.WithBytes(func(b []byte) error {
 			close(borrowed)
@@ -277,7 +280,7 @@ func foreignFailureChild(t *testing.T) {
 			return nil
 		})
 	}()
-	<-borrowed
+	receiveBounded(t, borrowed, "the borrow to begin")
 
 	// The borrow is parked; the failing allocation must complete on its own.
 	var lastErr error
@@ -303,7 +306,7 @@ func foreignFailureChild(t *testing.T) {
 	// parked on a channel this goroutine has not closed.
 	t.Log(allocationRanDuringBorrow)
 
-	close(release)
+	letGo()
 	if err := <-borrowErr; err != nil {
 		t.Fatalf("borrow: %v", err)
 	}

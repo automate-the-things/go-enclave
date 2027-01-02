@@ -440,6 +440,8 @@ func TestMemory_DestroyWaitsForInFlightReader(t *testing.T) {
 	borrowed := make(chan struct{})
 	release := make(chan struct{})
 	destroyed := make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo) // a failed test must not leave the borrow parked
 
 	go func() {
 		_ = e.WithBytes(func(b []byte) error {
@@ -453,7 +455,7 @@ func TestMemory_DestroyWaitsForInFlightReader(t *testing.T) {
 		})
 	}()
 
-	<-borrowed
+	receiveBounded(t, borrowed, "the borrow to begin")
 
 	go func() {
 		e.Destroy()
@@ -468,7 +470,7 @@ func TestMemory_DestroyWaitsForInFlightReader(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 	}
 
-	close(release)
+	letGo()
 
 	select {
 	case <-destroyed:
@@ -1697,6 +1699,8 @@ func TestMemory_FreezeWaitsForBorrows(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	borrowReturned := make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	defer letGo() // before the deferred Destroy, which waits for the borrow
 	var borrowDone atomic.Bool
 
 	go func() {
@@ -1722,14 +1726,13 @@ func TestMemory_FreezeWaitsForBorrows(t *testing.T) {
 
 	select {
 	case err := <-frozen:
-		close(release)
 		t.Fatalf("Freeze returned (%v) while a borrow was still in flight; it is not taking the write lock, "+
 			"so the mprotect can land mid-fill", err)
 	case <-time.After(100 * time.Millisecond):
 		// Still waiting, as required.
 	}
 
-	close(release)
+	letGo()
 	select {
 	case err := <-frozen:
 		if err != nil {
@@ -1742,7 +1745,7 @@ func TestMemory_FreezeWaitsForBorrows(t *testing.T) {
 		t.Fatal("Freeze never returned after the borrow released the lock")
 	}
 
-	<-borrowReturned
+	receiveBounded(t, borrowReturned, "the borrow to return after its release")
 	if e.m.mutable {
 		t.Error("the enclave is still writable after Freeze")
 	}
