@@ -9,6 +9,7 @@
 package buildgates
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,13 +51,16 @@ type approvedBreaks struct {
 }
 
 // parseApprovedBreaks reads the list and refuses a part or a field that is
-// missing, empty or unknown, a release that is not a full version, and a
+// missing, empty, repeated or unknown, a release that is not a full version, and a
 // surface that is not in surfaces. It decodes into maps, because encoding/json
 // matches the fields of a struct without regard to case.
 func parseApprovedBreaks(src []byte, surfaces []string) (approvedBreaks, error) {
 	var list approvedBreaks
 	var parts map[string][]map[string]string
 	if err := json.Unmarshal(src, &parts); err != nil {
+		return list, err
+	}
+	if err := refuseRepeatedKeys(json.NewDecoder(bytes.NewReader(src)), ""); err != nil {
 		return list, err
 	}
 	var errs []error
@@ -85,6 +89,47 @@ func parseApprovedBreaks(src []byte, surfaces []string) (approvedBreaks, error) 
 		return approvedBreaks{}, errors.Join(errs...)
 	}
 	return list, nil
+}
+
+// refuseRepeatedKeys reads one value from dec and refuses an object in it that
+// names a key twice, of which json.Unmarshal keeps the last value only. It
+// compares decoded keys, so an escaped spelling is the same key. path is where
+// the value is, as in breaks[1], and empty for the whole input.
+func refuseRepeatedKeys(dec *json.Decoder, path string) error {
+	start, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch start {
+	case json.Delim('{'):
+		seen := map[json.Token]bool{}
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if seen[key] {
+				if path == "" {
+					return fmt.Errorf("repeated key %q", key)
+				}
+				return fmt.Errorf("%s: repeated key %q", path, key)
+			}
+			seen[key] = true
+			if err := refuseRepeatedKeys(dec, fmt.Sprintf("%s%s", path, key)); err != nil {
+				return err
+			}
+		}
+	case json.Delim('['):
+		for i := 0; dec.More(); i++ {
+			if err := refuseRepeatedKeys(dec, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	default:
+		return nil
+	}
+	_, err = dec.Token() // the closing delimiter
+	return err
 }
 
 func parseApprovedBreak(fields map[string]string, surfaces []string) (approvedBreak, error) {
@@ -217,6 +262,38 @@ func TestApprovedBreaks_AcceptsNoOtherChange(t *testing.T) {
 			}
 		})
 	}
+
+	// The same change in each of three packages of one module.
+	write := func(src string) string {
+		dir := writeSurfaceModule(t, src)
+		for _, pkg := range []string{"one", "two"} {
+			if err := os.Mkdir(filepath.Join(dir, pkg), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, pkg, pkg+".go"), []byte("package "+pkg+"\n\n"+src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	oldPackages := fixedRelease(write("func A() {}\n\nfunc B() {}\n"))
+	newPackages := write("func B() {}\n")
+	changes := []string{"A: removed", "./one.A: removed", "./two.A: removed"}
+	for _, approved := range changes {
+		t.Run("another package/"+approved, func(t *testing.T) {
+			list := approvedBreaks{breaks: []approvedBreak{approve(testSurface, approved)}}
+			logs := wantSurfaceErrors(t, len(changes)-1, true, oldPackages, newPackages, list)
+			for _, change := range changes {
+				want := "incompatible: " + change
+				if change == approved {
+					want = "approved break: " + change
+				}
+				if !containsLog(logs, want) {
+					t.Errorf("no report says %q: %q", want, logs)
+				}
+			}
+		})
+	}
 }
 
 func TestApprovedBreaks_EntryWithoutADifferenceFails(t *testing.T) {
@@ -330,6 +407,11 @@ func TestApprovedBreaks_MissingFieldFails(t *testing.T) {
 		}
 	}
 
+	// repeated returns a list whose second entry is complete and then has field.
+	repeated := func(field string) string {
+		e := `{"surface": "` + testSurface + `", "change": "A: removed", "release": "v1.0.1", "reason": "r", "replacement": "p", "approval": "a"`
+		return `{"breaks": [` + e + `}, ` + e + `, ` + field + `}], "released": []}`
+	}
 	for name, tc := range map[string]struct{ src, want string }{
 		"no released":    {`{"breaks": []}`, `no part "released"`},
 		"no breaks":      {`{"released": []}`, `no part "breaks"`},
@@ -339,6 +421,12 @@ func TestApprovedBreaks_MissingFieldFails(t *testing.T) {
 		"not a string":   {`{"breaks": [{"surface": 1}], "released": []}`, "cannot unmarshal"},
 		"empty file":     {"", "unexpected end"},
 		"a second value": {`{"breaks": [], "released": []} {}`, "after top-level value"},
+
+		"repeated part":             {`{"breaks": [{"surface": "s"}], "released": [], "breaks": []}`, `repeated key "breaks"`},
+		"repeated part, escaped":    {`{"breaks": [], "released": [], "\u0072eleased": []}`, `repeated key "released"`},
+		"repeated field":            {repeated(`"change": "B: removed"`), `breaks[1]: repeated key "change"`},
+		"repeated field, escaped":   {repeated(`"\u0063hange": "B: removed"`), `breaks[1]: repeated key "change"`},
+		"repeated field, same text": {repeated(`"change": "A: removed"`), `breaks[1]: repeated key "change"`},
 	} {
 		if _, err := parseApprovedBreaks([]byte(tc.src), surfaces); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %v, want one that says %q", name, err, tc.want)
