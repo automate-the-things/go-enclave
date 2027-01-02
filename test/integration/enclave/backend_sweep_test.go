@@ -179,7 +179,7 @@ func TestShutdownSweep_ABackendSweepHoldsTheSweepSlot(t *testing.T) {
 			held, err := enclave.WipeAll(context.Background())
 			done <- result{held, err}
 		}()
-		<-entered
+		receive(t, entered, "the sweep reaches the slow backend")
 
 		// A sweep that finds the slot taken is turned away without waiting,
 		// whether its context is nil or already done.
@@ -194,7 +194,7 @@ func TestShutdownSweep_ABackendSweepHoldsTheSweepSlot(t *testing.T) {
 		}
 
 		free()
-		if r := <-done; r.err != nil || r.held != 1 {
+		if r := receive(t, done, "the sweep returns after the slow backend is released"); r.err != nil || r.held != 1 {
 			t.Errorf("the sweep that held the slot = %d, %v; want 1 and no error", r.held, r.err)
 		}
 		if got := slow.calls.Load(); got != 1 {

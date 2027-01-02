@@ -37,7 +37,7 @@ for f in $files; do
 	chmod 0644 "$out/$tag/$f"
 done
 
-if ! grep -qF "| \`$tag\` |" "$out/RECORD.md"; then
+if ! golden_blobs_recorded "$tag" "$out/RECORD.md"; then
 	printf "| \`%s\` | \`%s@%s\`, its testdata/contract-v1 vectors | \`make golden-blobs TAG=%s\` |\n" "$tag" "$mod" "$tag" "$tag" >>"$out/RECORD.md"
 fi
 echo "golden-blobs: testdata/golden-blobs/$tag from $mod@$tag"
