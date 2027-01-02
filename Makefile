@@ -24,11 +24,11 @@ REPO_NAME ?= go-enclave
 export GOWORK := off
 
 # SURFACE_FREEZE arms the exported-API diff in check-public-surface, the one
-# public-surface guard it controls (docs/public-surface-stability). Empty, as
-# on main until the release that cuts the version 1 release candidate sets it
-# to 1 here, the diff reports an incompatible change and passes; 1 fails the
-# build on one. Any other value fails. The golden sealed blobs in
-# test-enclave and the release consumer check fail whatever its value.
+# public-surface guard it controls (docs/public-surface-stability). Empty or 0
+# reports an incompatible change, 1 fails the build on one, any other value
+# fails. The release that the platform's production release of version 1 ships
+# sets it to 1 here; no release candidate does. The golden sealed blobs, the
+# deprecation check and the release consumer check fail whatever its value.
 SURFACE_FREEZE ?=
 export SURFACE_FREEZE
 

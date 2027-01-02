@@ -169,12 +169,12 @@ func TestSealing_SealerDestroyDuringABlockedUnseal(t *testing.T) {
 			_, err := s.Seal(ctx, heapBytes(needleLen))
 			result <- err
 		}()
-		<-g.entered
+		receive(t, g.entered, "the Seal's UnsealRoot starts")
 		if err := s.Destroy(); err != nil {
 			t.Fatalf("Destroy: %v", err)
 		}
 		close(g.release)
-		if err := <-result; !errors.Is(err, enclave.ErrSealerDestroyed) {
+		if err := receive(t, result, "the Seal that overlapped Destroy returns"); !errors.Is(err, enclave.ErrSealerDestroyed) {
 			t.Fatalf("Seal raced by Destroy = %v, want ErrSealerDestroyed", err)
 		}
 		if err := g.soft.Destroy(); err != nil {
