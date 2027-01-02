@@ -826,7 +826,7 @@ through the `guestOS` seam:
 | `TestDetectRefuses` | A device that does not open, or a report call that fails, is refused at its own step |
 | `TestNewRefusesOutsideTD` | Construction refuses with `ErrTDXGuestUnavailable` when the device does not open, the report call fails, or `DEBUG` is set |
 | `TestHostOSDeviceAbsent` | The real Linux calls refuse at the `open` step when the device is absent |
-| `TestNewOnThisHost` | `New` on the machine the tests run on refuses with `ErrTDXGuestUnavailable`, or confines when that machine is a TD |
+| `TestNewOnThisHost` | `New` on the machine the tests run on either refuses with `ErrTDXGuestUnavailable` or returns a backend that confines; the test does not check which of the two the machine calls for |
 
 The reports are built, not captured: no report recorded inside a trust domain
 is in the tree. The tests and the code share one reading of the layout, the
