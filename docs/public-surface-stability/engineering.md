@@ -117,10 +117,10 @@ Its tests are named `TestApprovedBreaks_*`, need no network and run in
 | Test | What it shows |
 |---|---|
 | `_AcceptsItsChange` | On two throwaway modules, frozen: a removal fails, and passes with the entry that names it. Unfrozen, it is reported as without the entry |
-| `_AcceptsNoOtherChange` | An entry for another change, another module or the sealing envelope does not accept the removal |
+| `_AcceptsNoOtherChange` | An entry for another change, another package of the module, another module or the sealing envelope does not accept the removal |
 | `_EntryWithoutADifferenceFails` | Frozen, an entry for the module that matches no incompatible change fails |
 | `_ReleasedEntryHoldsUntilItsReleaseIsCompared` | An entry of `released` is read until its release is the one compared with, and accepts nothing from then on |
-| `_MissingFieldFails` | A part or a field that is missing, empty or unknown, a release that is not a full version and an unknown surface are refused |
+| `_MissingFieldFails` | A part or a field that is missing, empty, repeated or unknown, a release that is not a full version and an unknown surface are refused |
 | `_ListOfTheTreeIsValid` | The list in the tree is valid, whatever `SURFACE_FREEZE` says |
 
 `release.sh` runs `scripts/approved-breaks.sh` in the commit that prepares a
