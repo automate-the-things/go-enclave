@@ -340,7 +340,7 @@ func TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention(t *tes
 		}
 		wg.Wait()
 		close(stop)
-		retunes := <-retuned
+		retunes := receive(t, retuned, "the retuning goroutine stops")
 
 		for _, f := range failures {
 			t.Error(f)
