@@ -22,8 +22,8 @@ import (
 // condition as the create step.
 
 // builderReapViolations lists the jobs of one workflow that create a CI image
-// builder without reaping stale builders before it, or whose reap step lacks
-// the self-hosted condition.
+// builder without reaping stale builders before it, or whose reap step has a
+// condition other than the self-hosted one.
 func builderReapViolations(src []byte) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
@@ -58,8 +58,8 @@ func builderReapViolations(src []byte) ([]string, error) {
 			out = append(out, fmt.Sprintf("job %s creates a CI image builder (step %d) without reaping stale builders before it (`sh scripts/devcontainer.sh builder-reap`)", n, create))
 			continue
 		}
-		if !strings.Contains(stepField(steps[reap], "if"), "runner.environment != 'github-hosted'") {
-			out = append(out, fmt.Sprintf("job %s reaps builders without `if: runner.environment != 'github-hosted'`", n))
+		if !builderCondIs(steps[reap], selfHostedCond, skipsDocsPush(steps[create])) {
+			out = append(out, fmt.Sprintf("job %s reaps builders without `if: %s` as the whole condition (`if: %s`); it must reap whenever it creates a builder", n, selfHostedCond, squash(steps[reap]["if"])))
 		}
 	}
 	return out, nil
@@ -354,6 +354,7 @@ const builderReapStep = `
 `
 
 func TestBuilderReapViolations(t *testing.T) {
+	const docs = "runner.environment != 'github-hosted' && needs.preflight.outputs.docs_push != 'true'"
 	head := "jobs:\n  image:\n    runs-on: bigdisk\n    steps:\n"
 	other := "  lint:\n    runs-on: bigdisk\n    steps:\n" + builderReapStep + builderCreateStep + buildStep + builderRmStep
 	tests := []struct {
@@ -368,6 +369,12 @@ func TestBuilderReapViolations(t *testing.T) {
 		{"one of two jobs lacks the reap", head + builderCreateStep + buildStep + builderRmStep + other, "job image creates"},
 		{"reap after create", head + builderCreateStep + builderReapStep + buildStep + builderRmStep, "without reaping stale builders"},
 		{"reap on hosted runners too", head + strings.Replace(builderReapStep, "        if: runner.environment != 'github-hosted'\n", "", 1) + builderCreateStep + buildStep + builderRmStep, "reaps builders without"},
+		{"no reap or builder on a docs-only push", head + withIf(builderReapStep, docs) + withIf(builderCreateStep, docs) + buildStep + builderRmStep, ""},
+		{"reap on a docs-only push without a builder", head + builderReapStep + withIf(builderCreateStep, docs) + buildStep + builderRmStep, ""},
+		{"no reap on a docs-only push that makes a builder", head + withIf(builderReapStep, docs) + builderCreateStep + buildStep + builderRmStep, "reaps builders without"},
+		{"reap with another term", head + withIf(builderReapStep, "runner.environment != 'github-hosted' && github.event_name == 'push'") + builderCreateStep + buildStep + builderRmStep, "reaps builders without"},
+		{"reap joined with or", head + withIf(builderReapStep, "runner.environment != 'github-hosted' || always()") + builderCreateStep + buildStep + builderRmStep, "reaps builders without"},
+		{"reap with text outside its expression", head + withIf(builderReapStep, "${{ runner.environment != 'github-hosted' }} && true") + builderCreateStep + buildStep + builderRmStep, "reaps builders without"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

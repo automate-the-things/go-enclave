@@ -23,11 +23,9 @@ func squash(v any) string {
 	return strings.Join(strings.Fields(fmt.Sprint(v)), " ")
 }
 
-// failsOnCancel reports whether a step's `if:` names cancelFunc without a `!`,
-// its script holds `exit 1` and it sets no continue-on-error.
+// failsOnCancel reports whether a step's whole `if:` is cancelFunc, its script holds `exit 1` and it sets no continue-on-error.
 func failsOnCancel(step map[string]any) bool {
-	cond := squash(step["if"])
-	if !strings.Contains(strings.ReplaceAll(cond, "!"+cancelFunc, ""), cancelFunc) {
+	if !condIs(step, cancelFunc) {
 		return false
 	}
 	run := fmt.Sprint(step["run"])
@@ -91,7 +89,10 @@ func TestCodeReviewWorkflow_CanceledRunFailsTheRequiredContext(t *testing.T) {
 }
 
 func TestCanceledReviewViolations_RefusesWhatItMustRefuse(t *testing.T) {
-	failStep := "      - name: Fail a canceled run\n        if: " + cancelFunc + "\n        run: exit 1\n"
+	failIf := func(cond string) string {
+		return "      - name: Fail a canceled run\n        if: " + cond + "\n        run: exit 1\n"
+	}
+	failStep := failIf(cancelFunc)
 	const work = "      - name: Review\n        run: echo ok\n"
 	job := func(cond, steps string) string {
 		return "jobs:\n  review:\n    name: Code Review (codex)\n    if: " + cond + "\n    runs-on: x\n    steps:\n" + steps
@@ -106,6 +107,10 @@ func TestCanceledReviewViolations_RefusesWhatItMustRefuse(t *testing.T) {
 		{"no cancel-fail step", job("always()", work), true},
 		{"cancel-fail step not first", job("always()", work+failStep), true},
 		{"step on not canceled", job("always()", "      - name: x\n        if: '!"+cancelFunc+"'\n        run: exit 1\n"+work), true},
+		{"cancel-fail step in expression marks", job("always()", failIf("${{ "+cancelFunc+" }}")+work), false},
+		{"cancel-fail step with another term", job("always()", failIf(cancelFunc+" && github.event_name == 'push'")+work), true},
+		{"cancel-fail step joined with or", job("always()", failIf(cancelFunc+" || failure()")+work), true},
+		{"cancel-fail step with text outside its expression", job("always()", failIf("${{ "+cancelFunc+" }} && true")+work), true},
 		{"step that cannot fail", job("always()", "      - name: x\n        if: "+cancelFunc+"\n        run: echo canceled\n"+work), true},
 		{"step that continues on error", job("always()", "      - name: x\n        if: "+cancelFunc+"\n        continue-on-error: true\n        run: exit 1\n"+work), true},
 		{"no carrier", "jobs:\n  review:\n    name: Codex review\n    runs-on: x\n    steps:\n" + work, true},
