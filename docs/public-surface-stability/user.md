@@ -1,6 +1,6 @@
 # Public surface stability — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 For callers who build on go-enclave, and for authors of out-of-tree providers
@@ -46,9 +46,9 @@ changes are marked **BREAKING** in the changelog and carry upgrade steps in
   accepts exactly that change, an entry that matches no difference fails the
   build, the project owner approves each change to the list, and replacing a
   golden sealed blob accepts no break. The list is
-  [approved-breaks.json](approved-breaks.json), and the exported-API diff reads
-  it; an entry for the sealing envelope, and release notes written from the
-  entries, are planned ([#912](../../../../issues/912));
+  [approved-breaks.json](approved-breaks.json): the exported-API diff and the
+  golden sealed-blob test read it, and the release scripts write the release
+  notes from its entries;
 - when a draft standard a surface follows changes, the new form is added beside
   the old one, and both are written and tested until the old one may go.
 

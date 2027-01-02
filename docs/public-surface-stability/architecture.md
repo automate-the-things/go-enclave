@@ -77,8 +77,14 @@ The list is valid when every entry has its six fields, a full version as its
 release and a surface that exists: a module of the tree or the sealing
 envelope. `make check-buildgates` checks this in both states.
 
-One part is planned ([#912](../../../../issues/912)): the release scripts neither
-move an entry nor write the release notes from it.
+The release scripts keep the two parts and the release notes in step. The
+commit that prepares a release moves the entries of exactly that release from
+`breaks` to `released`, and writes each into the release's section of
+`CHANGELOG.md` with the change, the reason and what to use instead. A release
+with no entry changes neither file. The notes of a plain release also name the
+breaks of its prereleases, because its section folds theirs. A release is not
+tagged while `breaks` still holds an entry for it, so no approved break ships
+without its notes.
 
 ## Why one setting
 

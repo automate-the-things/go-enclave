@@ -1,6 +1,6 @@
 # Build and release
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the Makefile, `scripts/` and `build/ci/` are canonical: fix this document to match them.
 
 How a change is built and gated, and how a signed release is cut, verified and
@@ -200,6 +200,8 @@ The maintainer then checks the published commit by hand with
   or in `local.mk` (ignored by git and refused by the releasability gate if tracked). It has no
   default: a release fails closed without it. Only a release needs it, never
   a build or a test.
+- `jq`, for the release targets and `make release-verify`: they read the
+  [list of approved breaks](../public-surface-stability/engineering.md#approved-breaks).
 - For `make release-tag` and `make release-tag-modules`: `curl` and `jq`, to
   read the forge's `CI Gate` check runs and pull requests, and `FORGE_API_URL` (the API root,
   `https://api.github.com` on GitHub), `FORGE_REPOSITORY` (`owner/repo`) and
@@ -267,7 +269,7 @@ an unparsable answer refuses. `scripts/release-ci-gate.sh` makes the read.
 
 ### What `release.sh` refuses
 
-Before it writes anything, it refuses:
+It refuses, and leaves the tree as it was:
 
 - a missing version, or one not of the target's kind;
 - an unset `AGENT_GIT`, an empty `REPO_NAME`, or no `dev` remote;
@@ -280,6 +282,9 @@ Before it writes anything, it refuses:
   was never tagged on `dev` shipped nothing and is passed over; see
   [Golden sealed blobs](../public-surface-stability/engineering.md#golden-sealed-blobs);
 - a dirty tree;
+- a [list of approved breaks](../public-surface-stability/engineering.md#approved-breaks)
+  that is missing or not valid, or one with an entry for the version that does
+  not make a valid changelog entry (`approved-breaks.sh`);
 - a changelog that `changelog-assemble.sh` cannot fold: for example, one with
   nothing to release (`[Unreleased]` is empty, no fragment is waiting and, for
   a plain release, no prerelease section of that version exists), one with no
@@ -288,7 +293,9 @@ Before it writes anything, it refuses:
 
 It does not read `main`'s `CI Gate` (see [the rule](#the-ci-gate-rule)).
 
-Then it folds `changelog.d/` into `CHANGELOG.md` (`changelog-assemble.sh`),
+Then it moves the approved breaks of the version from `breaks` to `released`
+and writes each into `CHANGELOG.md` (`approved-breaks.sh`), folds
+`changelog.d/` into `CHANGELOG.md` (`changelog-assemble.sh`),
 writes `VERSION` unprefixed, and stamps the upgrade steps: under `## Upgrading`
 in `docs/README.md`, the heading `### Unreleased (from …)` becomes
 `### <version> (from …)`, for every kind. With no such heading `docs/README.md`
@@ -306,7 +313,9 @@ to pass `release-check-tag.sh`, which refuses:
   plain release folds its prereleases' sections into its own, so for it a
   `### <version>-<prerelease> (from …)` heading, stamped when an alpha or a
   candidate of the same version shipped the entry, also counts. A
-  prerelease matches its own version only.
+  prerelease matches its own version only;
+- a list of approved breaks that is missing or not valid, or whose `breaks`
+  still holds an entry for the version.
 
 `release-tag.sh` runs `release-check-tag.sh` again before it tags. `release.sh`
 commits and signs on a new branch `release/<version>`, pushes that branch and nothing else (never `main`, never a tag), returns the checkout to
@@ -1123,7 +1132,7 @@ rules.
 | `coverage-gate.sh`, `test-runtimesecret.sh` | The coverage floor; the unit tests under `GOEXPERIMENT=runtimesecret` |
 | `features.sh`, `features.map` | The features a change touches, for `test-<feature>` and `integration-test-<feature>` |
 | `devcontainer.sh`, `integration-image.sh`, `integration-test.sh`, `userns-test.sh`, `lint-integration.sh` | The devcontainer images; the scanned integration image and suites; the user-namespace test; proof the `integration` tag selects the suite |
-| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `golden-blobs-check.sh`, `release-check-tag.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
+| `release.sh`, `release-tag.sh`, `release-ci-gate.sh`, `release-version-check.sh`, `golden-blobs-check.sh`, `release-check-tag.sh`, `approved-breaks.sh`, `changelog-assemble.sh`, `release-notes.sh` | Cutting a release ([above](#what-releasesh-refuses)) |
 | `release-body.sh` | The notes of a GitHub release: the changelog entries that apply, then the commits ([above](#release-flow)) |
 | `release-bump-modules.sh` | `make release-bump-modules`: the backend modules' go.mod and go.sum moved to the root release, uncommitted ([above](#what-release-bump-modulessh-does)) |
 | `release-tag-modules.sh` | `make release-tag-modules`: the backend modules' path-prefixed tags after the root release ([above](#what-release-tag-modulessh-refuses)) |
@@ -1156,7 +1165,7 @@ workflow runs: the CI Gate carries its own check inline, and a `buildgates` test
 | `no 'dev' remote` | `git remote rename origin dev` |
 | `local main (…) is not dev/main` | `git pull --ff-only dev main`, then retry |
 | `tag … already exists on dev` | Versions only move forward; pick the next one |
-| `curl`/`jq is required` | Install it; `make check-scripts` and `make licence-check` need `jq` too |
+| `curl`/`jq is required` | Install it; `make release-verify`, `make check-scripts` and `make licence-check` need `jq` too |
 | `FORGE_* is unset` or refused | Set all three; the token and URL are checked for characters a token or URL does not carry |
 | The unit suite fails at startup | The soft `RLIMIT_MEMLOCK` is below 2 MiB (or, with `CAP_IPC_LOCK`, the hard one) ([unit-test prerequisites](../../CONTRIBUTING.md#unit-test-prerequisites)) |
 | `devcontainer: docker is required` | The devcontainer and integration targets need Docker; `make ci-fast` does not |
