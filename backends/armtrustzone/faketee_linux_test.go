@@ -660,12 +660,8 @@ func (f *fakeTEE) vault(cmd uint32, params *[teeNumParams]teeParam, mems [teeNum
 		return teecSuccess
 	case vaultCmdStore:
 		in, out := mems[0], mems[1]
-		if types != inOut || len(in) < vaultItemMin || len(in) > vaultItemMax {
+		if types != inOut || len(in) < vaultItemMin || len(in) > vaultItemMax || len(out) != vaultHandleSize {
 			return fakeErrBadParameters
-		}
-		params[1].B = vaultHandleSize
-		if len(out) < vaultHandleSize {
-			return teecErrorShortBuffer
 		}
 		var name itemName
 		if _, err := rand.Read(name[:]); err != nil {
