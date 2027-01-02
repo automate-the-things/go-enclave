@@ -1573,9 +1573,13 @@ func TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped(t *testing.T) {
 			waiting := sweepOnceWaiting(t)
 			done := make(chan int, 1)
 			go func() { done <- sweep(t) }()
-			receiveBounded(t, waiting, "the sweep to block on the root's borrow")
+			blocked := awaitBounded(t, waiting, "the sweep to block on the root's borrow")
 			release()
+			// After a failed wait too: the sweep must end before its seam is restored.
 			receiveBounded(t, done, "the sweep's return after the provider's release")
+			if !blocked {
+				t.FailNow()
+			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
