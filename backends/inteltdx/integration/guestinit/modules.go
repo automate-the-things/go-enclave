@@ -17,10 +17,9 @@ import (
 	"strings"
 )
 
-// modulesInOrder lists the kit's modules in dir in load order: guest-image.sh
-// names each <n>-<module>.ko.zst, n counting from 1 in the order pins.sh
-// gives, so a module loads after what it depends on and the tdx_guest driver
-// after its dependencies.
+// modulesInOrder lists the kit's modules in dir in load order. The initrd
+// names each <n>-<module>.ko.zst, n counting from 1, so a module loads after
+// what it depends on and the tdx_guest driver after its dependencies.
 func modulesInOrder(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
