@@ -1,6 +1,6 @@
 # Public surface stability — engineering
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-29
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported-API diff
@@ -11,7 +11,9 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
 1. It lists the module's published versions (`go list -m -versions`) from
    `https://proxy.golang.org`, whatever `GOPROXY` the caller has, and takes
    the highest as the previous release: a module cache served as a proxy
-   lists only the versions it holds. An empty list is a failure, except for a
+   lists only the versions it holds. With `SURFACE_FREEZE=1` the previous
+   release is the highest version from `v1.0.0` on that has no pre-release
+   part; a module that has none yet keeps the highest version. An empty list is a failure, except for a
    module named in the test's `surfaceUnpublished`: that one has no release
    yet, so it is skipped, and the log says why. For it, an empty list and the
    proxy's 404 or 410 both say that there is no release; any other error, or
@@ -25,7 +27,8 @@ root module and each module in the `Makefile`'s `BACKEND_MODULES`:
 3. A package removed from the module is incompatible; a package added is
    compatible. Each change is logged as compatible or incompatible.
 4. With `SURFACE_FREEZE` unset or `0`, an incompatible change is logged and
-   the gate passes. With `SURFACE_FREEZE=1` it fails. Any other value of
+   the gate passes. With `SURFACE_FREEZE=1` it fails, unless an
+   [approved break](#approved-breaks) names the change. Any other value of
    `SURFACE_FREEZE` fails it.
 5. A comparison it cannot make fails it in both states: a release it cannot
    list, fetch or load, or a working tree it cannot load. A list, a download
@@ -56,7 +59,7 @@ At a release tag the proxy may already list the tag itself, and comparing it
 with itself finds nothing. The release workflow therefore passes the tag as
 `SURFACE_RELEASE`, and the root module is compared with the greatest listed
 version below it in semantic-version order, whether or not the proxy lists
-the tag yet. The setting applies to the root module only. A value that is not
+the tag yet. Frozen, step 1 chooses among the versions below the tag. The setting applies to the root module only. A value that is not
 a version `vX.Y.Z[-pre]` fails the gate; empty means that no release is being
 cut.
 
@@ -67,7 +70,7 @@ and run in `make check-buildgates`:
 |---|---|
 | `_Classify` | On two throwaway modules, in both states: a compatible change passes, an incompatible one is reported when unset and fails when set, and a module with no release is skipped with its reason |
 | `_Unreachable` | A release that cannot be listed, fetched or loaded fails in both states |
-| `_PreviousRelease` | Which listed version is the previous release, with and without `SURFACE_RELEASE` |
+| `_PreviousRelease` | Which listed version is the previous release, with and without `SURFACE_RELEASE`, unfrozen and frozen |
 | `_Unpublished`, `_ListAnswers` | Only a module in `surfaceUnpublished` may have no version, and only on an answer that says so; a failed list and an unexpected empty one are tried again. `_ListAnswers` runs the real go command against a local proxy that gives each answer |
 | `_Retries` | Three attempts, their waits, and the last error returned |
 | `_AgainstAPublishedTree` | The whole path, offline: this tree, served by a local module proxy, has no change against itself. No go command uses the caller's `GOPATH`, all use the caller's module cache, and only the list is sent to the public proxy |
@@ -80,6 +83,43 @@ and run in `make check-buildgates`:
 
 The `golang.org/x/exp` and `golang.org/x/tools` requirements are in the gates
 module only; the root module still requires only `golang.org/x/sys`.
+
+### Approved breaks
+
+`docs/public-surface-stability/approved-breaks.json` is the list of approved
+breaks; the [architecture](architecture.md#approved-breaks) says which entries
+the diff reads. `build/ci/buildgates/approved_breaks_test.go` reads and checks
+it. An entry is an object with six strings, all required:
+
+| Field | What it holds |
+|---|---|
+| `surface` | The module's path, as in `github.com/jeremyhahn/go-enclave/backends/tpm`, or `sealing envelope` |
+| `change` | The text the gate prints after `incompatible: `, as in `A: removed` or `./providertest.B: removed` |
+| `release` | The release that ships the break, `vX.Y.Z[-pre]`. A backend module has the root's version |
+| `reason` | Why the break is needed |
+| `replacement` | What to use instead |
+| `approval` | The reference of the project owner's approval |
+
+To add one, run `SURFACE_FREEZE=1 make check-public-surface` on the change that
+makes the break, copy the text of the incompatible change, and add the entry to
+`breaks` in the same pull request. Each incompatible change needs an entry of
+its own. When an update of `apidiff` words a change differently, its entry
+matches nothing and fails, so the update corrects the entry's text.
+
+Its tests are named `TestApprovedBreaks_*`, need no network and run in
+`make check-buildgates`:
+
+| Test | What it shows |
+|---|---|
+| `_AcceptsItsChange` | On two throwaway modules, frozen: a removal fails, and passes with the entry that names it. Unfrozen, it is reported as without the entry |
+| `_AcceptsNoOtherChange` | An entry for another change, another module or the sealing envelope does not accept the removal |
+| `_EntryWithoutADifferenceFails` | Frozen, an entry for the module that matches no incompatible change fails |
+| `_ReleasedEntryHoldsUntilItsReleaseIsCompared` | An entry of `released` is read until its release is the one compared with, and accepts nothing from then on |
+| `_MissingFieldFails` | A part or a field that is missing, empty or unknown, a release that is not a full version and an unknown surface are refused |
+| `_ListOfTheTreeIsValid` | The list in the tree is valid, whatever `SURFACE_FREEZE` says |
+
+The golden sealed-blob test does not read the list yet, and the release scripts
+do not either ([#912](../../../../issues/912)).
 
 ## Golden sealed blobs
 
@@ -168,8 +208,8 @@ SURFACE_FREEZE=1 make check-public-surface
 `make check-public-surface` runs the exported-API diff
 (`TestPublicSurfaceAPIDiff`) of the gates module in `build/ci/buildgates`, the
 only reader of `SURFACE_FREEZE`. It needs the module proxy. Frozen, it fails on
-any incompatible change since the previous release; the freeze has not come, so
-that is allowed today, and the setting stays unset. `make test-enclave` does not read the setting: the
-golden sealed-blob test fails on a blob it cannot open in both states, and
+any incompatible change since the previous release that no approved break names;
+the freeze has not come, so such a change is allowed today, and the setting
+stays unset. `make test-enclave` does not read the setting: the golden sealed-blob test fails on a blob it cannot open in both states, and
 the consumer check, which no workflow but the release workflow runs, and
 which `make consumer-check TAG=...` runs by hand, has no unfrozen mode.

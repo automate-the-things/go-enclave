@@ -32,7 +32,8 @@ import (
 // every release candidate; it fails once SURFACE_FREEZE is 1, from the release
 // that the platform's production release of version 1 ships. A
 // release that cannot be listed, fetched or loaded fails in both states, so
-// the gate never passes without a comparison. It needs the module proxy:
+// the gate never passes without a comparison. Once frozen, it accepts exactly
+// the changes that the list of approved breaks names. It needs the module proxy:
 // `make check-public-surface` runs it, and `make lint-gates` does not.
 // See docs/public-surface-stability/engineering.md.
 
@@ -120,9 +121,12 @@ func goEnv(tb testing.TB) ([]string, error) {
 
 // previousRelease returns the version to compare with: the greatest one in
 // semver order, and below release when one is being cut, whether or not the
-// proxy lists that release yet. "" means there is no earlier release.
-func previousRelease(versions []string, release string) string {
-	prev := ""
+// proxy lists that release yet. Frozen, it is the last production release, the
+// greatest version from v1.0.0 on with no pre-release part, when there is one:
+// an alpha follows each push, and against it an approved break would be gone
+// as soon as it is merged. "" means there is no earlier release.
+func previousRelease(versions []string, release string, frozen bool) string {
+	prev, production := "", ""
 	for _, v := range versions {
 		if release != "" && semver.Compare(v, release) >= 0 {
 			continue
@@ -130,6 +134,12 @@ func previousRelease(versions []string, release string) string {
 		if prev == "" || semver.Compare(v, prev) > 0 {
 			prev = v
 		}
+		if semver.Prerelease(v) == "" && semver.Compare(v, "v1.0.0") >= 0 && semver.Compare(v, production) > 0 {
+			production = v
+		}
+	}
+	if frozen && production != "" {
+		return production
 	}
 	return prev
 }
@@ -211,9 +221,10 @@ func runGo(dir string, env []string, args ...string) ([]byte, error) {
 }
 
 // proxySource asks the go command, run outside any module, as a consumer
-// would. release is the root version being released, or "". sleep waits
-// between two attempts.
-func proxySource(t *testing.T, release string, sleep func(time.Duration)) surfaceSource {
+// would. release is the root version being released, or "". frozen selects the
+// release to compare with, as in previousRelease. sleep waits between two
+// attempts.
+func proxySource(t *testing.T, release string, frozen bool, sleep func(time.Duration)) surfaceSource {
 	t.Helper()
 	work := t.TempDir()
 	env, err := goEnv(t)
@@ -231,9 +242,9 @@ func proxySource(t *testing.T, release string, sleep func(time.Duration)) surfac
 				return "", err
 			}
 			if modPath != modulePath {
-				return previousRelease(versions, ""), nil // the release is a root tag
+				return previousRelease(versions, "", frozen), nil // the release is a root tag
 			}
-			return previousRelease(versions, release), nil
+			return previousRelease(versions, release, frozen), nil
 		},
 		fetch: func(modPath, version string) (string, error) {
 			out, err := retry(surfaceAttempts, sleep, func() ([]byte, error) {
@@ -324,9 +335,11 @@ func isInternal(pkgPath string) bool {
 
 // checkSurfaceModule compares the working-tree module in dir with its
 // previous release and reports what changed. A comparison it cannot make is an
-// error whatever frozen is. It returns the number of incompatible changes
-// found.
-func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir string) int {
+// error whatever frozen is. Frozen, an incompatible change that an entry of
+// approved names is accepted, and an entry read for this comparison that
+// matches no incompatible change is an error. It returns the number of
+// incompatible changes found, accepted or not.
+func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir string, approved approvedBreaks) int {
 	tb.Helper()
 	modPath, err := goModPath(dir)
 	if err != nil {
@@ -366,6 +379,10 @@ func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir strin
 		&apidiff.Module{Path: modPath, Packages: oldPkgs},
 		&apidiff.Module{Path: modPath, Packages: newPkgs},
 	)
+	var entries []approvedBreak
+	if frozen {
+		entries = approved.readBy(modPath, prev)
+	}
 	incompatible := 0
 	for _, c := range report.Changes {
 		if c.Compatible {
@@ -373,7 +390,17 @@ func checkSurfaceModule(tb testing.TB, frozen bool, src surfaceSource, dir strin
 			continue
 		}
 		incompatible++
+		if i := slices.IndexFunc(entries, func(e approvedBreak) bool { return e.change == c.Message }); i >= 0 {
+			tb.Logf("public surface: %s since %s, approved break: %s (%s)", modPath, prev, c.Message, entries[i].approval)
+			continue
+		}
 		surfaceReport(tb, frozen, "%s since %s, incompatible: %s", modPath, prev, c.Message)
+	}
+	for _, e := range entries {
+		if !slices.ContainsFunc(report.Changes, func(c apidiff.Change) bool { return !c.Compatible && c.Message == e.change }) {
+			tb.Errorf("public surface: %s since %s: the approved break %q matches no incompatible change; correct or remove its entry in %s",
+				modPath, prev, e.change, approvedBreaksFile)
+		}
 	}
 	tb.Logf("public surface: %s against %s: %d change(s), %d incompatible", modPath, prev, len(report.Changes), incompatible)
 	return incompatible
@@ -410,11 +437,15 @@ func TestPublicSurfaceAPIDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := repoRoot(t)
-	src := proxySource(t, release, time.Sleep)
+	var approved approvedBreaks
+	if frozen {
+		approved = treeApprovedBreaks(t, root)
+	}
+	src := proxySource(t, release, frozen, time.Sleep)
 	for _, dir := range surfaceModuleDirs(t, root) {
 		rel, _ := filepath.Rel(root, dir)
 		t.Run(rel, func(t *testing.T) {
-			checkSurfaceModule(t, frozen, src, dir)
+			checkSurfaceModule(t, frozen, src, dir, approved)
 		})
 	}
 }
@@ -465,7 +496,7 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 	for _, frozen := range []bool{false, true} {
 		t.Run(fmt.Sprintf("compatible/frozen=%v", frozen), func(t *testing.T) {
 			r := &surfaceRecorder{TB: t}
-			if n := checkSurfaceModule(r, frozen, fixedRelease(old), compatible); n != 0 {
+			if n := checkSurfaceModule(r, frozen, fixedRelease(old), compatible, approvedBreaks{}); n != 0 {
 				t.Errorf("%d incompatible change(s) in a compatible one: %q", n, r.logs)
 			}
 			if r.errors != 0 {
@@ -479,7 +510,7 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 
 	t.Run("incompatible/unset", func(t *testing.T) {
 		r := &surfaceRecorder{TB: t}
-		if n := checkSurfaceModule(r, false, fixedRelease(old), incompatible); n != 1 {
+		if n := checkSurfaceModule(r, false, fixedRelease(old), incompatible, approvedBreaks{}); n != 1 {
 			t.Errorf("%d incompatible change(s), want 1: %q", n, r.logs)
 		}
 		if r.errors != 0 {
@@ -492,7 +523,7 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 
 	t.Run("incompatible/set", func(t *testing.T) {
 		r := &surfaceRecorder{TB: t}
-		checkSurfaceModule(r, true, fixedRelease(old), incompatible)
+		checkSurfaceModule(r, true, fixedRelease(old), incompatible, approvedBreaks{})
 		if r.errors != 1 {
 			t.Errorf("set, %d error(s), want the failure: %q", r.errors, r.logs)
 		}
@@ -507,7 +538,7 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &surfaceRecorder{TB: t}
-		if n := checkSurfaceModule(r, true, fixedRelease(withSub), old); n == 0 || r.errors == 0 {
+		if n := checkSurfaceModule(r, true, fixedRelease(withSub), old, approvedBreaks{}); n == 0 || r.errors == 0 {
 			t.Errorf("a removed package passed: %q", r.logs)
 		}
 	})
@@ -522,7 +553,7 @@ func TestPublicSurfaceAPIDiff_Classify(t *testing.T) {
 					return "", nil
 				},
 			}
-			checkSurfaceModule(r, frozen, src, compatible)
+			checkSurfaceModule(r, frozen, src, compatible, approvedBreaks{})
 			if r.errors != 0 || !containsLog(r.logs, "skipped: no previous release") {
 				t.Errorf("a module with no release was not skipped with its reason: %q", r.logs)
 			}
@@ -546,7 +577,7 @@ func TestPublicSurfaceAPIDiff_Unreachable(t *testing.T) {
 		for _, frozen := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/frozen=%v", name, frozen), func(t *testing.T) {
 				r := &surfaceRecorder{TB: t}
-				checkSurfaceModule(r, frozen, src, mod)
+				checkSurfaceModule(r, frozen, src, mod, approvedBreaks{})
 				if r.errors != 1 {
 					t.Errorf("%d error(s), want 1: %q", r.errors, r.logs)
 				}
@@ -560,27 +591,35 @@ func TestPublicSurfaceAPIDiff_Unreachable(t *testing.T) {
 
 func TestPublicSurfaceAPIDiff_PreviousRelease(t *testing.T) {
 	two := []string{"v0.1.0", "v0.2.0"}
+	production := []string{"v0.9.0", "v1.0.0-rc.1", "v1.0.0", "v1.1.0", "v1.2.0-alpha"}
 	for _, tc := range []struct {
 		name     string
 		versions []string
 		release  string
+		frozen   bool
 		want     string
 	}{
-		{"no versions", nil, "", ""},
-		{"no versions, a release", nil, "v0.1.0", ""},
-		{"no release", two, "", "v0.2.0"},
-		{"the last listed", two, "v0.2.0", "v0.1.0"},
-		{"the first", two, "v0.1.0", ""},
-		{"the only one", two[:1], "v0.1.0", ""},
-		{"not listed and newest", two, "v0.3.0", "v0.2.0"},
-		{"not listed, a higher one present", []string{"v0.1.0", "v0.2.0", "v0.3.0"}, "v0.2.1", "v0.2.0"},
-		{"not listed, below every version", two, "v0.0.1", ""},
-		{"semver order, not text order", []string{"v0.9.0", "v0.10.0"}, "v0.11.0", "v0.10.0"},
-		{"a pre-release is below its release", []string{"v0.2.0-rc.1", "v0.2.0"}, "v0.2.0", "v0.2.0-rc.1"},
-		{"pre-releases", []string{"v0.2.0-alpha", "v0.2.1-alpha"}, "v0.2.1-alpha", "v0.2.0-alpha"},
+		{"no versions", nil, "", false, ""},
+		{"no versions, a release", nil, "v0.1.0", false, ""},
+		{"no release", two, "", false, "v0.2.0"},
+		{"the last listed", two, "v0.2.0", false, "v0.1.0"},
+		{"the first", two, "v0.1.0", false, ""},
+		{"the only one", two[:1], "v0.1.0", false, ""},
+		{"not listed and newest", two, "v0.3.0", false, "v0.2.0"},
+		{"not listed, a higher one present", []string{"v0.1.0", "v0.2.0", "v0.3.0"}, "v0.2.1", false, "v0.2.0"},
+		{"not listed, below every version", two, "v0.0.1", false, ""},
+		{"semver order, not text order", []string{"v0.9.0", "v0.10.0"}, "v0.11.0", false, "v0.10.0"},
+		{"a pre-release is below its release", []string{"v0.2.0-rc.1", "v0.2.0"}, "v0.2.0", false, "v0.2.0-rc.1"},
+		{"pre-releases", []string{"v0.2.0-alpha", "v0.2.1-alpha"}, "v0.2.1-alpha", false, "v0.2.0-alpha"},
+		{"unfrozen, an alpha above the last production release", production, "", false, "v1.2.0-alpha"},
+		{"frozen, an alpha above the last production release is passed over", production, "", true, "v1.1.0"},
+		{"frozen, a production release being cut", production, "v1.1.0", true, "v1.0.0"},
+		{"frozen, the first production release being cut", production, "v1.0.0", true, "v1.0.0-rc.1"},
+		{"a module with no production release takes the highest version", []string{"v0.9.0", "v0.10.0-alpha", "v1.0.0-rc.1"}, "", true, "v1.0.0-rc.1"},
+		{"frozen, a plain version below v1.0.0 is no production release", []string{"v0.9.0", "v0.10.0-alpha"}, "", true, "v0.10.0-alpha"},
 	} {
-		if got := previousRelease(tc.versions, tc.release); got != tc.want {
-			t.Errorf("%s: previousRelease(%q, %q) = %q, want %q", tc.name, tc.versions, tc.release, got, tc.want)
+		if got := previousRelease(tc.versions, tc.release, tc.frozen); got != tc.want {
+			t.Errorf("%s: previousRelease(%q, %q, %v) = %q, want %q", tc.name, tc.versions, tc.release, tc.frozen, got, tc.want)
 		}
 	}
 }
@@ -863,7 +902,7 @@ func TestPublicSurfaceAPIDiff_AgainstAPublishedTree(t *testing.T) {
 	caller := t.TempDir()
 	t.Setenv("GOPATH", caller)
 	r := &surfaceRecorder{TB: t}
-	checkSurfaceModule(r, true, proxySource(t, "", noSleep(t)), root)
+	checkSurfaceModule(r, true, proxySource(t, "", true, noSleep(t)), root, approvedBreaks{})
 	if r.errors != 0 || !containsLog(r.logs, "against "+fakeModuleVer+": 0 change(s), 0 incompatible") {
 		t.Errorf("this tree against itself: %d error(s): %q", r.errors, r.logs)
 	}
@@ -903,7 +942,7 @@ func TestPublicSurfaceAPIDiff_SurvivesOneFailureEach(t *testing.T) {
 	t.Setenv("SURFACE_TEST_FAIL", t.TempDir())
 	var slept []time.Duration
 	r := &surfaceRecorder{TB: t}
-	checkSurfaceModule(r, true, proxySource(t, "", func(d time.Duration) { slept = append(slept, d) }), root)
+	checkSurfaceModule(r, true, proxySource(t, "", true, func(d time.Duration) { slept = append(slept, d) }), root, approvedBreaks{})
 	if r.errors != 0 || !containsLog(r.logs, "against "+fakeModuleVer+": 0 change(s), 0 incompatible") {
 		t.Errorf("one failure of each fetch: %d error(s): %q", r.errors, r.logs)
 	}
@@ -1126,7 +1165,7 @@ func TestPublicSurfaceAPIDiff_ModuleDirs(t *testing.T) {
 		t.Error("a go.mod with no module line has a module path")
 	}
 	r := &surfaceRecorder{TB: t}
-	checkSurfaceModule(r, false, fixedRelease(dir), dir)
+	checkSurfaceModule(r, false, fixedRelease(dir), dir, approvedBreaks{})
 	if r.errors != 1 {
 		t.Errorf("a working tree with no module passed: %q", r.logs)
 	}
