@@ -1,6 +1,6 @@
 # Linux secretmem backend — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 Design: [architecture.md](architecture.md). Code: `secretmem.go` (the
@@ -25,8 +25,8 @@ type MemfdSecretError struct {
 |---|---|
 | `NewSecretMemory` | Returns the backend over `a`, or `ErrNilAllocator` / `ErrAllocatorNotConstructed` for a nil or zero `a`, or `ErrMemfdSecretUnavailable` on a build without the syscall. It makes no system call. The backend is an `Importer` and a `Prober`. |
 | `Name` | `SecretMemoryBackendName`. |
-| `Rank` | 1: above locked memory, below every hardware backend. |
-| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, a `*MemfdSecretError`, or, when the close or the unmap fails after another failure, a `*CleanupError` that holds both. It leaves nothing behind, never panics, and is safe for concurrent use. |
+| `Rank` | 1: above locked memory, below every hardware backend that reports a rank. |
+| `Probe` | `ctx.Err()` when `ctx` is done (a nil `ctx` never ends), else the result of mapping, touching and releasing one secretmem page: nil, a `*MemfdSecretError`, or, when the close or the unmap fails after another failure, a `*CleanupError` that holds both. It leaves nothing behind unless the kernel refuses the close or the unmap, never panics, and is safe for concurrent use. |
 | `Import` | Wipes `material` on every return path except one: a source this process cannot write, such as a frozen enclave's view inside its `WithBytes`, is refused with `ErrSourceReadOnly` and left as it was. It checks the `Allocator`, the options, the AES-256 key length, `ctx` and emptiness in that order before any system call, as the `Allocator`'s `Import` does. It then admits the length against the budget, maps it, loads the material and returns a frozen handle whose `Backend` is this backend. A failure refunds the budget and leaves no mapping, unless releasing the mapping is refused: then the pages and their charge stay held until `WipeAll` releases them. |
 | `MemfdSecretError` | A refused `memfd_secret`, `ftruncate`, `mmap`, `close` or `munmap`, with `Cause` the `*os.SyscallError` naming the call. For a fault at first touch, `Cause` is the recovered `runtime.Error`. |
 
@@ -59,10 +59,11 @@ type MemfdSecretError struct {
 | Error | Means | Matches |
 |---|---|---|
 | `ErrMemfdSecretUnavailable`, bare | This build has no `memfd_secret`. | — |
-| `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. `Cause` names the call and errno: `ENOSYS` disabled or too old, `EPERM` filtered, `EAGAIN` no `RLIMIT_MEMLOCK` headroom, `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
-| `*ProbeError` wrapping either | `Detect` passed the backend over. | `ErrBackendUnavailable` and the above. |
+| `*MemfdSecretError` | The host refused a call, or a page faulted at first touch. For a refused call, `Cause` names the call and errno: `ENOSYS` disabled, too old or filtered, `EPERM` filtered, `EAGAIN` no `RLIMIT_MEMLOCK` headroom, `ENOMEM`, `EMFILE` or `ENFILE` out of memory or descriptors. | `ErrMemfdSecretUnavailable`; it unwraps to `Cause`, so `errors.Is(err, unix.ENOSYS)` holds. Never `ErrLockedMemoryUnavailable`. |
+| `*ProbeError` | `Detect` passed the backend over. It wraps what `Probe` returned: a `*MemfdSecretError`, a `*CleanupError` or `ctx.Err()`. | `ErrBackendUnavailable` and what it wraps. |
+| `*OpenError` | `OpenIn` could not allocate its destination: it wraps the `*MemfdSecretError`, `*BudgetError` or `*LockedMemoryError`. | `ErrOpenFailed` and what it wraps. |
 | `*BudgetError` | The `Allocator`'s budget refused the length. | `ErrBudgetExhausted`. |
-| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. | `ErrLockedMemoryUnavailable`. |
+| `*LockedMemoryError` | At `Import` or `OpenIn`, the mapping layer around the secretmem pages failed: the anonymous guard reservation was refused, `MADV_DONTDUMP` or `MADV_DONTFORK` failed, the canary fill failed, a guard `mprotect` was refused, or the final freeze was refused. At `OpenIn` it also reports a refused lock for the data key, which is in ordinary locked memory outside the `Allocator`'s budget. | `ErrLockedMemoryUnavailable`. |
 | `ErrInvalidImport`, `ErrEmptyEnclave`, `ctx.Err()` | `Import`'s argument checks, before any system call. | — |
 | `ErrSourceReadOnly` | `Import` got material this process cannot write. Nothing is admitted and the material is left as it was. | — |
 | `ErrNilAllocator`, `ErrAllocatorNotConstructed` | `NewSecretMemory` got a nil `Allocator`, or one this package did not build. | — |
@@ -105,7 +106,7 @@ filtered by seccomp or an LSM, and memlock headroom
 call helpers directly over the `memfdSecret` seam: `secretFile` sizing the
 file, a refused seam, and an `ftruncate` failure closing the descriptor;
 `closeSecret` on an open and on a closed descriptor; `mapSecret` over a
-`memfd_create` file, a refused seam and an unaligned length; and
+`memfd_create` file, a refused seam and an unaligned address; and
 `touchSecret` on an empty range. `secretmem_held_linux_test.go` covers a
 refused `munmap`: after a failed `Import` and after `Destroy`, the pages and
 their charge stay held, `munlock` is never called on them, and the sweep or a
@@ -116,8 +117,9 @@ and no fallback, refuses on the budget, and opens into a real
 `memfd_secret`, failing with the prerequisite where the host refuses it. `secretmem_open_unsupported_test.go`
 checks that the stub refuses construction and that `OpenIn` into it is
 `ErrMemfdSecretUnavailable` with the budget untouched and the sealed value
-alive. `make test-linux-secretmem` runs these tests with the rest of the root
-package.
+alive. It builds only where the stub does, so a Linux run on an architecture
+with the syscall does not include it. `make test-linux-secretmem` runs the
+tests that build on the host with the rest of the root package.
 
 `backendtest`'s `TestBackendConformance_SecretMemory` and the integration
 suite's `TestLinuxSecretmem_PassesBackendConformance` run the

@@ -1,6 +1,6 @@
 # go-enclave documentation
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 What go-enclave is and every feature it has: [SPEC](SPEC.md). What is done
@@ -15,8 +15,9 @@ tests). `keyprotector-providers`, `arm-trustzone`, `confiner-sev-snp` and
 folders describe them. There is no CLI: this is a library
 ([interfaces](SPEC.md#interfaces)).
 
-Platforms: tests run on Linux only. The BSDs and Windows are build-only: they
-compile and their test binaries link, and no test runs on them
+Platforms: tests run on Linux only. Every other platform is build-only: no
+test runs on it. `make cross-build` compiles every module and links its test
+binaries for each target in `CROSS_TARGETS`; iOS is not one of them
 ([test status](memory-enclave/engineering.md#test-status)).
 
 ## Features
@@ -26,7 +27,7 @@ compile and their test binaries link, and no test runs on them
 | memory-enclave | [user](memory-enclave/user.md) · [api](memory-enclave/api.md) · [architecture](memory-enclave/architecture.md) · [engineering](memory-enclave/engineering.md) | The memory enclave, held as a `ByteAccess`: constructors, borrowing, `Freeze` through `As`, `Destroy` and canary corruption, guard pages and canary, platform and core-dump matrix |
 | locked-memory-budget | [user](locked-memory-budget/user.md) · [api](locked-memory-budget/api.md) · [architecture](locked-memory-budget/architecture.md) · [engineering](locked-memory-budget/engineering.md) | `Allocator`, `RLIMIT_MEMLOCK` discovery, retuning, the process allocator, refunds for failed constructions |
 | sealing | [user](sealing/user.md) · [api](sealing/api.md) · [architecture](sealing/architecture.md) · [engineering](sealing/engineering.md) | `Sealed`, `Sealer` modes, the AEAD and KEK derivation (`WithAEAD`, `WithKEKDerivation`, `Sealed.Parameters`), the `KeyProtector`/`RootUnsealer` seam, contexts, `Openable`, FIPS, the key-schedule heap exposure and its erasure under `runtime/secret` |
-| keyprotector-providers | [TPM provider](sealing/architecture.md#tpm-provider) | The TPM 2.0 provider (`backends/tpm`) as shipped, now to move to go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)), and the earlier secure-element (PKCS#11) outline, out of scope. Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
+| keyprotector-providers | [TPM provider](sealing/architecture.md#tpm-provider) | The TPM 2.0 provider (`backends/tpm`) as shipped, now to move to go-xkms ([key-operation API removal](SPEC.md#key-operation-api-removal)). Installing a hardware provider: [sealing user guide](sealing/user.md#install-a-hardware-provider) |
 | shutdown-sweep | [user](shutdown-sweep/user.md) · [api](shutdown-sweep/api.md) · [architecture](shutdown-sweep/architecture.md) · [engineering](shutdown-sweep/engineering.md) | `WipeAll(ctx)`: admission, waiting for borrows, termination, the count and `SweepError` |
 | provider-conformance | [user](provider-conformance/user.md) · [api](provider-conformance/api.md) · [architecture](provider-conformance/architecture.md) · [engineering](provider-conformance/engineering.md) | `providertest.TestProvider(ctx, cfg)` for `KeyProtector` and `RootUnsealer` authors |
 | backends | [user](backends/user.md) · [api](backends/api.md) · [architecture](backends/architecture.md) · [engineering](backends/engineering.md) | The backend seam: `Handle`, `Backend`, capabilities, the named registry, `As`, the sealing wiring (`WithBackend`, `OpenIn`, `SealFrom`) |

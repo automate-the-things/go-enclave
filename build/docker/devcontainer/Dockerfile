@@ -1,5 +1,5 @@
-# go-enclave devcontainer: one Dockerfile, the shipped stages built FROM base
-# (handbook devcontainer.md §1).
+# go-enclave devcontainer: one Dockerfile, the shipped stages built FROM base,
+# so they share one pinned toolchain and module cache.
 #
 #   tools        build-only: the pinned tools, built or downloaded into /out
 #   base         the Go toolchain by digest, the C compiler -race needs, a
@@ -11,9 +11,9 @@
 #                uid, offline. `make docker-run CMD='make lint'`;
 #                `make toolchain-image` prints its content-addressed tag.
 #   integration  base + the source only, BAKED IN: the ONLY place the
-#                integration suite runs (handbook integration-testing §4,
-#                testing-guidelines). `make integration-test` builds it
-#                through compose.yaml beside this file; nothing else should.
+#                integration suite runs, so it never measures or changes the
+#                host. `make integration-test` builds it through compose.yaml
+#                beside this file; nothing else should.
 #
 # Build with `make docker-build`. There is no modules stage: the one
 # dependency resolves from the public proxy, so base downloads it with no forge
@@ -21,8 +21,8 @@
 # build/ci/buildgates holds to go.mod, so a plain `docker build` of a stage
 # builds the pinned toolchain.
 #
-# integration is deliberately NOT built FROM toolchain: the suite scans its
-# own image (`trivy image`, devops §8), and the hardened runtime image ships
+# integration is deliberately NOT built FROM toolchain: its own image is
+# scanned (`trivy image`), and the hardened runtime image ships
 # no developer tool binaries for that scan to find. Only the tools stage's
 # binaries leave it, and only into toolchain.
 #
@@ -31,8 +31,8 @@
 #   * The Go toolchain the module declares (go.mod: `go 1.27.5`), from the
 #     official image PINNED BY DIGEST. The digest is the multi-arch index, so
 #     amd64 and arm64 runners resolve the same release; a tag alone is an
-#     unpinned toolchain (devops §9a: how the Go 1.27.0/swiss breakage entered
-#     release builds). Alpine, per the 2026-08-20 base-image ruling.
+#     unpinned toolchain, which can change what a release build compiles with.
+#     Alpine, for a small image.
 #     Raise: `docker buildx imagetools inspect golang:<ver>-alpine<branch>` and replace
 #     the tag AND the digest together, in the same change that moves go.mod.
 #   * gcc + musl-dev: `-race` is the suite's concurrency oracle (the shutdown
@@ -58,8 +58,9 @@
 #     starts warm.
 #
 # FETCHING happens only at build time and only through the goproxy secret
-# (default the public proxy, with no `direct` entry: ci-template v1.34.1, no
-# direct fetch anywhere), mounted in each step that downloads. The images' ENV is GOPROXY=off, so a gate or the suite that
+# (default the public proxy, with no `direct` entry, so no module is fetched
+# straight from its origin), mounted in each step that downloads. The images'
+# ENV is GOPROXY=off, so a gate or the suite that
 # reaches for a module fails instead of fetching it.
 #
 # THE TOOLCHAIN adds, for the Makefile and scripts/:
@@ -79,13 +80,13 @@
 #
 # BOTH STAGES carry node, git, bash and tar: CI runs each stage's jobs with
 # `container:` set to this image, so the runner's JavaScript actions
-# (checkout, cache, upload) execute inside it (handbook ci-standard.md §2).
+# (checkout, cache, upload) execute inside it.
 #
 # THE INTEGRATION STAGE adds the source, BAKED IN rather than bind-mounted. On
-# our runners `docker compose` reaches the HOST daemon through the job
+# the CI runners `docker compose` reaches the HOST daemon through the job
 # container's socket, so a bind-mount source is resolved on the host — where
 # the checkout does not exist — and the daemon silently mounts an empty
-# directory (measured on the CI runners in four repositories, 2026-08-14). The
+# directory. The
 # build context, by contrast, is sent by the client, so it is correct on a
 # laptop and on a runner alike. Dockerfile.dockerignore is an ALLOWLIST of
 # what any stage reads — never .git, a local.mk, a credentials file or the
@@ -139,8 +140,8 @@ FROM ${GO_IMAGE} AS base
 # The toolchain in this image is the toolchain, full stop: GOTOOLCHAIN=local
 # makes a go.mod asking for a newer one FAIL rather than download it.
 # CGO_ENABLED=1 is for -race only (see above). The caches sit at fixed paths
-# outside any home, the ones lane-verify passes (-e GOMODCACHE=/gomodcache
-# -e GOCACHE=/gocache), so a mounted cache replaces the baked one.
+# outside any home, so a cache mounted there replaces the baked one whatever
+# the user's HOME is.
 ENV GOTOOLCHAIN=local \
     CGO_ENABLED=1 \
     GOFLAGS=-mod=readonly \
@@ -150,7 +151,7 @@ ENV GOTOOLCHAIN=local \
 
 # `apk upgrade` first: the base is pinned by digest for a reproducible
 # toolchain, but a digest also freezes its OS packages, and the image gate
-# (`trivy image --ignore-unfixed`, devops §8) correctly refuses a known-fixable
+# (`trivy image --ignore-unfixed`) correctly refuses a known-fixable
 # HIGH/CRITICAL advisory in them — measured on this base: libcrypto3/libssl3
 # 3.5.7-r0, fixed in 3.5.8-r0. Applying the distribution's security updates at
 # build time keeps the Go toolchain pinned while the OS layer carries every
@@ -170,7 +171,7 @@ RUN set -eux; \
 # are the exception.
 WORKDIR /build
 COPY go.mod go.sum ./
-# The download retries: a transient proxy error must not fail the image (m850).
+# The download retries: a transient proxy error must not fail the image.
 RUN --mount=type=secret,id=goproxy set -eux; \
     proxy=https://proxy.golang.org; [ ! -s /run/secrets/goproxy ] || proxy=$(cat /run/secrets/goproxy); \
     n=0; until GOPROXY="$proxy" go mod download -x; do n=$((n + 1)); [ "$n" -lt 3 ] || exit 1; sleep $((n * 10)); done; \
@@ -214,7 +215,7 @@ COPY --from=tools /out/ /usr/local/bin/
 
 WORKDIR /build
 COPY build/ci/buildgates/go.mod build/ci/buildgates/go.sum ./
-# The download retries: a transient proxy error must not fail the image (m850).
+# The download retries: a transient proxy error must not fail the image.
 # It downloads all, as the TPM backend does below: go mod tidy there loads the
 # tests of golang.org/x/exp/apidiff, whose test dependencies (go-cmp, x/tools'
 # packagestest) the bare download leaves out of the cache.
@@ -228,7 +229,7 @@ RUN --mount=type=secret,id=goproxy set -eux; \
 # The backend modules (Makefile BACKEND_MODULES), the same way: each requires
 # a released root, which the root's own download above does not fetch. The
 # root is a public module: it comes through the goproxy secret, which in CI on a
-# GitHub-hosted runner is the default public proxy (#293), so no forge
+# GitHub-hosted runner is the default public proxy, so no forge
 # credential reaches this build. The public checksum database cannot know the root, so
 # GONOSUMDB skips it for this RUN alone; go.sum still verifies every module.
 WORKDIR /build/backends/armtrustzone
@@ -275,14 +276,14 @@ CMD ["go", "version"]
 # ---------------------------------------------------------------------------
 FROM base AS integration
 
-# Today's integration posture, unchanged: the user `dev` with its own home,
-# the source baked in and owned by root.
+# The user `dev` with its own home; the source is baked in and owned by root,
+# so the suite cannot rewrite what it tests.
 ENV HOME=/home/dev
 RUN install -d -o dev -g dev -m 0700 /home/dev
 # For the CI `container:` job's actions only (see the header); the suite's
 # scripts are /bin/sh and use none of them. `apk upgrade` first, as in the
 # base stage (see its comment): these packages pull in libcurl and friends.
-# APK_INDEX_SUM (ci-template v1.29, scripts/apk-index-sum.sh) is the Alpine
+# APK_INDEX_SUM (scripts/apk-index-sum.sh) is the Alpine
 # package index checksum the image's tag hashes: a new sum misses the cache
 # from here on, so a new Alpine release is upgraded into this stage. `base`
 # and `toolchain` do not declare it.

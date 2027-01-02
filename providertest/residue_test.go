@@ -76,7 +76,7 @@ func TestAResidueHitBeforeAProbeErrorIsAFinding(t *testing.T) {
 	sweepProcess = plantedSweep("planted-mapping", errors.New("planted: /proc/self/mem unreadable"))
 
 	cfg := Config{
-		New:   func() (any, error) { return software(), nil },
+		New:   func() (any, error) { return software(t), nil },
 		Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 		Logf:  t.Logf,
 	}
