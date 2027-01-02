@@ -43,6 +43,16 @@ const (
 	scansTearDown = `        run: rm -f "$RUNNER_TEMP/gomodauth.env" it-image.tar` + "\n"
 )
 
+// The lines of toolchainImageWorkflow that may name gomodauth, once each: they
+// create the file, add the module settings to it, pass it to the one publish
+// call and remove it.
+const (
+	moduleEnvCreate   = `          ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"`
+	moduleEnvAppend   = `              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "$RUNNER_TEMP/gomodauth.env"; fi`
+	moduleEnvPublish  = `          ` + publishModuleEnvCall
+	moduleEnvTearDown = `        run: rm -f "$RUNNER_TEMP/gomodauth.env"`
+)
+
 // imageBuildCommand matches a command that builds an image: a docker-build make
 // target, docker build itself, or the cache script's publish. Its group matches
 // for "publish it", which publishes an image the run has already built.
@@ -493,10 +503,28 @@ func moduleEnvViolations(wf proxyWorkflow) []string {
 	return bad
 }
 
+// moduleEnvLineViolations lists the lines of toolchainImageWorkflow's text that
+// name gomodauth and are not one of its accepted lines, or repeat one.
+func moduleEnvLineViolations(text string) []string {
+	accepted := map[string]bool{moduleEnvCreate: true, moduleEnvAppend: true, moduleEnvPublish: true, moduleEnvTearDown: true}
+	var bad []string
+	for i, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "gomodauth") {
+			continue
+		}
+		if !accepted[line] {
+			bad = append(bad, fmt.Sprintf("line %d: %q names gomodauth outside the lines that create, fill, publish with and remove the file, once each", i+1, strings.TrimSpace(line)))
+		}
+		accepted[line] = false
+	}
+	return bad
+}
+
 // imageBuildProxyViolations lists what in the workflow src, read from file,
 // would take an image build off the runner wantRunsOn gives its job, or give it
 // a module setting other than the inherited GOPROXY passed as GO_BUILD_PROXY.
-// toolchainImageWorkflow takes publishModuleEnvCall in place of the proxied calls.
+// toolchainImageWorkflow takes publishModuleEnvCall in place of the proxied calls,
+// and may name the credentials file on its accepted lines alone.
 func imageBuildProxyViolations(file string, src []byte) ([]string, error) {
 	runners := templateRunners[file]
 	var bad []string
@@ -504,7 +532,9 @@ func imageBuildProxyViolations(file string, src []byte) ([]string, error) {
 	if file == scansWorkflow {
 		text = strings.ReplaceAll(text, scansTearDown, "")
 	}
-	if file != toolchainImageWorkflow && strings.Contains(text, "gomodauth") {
+	if file == toolchainImageWorkflow {
+		bad = append(bad, moduleEnvLineViolations(text)...)
+	} else if strings.Contains(text, "gomodauth") {
 		bad = append(bad, "names gomodauth; the image build takes GO_BUILD_PROXY, not the forge credentials")
 	}
 	if strings.Contains(string(src), "vars.GO_BUILD_PROXY") {
@@ -889,7 +919,9 @@ func TestImageBuildUsesTheModuleProxy_RefusesEditsOfTheOtherWorkflows(t *testing
 		publish   = "scripts/ci-image-cache.sh publish"
 		notTheOne = "is not the one image build this workflow may run"
 		notProxy  = "is not an image build that passes the inherited GOPROXY"
+		notItsOwn = "names gomodauth outside the lines"
 	)
+	// want holds a part of each violation, one a line, in order.
 	type edit struct{ name, old, new, want string }
 	// Each of the three workflows refuses these.
 	common := []edit{
@@ -911,10 +943,17 @@ func TestImageBuildUsesTheModuleProxy_RefusesEditsOfTheOtherWorkflows(t *testing
 		toolchainImageWorkflow: {
 			{"publish alone", publishModuleEnvCall, publish, notTheOne},
 			{"publish with the proxy", publishModuleEnvCall, publishCall, notTheOne},
-			{"publish with the proxy beside the file", publishModuleEnvCall, publishModuleEnvCall + buildProxyArg, notTheOne},
-			{"publish with another file", publishModuleEnvCall, publish + ` MODULE_ENV_FILE="$HOME/gomodauth.env"`, notTheOne},
+			{"publish with the proxy beside the file", publishModuleEnvCall, publishModuleEnvCall + buildProxyArg, notItsOwn + "\n" + notTheOne},
+			{"publish with another file", publishModuleEnvCall, publish + ` MODULE_ENV_FILE="$HOME/gomodauth.env"`, notItsOwn + "\n" + notTheOne},
 			{"second publish", publishModuleEnvCall, publishModuleEnvCall + "\n          " + publish + " toolchain", notTheOne},
 			{"make call", publishModuleEnvCall, publishModuleEnvCall + "\n          " + toolchainBuildMakeCall, notTheOne},
+			{"another step names the file", step, "      - name: x\n        run: cat \"$RUNNER_TEMP/gomodauth.env\"\n" + step, notItsOwn},
+			{"another job names the file", "\njobs:\n", "\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cat \"$RUNNER_TEMP/gomodauth.env\"\n", notItsOwn},
+			{"more on an accepted line", moduleEnvTearDown, moduleEnvTearDown + " other", notItsOwn},
+			{"file created twice", moduleEnvCreate, moduleEnvCreate + " )\n" + moduleEnvCreate, notItsOwn},
+			{"settings added twice", moduleEnvAppend, moduleEnvAppend + "\n" + moduleEnvAppend, notItsOwn},
+			{"file published twice", moduleEnvPublish, moduleEnvPublish + "\n" + moduleEnvPublish, notItsOwn},
+			{"file removed twice", step, "      - name: x\n" + moduleEnvTearDown + "\n" + step, notItsOwn},
 		},
 	} {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), f))
@@ -931,8 +970,8 @@ func TestImageBuildUsesTheModuleProxy_RefusesEditsOfTheOtherWorkflows(t *testing
 				if err != nil {
 					t.Fatalf("parse: %v", err)
 				}
-				if len(bad) != 1 || !strings.Contains(bad[0], tc.want) {
-					t.Errorf("violations %q, want one that contains %q", bad, tc.want)
+				if want := strings.Split(tc.want, "\n"); !slices.EqualFunc(bad, want, strings.Contains) {
+					t.Errorf("violations %q, want one for each of %q", bad, want)
 				}
 			})
 		}
