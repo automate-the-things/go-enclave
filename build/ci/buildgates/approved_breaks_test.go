@@ -308,7 +308,7 @@ func TestApprovedBreaks_MissingFieldFails(t *testing.T) {
 		{"a field in another case", set("Change", "x"), `unknown field "Change"`},
 		{"release without a patch", set("release", "v1.0"), `release "v1.0"`},
 		{"release without the v", set("release", "1.0.1"), `release "1.0.1"`},
-		{"misspelt surface", set("surface", testSurface+"s"), `surface "` + testSurface + `s"`},
+		{"misspelled surface", set("surface", testSurface+"s"), `surface "` + testSurface + `s"`},
 	}
 	for field := range entry(func(map[string]string) {}) {
 		want := fmt.Sprintf("field %q is missing or empty", field)
