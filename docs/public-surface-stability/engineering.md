@@ -123,8 +123,35 @@ Its tests are named `TestApprovedBreaks_*`, need no network and run in
 | `_MissingFieldFails` | A part or a field that is missing, empty or unknown, a release that is not a full version and an unknown surface are refused |
 | `_ListOfTheTreeIsValid` | The list in the tree is valid, whatever `SURFACE_FREEZE` says |
 
-The release scripts do not read the list yet: that part is planned
-([#912](../../../../issues/912)).
+`release.sh` runs `scripts/approved-breaks.sh` in the commit that prepares a
+release. The script moves each entry whose `release` is exactly the version
+from `breaks` to `released`, and leaves the others in `breaks`, in their order.
+It writes each moved entry as a **BREAKING** entry under `### Changed`, for the
+feature `public-surface-stability`, or `sealing` for the sealing envelope:
+
+```
+- **BREAKING** public-surface-stability: `<change>` in <surface>; reason: <reason>; use instead: <replacement>; see [Upgrading](docs/README.md#upgrading).
+- **BREAKING** sealing: the blobs of release `<change>` no longer open; reason: <reason>; use instead: <replacement>; see [Upgrading](docs/README.md#upgrading).
+```
+
+A changelog entry is one line of at most two sentences, so keep `reason` and
+`replacement` to one sentence each. White space becomes one space, and one
+final period is dropped. The script refuses an entry that does not make a valid
+changelog entry, and names it; it also refuses a list that is missing or not
+valid. A refusal changes no file. Write the upgrade steps too: a release with
+a **BREAKING** entry needs them under `## Upgrading` in `docs/README.md`.
+
+`release-check-tag.sh` runs the same script with `--check`, and refuses a
+version while `breaks` still holds an entry for it. An entry for a prerelease
+that is never cut does not move with the plain release: change its `release`.
+
+The tests of the script run in `make check-scripts` and need `jq`:
+
+| Test | What it shows |
+|---|---|
+| `TestScriptsApprovedBreaks_ReleaseMovesItsEntries` | The release commit moves the entries of its version only. A release with no entry changes neither the list nor the changelog, and a refused run changes no file |
+| `TestScriptsApprovedBreaks_NotesNameTheBreakTheReasonAndTheReplacement` | The release notes hold each entry whatever characters it has, and an entry that makes no valid changelog entry is refused by name. A plain release names the breaks of its prereleases |
+| `TestScriptsApprovedBreaks_TagRefusedWithAnEntryNotMoved` | `release-check-tag.sh` refuses a version with an entry left in `breaks`, and a tree with no valid list |
 
 ## Golden sealed blobs
 
