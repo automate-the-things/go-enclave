@@ -198,7 +198,7 @@ func TestBackends_RegisterIsSafeForConcurrentUse(t *testing.T) {
 	}
 	won := 0
 	for range racers {
-		err := <-errs
+		err := receive(t, errs, "every racing Register returns")
 		switch {
 		case err == nil:
 			won++

@@ -1,5 +1,5 @@
 #!/bin/sh
-# golden-blobs-check.sh <vX.Y.Z[-pre]>: refuse a release whose golden sealed blobs are not recorded in testdata/golden-blobs/.
+# golden-blobs-check.sh <vX.Y.Z[-pre]>: refuse a release whose golden sealed blobs are not recorded in testdata/golden-blobs/. Run it from the root of the tree it checks.
 set -eu
 # shellcheck source=lib.sh
 . "${0%/*}/lib.sh"
@@ -19,5 +19,5 @@ for f in root-key.json software-provider.json; do
   [ -s "$blobs/$tag/$f" ] || die "$blobs/$tag/$f is empty; $repair"
 done
 [ -f "$blobs/RECORD.md" ] || die "$blobs/RECORD.md is missing; $repair"
-grep -qF "| \`$tag\` |" "$blobs/RECORD.md" || die "$blobs/RECORD.md has no row for $tag; $repair"
+golden_blobs_recorded "$tag" "$blobs/RECORD.md" || die "$blobs/RECORD.md has no row for $tag; $repair"
 echo "$prog: $blobs/$tag is recorded"
