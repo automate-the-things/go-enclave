@@ -307,7 +307,7 @@ func foreignFailureChild(t *testing.T) {
 	t.Log(allocationRanDuringBorrow)
 
 	letGo()
-	if err := <-borrowErr; err != nil {
+	if err := receiveBounded(t, borrowErr, "the borrow to end after its release"); err != nil {
 		t.Fatalf("borrow: %v", err)
 	}
 

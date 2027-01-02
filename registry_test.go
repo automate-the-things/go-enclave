@@ -997,7 +997,13 @@ func TestWipeAll_AConstructorThatNeverStopsCannotKeepTheSweepRunning(t *testing.
 	}
 	t.Cleanup(func() {
 		stop.Store(true)
-		_, _ = WipeAll(context.Background())
+		// Bounded: a sweep that hangs below still holds the sweep slot.
+		ctx, cancel := context.WithTimeout(context.Background(), sweepHangBound)
+		defer cancel()
+		_, _ = WipeAll(ctx)
+		if ctx.Err() != nil {
+			t.Errorf("waited %s for the cleanup's WipeAll to finish, which did not happen", sweepHangBound)
+		}
 	})
 
 	r := sweepAsync(t, context.Background(),
@@ -1084,6 +1090,8 @@ func TestWipeAll_TerminatesAgainstALiveConstructorUnderBackground(t *testing.T) 
 	case <-started:
 	case err := <-cerr:
 		t.Fatalf("the constructor failed before the sweep began: %v", err)
+	case <-time.After(receiveLimit):
+		t.Fatalf("waited %s for the live goroutine's first construction, which did not happen", receiveLimit)
 	}
 
 	trigger, err := newMemorySized(32)
@@ -1094,12 +1102,17 @@ func TestWipeAll_TerminatesAgainstALiveConstructorUnderBackground(t *testing.T) 
 	trigger.release = func() {
 		// Inside the sweep, after its first snapshot: ask the live goroutine
 		// for a construction and wait until it is registered. A constructor
-		// failure releases the sweep and is reported below.
+		// failure releases the sweep and is reported below. This runs on the
+		// sweep's goroutine, so a wait that ends at its limit must not end the
+		// test.
 		ack := make(chan *lockedRegion, 1)
 		select {
 		case want <- ack:
 		case err := <-cerr:
 			cerr <- err
+			return
+		case <-time.After(awaitLimit):
+			t.Errorf("waited %s for the live goroutine to take the sweep's request, which did not happen", awaitLimit)
 			return
 		}
 		select {
@@ -1107,6 +1120,8 @@ func TestWipeAll_TerminatesAgainstALiveConstructorUnderBackground(t *testing.T) 
 			lateRegistrations.Add(1)
 		case err := <-cerr:
 			cerr <- err
+		case <-time.After(awaitLimit):
+			t.Errorf("waited %s for the live goroutine to register the requested enclave, which did not happen", awaitLimit)
 		}
 	}
 
@@ -2065,7 +2080,12 @@ func TestWipeAll_ReclaimsOrphansAddedConcurrently(t *testing.T) {
 		awaitBounded(t, sweeperDone, "the concurrent sweeper to return after its stop")
 		awaitBounded(t, workersDone, "the constructing workers to return after the sweeper's stop")
 	})
-	receiveBounded(t, workersDone, "the constructing workers to finish")
+	// All the work of every worker, not one event, so the limit is that of a sweep.
+	select {
+	case <-workersDone:
+	case <-time.After(sweepHangBound):
+		t.Fatalf("waited %s for the constructing workers to finish, which did not happen", sweepHangBound)
+	}
 	stopSweeper()
 	receiveBounded(t, sweeperDone, "the concurrent sweeper to return after its stop")
 	concurrent := reclaimed.Load()
