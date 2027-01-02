@@ -23,9 +23,10 @@ import (
 	enclave "github.com/jeremyhahn/go-enclave"
 )
 
-// Covers allocator.go and memlock.go against a real, lowered RLIMIT_MEMLOCK, checked against the kernel's VmLck.
+// Covers allocator.go and memlock.go in child processes, most under a lowered RLIMIT_MEMLOCK, checked against the kernel's VmLck.
 
-// admissionPages is the child's ceiling, in pages, for the ceiling tests.
+// admissionPages is the child's ceiling, in pages, for the tests that admit
+// against a 32-page ceiling.
 const admissionPages = 32
 
 // requireCeiling verifies the child really runs under the ceiling it asked
@@ -241,7 +242,7 @@ func TestLockedMemoryBudget_AdmissionUnderRealMemlockCeiling(t *testing.T) {
 
 // TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention admits and releases from
 // many goroutines while another retunes a budget whose maximum is exactly the
-// kernel ceiling, so any over-admission becomes a real mlock failure. Refusals
+// kernel ceiling, so admitting past the ceiling becomes a real mlock failure. Refusals
 // and sampled figures stay in range, and everything is returned at the end.
 func TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention(t *testing.T) {
 	page := enclave.LockedSize(1)
@@ -271,9 +272,9 @@ func TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention(t *tes
 		stop := make(chan struct{})
 		retuned := make(chan int)
 		go func() {
-			// Flip the budget between the ceiling and half of it. Lowering
-			// refused because reservations are live is the expected answer half
-			// the time; anything else is not.
+			// Flip the budget between the ceiling and half of it. A lowering
+			// may be refused because reservations are live; any other failure
+			// is an error.
 			n := 0
 			for {
 				select {
@@ -339,7 +340,7 @@ func TestLockedMemoryBudget_AdmissionHoldsTheKernelCeilingUnderContention(t *tes
 		}
 		wg.Wait()
 		close(stop)
-		retunes := <-retuned
+		retunes := receive(t, retuned, "the retuning goroutine stops")
 
 		for _, f := range failures {
 			t.Error(f)
@@ -536,10 +537,11 @@ func TestLockedMemoryBudget_ForceLimitReportsTheExcessItCreates(t *testing.T) {
 	})
 }
 
-// TestLockedMemoryBudget_AdmissionErrorsDescribeThemselves drives each admission and rlimit
-// error from a real refusal and checks what an operator reads: the message
-// names the condition, errors.As reaches the figures, and the sentinel still
-// matches; LimitDiscoveryError renders and unwraps its cause.
+// TestLockedMemoryBudget_AdmissionErrorsDescribeThemselves drives the budget and rlimit
+// refusals and checks what an operator reads: a BudgetError and an rlimit
+// refusal match their sentinels and name the budget or the limit, errors.As
+// reaches the BudgetError's figures, and the other refusals have a message. A
+// LimitDiscoveryError built here renders and unwraps its cause.
 func TestLockedMemoryBudget_AdmissionErrorsDescribeThemselves(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		page := enclave.LockedSize(1)
@@ -614,9 +616,10 @@ func TestLockedMemoryBudget_AdmissionErrorsDescribeThemselves(t *testing.T) {
 	})
 }
 
-// TestLockedMemoryBudget_AllocatorRefusesInvalidArguments drives every argument check of the
-// budget API against real locked memory: each is refused with its documented
-// sentinel and leaves no locked memory or charge behind.
+// TestLockedMemoryBudget_AllocatorRefusesInvalidArguments passes invalid sizes, budgets and an
+// overflowing transfer to the budget API: each is refused, all but the
+// transfer with a checked sentinel, and none leaves locked memory or a charge
+// behind.
 func TestLockedMemoryBudget_AllocatorRefusesInvalidArguments(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
 		before := vmLck(t)

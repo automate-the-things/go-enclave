@@ -17,9 +17,9 @@ import (
 
 // TestMappingContainsStopsAtAnOffsetReadAtCannotTake pins the overflow guard:
 // an address above math.MaxInt64 is never handed to ReadAt as a negative
-// offset, which would scan the wrong region. A 32-bit uintptr cannot exceed
-// math.MaxInt64, so the guard exists, and this file builds, only on the
-// 64-bit Linux architectures.
+// offset; the scan fails without a read. A 32-bit uintptr cannot exceed
+// math.MaxInt64, so there the guard never fires, and this file builds only on
+// the 64-bit Linux architectures.
 func TestMappingContainsStopsAtAnOffsetReadAtCannotTake(t *testing.T) {
 	r := &scratchingReader{}
 	maxOffset := uint64(math.MaxInt64) // a variable, so the conversion below is not a constant overflow check

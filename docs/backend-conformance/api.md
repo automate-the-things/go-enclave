@@ -1,6 +1,6 @@
 # Backend conformance — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -17,7 +17,7 @@ author's test binary. Other transports are not applicable (see
 | Tell a harness error from a run that did not finish, from a backend defect | `errors.Is(err, backendtest.ErrInvalidConfig)`, `errors.Is(err, backendtest.ErrAborted)`, `var fe *backendtest.FindingsError; errors.As(err, &fe)` | N/A |
 | Tell what a finding is | `errors.Is(err, backendtest.ErrNotMeasured)`, `errors.Is(err, backendtest.ErrUncheckedCapability)`, `var pe *backendtest.PropertyError; errors.As(err, &pe)` | N/A |
 | Check that a hardware module refuses on a host without its hardware | `backendtest.CheckRefusal(ctx, backendtest.RefusalConfig{New, Probe, Step}) error` | N/A |
-| Tell what a refusal finding is | `var pe *backendtest.PropertyError; errors.As(err, &pe)`, then `pe.Property` against `backendtest.PropertyRefusalNew` … `PropertyRefusalBudget`; `errors.Is(err, backendtest.ErrBudgetNotMeasured)` | N/A |
+| Tell what a refusal finding is | `var pe *backendtest.PropertyError; errors.As(err, &pe)`, then `pe.Property` against `backendtest.PropertyRefusalNew` … `PropertyRefusalBudget`; `errors.Is(err, backendtest.ErrBudgetNotMeasured)`, `errors.Is(err, backendtest.ErrAborted)` | N/A |
 | Tell a harness that tested nothing | `errors.Is(err, backendtest.ErrNoEndpoint)`, `errors.Is(err, backendtest.ErrNoRegistration)` | N/A |
 
 ## Exported symbols
@@ -32,8 +32,8 @@ and `PropertyRefusalBudget`; sentinels `ErrInvalidConfig`, `ErrAborted`,
 (`Property`, `Reason`), `UncheckedCapabilityError` (`Case`, `Capability`,
 `Reason`), `EndpointError` (`Variable`), `RegistrationError` (`Backend`),
 `BudgetNotMeasuredError` (`When`), `FindingsError` (`Findings`) and
-`PropertyError` (`Property`, `Detail`), which has no sentinel (match it with
-`errors.As`). Contracts and error mapping:
+`PropertyError` (`Property`, `Detail`). The last two have no sentinel: match
+them with `errors.As`. Contracts and error mapping:
 [engineering.md](engineering.md#exported-surface).
 
 ## Versioning

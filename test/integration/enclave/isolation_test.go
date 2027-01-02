@@ -43,7 +43,8 @@ type childOpts struct {
 // isChild reports whether this process is a re-exec'd child.
 func isChild() bool { return os.Getenv(envChild) != "" }
 
-// applyChildLimits runs in TestMain before m.Run, so no enclave exists yet.
+// applyChildLimits runs in main_test.go's TestMain before m.Run, so no enclave
+// exists yet. The optee build's TestMain does not call it.
 func applyChildLimits() error {
 	s := os.Getenv(envChildMemlock)
 	if s == "" {
@@ -115,6 +116,24 @@ func isolated(t *testing.T, opts childOpts, body func(t *testing.T)) {
 			t.Name(), runErr, completed, skipped, out)
 	}
 	t.Logf("isolated child process output:\n%s", out)
+}
+
+// waitLimit bounds a wait for something that has nothing left to wait for. It
+// detects a hang, not a slow machine.
+const waitLimit = 30 * time.Second
+
+// receive returns the next value from ch, or the zero value once ch is closed.
+// If neither comes within waitLimit it ends the test, naming what did not
+// happen. Call it only from the test's own goroutine, as with t.Fatalf.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(waitLimit):
+		t.Fatalf("did not happen within %v: %s", waitLimit, what)
+		panic("unreachable")
+	}
 }
 
 // exactRunPattern anchors every element of a (possibly nested) test name, so

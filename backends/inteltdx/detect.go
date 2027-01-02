@@ -52,10 +52,10 @@ type guestOS struct {
 	closeDevice func(fd int) error
 }
 
-// detect proves that this process runs inside a TD that the host cannot
-// debug: the guest device opens, returns a TDREPORT for zero REPORTDATA, and
-// the report's TDINFO.ATTRIBUTES has DEBUG clear. It returns nil or a
-// *GuestError.
+// detect checks that this process runs inside a TD that the host cannot
+// debug: the guest device opens and returns a TDREPORT for zero REPORTDATA,
+// the report's REPORTTYPE is TDX, and its TDINFO.ATTRIBUTES has DEBUG clear.
+// It returns nil or a *GuestError.
 func (g guestOS) detect(path string) error {
 	if g.openDevice == nil {
 		return &GuestError{Op: "platform", Cause: errors.ErrUnsupported}

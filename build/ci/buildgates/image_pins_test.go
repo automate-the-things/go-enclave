@@ -12,7 +12,8 @@ import (
 	"github.com/goccy/go-yaml/parser"
 )
 
-// Every container and service image a workflow pulls must be named by digest.
+// Every image a workflow job names under `container` or `services` must be
+// pinned by digest. Images a run step pulls are not read here.
 
 // digestPinnedImage is a name (no `$`, so no ${{ expression }}) and exactly 64
 // lowercase hex, whatever tag stands in front of the digest.
@@ -246,8 +247,8 @@ const (
 	mutableImage = "golang:1.27.2-alpine3.24"
 )
 
-// imageSpellings renders one workflow holding exactly one image in each way a
-// workflow can name one. As for actions, the pinned control keeps a gate that
+// imageSpellings renders one workflow holding exactly one image, in the common
+// ways a workflow can name one. As for actions, the pinned control keeps a gate that
 // rejects the spelling outright from satisfying the mutable test, and the
 // exactly-one check catches a spelling that is silently dropped.
 var imageSpellings = []struct {

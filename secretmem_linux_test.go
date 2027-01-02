@@ -22,17 +22,9 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
-)
 
-// allZero reports whether every byte of p is zero.
-func allZero(p []byte) bool {
-	for _, c := range p {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
-}
+	"github.com/jeremyhahn/go-enclave/internal/memscan"
+)
 
 // withMemfdSecret replaces the memfd_secret seam for one test.
 func withMemfdSecret(t *testing.T, fn func(flags int) (int, error)) {
@@ -55,7 +47,7 @@ func refuseMemfdSecret(t *testing.T, errno syscall.Errno) *atomic.Int32 {
 
 // memfdStandIn makes memfd_secret an ordinary memfd, which ftruncate, a shared
 // mmap and the first touch treat alike, so the backend's path runs on any
-// Linux kernel and under any seccomp profile that allows memfd_create.
+// Linux kernel and seccomp profile that allow memfd_create (Linux 3.17+).
 func memfdStandIn(t *testing.T, seals int) {
 	t.Helper()
 	withMemfdSecret(t, func(flags int) (int, error) {
@@ -251,7 +243,7 @@ func TestLinuxSecretmem_ImportRefusalIsTypedAndRefunded(t *testing.T) {
 				t.Fatalf("Import returned a handle %v beside %v", h, err)
 			}
 			assertMemfdSecretRefusal(t, err, "memfd_secret", errno)
-			if !allZero(material) {
+			if !memscan.AllZero(material) {
 				t.Fatal("Import left the caller's material unwiped")
 			}
 			if a.InUse() != 0 {
@@ -307,8 +299,9 @@ func TestLinuxSecretmem_ImportBudgetRefusal(t *testing.T) {
 	}
 }
 
-// checkSecretHandle runs a handle through its lifecycle: contents, the
-// backend it names, frozen pages, the budget and release.
+// checkSecretHandle imports want and checks the wiped source, the backend the
+// handle names, its contents, its one-page charge and Freeze. It returns the
+// live handle; the caller releases it.
 func checkSecretHandle(t *testing.T, b *secretMemory, a Allocator, want []byte) Handle {
 	t.Helper()
 	material := bytes.Clone(want)
@@ -316,7 +309,7 @@ func checkSecretHandle(t *testing.T, b *secretMemory, a Allocator, want []byte) 
 	if err != nil {
 		t.Fatalf("Import = %v", err)
 	}
-	if !allZero(material) {
+	if !memscan.AllZero(material) {
 		t.Fatal("Import left the caller's material unwiped")
 	}
 	if h.Backend() != Backend(b) {
@@ -421,8 +414,7 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 		}
 	}()
 
-	// The pages refuse the kernel's access paths: /proc/self/mem cannot read
-	// them, while the borrow can.
+	// /proc/self/mem cannot read the pages, while the borrow can.
 	var addr uintptr
 	if err := h.(ByteAccess).WithBytes(func(p []byte) error {
 		addr = uintptr(unsafe.Pointer(unsafe.SliceData(p)))
@@ -441,5 +433,52 @@ func TestLinuxSecretmem_RealMemfdSecret(t *testing.T) {
 	got := make([]byte, len(want))
 	if n, err := mem.ReadAt(got, int64(addr)); err == nil || bytes.Equal(got[:n], want) {
 		t.Fatalf("/proc/self/mem read the material (%d bytes, err %v)", n, err)
+	}
+}
+
+// TestLinuxSecretmem_ProcessVMReadvIsRefused pins that process_vm_readv(2)
+// cannot read a live handle's pages, while it reads ordinary heap memory.
+func TestLinuxSecretmem_ProcessVMReadvIsRefused(t *testing.T) {
+	b, a := newSecretMemoryForTest(t, 1<<20)
+	mustProbeMemfdSecret(t, b)
+	want := []byte("held in memfd_secret pages")
+	h := checkSecretHandle(t, b, a, want)
+	defer func() {
+		if err := h.Destroy(); err != nil {
+			t.Errorf("Destroy = %v", err)
+		}
+	}()
+
+	readv := func(addr uintptr) ([]byte, int, error) {
+		dst := make([]byte, len(want))
+		local := []unix.Iovec{{Base: unsafe.SliceData(dst)}}
+		local[0].SetLen(len(dst))
+		remote := []unix.RemoteIovec{{Base: addr, Len: len(dst)}}
+		n, err := unix.ProcessVMReadv(os.Getpid(), local, remote, 0)
+		return dst, n, err
+	}
+
+	// Without this control, a kernel or container that forbids the call
+	// altogether would pass for secretmem refusing it.
+	heap := bytes.Clone(want)
+	got, n, err := readv(uintptr(unsafe.Pointer(unsafe.SliceData(heap))))
+	runtime.KeepAlive(heap)
+	if err != nil || n != len(want) || !bytes.Equal(got, want) {
+		t.Fatalf("process_vm_readv of heap memory = %d bytes, %v; the unit suite needs the call allowed on its own process", n, err)
+	}
+
+	var addr uintptr
+	if err := h.(ByteAccess).WithBytes(func(p []byte) error {
+		addr = uintptr(unsafe.Pointer(unsafe.SliceData(p)))
+		return nil
+	}); err != nil {
+		t.Fatalf("WithBytes = %v", err)
+	}
+	got, n, err = readv(addr)
+	if err == nil {
+		t.Errorf("process_vm_readv read %d bytes of a secretmem handle, want a refusal", n)
+	}
+	if !memscan.AllZero(got) {
+		t.Error("process_vm_readv wrote to the destination buffer, want it left zero")
 	}
 }

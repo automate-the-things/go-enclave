@@ -47,10 +47,11 @@ func newStickyImporter() *stickyImporter {
 	return &stickyImporter{fakeImporter: &fakeImporter{keys: importBytes, material: importBytes}}
 }
 
-// parked makes the next material import wait until the returned func runs.
+// parked makes the next material import wait until the returned func runs;
+// running it again does nothing.
 func (b *stickyImporter) parked() func() {
 	b.park, b.entered = make(chan struct{}), make(chan struct{})
-	return func() { close(b.park) }
+	return sync.OnceFunc(func() { close(b.park) })
 }
 
 func (b *stickyImporter) Import(ctx context.Context, material []byte, opts ...ImportOption) (Handle, error) {
@@ -156,6 +157,7 @@ func TestSealed_OpenInRechecksTheSealerAfterImport(t *testing.T) {
 
 			b := newStickyImporter()
 			release := b.parked()
+			defer release() // a failed wait leaves no import parked
 			type result struct {
 				h   Handle
 				err error
@@ -165,13 +167,13 @@ func TestSealed_OpenInRechecksTheSealerAfterImport(t *testing.T) {
 				h, err := v.OpenIn(t.Context(), b)
 				done <- result{h, err}
 			}()
-			<-b.entered
+			receiveBounded(t, b.entered, "OpenIn's call to Import")
 			if err := s.Destroy(); err != nil {
 				t.Fatalf("Destroy: %v", err)
 			}
 			b.refuse.Store(refuse)
 			release()
-			r := <-done
+			r := receiveBounded(t, done, "OpenIn's return after the import's release")
 
 			if r.h != nil {
 				t.Fatalf("OpenIn across Destroy returned a handle (err %v)", r.err)
@@ -262,6 +264,9 @@ func TestSealer_RotationKeepsARefusedOutgoingKEK(t *testing.T) {
 	} else {
 		requireCleanupFailure(t, err)
 	}
+	if s.kekGen != 2 {
+		t.Fatalf("the sealer is at KEK generation %d after the refused rotation, want 2: the new one is published", s.kekGen)
+	}
 	if got := len(b.live()); got != keys+1 {
 		t.Fatalf("%d live keys after the refused rotation, want %d: the outgoing KEK is held", got, keys+1)
 	}
@@ -302,9 +307,11 @@ func TestReadOnly_ProbesEveryPage(t *testing.T) {
 		{"whole mapping", b},
 		{"interior page only", b[ps+1 : 2*ps-1]},
 		{"ends unaligned", b[ps/2 : 3*ps-ps/2]},
+		{"first page only", b[2*ps-1:]},
+		{"last page only, short of a stride", b[ps/2 : ps+1]},
 	} {
 		if !readOnly(tc.p) {
-			t.Errorf("%s: readOnly = false over a read-only interior page", tc.name)
+			t.Errorf("%s: readOnly = false over a read-only page", tc.name)
 		}
 	}
 	if readOnly(b[:ps]) || readOnly(b[2*ps:]) {

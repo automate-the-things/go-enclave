@@ -118,6 +118,9 @@ func TestRuntimesecretScript_AllTargetsSelectedRunsBothTestCalls(t *testing.T) {
 		if !strings.HasPrefix(l, "list GOEXPERIMENT=runtimesecret CGO_ENABLED=0 ") {
 			t.Errorf("list call without the experiment and CGO_ENABLED=0: %q", l)
 		}
+		if !strings.HasSuffix(l, ` list -f {{join .GoFiles " "}} .`) {
+			t.Errorf("list call does not read the package's GoFiles: %q", l)
+		}
 	}
 	tests := runtimesecretCalls(t, logPath, "test")
 	want := []string{

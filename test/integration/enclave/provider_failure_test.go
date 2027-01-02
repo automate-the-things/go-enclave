@@ -14,6 +14,8 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -52,6 +54,9 @@ type scenario struct {
 	loose bool
 	// unmeasured is the set of properties the run must report as not measured.
 	unmeasured []string
+	// details are texts that must each open the Detail of a reported
+	// PropertyError for one of the properties in want.
+	details []string
 }
 
 func runScenarios(t *testing.T, scenarios []scenario) {
@@ -103,11 +108,47 @@ func runScenarios(t *testing.T, scenarios []scenario) {
 				ok = false
 				t.Errorf("a finding that is neither a PropertyError nor a NotMeasuredError: %v", o)
 			}
+			for _, d := range sc.details {
+				if !reportsDetail(err, sc.want, d) {
+					ok = false
+					t.Errorf("no finding for %q opens with %q", sc.want, d)
+				}
+			}
 			if !ok {
 				t.Logf("the run reported:\n%v", err)
 			}
 		})
 	}
+}
+
+// reportsDetail reports whether err joins a PropertyError for one of
+// properties whose Detail starts with prefix.
+func reportsDetail(err error, properties []string, prefix string) bool {
+	findings := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		findings = j.Unwrap()
+	}
+	for _, f := range findings {
+		var pe *providertest.PropertyError
+		if errors.As(f, &pe) && slices.Contains(properties, pe.Property) && strings.HasPrefix(pe.Detail, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// perTamperCase puts the name of each tamper case the suite tries into
+// format, which ends right after "%s". The blob's length is the provider's
+// own, so the bit-flip names stop before the positions that depend on it.
+func perTamperCase(format string) []string {
+	var details []string
+	for _, name := range []string{
+		"a nil blob", "an empty blob", "a truncated blob", "an extended blob", "a random same-length blob",
+		"a bit-flipped (byte 0 of ", "a bit-flipped (byte 1 of ",
+	} {
+		details = append(details, fmt.Sprintf(format, name))
+	}
+	return details
 }
 
 // TestProviderConformance_InvalidConfigsAreRefusedBeforeAnyProviderRuns hands
@@ -186,11 +227,14 @@ func TestProviderConformance_KeyProtectorFaultsAreEachReported(t *testing.T) {
 
 			// Forgery and malformed input.
 			{name: "Unprotect accepts blobs it did not produce",
-				provider: keysWith(authenticatesNothingWhenTheDestinationFits), want: []string{propTamper}},
+				provider: keysWith(authenticatesNothingWhenTheDestinationFits), want: []string{propTamper},
+				details: perTamperCase("Unprotect ACCEPTED %s")},
 			{name: "Unprotect refuses a forgery as a device fault",
-				provider: keysWith(misreportsAForgery), want: []string{propTamper}},
+				provider: keysWith(misreportsAForgery), want: []string{propTamper},
+				details: perTamperCase("Unprotect refused %s")},
 			{name: "Unprotect leaves the key behind in refusing a forgery",
-				provider: keysWith(leaksOnRefusal), want: []string{propTamper}},
+				provider: keysWith(leaksOnRefusal), want: []string{propTamper},
+				details: perTamperCase("a refused Unprotect of %s")},
 			{name: "Unprotect accepts a destination of the wrong length",
 				provider: keysWith(acceptsAnyDestination), want: []string{propDstLength}},
 			{name: "Unprotect refuses a destination of the wrong length as a device fault",
@@ -663,9 +707,15 @@ func TestProviderConformance_ShortLockedMemoryIsReportedNotMeasured(t *testing.T
 				Logf:  t.Logf,
 			})
 			v := judge(err)
-			if !v.properties[propRootFill] || !v.properties[propRootRetain] || v.properties[propRootEnded] {
-				t.Errorf("TestProvider = %v; want the paired and quadruple destinations of the fill and retention checks "+
-					"reported failed, and the single destination of the ended-context check to have been allocated", err)
+			if !v.unmeasured[propRootFill] || !v.unmeasured[propRootRetain] || !errors.Is(err, providertest.ErrNotMeasured) {
+				t.Errorf("TestProvider = %v; want the fill and retention checks, whose destinations do not fit, reported "+
+					"not measured", err)
+			}
+			if v.properties[propRootFill] || v.properties[propRootRetain] {
+				t.Errorf("TestProvider = %v; the suite's own shortage of locked memory was charged to the provider", err)
+			}
+			if v.properties[propRootEnded] || v.unmeasured[propRootEnded] {
+				t.Errorf("TestProvider = %v; want no finding for the ended-context check, whose one destination fits", err)
 			}
 		})
 	})

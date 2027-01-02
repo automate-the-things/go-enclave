@@ -52,6 +52,8 @@ func FuzzSoftwareProviderUnprotect(f *testing.F) {
 	f.Add(blob, n+1, live)
 	f.Add(blob, n, uint8(1))
 	f.Add(blob, n, uint8(2))
+	f.Add([]byte(nil), n, uint8(1))
+	f.Add([]byte(nil), n, uint8(2))
 	for _, c := range fuzzSeedMutations(blob) {
 		f.Add(c, n, live)
 	}
@@ -75,6 +77,8 @@ func FuzzSoftwareProviderUnprotect(f *testing.F) {
 			if !bytes.Equal(dst, key) {
 				t.Fatal("Unprotect opened a blob Protect did not produce")
 			}
+		case bytes.Equal(in, blob) && len(dst) == len(key):
+			t.Fatalf("Unprotect(Protect's blob) = %v, want it opened", err)
 		case !errors.Is(err, ErrSealedAuthentication):
 			t.Fatalf("Unprotect = %v, want ErrSealedAuthentication", err)
 		case !refusedCleanly(dst):

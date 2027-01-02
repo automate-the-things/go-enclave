@@ -7,17 +7,18 @@
 # AMDSEV_GUESTS lists the encrypted guests the run boots, from sev, sev-es and
 # snp (default "sev sev-es"); any other word, or an empty list, exits 2.
 # Prints one `key: value` line each for the guests, the CPU (vendor, family,
-# model, model name), the SEV and SNP firmware API versions from the kernel
-# log, the host kernel, and the QEMU and OVMF versions the kit runs. Then it
-# checks what those guests need and exits 2 naming every missing piece:
+# model, stepping, model name), the SEV and SNP firmware API versions from the
+# kernel log, the host kernel, the QEMU and OVMF versions the kit runs, and the
+# pinned guest kernel.
+# Then it checks what those guests need and exits 2 naming every missing piece:
 #   - an AMD CPU, with the sev, sev_es or sev_snp flag in /proc/cpuinfo for
 #     each listed guest
 #   - /dev/kvm
-#   - kvm_amd loaded with sev=Y, sev_es=Y or sev_snp=Y for each listed guest
-#     (/sys/module/kvm_amd/parameters/)
+#   - kvm_amd loaded with sev, sev_es or sev_snp set to Y or 1 for each listed
+#     guest (/sys/module/kvm_amd/parameters/)
 #   - /dev/sev, the SEV firmware device QEMU opens
-# Exit 0 means all are present. Nothing is skipped: a host without a listed
-# guest's support fails.
+# When all are present it prints `amd-sev: ready` last and exits 0. Nothing is
+# skipped: a host without a listed guest's support fails.
 #
 # For tests, AMDSEV_ROOT prefixes /proc, /sys and /dev, and AMDSEV_KLOG names a
 # file read in place of the kernel log.
@@ -77,6 +78,7 @@ if [ -r "$cpuinfo" ]; then
   echo "cpu vendor: $(field vendor_id)"
   echo "cpu family: $(field 'cpu family')"
   echo "cpu model: $(field model)"
+  echo "cpu stepping: $(field stepping)"
   echo "cpu model name: $(field 'model name')"
 else
   echo "cpu: $cpuinfo is not readable"
@@ -106,7 +108,7 @@ flag_on() {
   return 1
 }
 
-# param NAME WHAT: kvm_amd must be loaded with NAME=Y.
+# param NAME WHAT: kvm_amd must be loaded with NAME set to Y or 1.
 param() {
   p=$root/sys/module/kvm_amd/parameters/$1
   if [ -r "$p" ]; then

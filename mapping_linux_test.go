@@ -117,6 +117,15 @@ func allocLeakChild(t *testing.T) {
 		t.Fatalf("cannot read /proc/self/maps: %v", err)
 	}
 
+	// Leaked mappings that were never locked can merge into one VMA, which
+	// neither VmLck nor the VMA count shows, so note where each one was.
+	addrs := make(map[uintptr]struct{})
+	prevLock := lockMemory
+	swapSeam(t, &lockMemory, func(b []byte) error {
+		addrs[uintptr(unsafe.Pointer(&b[0]))] = struct{}{}
+		return prevLock(b)
+	})
+
 	const attempts = 256
 	failures := 0
 	for i := 0; i < attempts; i++ {
@@ -150,11 +159,23 @@ func allocLeakChild(t *testing.T) {
 		t.Fatalf("VmLck = %d after %d failed mappings, want the starting %d (locked pages leaked)",
 			lockedAfter, failures, lockedBefore)
 	}
-	// The runtime maps on its own account, so allow drift that does not scale
-	// with the failures; a per-failure leak of three VMAs would be ~768.
+	// The runtime maps on its own account, so allow a drift of 16. Leaked
+	// mappings that the kernel merges into one VMA stay below it.
 	if drift := vmasAfter - vmasBefore; drift > 16 {
 		t.Fatalf("VMA count drifted by %d over %d failed mappings, want no growth that scales with them "+
 			"(%d before, %d after)", drift, failures, vmasBefore, vmasAfter)
+	}
+	// Released addresses are reused, by the next attempt or by the runtime, so
+	// this allows the same drift; a per-failure leak keeps every address mapped.
+	stillMapped := 0
+	for addr := range addrs {
+		if mappedAt(t, addr) {
+			stillMapped++
+		}
+	}
+	if len(addrs) == 0 || stillMapped > 16 {
+		t.Fatalf("%d of the %d addresses that %d failed mappings used are still mapped, want at least one "+
+			"address used and no growth that scales with the failures", stillMapped, len(addrs), failures)
 	}
 	t.Log(leakNone)
 }
@@ -166,7 +187,8 @@ const (
 	rollbackNone = "failed copy constructors returned locked memory to its baseline"
 )
 
-// TestNewFrozenCopy_FailedConstructionReturnsToBaseline pins the rollback of every copying constructor.
+// TestNewFrozenCopy_FailedConstructionReturnsToBaseline pins the rollback of NewMemory,
+// NewMemoryCopy and Allocator.New.
 func TestNewFrozenCopy_FailedConstructionReturnsToBaseline(t *testing.T) {
 	if os.Getenv(rollbackMarker) == "1" {
 		copyRollbackChild(t)
@@ -342,7 +364,7 @@ const (
 // TestMemory_CopyConstructedPagesAreReadOnly pins that the copy
 // constructor's pages are read-only as enforced by the MMU, not only as recorded
 // by the mapping's flag (TestNewMemoryCopy_PagesAreFrozen). The write runs
-// in a subprocess because succeeding at it kills the process.
+// in a subprocess because the fault kills the process.
 func TestMemory_CopyConstructedPagesAreReadOnly(t *testing.T) {
 	if os.Getenv(copyFrozenMarker) == "1" {
 		copyFrozenWriteChild(t)
@@ -559,7 +581,7 @@ func TestFrozenReleaseKeepsTheMappingWhenTheBypassAlsoFails(t *testing.T) {
 
 // TestKeptMappingReadsAsDestroyedOnceWiped pins that a mapping kept after a
 // successful wipe (its munlock or munmap refused) reads as destroyed: IsAlive is
-// false, Size is 0, and Open, WithBytes and EqualTo return ErrEnclaveDestroyed
+// false, Size is 0, and WithBytes and EqualTo return ErrEnclaveDestroyed
 // rather than exposing zeroes.
 func TestKeptMappingReadsAsDestroyedOnceWiped(t *testing.T) {
 	e, err := unpublishedCopy([]byte("material that is about to be wiped"))

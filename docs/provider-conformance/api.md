@@ -1,6 +1,6 @@
 # Provider conformance — API
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Transports
@@ -23,7 +23,8 @@ Package `providertest`: `TestProvider`, `Config` (fields `New`, `Modes`,
 `Logf`); sentinels `ErrInvalidConfig`, `ErrAborted`, `ErrNotMeasured`; error
 types `ConfigError` (fields `Field`, `Reason`), `AbortedError` (`Cause`),
 `NotMeasuredError` (`Property`, `Reason`), `PropertyError` (`Property`,
-`Detail`) and `FindingsError` (`Findings`). Contracts and error mapping:
+`Detail`) and `FindingsError` (`Findings`). `PropertyError` and `FindingsError`
+have no sentinel: match them with `errors.As`. Contracts and error mapping:
 [engineering.md](engineering.md#exported-surface).
 
 The reference provider is the `enclave.SoftwareProvider` interface that

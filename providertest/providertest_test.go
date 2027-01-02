@@ -29,10 +29,11 @@ import (
 	"github.com/jeremyhahn/go-enclave/internal/memscan"
 )
 
-// testMemlockRequirement is the locked memory this suite needs at once: about
-// 1 MiB measured, doubled for headroom. Checked once, so a short environment
-// fails with one actionable message rather than conformance failures that read
-// as provider defects. An unbounded limit satisfies it.
+// testMemlockRequirement is the soft RLIMIT_MEMLOCK this suite asks for. The
+// peak of VmLck sampled over a run is 188 KiB with 4 KiB pages, so 2 MiB is
+// about ten times that. Checked once, so a short environment fails with one
+// actionable message rather than conformance failures that read as provider
+// defects. An unbounded limit satisfies it.
 const testMemlockRequirement = 2 << 20
 
 func TestMain(m *testing.M) {
@@ -55,10 +56,6 @@ func TestMain(m *testing.M) {
 // violates exactly that property and nothing else, and the test asserts the
 // suite fails and names the right property. A check whose planted violator
 // still passes is a check that does not exist.
-
-// ---------------------------------------------------------------------------
-// The conforming baseline
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -93,8 +90,18 @@ func rootOnly(new func() (any, error)) Config {
 	return Config{New: new, Modes: []enclave.Mode{enclave.ModeRootKey}}
 }
 
-// software is a fresh conforming provider for violators to wrap.
-func software() enclave.SoftwareProvider { return enclave.NewSoftwareProvider() }
+// software is a fresh conforming provider for violators to wrap, destroyed
+// when tb ends: each holds locked pages, and RLIMIT_MEMLOCK covers the process.
+func software(tb testing.TB) enclave.SoftwareProvider {
+	tb.Helper()
+	p := enclave.NewSoftwareProvider()
+	tb.Cleanup(func() {
+		if err := p.Destroy(); err != nil {
+			tb.Errorf("destroying a test's software provider: %v", err)
+		}
+	})
+	return p
+}
 
 // A provider that retains a copy on purpose.
 
@@ -131,7 +138,7 @@ func (p *retainingProtector) Unprotect(ctx context.Context, blob, key []byte) er
 // reported through Logf, so a green run cannot hide that it did not run.
 func TestResidueSweepSkipIsRecordedNotSilent(t *testing.T) {
 	var log strings.Builder
-	cfg := perOp(func() (any, error) { return &retainingProtector{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &retainingProtector{inner: software(t)}, nil })
 	cfg.SkipResidueSweep = "the KMS response body is owned by net/http"
 	cfg.Logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
 
@@ -166,7 +173,7 @@ func TestAnUnmeasuredResidueSweepIsNotAPass(t *testing.T) {
 			t.Cleanup(func() { sweepProcess = orig })
 
 			cfg := Config{
-				New:   func() (any, error) { return software(), nil },
+				New:   func() (any, error) { return software(t), nil },
 				Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 				Logf:  t.Logf,
 			}
@@ -286,7 +293,7 @@ func (p *writeBackProtector) Unprotect(ctx context.Context, blob, key []byte) er
 }
 
 func TestSuiteCatchesAWriteBackIntoAWipedDestination(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &writeBackProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &writeBackProtector{inner: software(t)}, nil }),
 		"Unprotect does not write into a destination the caller has finished with")
 }
 
@@ -318,7 +325,7 @@ func (p *wipingProtector) Unprotect(ctx context.Context, blob, key []byte) error
 }
 
 func TestSuiteCatchesALaterCallWipingAnEarlierDestination(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &wipingProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &wipingProtector{inner: software(t)}, nil }),
 		"a later provider call does not disturb an earlier destination")
 }
 
@@ -349,7 +356,7 @@ func (p *onlyFirstUnprotectProtector) Unprotect(ctx context.Context, blob, key [
 
 func TestSuiteCatchesASecondUnprotectWithoutTheKey(t *testing.T) {
 	const want = "a second Unprotect returned nil but its destination does not hold the second key"
-	wantFail(t, perOp(func() (any, error) { return &onlyFirstUnprotectProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &onlyFirstUnprotectProtector{inner: software(t)}, nil }),
 		"Unprotect does not write into a destination the caller has finished with: "+want,
 		"a later provider call does not disturb an earlier destination: "+want)
 }
@@ -388,7 +395,7 @@ func (p *sharedBufferProtector) Unprotect(ctx context.Context, blob, key []byte)
 }
 
 func TestSuiteCatchesAProviderSharingABufferAcrossCalls(t *testing.T) {
-	wantOnlyProperty(t, perOp(func() (any, error) { return &sharedBufferProtector{inner: software()}, nil }),
+	wantOnlyProperty(t, perOp(func() (any, error) { return &sharedBufferProtector{inner: software(t)}, nil }),
 		"Protect and Unprotect are safe for concurrent use", "Unprotect returned nil but wrote")
 }
 
@@ -407,7 +414,7 @@ func (p *silentProtector) Protect(ctx context.Context, key []byte) ([]byte, erro
 func (p *silentProtector) Unprotect(ctx context.Context, _, _ []byte) error { return ctx.Err() }
 
 func TestSuiteCatchesADestinationThatIsNeverPopulated(t *testing.T) {
-	cfg := perOp(func() (any, error) { return &silentProtector{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &silentProtector{inner: software(t)}, nil })
 	cfg.Logf = t.Logf
 	err := TestProvider(t.Context(), cfg)
 	if err == nil {
@@ -757,6 +764,39 @@ func TestSuiteCatchesAnUnauthenticatedProvider(t *testing.T) {
 		"a blob this provider did not produce is refused")
 }
 
+// acceptAnyBlobProtector recovers the keys it protected, and reports success
+// for every blob its inner provider refuses as a forgery.
+type acceptAnyBlobProtector struct{ inner enclave.SoftwareProvider }
+
+func (p *acceptAnyBlobProtector) Protect(ctx context.Context, key []byte) ([]byte, error) {
+	return p.inner.Protect(ctx, key)
+}
+
+func (p *acceptAnyBlobProtector) Unprotect(ctx context.Context, blob, key []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := p.inner.Unprotect(ctx, blob, key)
+	if errors.Is(err, enclave.ErrSealedAuthentication) {
+		return nil // THE DEFECT.
+	}
+	return err
+}
+
+// TestSuiteNamesEveryTamperCaseAProviderAccepts requires a finding for each
+// kind of foreign blob, so no case can leave the suite unseen.
+func TestSuiteNamesEveryTamperCaseAProviderAccepts(t *testing.T) {
+	wantFail(t, perOp(func() (any, error) {
+		return &acceptAnyBlobProtector{inner: software(t)}, nil
+	}),
+		"Unprotect ACCEPTED a nil blob",
+		"Unprotect ACCEPTED an empty blob",
+		"Unprotect ACCEPTED a truncated blob",
+		"Unprotect ACCEPTED an extended blob",
+		"Unprotect ACCEPTED a random same-length blob",
+		"Unprotect ACCEPTED a bit-flipped (byte 0 of")
+}
+
 // wrongErrorProtector refuses forgeries but reports them as infrastructure
 // faults rather than ErrSealedAuthentication.
 type wrongErrorProtector struct{ inner enclave.SoftwareProvider }
@@ -773,7 +813,7 @@ func (p *wrongErrorProtector) Unprotect(ctx context.Context, blob, key []byte) e
 }
 
 func TestSuiteCatchesAForgeryReportedAsADeviceFault(t *testing.T) {
-	cfg := perOp(func() (any, error) { return &wrongErrorProtector{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &wrongErrorProtector{inner: software(t)}, nil })
 	cfg.Logf = t.Logf
 	err := TestProvider(t.Context(), cfg)
 	if err == nil {
@@ -819,7 +859,7 @@ func (p *decryptBeforeAuthenticateProtector) Unprotect(ctx context.Context, blob
 }
 
 func TestSuiteCatchesPlaintextLeftInARefusedDestination(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &decryptBeforeAuthenticateProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &decryptBeforeAuthenticateProtector{inner: software(t)}, nil }),
 		"left plaintext key material in the destination")
 }
 
@@ -865,7 +905,7 @@ func (p *mutatingProtector) Unprotect(ctx context.Context, blob, key []byte) err
 }
 
 func TestSuiteCatchesProtectMutatingTheCallersKey(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &mutatingProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &mutatingProtector{inner: software(t)}, nil }),
 		"Protect MUTATED the caller's key slice")
 }
 
@@ -901,12 +941,12 @@ func (p *blobFlippingProtector) Unprotect(ctx context.Context, blob, key []byte)
 }
 
 func TestSuiteCatchesUnprotectScrubbingTheBlob(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &blobScrubbingProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &blobScrubbingProtector{inner: software(t)}, nil }),
 		"Unprotect leaves the blob it is handed unchanged", "a successful Unprotect")
 }
 
 func TestSuiteCatchesARefusedUnprotectModifyingTheBlob(t *testing.T) {
-	wantOnlyProperty(t, perOp(func() (any, error) { return &blobFlippingProtector{inner: software()}, nil }),
+	wantOnlyProperty(t, perOp(func() (any, error) { return &blobFlippingProtector{inner: software(t)}, nil }),
 		"Unprotect leaves the blob it is handed unchanged", "a refused Unprotect")
 }
 
@@ -999,12 +1039,12 @@ func (p *shortDestinationLeakProtector) Unprotect(ctx context.Context, blob, key
 }
 
 func TestSuiteCatchesPlaintextLeftInAShortDestination(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &shortDestinationLeakProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &shortDestinationLeakProtector{inner: software(t)}, nil }),
 		"left plaintext key material in it")
 }
 
 func TestSuiteCatchesAWrongLengthDestinationReportedAsSuccess(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software(t)}, nil }),
 		"Unprotect accepted a")
 }
 
@@ -1012,7 +1052,7 @@ func TestSuiteCatchesAWrongLengthDestinationReportedAsSuccess(t *testing.T) {
 // blob breaks the destination-length property only: the blob-intact check must
 // not report it.
 func TestSuiteReportsAnAcceptedWrongLengthDestinationOnlyUnderItsOwnProperty(t *testing.T) {
-	wantOnlyProperty(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software()}, nil }),
+	wantOnlyProperty(t, perOp(func() (any, error) { return &silentLengthProtector{inner: software(t)}, nil }),
 		"a destination of the wrong length is an authentication failure", "Unprotect accepted a")
 }
 
@@ -1034,7 +1074,7 @@ func (p *lengthBlobFlippingProtector) Unprotect(ctx context.Context, blob, key [
 }
 
 func TestSuiteCatchesAnAcceptedWrongLengthUnprotectModifyingTheBlob(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &lengthBlobFlippingProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &lengthBlobFlippingProtector{inner: software(t)}, nil }),
 		"Unprotect leaves the blob it is handed unchanged", "an accepted Unprotect")
 }
 
@@ -1067,7 +1107,7 @@ func (p *stubRootProvider) UnsealRoot(ctx context.Context, dst []byte) error {
 }
 
 func TestSuiteCatchesAnUnclaimedModeTheProviderStillSatisfies(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return &stubRootProvider{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return &stubRootProvider{inner: software(t)}, nil }),
 		"mode/interface pairing")
 }
 
@@ -1082,7 +1122,7 @@ func (p *keyProtectorOnly) Unprotect(ctx context.Context, blob, key []byte) erro
 }
 
 func TestSuiteCatchesAClaimedModeTheProviderCannotServe(t *testing.T) {
-	cfg := rootOnly(func() (any, error) { return &keyProtectorOnly{inner: software()}, nil })
+	cfg := rootOnly(func() (any, error) { return &keyProtectorOnly{inner: software(t)}, nil })
 	cfg.Logf = t.Logf
 	err := TestProvider(t.Context(), cfg)
 	if err == nil {
@@ -1119,7 +1159,7 @@ func (p *halfWritingUnsealer) UnsealRoot(ctx context.Context, dst []byte) error 
 }
 
 func TestSuiteCatchesARootThatIsOnlyPartlyWritten(t *testing.T) {
-	wantFail(t, rootOnly(func() (any, error) { return &halfWritingUnsealer{inner: software()}, nil }),
+	wantFail(t, rootOnly(func() (any, error) { return &halfWritingUnsealer{inner: software(t)}, nil }),
 		"destination bytes UNWRITTEN")
 }
 
@@ -1251,7 +1291,7 @@ func (p *rootDestRetainer) UnsealRoot(ctx context.Context, dst []byte) error {
 }
 
 func TestSuiteCatchesARootUnsealerRetainingTheDestination(t *testing.T) {
-	wantFail(t, rootOnly(func() (any, error) { return &rootDestRetainer{inner: software()}, nil }),
+	wantFail(t, rootOnly(func() (any, error) { return &rootDestRetainer{inner: software(t)}, nil }),
 		"UnsealRoot does not retain the caller's destination")
 }
 
@@ -1281,7 +1321,7 @@ func (p *oneShotUnsealer) UnsealRoot(ctx context.Context, dst []byte) error {
 // by default and passes with Config.SingleUseRoot set, with the relaxation
 // reported through Logf.
 func TestSingleUseRootIsAccommodatedAndRecorded(t *testing.T) {
-	newOneShot := func() (any, error) { return &oneShotUnsealer{inner: software()}, nil }
+	newOneShot := func() (any, error) { return &oneShotUnsealer{inner: software(t)}, nil }
 
 	t.Run("refused by default, and the message names the remedy", func(t *testing.T) {
 		cfg := rootOnly(newOneShot)
@@ -1366,15 +1406,16 @@ func TestConfigIsValidated(t *testing.T) {
 			field: "New",
 		},
 		{
-			name:  "no modes claimed",
-			cfg:   Config{New: func() (any, error) { return software(), nil }},
-			want:  "Config.Modes is empty",
+			name: "no modes claimed",
+			cfg:  Config{New: func() (any, error) { return software(t), nil }},
+			want: "Config.Modes is empty; name the modes this provider serves, since the provider must not " +
+				"implement the interface of a mode left out",
 			field: "Modes",
 		},
 		{
 			name: "a mode that names nothing",
 			cfg: Config{
-				New:   func() (any, error) { return software(), nil },
+				New:   func() (any, error) { return software(t), nil },
 				Modes: []enclave.Mode{enclave.Mode(99)},
 			},
 			want:  "Config.Modes contains Mode(99), which names no sealing mode",
@@ -1383,7 +1424,7 @@ func TestConfigIsValidated(t *testing.T) {
 		{
 			name: "a public-key declaration without a KeyProtector claim",
 			cfg: Config{
-				New:       func() (any, error) { return software(), nil },
+				New:       func() (any, error) { return software(t), nil },
 				Modes:     []enclave.Mode{enclave.ModeRootKey},
 				PublicKey: true,
 			},
@@ -1393,7 +1434,7 @@ func TestConfigIsValidated(t *testing.T) {
 		{
 			name: "a forge without a KeyProtector claim",
 			cfg: Config{
-				New:   func() (any, error) { return software(), nil },
+				New:   func() (any, error) { return software(t), nil },
 				Modes: []enclave.Mode{enclave.ModeRootKey},
 				Forge: forgeWrap,
 			},
@@ -1423,11 +1464,46 @@ func TestConfigIsValidated(t *testing.T) {
 	}
 }
 
+// TestLockedBuffersUnavailableIsNotMeasured pins that buffers the suite cannot
+// allocate for itself leave the property unmeasured and are not charged to the
+// provider. NewMemorySized refuses size 0 on every host.
+func TestLockedBuffersUnavailableIsNotMeasured(t *testing.T) {
+	t.Run("live run", func(t *testing.T) {
+		r := &report{ctx: t.Context(), logf: t.Logf}
+		r.withLocked("p", 1, 0, func([][]byte) { t.Error("fn ran without its buffers") })
+		if len(r.failures) != 1 {
+			t.Fatalf("withLocked recorded %d findings, want 1: %v", len(r.failures), r.failures)
+		}
+		err := r.failures[0]
+		if !errors.Is(err, ErrNotMeasured) {
+			t.Errorf("the finding is %v, want an error matching ErrNotMeasured", err)
+		}
+		var nm *NotMeasuredError
+		if !errors.As(err, &nm) || nm.Property != "p" || nm.Reason == "" {
+			t.Errorf("the finding is %#v, want a populated *NotMeasuredError for property p", err)
+		}
+		var pe *PropertyError
+		if errors.As(err, &pe) {
+			t.Errorf("the suite's own shortage was charged to the provider: %v", pe)
+		}
+	})
+
+	t.Run("ended run", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		r := &report{ctx: ctx, logf: t.Logf}
+		r.withLocked("p", 1, 0, func([][]byte) { t.Error("fn ran without its buffers") })
+		if len(r.failures) != 0 {
+			t.Errorf("a run that had ended recorded %v, want nothing", r.failures)
+		}
+	})
+}
+
 // TestPropertyFailuresAreTyped pins the other half of that distinction: a
 // provider that ran and failed reports every failure as a *PropertyError, and
 // none of them matches ErrInvalidConfig.
 func TestPropertyFailuresAreTyped(t *testing.T) {
-	cfg := perOp(func() (any, error) { return &silentProtector{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &silentProtector{inner: software(t)}, nil })
 	cfg.Logf = t.Logf
 	err := TestProvider(t.Context(), cfg)
 	if err == nil {
@@ -1522,7 +1598,7 @@ func TestIsNilProvider(t *testing.T) {
 		{"a nil map", nilMap, true},
 		{"a nil func", nilFunc, true},
 		{"a nil interface value", nilIface, true},
-		{"a live provider", software(), false},
+		{"a live provider", software(t), false},
 		{"a non-pointer value provider", blobIsTheKeyProtector{}, false},
 		{"a zero-valued struct", constantUnsealer{}, false},
 	}
@@ -1608,7 +1684,9 @@ type endedContextProtector struct {
 	reportAs          error // refuse with this error instead of ctx.Err()
 	writeThenRefuse   bool  // recover into the destination, then refuse
 	wipeKeyOnRefuse   bool  // wipe the caller's key slice, then refuse
-	forgetOnRefuse    bool  // drop every protected key, then refuse
+	// forgetOnRefuse, when set, makes a refusal replace inner with the
+	// provider it returns, dropping every protected key.
+	forgetOnRefuse func() enclave.SoftwareProvider
 }
 
 func (p *endedContextProtector) refusal(ctx context.Context) error {
@@ -1635,8 +1713,8 @@ func (p *endedContextProtector) Unprotect(ctx context.Context, blob, key []byte)
 	if p.writeThenRefuse {
 		_ = p.inner.Unprotect(context.WithoutCancel(ctx), blob, key) // THE DEFECT.
 	}
-	if p.forgetOnRefuse {
-		p.inner = enclave.NewSoftwareProvider() // THE DEFECT: state lost on a refusal.
+	if p.forgetOnRefuse != nil {
+		p.inner = p.forgetOnRefuse() // THE DEFECT: state lost on a refusal.
 	}
 	return p.refusal(ctx)
 }
@@ -1645,34 +1723,34 @@ func TestSuiteRequiresAnEndedContextToBeRefused(t *testing.T) {
 	const property = "Protect and Unprotect refuse a context that has already ended"
 	tests := []struct {
 		name string
-		p    func() *endedContextProtector
+		p    func(t *testing.T) *endedContextProtector
 		want string
 	}{
-		{"Protect ignores it", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), ignoreOnProtect: true}
+		{"Protect ignores it", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), ignoreOnProtect: true}
 		}, "Protect ACCEPTED an already-canceled context"},
-		{"Unprotect ignores it", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), ignoreOnUnprotect: true}
+		{"Unprotect ignores it", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), ignoreOnUnprotect: true}
 		}, "Unprotect ACCEPTED an already-canceled context"},
-		{"reported as a forgery", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), reportAs: enclave.ErrSealedAuthentication}
+		{"reported as a forgery", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), reportAs: enclave.ErrSealedAuthentication}
 		}, "which matches ErrSealedAuthentication"},
-		{"a deadline reported as a cancellation", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), reportAs: context.Canceled}
+		{"a deadline reported as a cancellation", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), reportAs: context.Canceled}
 		}, "refused an already-deadline-expired context with context canceled, want an error matching context deadline exceeded"},
-		{"plaintext written into a refused destination", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), writeThenRefuse: true}
+		{"plaintext written into a refused destination", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), writeThenRefuse: true}
 		}, "still wrote plaintext key material"},
-		{"the caller's key wiped by a refusal", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), wipeKeyOnRefuse: true}
+		{"the caller's key wiped by a refusal", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), wipeKeyOnRefuse: true}
 		}, "context MUTATED the caller's key slice"},
-		{"state lost on a refusal", func() *endedContextProtector {
-			return &endedContextProtector{inner: software(), forgetOnRefuse: true}
+		{"state lost on a refusal", func(t *testing.T) *endedContextProtector {
+			return &endedContextProtector{inner: software(t), forgetOnRefuse: func() enclave.SoftwareProvider { return software(t) }}
 		}, "a refused call must leave the provider as it found it"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := perOp(func() (any, error) { return tc.p(), nil })
+			cfg := perOp(func() (any, error) { return tc.p(t), nil })
 			// Each violator differs only on calls made with an ended context.
 			cfg.SkipResidueSweep = "the violator under test differs from the software provider only on ended-context calls"
 			wantFail(t, cfg, property+": ", tc.want)
@@ -1712,22 +1790,22 @@ func TestSuiteRequiresUnsealRootToRefuseAnEndedContext(t *testing.T) {
 	const property = "UnsealRoot refuses a context that has already ended, and consumes nothing"
 	tests := []struct {
 		name string
-		u    func() *endedContextUnsealer
+		u    func(t *testing.T) *endedContextUnsealer
 		want string
 	}{
-		{"ignored", func() *endedContextUnsealer {
-			return &endedContextUnsealer{inner: software(), ignore: true}
+		{"ignored", func(t *testing.T) *endedContextUnsealer {
+			return &endedContextUnsealer{inner: software(t), ignore: true}
 		}, "UnsealRoot ACCEPTED an already-canceled context"},
-		{"a one-shot handle spent on a refusal", func() *endedContextUnsealer {
-			return &endedContextUnsealer{inner: software(), spendOnRefuse: true}
+		{"a one-shot handle spent on a refusal", func(t *testing.T) *endedContextUnsealer {
+			return &endedContextUnsealer{inner: software(t), spendOnRefuse: true}
 		}, "a one-shot handle spent on a refusal leaves it no root at all"},
-		{"root written into a refused destination", func() *endedContextUnsealer {
-			return &endedContextUnsealer{inner: software(), writeThenRefuse: true}
+		{"root written into a refused destination", func(t *testing.T) *endedContextUnsealer {
+			return &endedContextUnsealer{inner: software(t), writeThenRefuse: true}
 		}, "still wrote root material into the destination"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := rootOnly(func() (any, error) { return tc.u(), nil })
+			cfg := rootOnly(func() (any, error) { return tc.u(t), nil })
 			// A one-shot provider runs with the relaxation an honest one would
 			// set, so the finding must come from the context check, not from
 			// the default's second call.
@@ -1793,7 +1871,7 @@ func TestEndedContextRootDestinationsAreWiped(t *testing.T) {
 		accept bool
 	}{{"refused", false}, {"accepted", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := &rootKeepingUnsealer{inner: software(), accept: tc.accept}
+			u := &rootKeepingUnsealer{inner: software(t), accept: tc.accept}
 			cfg := rootOnly(func() (any, error) { return u, nil })
 			cfg.Logf = t.Logf
 			if err := TestProvider(t.Context(), cfg); err == nil {
@@ -1806,7 +1884,7 @@ func TestEndedContextRootDestinationsAreWiped(t *testing.T) {
 	}
 
 	t.Run("abandoned", func(t *testing.T) {
-		u := &rootKeepingUnsealer{inner: software(), hold: true,
+		u := &rootKeepingUnsealer{inner: software(t), hold: true,
 			entered: make(chan struct{}), release: make(chan struct{})}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -1873,9 +1951,9 @@ func (p *hangingOnEndedContext) Unprotect(ctx context.Context, blob, key []byte)
 	return p.inner.Unprotect(ctx, blob, key)
 }
 
-func newHanging(accept bool) *hangingOnEndedContext {
+func newHanging(tb testing.TB, accept bool) *hangingOnEndedContext {
 	return &hangingOnEndedContext{
-		inner: software(), acceptProtect: accept,
+		inner: software(tb), acceptProtect: accept,
 		entered: make(chan struct{}), release: make(chan struct{}),
 	}
 }
@@ -1902,7 +1980,7 @@ func runAgainstHanging(t *testing.T, p *hangingOnEndedContext) error {
 // suite stopped waiting for is reported as an aborted run with nothing charged
 // to the provider: the worker goroutine may never have reached it.
 func TestAnUnfinishedEndedContextCallIsAnAbortNotAFinding(t *testing.T) {
-	err := runAgainstHanging(t, newHanging(false))
+	err := runAgainstHanging(t, newHanging(t, false))
 	assertAbortedOnly(t, err)
 }
 
@@ -1911,7 +1989,7 @@ func TestAnUnfinishedEndedContextCallIsAnAbortNotAFinding(t *testing.T) {
 // completes an ended-context call, then Unprotect hangs until the run's
 // context ends.
 func TestViolationsObservedBeforeAnAbortAreKept(t *testing.T) {
-	err := runAgainstHanging(t, newHanging(true))
+	err := runAgainstHanging(t, newHanging(t, true))
 	if !errors.Is(err, ErrAborted) {
 		t.Errorf("TestProvider = %v, want it to match ErrAborted", err)
 	}
@@ -1941,7 +2019,7 @@ func (c *endsOnFirstWait) Done() <-chan struct{} {
 // TestARunEndingBeforeTheWorkerRunsChargesNothing pins the interleaving
 // directly: the run's context is already over when the bounded wait begins.
 func TestARunEndingBeforeTheWorkerRunsChargesNothing(t *testing.T) {
-	p := newHanging(false)
+	p := newHanging(t, false)
 	t.Cleanup(func() { close(p.release) })
 	inner, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1961,7 +2039,7 @@ func TestAnAbortedRunIsNeverAPass(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err := TestProvider(ctx, Config{
-			New:   func() (any, error) { return software(), nil },
+			New:   func() (any, error) { return software(t), nil },
 			Modes: []enclave.Mode{enclave.ModeRootKey, enclave.ModePerOperation},
 			Logf:  t.Logf,
 		})
@@ -1973,7 +2051,7 @@ func TestAnAbortedRunIsNeverAPass(t *testing.T) {
 		defer cancel()
 		// The run's context ends inside a provider call and the provider honors
 		// it, as a conforming provider does; that must not be scored a defect.
-		p := &cancellingProtector{inner: software(), cancel: cancel}
+		p := &cancellingProtector{inner: software(t), cancel: cancel}
 		err := TestProvider(ctx, Config{
 			New:   func() (any, error) { return p, nil },
 			Modes: []enclave.Mode{enclave.ModePerOperation},
@@ -2178,7 +2256,7 @@ func TestSuiteReportsEveryFailedKeyProtectorCall(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := perOp(func() (any, error) {
-				return &failingProtector{inner: software(), failProtect: tc.failProtect, failUnprotect: tc.failUnprotect}, nil
+				return &failingProtector{inner: software(t), failProtect: tc.failProtect, failUnprotect: tc.failUnprotect}, nil
 			})
 			requireOnlyPropertyFailures(t, cfg, tc.wants...)
 		})
@@ -2230,7 +2308,7 @@ func TestSuiteReportsEveryFailedUnsealRootCall(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := rootOnly(func() (any, error) { return &failingUnsealer{inner: software(), failAt: tc.failAt}, nil })
+			cfg := rootOnly(func() (any, error) { return &failingUnsealer{inner: software(t), failAt: tc.failAt}, nil })
 			requireOnlyPropertyFailures(t, cfg, tc.wants...)
 		})
 	}
@@ -2273,7 +2351,7 @@ func TestSuiteReportsAProviderThatCannotBeConstructed(t *testing.T) {
 // KeyProtector check names the missing interface rather than panicking on a
 // failed type assertion or skipping itself.
 func TestSuiteReportsAKeyProtectorClaimTheProviderCannotServe(t *testing.T) {
-	cfg := perOp(func() (any, error) { return &failingUnsealer{inner: software()}, nil })
+	cfg := perOp(func() (any, error) { return &failingUnsealer{inner: software(t)}, nil })
 	requireOnlyPropertyFailures(t, cfg,
 		"mode/interface pairing: this provider cannot serve ModePerOperation",
 		"Protect/Unprotect round trip: *providertest.failingUnsealer does not implement enclave.KeyProtector, "+
@@ -2296,7 +2374,7 @@ func (p emptyBlobProtector) Unprotect(ctx context.Context, blob, key []byte) err
 // the tamper check reports an empty blob as a failure rather than vacuously
 // passing every case.
 func TestSuiteCatchesAnEmptyBlob(t *testing.T) {
-	wantFail(t, perOp(func() (any, error) { return emptyBlobProtector{inner: software()}, nil }),
+	wantFail(t, perOp(func() (any, error) { return emptyBlobProtector{inner: software(t)}, nil }),
 		"Protect/Unprotect round trip: Protect returned an empty blob",
 		"a blob this provider did not produce is refused: Protect returned an empty blob; nothing to tamper with")
 }
@@ -2325,7 +2403,7 @@ func (p *firstDestinationRewriter) UnsealRoot(ctx context.Context, dst []byte) e
 }
 
 func TestSuiteCatchesARootWrittenIntoAWipedDestination(t *testing.T) {
-	cfg := rootOnly(func() (any, error) { return &firstDestinationRewriter{inner: software()}, nil })
+	cfg := rootOnly(func() (any, error) { return &firstDestinationRewriter{inner: software(t)}, nil })
 	cfg.Logf = t.Logf
 	err := TestProvider(t.Context(), cfg)
 	if err == nil {
@@ -2364,7 +2442,7 @@ func (p *hangingUnsealer) UnsealRoot(ctx context.Context, dst []byte) error {
 // run's context ends while an ended-context UnsealRoot is still inside the
 // provider, and the run is reported aborted with nothing charged to it.
 func TestAnUnfinishedEndedContextUnsealIsAnAbortNotAFinding(t *testing.T) {
-	p := &hangingUnsealer{inner: software(), entered: make(chan struct{}), release: make(chan struct{})}
+	p := &hangingUnsealer{inner: software(t), entered: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(func() { close(p.release) }) // frees the abandoned goroutine
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)

@@ -25,6 +25,18 @@ func scratch(chunk, needleLen int) []byte {
 	return make([]byte, chunk+needleLen-1)
 }
 
+// find returns the hits of a sweep of maps, without its guard page count.
+func find(maps string, mem io.ReaderAt, needle []byte, home uintptr, buf []byte) ([]string, error) {
+	r, err := sweep(maps, mem, needle, home, buf)
+	return r.Hits, err
+}
+
+// mappingContains reports what mappingScan found, without its guard page count.
+func mappingContains(mem io.ReaderAt, lo, hi uintptr, needle, buf []byte) (bool, error) {
+	found, _, err := mappingScan(mem, lo, hi, needle, buf)
+	return found, err
+}
+
 // TestMappingContainsWipesTheScanBuffer pins the per-mapping wipe. The buffer
 // ends a scan holding whatever it last read; carried into the scan of the
 // mapping the buffer itself lives in, the sweep would find its own copy of the
@@ -49,9 +61,9 @@ func TestMappingContainsWipesTheScanBuffer(t *testing.T) {
 	}
 }
 
-// TestMappingContainsWipesTheScanBufferOnAMiss covers the other return path: a
-// mapping with no match still leaves its bytes in the buffer, and they can
-// include the needle when the excluded home mapping is the one scanned.
+// TestMappingContainsWipesTheScanBufferOnAMiss covers the return at the end of
+// a mapping with no match: the scan read that mapping's bytes into the buffer
+// too, and wipes them.
 func TestMappingContainsWipesTheScanBufferOnAMiss(t *testing.T) {
 	needle := []byte("a needle that is not in this region at all")
 	region := bytes.Repeat([]byte{0xAB}, 4096)
@@ -110,9 +122,9 @@ func TestMappingContainsSpansChunkBoundaries(t *testing.T) {
 	needle := []byte("straddle-me-across-the-boundary")
 	const chunk = 512
 	buf := scratch(chunk, len(needle))
-	// A read fills the whole buffer, so the boundary a needle has to straddle
-	// is at a multiple of len(buf), not of chunk. Placements inside one read
-	// would pass with the overlap deleted.
+	// A read fills the whole buffer, so with the overlap deleted the reads would
+	// meet at multiples of len(buf), not of chunk. A needle has to straddle one
+	// of those: a placement inside one such read would pass without the overlap.
 	read := len(buf)
 	region := make([]byte, 4*read)
 
@@ -434,9 +446,10 @@ func TestSweepReturnsAMapsReadError(t *testing.T) {
 	}
 }
 
-// TestFindExcusesOnlyKernelMappings pins the one rule for mappings the sweep
-// may leave unread: the kernel's [vvar] and [vsyscall], which /proc/self/mem
-// refuses and which hold no process data.
+// TestFindExcusesOnlyKernelMappings pins the one excuse, home apart, for a
+// mapping that sweptMapping accepts and the sweep leaves unread: the kernel's
+// [vvar], [vvar_vclock] and [vsyscall], which cannot be read through
+// /proc/self/mem and hold no process data.
 func TestFindExcusesOnlyKernelMappings(t *testing.T) {
 	needle := []byte("the-needle")
 	mem := addressSpace{0x10000: make([]byte, 0x1000)}
@@ -522,8 +535,10 @@ func TestFindRefusesAnEmptyNeedle(t *testing.T) {
 	}
 }
 
-// TestSweptMapping pins which /proc/self/maps entries the sweep reads. Every
-// exclusion is a place a provider could hide a key, so the table names each.
+// TestSweptMapping pins which /proc/self/maps permissions and pathnames
+// sweptMapping accepts. Every exclusion is a place a provider could hide a key,
+// so the table names each. The sweep also leaves out the home mapping and the
+// kernel's own, which sweptMapping does not decide.
 func TestSweptMapping(t *testing.T) {
 	for _, tc := range []struct {
 		perms, path string

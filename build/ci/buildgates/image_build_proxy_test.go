@@ -2,8 +2,10 @@ package buildgates
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,7 +14,9 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Image builds use the public module proxy through GO_BUILD_PROXY, with no forge credential.
+// Image builds that download modules pass the inherited GOPROXY on as
+// GO_BUILD_PROXY, with no forge credential; with GOPROXY unset or empty the
+// Dockerfile's default, the public module proxy, applies.
 // itBuildMakeCall builds the integration image alone (ci-template v1.85.2):
 // its stage is FROM base and fetches no module, so it takes no proxy.
 const (
@@ -20,7 +24,41 @@ const (
 	toolchainBuildMakeCall = `make docker-build-toolchain GO_BUILD_PROXY="${GOPROXY:-}"`
 	itBuildMakeCall        = `make docker-build-it IT_IMAGE="$IT_IMAGE"`
 	buildProxyArg          = ` GO_BUILD_PROXY="${GOPROXY:-}"`
+	// publishCall builds the toolchain image, when the registry lacks it, with
+	// the make arguments that follow; the family may be named.
+	publishCall          = `scripts/ci-image-cache.sh publish` + buildProxyArg
+	publishToolchainCall = `scripts/ci-image-cache.sh publish toolchain` + buildProxyArg
 )
+
+// imageBuildCommand matches a command that builds an image: a docker-build make
+// target, docker build itself, or the cache script's publish. Its group matches
+// for "publish it", which publishes an image the run has already built.
+var imageBuildCommand = regexp.MustCompile(`docker-build|\bdocker(?:\s+(?:-\S+|buildx|image|compose|builder))*\s+build(?:[\s;&|)"']|$)|ci-image-cache\.sh["']?\s+publish\b(\s+it(?:[\s;&|)]|$))?`)
+
+// imageBuilds counts the image builds in one line of a step's script. A comment
+// line builds nothing.
+func imageBuilds(line string) int {
+	if strings.HasPrefix(strings.TrimSpace(line), "#") {
+		return 0
+	}
+	n := 0
+	for _, m := range imageBuildCommand.FindAllStringSubmatch(line, -1) {
+		if m[1] == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// imageBuildsTakeTheProxy reports whether each of the n image builds in line is
+// one of the calls above, with no other GO_BUILD_PROXY beside it.
+func imageBuildsTakeTheProxy(line string, n int) bool {
+	proxied := 0
+	for _, call := range []string{imageBuildMakeCall, toolchainBuildMakeCall, publishCall, publishToolchainCall} {
+		proxied += strings.Count(line, call)
+	}
+	return proxied+strings.Count(line, itBuildMakeCall) == n && strings.Count(line, "GO_BUILD_PROXY") == proxied
+}
 
 // proxyBuildCall is the proxied make call a workflow carries: both stages
 // (release.yml), or the toolchain alone (ci.yml since v1.86.0, whose
@@ -37,10 +75,10 @@ func proxyBuildCall(wf string) string {
 // expression that picks a runner by event.
 const hostedRunner = "ubuntu-latest"
 
-// The runs-on expressions of the CI template's own jobs (v1.48, v1.49). On
-// github.com preflight picks the runner: GitHub-hosted, or the bigdisk pool
-// when the hosted pool is full; off github.com each takes its forge label.
-// A pull request from a fork runs preflight GitHub-hosted, never on the pool.
+// The runs-on expressions of the CI template's own jobs. On github.com
+// dockerRunner and gateRunner take the label list preflight outputs, GitHub-hosted
+// or self-hosted; off github.com each takes its forge label. preflight itself
+// is GitHub-hosted on every event.
 const (
 	// preflightRunner (v1.76): ubuntu-latest on every event. The v1.66
 	// CI_RUNNER_POOL=balanced placement and the CI_PREFLIGHT_RUNS_ON
@@ -58,8 +96,7 @@ const (
 	releaseRunner = "[self-hosted linux x64 release]"
 	// templateHarnessRunner (v1.78) is the template-harness job's runs-on:
 	// ubuntu-latest, which has python3, on github.com; the batch label on
-	// another forge. It and the v1.80 gitleaks job are the jobs a server_url
-	// choice may pick.
+	// another forge. The v1.80 gitleaks job takes the same value.
 	templateHarnessRunner = `${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}`
 	// templateHarnessJob is the v1.78 job that runs the template harness.
 	templateHarnessJob = "template-harness"
@@ -92,9 +129,16 @@ func wantRunsOn(runners map[string]string, job string) string {
 	return hostedRunner
 }
 
-// goEnvSet matches a workflow line that sets one of the module variables, as
-// an env: key or a shell assignment or export.
-var goEnvSet = regexp.MustCompile(`^\s*(?:-\s*)?(?:GOPROXY|GOPRIVATE|GONOPROXY|GONOSUMDB)\s*:|(?:^|[\s;&|(])(?:GOPROXY|GOPRIVATE|GONOPROXY|GONOSUMDB)=`)
+// moduleVariables are the module settings an image-build workflow leaves alone.
+var moduleVariables = []string{"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB"}
+
+// goEnvSet matches a workflow line that sets one of the module variables with
+// a shell assignment or export. The assignment may follow a quote, as in
+// echo "GOPROXY=direct" >> "$GITHUB_ENV", a \n in a printf format, or an option
+// joined to it, such as --env= or -e. It does not match a longer name that ends
+// in one of the variables, nor env keys: moduleEnvViolations reads those from
+// the parsed workflow.
+var goEnvSet = regexp.MustCompile(`(?:^|[\s;&|("']|\\n)(?:--[\w-]+=|-[A-Za-z]*e=?)?(?:` + strings.Join(moduleVariables, "|") + `)=`)
 
 var imageBuildWorkflows = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
 
@@ -114,8 +158,15 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 		if isFailureIssueCall(name, job.Uses) && job.RunsOn == nil {
 			continue
 		}
-		if want := wantRunsOn(runners, name); fmt.Sprint(job.RunsOn) != want {
-			bad = append(bad, fmt.Sprintf("job %s: runs-on %v, want %s", name, job.RunsOn, want))
+		want := wantRunsOn(runners, name)
+		ok := fmt.Sprint(job.RunsOn) == want
+		if strings.HasPrefix(want, "[") {
+			// A string, or a label that holds a space, prints as the list does.
+			labels, isList := job.RunsOn.([]any)
+			ok = ok && isList && len(labels) == len(strings.Fields(want))
+		}
+		if !ok {
+			bad = append(bad, fmt.Sprintf("job %s: runs-on %#v, want %s", name, job.RunsOn, want))
 		}
 	}
 	if len(wf.Jobs) == 0 {
@@ -125,7 +176,11 @@ func hostedRunnerViolations(src []byte, runners map[string]string) ([]string, er
 	return bad, nil
 }
 
-func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner checks that each job of hostedWorkflows
+// takes the runs-on templateRunners gives it, or hostedRunner when it has no
+// entry there, and that every entry names a job of its workflow. The
+// failure-issue call job, which has no runs-on, is exempt.
+func TestEveryJobRunsOnItsExpectedRunner(t *testing.T) {
 	for _, f := range hostedWorkflows {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), f))
 		if err != nil {
@@ -138,12 +193,22 @@ func TestEveryJobRunsOnAHostedRunner(t *testing.T) {
 		for _, b := range bad {
 			t.Errorf("%s: %s", f, b)
 		}
+		var wf proxyWorkflow
+		if err := yaml.Unmarshal(src, &wf); err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		for job := range templateRunners[f] {
+			if _, ok := wf.Jobs[job]; !ok {
+				t.Errorf("%s: templateRunners allows job %s a runner of its own, and the workflow has no such job", f, job)
+			}
+		}
 	}
 }
 
-// TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse pins the check
-// against edits of the real workflows.
-func TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_RefusesWhatItMustRefuse pins that a job
+// of the real workflows that takes hostedRunner is refused on a self-hosted
+// label, the event-picked pool or an expression that picks by server.
+func TestEveryJobRunsOnItsExpectedRunner_RefusesWhatItMustRefuse(t *testing.T) {
 	for _, f := range hostedWorkflows {
 		src, err := os.ReadFile(filepath.Join(repoRoot(t), f))
 		if err != nil {
@@ -173,10 +238,10 @@ func TestEveryJobRunsOnAHostedRunner_RefusesWhatItMustRefuse(t *testing.T) {
 	}
 }
 
-// TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner pins the
-// template jobs of ci.yml to their one runs-on each: another label, the
-// event-picked pool or another job's expression is refused.
-func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_RefusesATemplateJobOffItsRunner pins the
+// jobs templateRunners names in ci.yml to their one runs-on each: another
+// label, the event-picked pool or another job's expression is refused.
+func TestEveryJobRunsOnItsExpectedRunner_RefusesATemplateJobOffItsRunner(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRoot(t), ciWorkflowFile))
 	if err != nil {
 		t.Fatalf("read %s: %v", ciWorkflowFile, err)
@@ -209,15 +274,56 @@ func TestEveryJobRunsOnAHostedRunner_RefusesATemplateJobOffItsRunner(t *testing.
 			}
 		})
 	}
+
+	// Each exception allows its job one runner: with every other job on its
+	// own, the job on any other runner is the one violation.
+	runners := templateRunners[ciWorkflowFile]
+	releaseLabels := []any{"self-hosted", "linux", "x64", "release"}
+	allowed := func(job string) any {
+		if runners[job] == releaseRunner {
+			return releaseLabels
+		}
+		return runners[job]
+	}
+	for job := range runners {
+		t.Run("only "+job+" off its runner", func(t *testing.T) {
+			for _, runsOn := range []any{
+				allowed(job), hostedRunner, "self-hosted", poolRunner, dockerRunner, gateRunner, templateHarnessRunner,
+				releaseLabels, releaseRunner, []any{"self-hosted", "linux x64", "release"}, []any{"self-hosted", "linux", "x64"},
+			} {
+				jobs := map[string]any{}
+				for name := range runners {
+					jobs[name] = map[string]any{"runs-on": allowed(name)}
+				}
+				jobs[job] = map[string]any{"runs-on": runsOn}
+				src, err := yaml.Marshal(map[string]any{"jobs": jobs})
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				bad, err := hostedRunnerViolations(src, runners)
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+				if reflect.DeepEqual(runsOn, allowed(job)) {
+					if len(bad) != 0 {
+						t.Errorf("runs-on %#v: violations %q, want none", runsOn, bad)
+					}
+				} else if len(bad) != 1 || !strings.HasPrefix(bad[0], "job "+job+":") {
+					t.Errorf("runs-on %#v: violations %q, want one, of job %s", runsOn, bad, job)
+				}
+			}
+		})
+	}
 }
 
 // poolRunner is the event-picked self-hosted form ci.yml's lint and
 // lint-gates jobs once took: the check refuses it on every job.
 const poolRunner = `${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}`
 
-// TestEveryJobRunsOnAHostedRunner_NoPoolException pins that no job, lint and
-// lint-gates included, may take a self-hosted runner in any form.
-func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
+// TestEveryJobRunsOnItsExpectedRunner_NoPoolException pins that a job with no
+// entry in the runners map, lint and lint-gates included, may take no
+// self-hosted runner in any form. In ci.yml templateRunners does name both.
+func TestEveryJobRunsOnItsExpectedRunner_NoPoolException(t *testing.T) {
 	workflow := func(lint, lintGates, image any) []byte {
 		src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{
 			"lint":       map[string]any{"runs-on": lint},
@@ -260,19 +366,89 @@ func TestEveryJobRunsOnAHostedRunner_NoPoolException(t *testing.T) {
 	}
 }
 
+// emptyGoPrivate is the line of the exported-API diff step's env that clears
+// GOPRIVATE.
+const emptyGoPrivate = "          GOPRIVATE: ''"
+
 type proxyWorkflow struct {
-	Jobs map[string]struct {
-		RunsOn any    `yaml:"runs-on"`
-		Uses   string `yaml:"uses"`
-		Steps  []struct {
-			Env map[string]any `yaml:"env"`
-			Run string         `yaml:"run"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+	Env  map[string]any      `yaml:"env"`
+	Jobs map[string]proxyJob `yaml:"jobs"`
 }
 
-// imageBuildProxyViolations lists what in one workflow would keep the image
-// build off the hosted runner or its default module proxy.
+type proxyJob struct {
+	RunsOn any            `yaml:"runs-on"`
+	Uses   string         `yaml:"uses"`
+	Env    map[string]any `yaml:"env"`
+	// Container is an image name, or a map that may hold an env.
+	Container any `yaml:"container"`
+	Services  map[string]struct {
+		Env map[string]any `yaml:"env"`
+	} `yaml:"services"`
+	Steps []proxyStep `yaml:"steps"`
+}
+
+type proxyStep struct {
+	Name string         `yaml:"name"`
+	Env  map[string]any `yaml:"env"`
+	Run  string         `yaml:"run"`
+}
+
+// mayClearGoPrivate reports whether the step may set GOPRIVATE to the empty
+// string: it runs the exported-API diff, which reads public modules and so
+// takes no forge settings, and builds no image.
+func (st proxyStep) mayClearGoPrivate() bool {
+	return runsMakeTarget(st.Run, publicSurfaceTarget) && !st.buildsImage()
+}
+
+// buildsImage reports whether a line of the step's script builds an image.
+func (st proxyStep) buildsImage() bool {
+	return slices.ContainsFunc(strings.Split(st.Run, "\n"), func(line string) bool { return imageBuilds(line) > 0 })
+}
+
+// moduleEnvViolations lists every module variable that is a key of an env map
+// of the workflow, a job, a job's container or service, or a step. It reads
+// the parsed maps, so the YAML style of a key makes no difference.
+func moduleEnvViolations(wf proxyWorkflow) []string {
+	var bad []string
+	check := func(where string, env map[string]any, mayClearGoPrivate bool) {
+		for _, name := range moduleVariables {
+			v, ok := env[name]
+			if !ok || (mayClearGoPrivate && name == "GOPRIVATE" && v == "") {
+				continue
+			}
+			bad = append(bad, fmt.Sprintf("%s: env sets %s; the image build takes the Dockerfile's default proxy", where, name))
+		}
+	}
+	check("workflow", wf.Env, false)
+	for _, name := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		job := wf.Jobs[name]
+		check("job "+name, job.Env, false)
+		if container, ok := job.Container.(map[string]any); ok {
+			switch env := container["env"].(type) {
+			case nil:
+			case map[string]any:
+				check("job "+name+" container", env, false)
+			default:
+				bad = append(bad, fmt.Sprintf("job %s container: env is %v, not a map; the check cannot read its keys", name, env))
+			}
+		}
+		for _, service := range slices.Sorted(maps.Keys(job.Services)) {
+			check("job "+name+" service "+service, job.Services[service].Env, false)
+		}
+		for i, st := range job.Steps {
+			where := fmt.Sprintf("job %s step %d", name, i+1)
+			if st.Name != "" {
+				where += " (" + st.Name + ")"
+			}
+			check(where, st.Env, st.mayClearGoPrivate())
+		}
+	}
+	return bad
+}
+
+// imageBuildProxyViolations lists what in one workflow would take an image
+// build off the runner wantRunsOn gives its job, or give it a module setting
+// other than the inherited GOPROXY passed as GO_BUILD_PROXY.
 func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string, error) {
 	var bad []string
 	if strings.Contains(string(src), "gomodauth") {
@@ -281,6 +457,11 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 	if strings.Contains(string(src), "vars.GO_BUILD_PROXY") {
 		bad = append(bad, "names vars.GO_BUILD_PROXY; the proxy comes from the inherited GOPROXY, not a repository variable")
 	}
+	var wf proxyWorkflow
+	if err := yaml.Unmarshal(src, &wf); err != nil {
+		return nil, err
+	}
+	bad = append(bad, moduleEnvViolations(wf)...)
 	for i, line := range strings.Split(string(src), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
@@ -292,10 +473,6 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 			bad = append(bad, fmt.Sprintf("line %d: %q rewrites module URLs; the public module proxy serves the modules", i+1, strings.TrimSpace(line)))
 		}
 	}
-	var wf proxyWorkflow
-	if err := yaml.Unmarshal(src, &wf); err != nil {
-		return nil, err
-	}
 	names := make([]string, 0, len(wf.Jobs))
 	for name := range wf.Jobs {
 		names = append(names, name)
@@ -305,7 +482,7 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 	for _, name := range names {
 		job := wf.Jobs[name]
 		for _, st := range job.Steps {
-			if !strings.Contains(st.Run, "make docker-build") {
+			if !st.buildsImage() {
 				continue
 			}
 			builds++
@@ -313,20 +490,14 @@ func imageBuildProxyViolations(src []byte, runners map[string]string) ([]string,
 				bad = append(bad, fmt.Sprintf("job %s: builds the image on runs-on %v, want %s", name, job.RunsOn, want))
 			}
 			for _, line := range strings.Split(st.Run, "\n") {
-				if strings.Contains(line, "make docker-build-it") {
-					if !strings.Contains(line, itBuildMakeCall) || strings.Contains(line, "GO_BUILD_PROXY") {
-						bad = append(bad, fmt.Sprintf("job %s: %q is not the integration image build; want %s, with no GO_BUILD_PROXY", name, strings.TrimSpace(line), itBuildMakeCall))
-					}
-					continue
-				}
-				if strings.Contains(line, "make docker-build") && !strings.Contains(line, imageBuildMakeCall) && !strings.Contains(line, toolchainBuildMakeCall) {
-					bad = append(bad, fmt.Sprintf("job %s: %q does not pass GO_BUILD_PROXY; want %s or %s", name, strings.TrimSpace(line), imageBuildMakeCall, toolchainBuildMakeCall))
+				if n := imageBuilds(line); n > 0 && !imageBuildsTakeTheProxy(line, n) {
+					bad = append(bad, fmt.Sprintf("job %s: %q is not an image build that passes the inherited GOPROXY as its one GO_BUILD_PROXY; want %s, %s, %s or, for the integration image, %s with no GO_BUILD_PROXY", name, strings.TrimSpace(line), imageBuildMakeCall, toolchainBuildMakeCall, publishCall, itBuildMakeCall))
 				}
 			}
 		}
 	}
 	if builds == 0 {
-		bad = append(bad, "no step runs make docker-build; the check would check nothing")
+		bad = append(bad, "no step builds an image; the check would check nothing")
 	}
 	return bad, nil
 }
@@ -426,6 +597,169 @@ func TestToolchainBuildTargetUsesTheModuleProxy(t *testing.T) {
 	}
 }
 
+// TestModuleEnvViolations pins the levels and YAML styles the check reads env
+// keys from, what a violation names, and the one step that may clear GOPRIVATE.
+func TestModuleEnvViolations(t *testing.T) {
+	const jobHead = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
+	for _, tc := range []struct {
+		name, src string
+		want      []string // each "<where>: <variable>"
+	}{
+		{"no module variable", jobHead + "    container: golang\n    env: { GOFLAGS: -mod=mod }\n    steps:\n      - run: \"true\"\n", nil},
+		{"workflow", "env: { GOPROXY: direct }\n" + jobHead, []string{"workflow: GOPROXY"}},
+		{"job", jobHead + "    env:\n      GONOSUMDB: example.com\n", []string{"job a: GONOSUMDB"}},
+		{"container", jobHead + "    container:\n      image: golang\n      env: { 'GONOPROXY': none }\n", []string{"job a container: GONOPROXY"}},
+		{"service", jobHead + "    services:\n      db:\n        image: x\n        env:\n          GOPROXY: direct\n", []string{"job a service db: GOPROXY"}},
+		{"unnamed step, inline", jobHead + "    steps:\n      - env: { GOPROXY: direct, GOPRIVATE: '' }\n        run: \"true\"\n", []string{"job a step 1: GOPROXY", "job a step 1: GOPRIVATE"}},
+		{"named step, quoted key", jobHead + "    steps:\n      - run: \"true\"\n      - name: x\n        env:\n          \"GOPROXY\": direct\n", []string{"job a step 2 (x): GOPROXY"}},
+		{"env shared through an alias", jobHead + "    steps:\n      - env: &e { GOPROXY: direct }\n      - env: *e\n", []string{"job a step 1: GOPROXY", "job a step 2: GOPROXY"}},
+		{"API diff step clears GOPRIVATE", jobHead + "    steps:\n      - env: { \"GOPRIVATE\": \"\" }\n        run: make check-public-surface\n", nil},
+		{"API diff step sets GOPRIVATE", jobHead + "    steps:\n      - env: { GOPRIVATE: example.com }\n        run: make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step clears GOPROXY", jobHead + "    steps:\n      - env: { GOPROXY: '' }\n        run: make check-public-surface\n", []string{"job a step 1: GOPROXY"}},
+		{"API diff step that builds the image", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          make docker-build\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that publishes the image", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          scripts/ci-image-cache.sh publish GO_BUILD_PROXY=\"${GOPROXY:-}\"\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that runs docker build", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          docker build .\n          make check-public-surface\n", []string{"job a step 1: GOPRIVATE"}},
+		{"API diff step that reads the image cache", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: |\n          # scripts/ci-image-cache.sh publish runs in another job\n          scripts/ci-image-cache.sh pull\n          make check-public-surface\n", nil},
+		{"job of the API diff step clears GOPRIVATE", jobHead + "    env: { GOPRIVATE: '' }\n    steps:\n      - run: make check-public-surface\n", []string{"job a: GOPRIVATE"}},
+		{"only the API diff step is exempt", jobHead + "    steps:\n      - env: { GOPRIVATE: '' }\n        run: make check-public-surface\n      - name: x\n        env:\n" + emptyGoPrivate + "\n        run: \"true\"\n", []string{"job a step 2 (x): GOPRIVATE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wf proxyWorkflow
+			if err := yaml.Unmarshal([]byte(tc.src), &wf); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			var want []string
+			for _, w := range tc.want {
+				where, name, _ := strings.Cut(w, ": ")
+				want = append(want, where+": env sets "+name+"; the image build takes the Dockerfile's default proxy")
+			}
+			if got := moduleEnvViolations(wf); !slices.Equal(got, want) {
+				t.Errorf("violations %q, want %q", got, want)
+			}
+		})
+	}
+
+	var wf proxyWorkflow
+	if err := yaml.Unmarshal([]byte(jobHead+"    container:\n      image: golang\n      env: ${{ fromJSON(vars.X) }}\n"), &wf); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := moduleEnvViolations(wf); len(got) != 1 || !strings.Contains(got[0], "not a map") {
+		t.Errorf("container env from an expression: violations %q, want one that says it is not a map", got)
+	}
+}
+
+// TestGoEnvSet pins the shell forms that set a module variable, and the lines
+// that only read one or set another variable.
+func TestGoEnvSet(t *testing.T) {
+	for _, name := range moduleVariables {
+		for _, tc := range []struct {
+			line string
+			want bool
+		}{
+			{`NAME=direct go mod download`, true},
+			{`true;NAME=direct make x`, true},
+			{`docker run --env NAME=direct x`, true},
+			{`echo "NAME=direct" >> "$GITHUB_ENV"`, true},
+			{`env "NAME=direct" make x`, true},
+			{`printf 'NAME=direct\n' >> "$GITHUB_ENV"`, true},
+			{`printf 'A=1\nNAME=direct\n' >> "$GITHUB_ENV"`, true},
+			{`docker run --env=NAME=direct x`, true},
+			{`docker run --env="NAME=direct" x`, true},
+			{`docker run -eNAME=direct x`, true},
+			{`docker run -e=NAME=direct x`, true},
+			{`docker run -e"NAME=direct" x`, true},
+			{`docker run -iteNAME=direct x`, true},
+			{`make x P="${NAME:-}"`, false},
+			{`echo "$NAME"`, false},
+			{`docker run --env=NAME -eNAME x`, false},
+			{`make x GO_BUILD_PROXY="${NAME:-}"`, false},
+			{`echo "GO_BUILD_PROXY=x"`, false},
+			{`docker run -eGO_BUILD_PROXY=x y`, false},
+			{`echo "MY_NAME=x"`, false},
+			{`docker run --env=MY_NAME=x -eMY_NAME=x y`, false},
+			{`echo "NAME_2=x"`, false},
+		} {
+			line := strings.ReplaceAll(tc.line, "NAME", name)
+			if got := goEnvSet.MatchString(line); got != tc.want {
+				t.Errorf("%s: match %v, want %v", line, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestImageBuildProxyViolations_BuildCommands pins which commands count as an
+// image build and the arguments each must have.
+func TestImageBuildProxyViolations_BuildCommands(t *testing.T) {
+	const publish = "scripts/ci-image-cache.sh publish"
+	for _, tc := range []struct {
+		name, run string
+		want      string // a part of the one violation; empty when there is none
+	}{
+		{"both stages", imageBuildMakeCall + ` IT_IMAGE="$IT_IMAGE" || rc=$?`, ""},
+		{"integration image", itBuildMakeCall, ""},
+		{"publish", publish + buildProxyArg + "   # a comment", ""},
+		{"publish, family named", publish + " toolchain" + buildProxyArg, ""},
+		{"publish without the proxy", publish, "GO_BUILD_PROXY"},
+		{"publish, family named, without the proxy", publish + " toolchain", "GO_BUILD_PROXY"},
+		{"publish with the proxy in a comment only", publish + " #" + buildProxyArg, "GO_BUILD_PROXY"},
+		{"publish with another proxy", publish + ` GO_BUILD_PROXY="${{ vars.PROXY }}"`, "GO_BUILD_PROXY"},
+		{"publish with a second proxy", publish + buildProxyArg + " GO_BUILD_PROXY=direct", "GO_BUILD_PROXY"},
+		{"publish without the proxy beside a proxied build", imageBuildMakeCall + " && " + publish, "GO_BUILD_PROXY"},
+		{"make with an option, without the proxy", "make -s docker-build", "GO_BUILD_PROXY"},
+		{"integration image with a proxy", itBuildMakeCall + buildProxyArg, "GO_BUILD_PROXY"},
+		{"docker build", "docker build .", "GO_BUILD_PROXY"},
+		{"docker buildx build", "docker buildx build .", "GO_BUILD_PROXY"},
+		// These build nothing.
+		{"publish of the built integration image", publish + " it", "no step builds an image"},
+		{"other cache commands", "scripts/ci-image-cache.sh pull || scripts/ci-image-cache.sh hash toolchain", "no step builds an image"},
+		{"compose file under build/", "docker compose -f build/docker/compose.yaml down", "no step builds an image"},
+		{"comment", "# " + publish + "\n# docker build .", "no step builds an image"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := yaml.Marshal(map[string]any{"jobs": map[string]any{"a": map[string]any{
+				"runs-on": hostedRunner, "steps": []any{map[string]any{"run": tc.run}},
+			}}})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			bad, err := imageBuildProxyViolations(src, nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if tc.want == "" {
+				if len(bad) != 0 {
+					t.Errorf("violations %q, want none", bad)
+				}
+			} else if len(bad) != 1 || !strings.Contains(bad[0], tc.want) {
+				t.Errorf("violations %q, want one that contains %q", bad, tc.want)
+			}
+		})
+	}
+}
+
+// TestImageBuildUsesTheModuleProxy_RefusesAPublishWithoutTheProxy pins the
+// proxy of the cache script's publish call in the real ci.yml.
+func TestImageBuildUsesTheModuleProxy_RefusesAPublishWithoutTheProxy(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), ciWorkflowFile))
+	if err != nil {
+		t.Fatalf("read %s: %v", ciWorkflowFile, err)
+	}
+	const publish = "scripts/ci-image-cache.sh publish"
+	wf := string(src)
+	if !strings.Contains(wf, publish+buildProxyArg) {
+		t.Fatalf("%s no longer contains %q; update this test", ciWorkflowFile, publish+buildProxyArg)
+	}
+	for _, repl := range []string{publish, publish + ` GO_BUILD_PROXY="${{ vars.PROXY }}"`} {
+		bad, err := imageBuildProxyViolations([]byte(strings.ReplaceAll(wf, publish+buildProxyArg, repl)), templateRunners[ciWorkflowFile])
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if len(bad) != 1 || !strings.HasPrefix(bad[0], "job publish-images:") {
+			t.Errorf("%q: violations %q, want one, of job publish-images", repl, bad)
+		}
+	}
+}
+
 // TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse pins the check
 // against edits of the real workflows.
 func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
@@ -443,6 +777,13 @@ func TestImageBuildUsesTheModuleProxy_RefusesWhatItMustRefuse(t *testing.T) {
 			{"proxy from a secret", call, target + ` GO_BUILD_PROXY="${{ secrets.GO_BUILD_PROXY }}"`},
 			{"GOPROXY set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPROXY: direct\n        run: \"true\"\n      - name: "},
 			{"GOPRIVATE set as an env key", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: example.com/*\n        run: \"true\"\n      - name: "},
+			{"GOPRIVATE cleared in another step", "      - name: ", "      - name: x\n        env:\n          GOPRIVATE: ''\n        run: \"true\"\n      - name: "},
+			{"GOPRIVATE set in the API diff's step", emptyGoPrivate + "\n", "          GOPRIVATE: example.com/*\n"},
+			{"GOPROXY set in an inline env map", "      - name: ", "      - name: x\n        env: { GOPROXY: direct }\n        run: \"true\"\n      - name: "},
+			{"GOPROXY set as a quoted env key", "      - name: ", "      - name: x\n        env:\n          \"GOPROXY\": direct\n        run: \"true\"\n      - name: "},
+			{"GOPROXY set in a job's env", "\njobs:\n", "\njobs:\n  x:\n    runs-on: ubuntu-latest\n    env:\n      GOPROXY: direct\n    steps: []\n"},
+			// The diff step's inline clear must not excuse the other step's block one.
+			{"GOPRIVATE cleared inline in an API diff step and in another step", "\njobs:\n", "\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - env: { GOPRIVATE: '' }\n        run: make check-public-surface\n      - env:\n" + emptyGoPrivate + "\n        run: \"true\"\n"},
 			{"GONOPROXY set in the shell", "      - name: ", "      - name: x\n        run: GONOPROXY=none go mod download\n      - name: "},
 			{"GONOSUMDB exported", "      - name: ", "      - name: x\n        run: export GONOSUMDB=example.com/*\n      - name: "},
 			{"url insteadOf rewrite", "      - name: ", "      - name: x\n        run: git config --global url.https://example.com/.insteadOf https://github.com/\n      - name: "},

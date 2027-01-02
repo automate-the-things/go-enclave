@@ -58,6 +58,10 @@ func TestReportErrorContract(t *testing.T) {
 	if got, want := err.Error(), "amdsev: the SEV-SNP firmware refused the report request: status 22, report size 0"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
+	short := &ReportError{Status: 0, Size: 100}
+	if got, want := short.Error(), "amdsev: the SEV-SNP firmware refused the report request: status 0, report size 100"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
 }
 
 func TestPolicyErrorContract(t *testing.T) {

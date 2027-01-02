@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -43,13 +43,16 @@
    usage counter would be check-then-act. The predicate involves no addition,
    so an oversized request cannot overflow into admission. `limit` is a
    reporting shadow that admission never reads.
-3. **A reservation lives exactly as long as the enclave's pages.** `Destroy`
+3. **A reservation lives exactly as long as the enclave's pages.** `Destroy`,
+   or a `WipeAll` that reclaims the enclave,
    returns it once (guarded by `sync.Once`) after the pages are unmapped — or
    after a corrupted or unwiped release, both of which do unmap. A refused
    release keeps it.
-4. **A failed construction's charge is decided once, at rollback.** `New` and
-   `NewSized` share one admission step (`admit`) with one refund closure. If
-   the rollback left the pages still `mlock`'d, the charge is kept and the
+4. **A failed construction's charge is decided once, at rollback.** `New`,
+   `NewSized`, `Import`, `OpenIn` and the
+   [linux-secretmem](../linux-secretmem/engineering.md) backend share one
+   admission step (`admit`) with one refund closure. If
+   the rollback left the pages still locked, the charge is kept and the
    closure becomes the orphan's release; otherwise it is refunded at once (the
    orphan, if any, carries no refund). An attached charge then stays until a
    `WipeAll` retry **unmaps** the pages — a retry that unlocks them but is
@@ -60,7 +63,7 @@
    the whole change or none of it.
 6. **Ceiling checks apply only to opted-in allocators and only to raises.** An
    allocator from `NewAllocatorWithinRLimit` (or the default process allocator
-   when the ceiling binds) re-reads the ceiling on every `SetLimit` call —
+   when the ceiling binds) re-reads the ceiling on every `SetLimit` call with a non-negative budget —
    before taking the retune lock, so it cannot yet know whether the call is a
    raise — and consults the reading only for a raise; it also re-reads it when
    credited by `TransferTo`. A failed reading refuses the raise with
@@ -86,18 +89,20 @@
    strand live reservations on an allocator nothing admits against. The slot is
    the package's generic install-once process singleton (`singleton.go`).
 9. **Readers never see ungranted headroom.** Where a retune writes both words,
-   `limit` is stored before `free` is credited, so a reader that does not take
+   `limit` is stored before `free` is credited, so a raise read without
    the retune mutex may overstate usage but never understates it. A refusal
    that reads without the mutex can still pair
    words from either side of a retune: mid-raise on an over-subscribed
    allocator `limit − free` can wrap, and a lowering between its two loads
    gives `free > limit`. `budgetSnapshot` rejects any negative difference and
    re-reads under the read lock, so `BudgetError.InUse` is never negative while
-   the ordinary refusal takes no lock.
+   the ordinary refusal takes no lock. A lowering that leaves the difference
+   non-negative is not detected, so `InUse` can be too low in a refusal that
+   races one: it is a diagnostic, not a measurement.
 10. **A copy is the same allocator.** `Allocator` is an interface over one
     internal implementation holding one unexported state; every copy admits
     against the same budget, so it can never admit the same headroom twice.
-    `SetAllocator` and `TransferTo` need that state, so they refuse an
+    `SetAllocator`, `TransferTo` and `NewSecretMemory` need that state, so they refuse an
     `Allocator` implemented outside this package with
     `ErrAllocatorNotConstructed`.
 
@@ -105,7 +110,7 @@
 
 | Error | When | Fail-closed? |
 |---|---|---|
-| `ErrBudgetExhausted` (`*BudgetError`) | `New`/`NewSized`/`Import`/`OpenIn` would exceed the budget | Yes — refused before any locked memory is requested. |
+| `ErrBudgetExhausted` (`*BudgetError`) | `New`/`NewSized`/`Import`/`OpenIn`, or an import into the secretmem backend built on the allocator, would exceed the budget | Yes — refused before any locked memory is requested. |
 | `ErrInvalidBudget` | `maxBytes <= 0` at construction; negative `SetLimit`/`ForceLimit`; a transfer that would overflow `dst`'s `int64` budget | Yes |
 | `ErrBudgetInUse` (`*BudgetInUseError`) | Lowering (or transferring away) below current reservations | Yes — nothing changed. |
 | `ErrInvalidTransfer` | `n <= 0`, `dst == nil`, or `dst` is the source or a copy of it | Yes |
@@ -115,9 +120,12 @@
 | `ErrAllocatorNotConstructed` | `SetAllocator`, `TransferTo` or `NewSecretMemory` given an `Allocator` this package did not build | Yes — it has no budget to admit against. |
 | `ErrAllocatorInstalled` | Second `SetAllocator`, or `SetAllocator` after a `ProcessAllocator` call that installed the lazy default (a discovery failure installs nothing) | Yes |
 | `ErrSourceReadOnly` | `New` or `Import` given material this process cannot write, such as a frozen enclave's view | Yes — nothing admitted; the material is left as it was. |
+| `ErrInvalidSize` | `NewSized` given a non-positive or unmappable size | Yes — the counter is untouched. |
+| `ErrEmptyEnclave` | `New` or `Import` given no data | Yes — nothing admitted. |
+| `ErrInvalidImport`, or the context's error | `Import` given options it cannot accept, or a context that has already ended | Yes — nothing admitted; the material is wiped. |
 | `ErrLockedMemoryUnavailable` | Admitted, but the kernel refused | Reservation refunded unless locked pages were left behind (invariant 4). |
 
-All of these are declared in [errors.go](../../errors.go). `BudgetError` and
+All of these but the context's own error are declared in [errors.go](../../errors.go). `BudgetError` and
 `BudgetInUseError` render as `<sentinel>: <Requested> bytes requested, <InUse>
 of <Limit> bytes in use`, and `RLimitError` as `<sentinel>: <Requested> bytes
 requested, <Source> is <Bytes> bytes`. `LimitDiscoveryError` has the shared

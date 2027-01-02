@@ -182,10 +182,11 @@ func (s *softwareState) liveRootLocked() (*lockedRegion, error) {
 	}
 }
 
-// Health implements [HealthReporter]: it reports [ErrSealerDestroyed] after
-// Destroy, [ErrSealerWiped] once a shutdown sweep has destroyed this
-// provider's root, and nil otherwise, including when no root exists yet. It
-// never generates a root.
+// Health implements [HealthReporter]: it reports [ErrProviderNotConstructed]
+// for a provider [NewSoftwareProvider] did not build, [ErrSealerDestroyed]
+// after Destroy, [ErrSealerWiped] once a shutdown sweep has destroyed this
+// provider's root or its Protect key, and nil otherwise, including when no
+// root exists yet. It never generates a root.
 func (p *softwareProvider) Health() error {
 	s, err := p.state()
 	if err != nil {

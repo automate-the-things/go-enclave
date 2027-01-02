@@ -1,112 +1,51 @@
 #!/usr/bin/env bash
-# ci-image-cache.sh v10 (go-enclave, Tenant CI speed order 12-11; v9 is
-# trusted-firmware's own): the hand-off's identity is the image's CONTENT,
-# its config digest, which no image store changes. `docker image inspect`'s
-# Id is the config digest on the classic store but the target (manifest or
-# index) digest on the containerd store, so a job that runs the classic
-# store (go-enclave's OP-TEE job) refused every image a containerd-store
-# builder handed over. `save` prints the config digest the saved file names
-# (manifest.json), verified against the blob's own sha256 and against the
-# daemon's id; `pull` refuses a file whose config is not IMAGE_ID before it
-# loads it, and after the load accepts the tag's id only when it is that
-# config digest (classic store) or a manifest or index in the file whose
-# verified blobs lead to that config and to no other runnable image
-# (containerd store). Different content under the same tag is refused.
-# ci-image-cache.sh v8 (ci-template v1.85.3): `save` runs
-# scripts/ci-image-history.sh (v2) on the image before it writes the hand-off
-# file, as publish does before every push: a workflow artifact of a public
-# repository is a publication. Every image the script lets leave the runner,
-# by push or by artifact, is checked on every runner kind.
-# ci-image-cache.sh v7 (ci-template v1.85.2): adds `hash`, so a pull request
-# restores main's Go cache entry in a repository whose local tag carries a
-# trust-class suffix; a ghcr.io publish retries a refused push (4 tries,
-# 30 s apart: CI_PUBLISH_TRIES, CI_PUBLISH_WAIT) and then fails naming the
-# package; every failure path exits with its own message (cfg is no longer
-# a function local the EXIT trap outlives).
-# ci-image-cache.sh v6 (ci-template v1.85.0, Tenant Agent order, rulings 1894
-# and 1901): an image is built at most once per run. On github.com:
-#   resolve [toolchain|it]  read-only: prints the digest reference of main's
-#                           `<hash>-main` for this content hash, or exits 1;
-#                           no Docker daemon needed (preflight, and the
-#                           integration-image job, resolve once per run)
-#   pull [toolchain|it]     takes the run's image: IMAGE_TAR (+ IMAGE_ID), the
-#                           one build handed over as an artifact, loaded and
-#                           refused unless its id is the builder's; else
-#                           IMAGE_REF, the digest resolved once; else the
-#                           lookup itself, as in v5. A handover that cannot
-#                           be taken fails, never builds.
-#   save toolchain|it <f>   writes the daemon's image to <f>, prints its id
-#                           (v10: its config digest)
-#   hash [toolchain|it]     v7 (ci-template v1.85.2): prints the content hash
-#                           alone (no trust-class suffix), the hosted Go
-#                           cache key's toolchain part; no daemon, no network
-#   publish [toolchain|it]  main only, as in v5; the integration image is
-#                           published as the run built it, never rebuilt
-# The ghcr.io tag is the CONTENT hash and the class `main`: `<hash>-main`,
-# where <hash> is `make -s <family>-hash` when the Makefile defines it, else
-# the tag of `make -s <family>-image`. Every event class reads that one tag;
-# only a push or dispatch on main writes it. trusted-firmware's local tag
-# carries its trust class (`<hash>-pr`), so v5 asked for `<hash>-pr-main`,
-# which nobody writes, and every job rebuilt.
-# ci-image-cache.sh v5 (ci-template v1.77, 2026-12-02, owner order 21:45Z via
-# the Tenant Agent): on github.com the cache is ghcr.io, under the repository:
-# ghcr.io/<owner>/<repo>/toolchain:<hash>-main (lower case). publish runs only
-# in toolchain-image.yml, on a push to main, and logs in with the workflow's
-# GITHUB_TOKEN (packages: write), passed as GHCR_TOKEN; no other credential.
-# pull resolves the tag to its digest through the registry API with the job's
-# GITHUB_TOKEN (packages: read), pulls the image BY DIGEST and tags it as
-# `make -s toolchain-image`, so `make docker-build-toolchain` builds nothing.
-# A miss, an unreachable registry or no GHCR_TOKEN exits 1 and the job builds
-# the image itself (the first pull request that changes the toolchain inputs).
-# The token reaches docker and curl on stdin only, never a command line.
-# ci-image-cache.sh v4 (ruling 901, ci-template v1.45): publish runs
-# scripts/ci-image-history.sh on the toolchain image after the trivy scan and
-# before it logs in, and refuses the push when the image carries a private
-# address in its history or config: a published image leaves the LAN.
-# ci-image-cache.sh v3 (2026-11-16, owner ruling 742 (1), ci-template v1.42):
-# publish scans the toolchain image it built with `trivy image` before the
-# push and refuses the push on a fixed CRITICAL or HIGH finding, because
-# ci.yml no longer runs trivy image (scans.yml does, on a schedule). The scan
-# runs through scripts/in-toolchain-image.sh in the image itself, with the
-# caller's IN_IMAGE_NETWORK (bridge, for the database).
-# ci-image-cache.sh v2 (2026-11-08, Tenant Agent m2101 item 2): the
-# namespace comes only from CI_IMAGE_NAMESPACE, the repository Actions
-# variable; unset, the script stops.
-# ci-image-cache.sh v1 (ci-template v1.30, fix 1 of the 72-hour CI evaluation):
-# the toolchain image's registry cache. It ships beside ci.yml as
-# scripts/ci-image-cache.sh.
+# ci-image-cache.sh v10 caches CI's images in a container registry, so an image
+# is built once for each change to its inputs and reused by other jobs.
 #
-#   ci-image-cache.sh pull                 before `make docker-build`: when the
-#                                          daemon lacks the toolchain tag, pull it
-#                                          from the forge registry and tag it locally
-#   ci-image-cache.sh publish [make args]  on the release runner, on a push to main
-#                                          only: build and push the toolchain image
-#                                          when the registry lacks its tag
+# On github.com (GITHUB_SERVER_URL=https://github.com) the registry is ghcr.io.
+# [toolchain|it] picks the toolchain image (default) or the integration image;
+# its local tag is `make -s <family>-image`. The published name is
+# ghcr.io/<owner>/<repo>/toolchain:<hash>-main, or .../ci-it:<hash>-main, in
+# lower case. <hash> is `make -s <family>-hash` when a tracked Makefile or *.mk
+# defines that target, else the local tag's tag. Failures exit non-zero.
 #
-# The toolchain tag is `make -s toolchain-image`, <repo>-toolchain:<hash>, the
-# hash of the Dockerfile, the tool pin file and every devcontainer module's
-# go.mod and go.sum (ci-standard.md §9). The published name is
-# <registry>/<namespace>/<repo>-toolchain:<hash>-main, so the image is built
-# once per change to those files, by the release runner, and every other job
-# and runner pulls it instead of building it. The registry is the forge's own,
-# host[:port] from GITHUB_SERVER_URL, as in go-qrdb's scripts/ci-registry.sh;
-# no address is written here. The namespace is CI_IMAGE_NAMESPACE, the
-# repository Actions variable (v2: no default here), public for anonymous
-# pull (ruling 217(4)); only the release
-# runner writes there (rulings 169 and 173). On github.com both commands do
-# nothing.
+#   resolve [toolchain|it]  prints the digest reference of <hash>-main, or exits
+#                           1 on a miss; needs no Docker daemon
+#   pull [toolchain|it]     leaves the image under its local tag and exits 0, or
+#                           exits 1: on a miss the caller builds it. With
+#                           IMAGE_TAR, loads that `save` file, checked against
+#                           IMAGE_ID, and tries no registry. Else a pull request
+#                           job keeps an image the daemon already holds under
+#                           the tag, and any other case pulls BY DIGEST:
+#                           IMAGE_REF, or the digest it looks up
+#   save toolchain|it <f>   checks the daemon's image with ci-image-history.sh,
+#                           writes it to <f> and prints its config digest
+#   hash [toolchain|it]     prints <hash> alone; no registry lookup
+#   publish [toolchain|it] [make args]
+#                           on a push or dispatch on main only; does nothing when
+#                           the tag exists. Builds the toolchain image, or takes
+#                           the daemon's integration image without rebuilding,
+#                           scans it with trivy and ci-image-history.sh, and only
+#                           then pushes, retrying a refused push (CI_PUBLISH_TRIES,
+#                           CI_PUBLISH_WAIT)
 #
-# pull exits 0 when the daemon holds the tag after it, and 1 otherwise; the
-# caller runs `scripts/ci-image-cache.sh pull || true`, so a miss, an
-# unreachable registry or a failed pull falls back to the local build, never to
-# a red job. A pulled image keeps its digest in the log.
+# An image's identity across jobs is its config digest: `docker image inspect`
+# reports a different Id on the classic and containerd image stores. A shared
+# daemon can hold any image under any tag, so a main or merge-queue job
+# (CI_CACHE_CLASS, else from the event) takes main's image by digest rather
+# than trust a held tag; a pull request job may use the held one. A saved file
+# or a pushed image is public, hence the history check before either.
 #
-# publish reads the release runner's credential contract (ruling 173):
-# RELEASE_REGISTRY, which must be this forge's registry, RELEASE_REGISTRY_USER
-# and RELEASE_REGISTRY_TOKEN. No credential value is printed or put on a
-# command line: docker reads the token on stdin, into a private DOCKER_CONFIG
-# that is removed on exit. A pull logs in with nothing, through an empty
-# DOCKER_CONFIG.
+# On another forge the registry is GITHUB_SERVER_URL's host, the name is
+# <host>/$CI_IMAGE_NAMESPACE/<toolchain tag>-main, and there are two commands:
+#   pull                    exits 0 when the daemon holds the tag or the
+#                           registry's image is pulled by tag, else 1
+#   publish [make args]     on a push to main only, with RELEASE_REGISTRY_USER
+#                           and RELEASE_REGISTRY_TOKEN: build, scan, check, push
+# With no GITHUB_SERVER_URL the script does nothing and exits 0.
+#
+# A registry token reaches docker and curl on stdin only, never a command line,
+# and docker logs in under a private DOCKER_CONFIG that is removed on exit.
 set -euo pipefail
 
 die() { echo "ci-image-cache: $*" >&2; exit 1; }
@@ -279,10 +218,10 @@ ghcr() {
       # v6: the trust class (CI_CACHE_CLASS, else from the event): `main` for
       # a push or schedule, `mq` for merge_group, `pr` for the rest. On a
       # shared daemon a pull request job can leave any image under any tag,
-      # so a `main` or `mq` job never uses a tag the daemon already holds
-      # unless it is the very image main published for this hash (its id
-      # equals the id of main's digest); a held tag that is not is untagged
-      # and the job takes or builds the right one. A `pr` job may use it.
+      # so a `main` or `mq` job never relies on a tag the daemon already
+      # holds: it pulls main's digest and tags that image, and when it cannot,
+      # it untags the held image, unexamined, and the job builds its own.
+      # A `pr` job may use the held one.
       class=${CI_CACHE_CLASS:-}
       if [ -z "$class" ]; then
         case ${GITHUB_EVENT_NAME:-} in
@@ -302,8 +241,8 @@ ghcr() {
       }
       # v6: the run's one build, handed over as an artifact (IMAGE_TAR, the
       # file `save` wrote). It must load as $local_tag with the builder's
-      # image id (IMAGE_ID); anything else fails the job: a handover that
-      # does not arrive is never answered by a second build.
+      # config digest (IMAGE_ID); anything else exits 1, with no registry
+      # lookup in its place.
       if [ -n "${IMAGE_TAR:-}" ]; then
         [ -s "$IMAGE_TAR" ] || die "the handed-over $fam image $IMAGE_TAR is missing or empty"
         # v10: IMAGE_ID is the builder's config digest (`save`), the one
@@ -360,7 +299,8 @@ ghcr() {
       ;;
     save)
       # v6: `save <family> <file>` writes the image the daemon holds as
-      # $local_tag to <file> for the run's other jobs and prints its id.
+      # $local_tag to <file> for the run's other jobs and prints its config
+      # digest.
       [ -n "${1:-}" ] || die "usage: ci-image-cache.sh save toolchain|it <file>"
       got=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || die "the daemon holds no $local_tag to save"
       # v8: a hand-off is a workflow artifact, which anyone who can read a

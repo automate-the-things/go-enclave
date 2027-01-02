@@ -53,6 +53,8 @@ func TestErrorHelpersWithCleanupFailure(t *testing.T) {
 		{name: "CleanupError cleanup without failure flattened", failure: failure, cleanups: []error{flatNoFailure, c1}, wantFailure: failure, wantCauses: []error{c2, c1}},
 		{name: "wrapped CleanupError kept whole", failure: failure, cleanups: []error{wrapped}, wantFailure: failure, wantCauses: []error{wrapped}},
 		{name: "CleanupError failure gets causes appended", failure: topFailure, cleanups: []error{c2, c3}, wantFailure: inner, wantCauses: []error{c1, c2, c3}},
+		{name: "CleanupError failure without failure gets causes appended", failure: flatNoFailure, cleanups: []error{c1}, wantCauses: []error{c2, c1}},
+		{name: "wrapped CleanupError failure kept whole", failure: wrapped, cleanups: []error{c1}, wantFailure: wrapped, wantCauses: []error{c1}},
 		{name: "CleanupError failure and flattened cleanup", failure: topFailure, cleanups: []error{flat}, wantFailure: inner, wantCauses: []error{c1, inner, c2, c3}},
 	}
 	for _, tt := range tests {
@@ -148,6 +150,50 @@ func TestErrorHelpersDestroyOnFailure(t *testing.T) {
 	}
 	if e.IsAlive() {
 		t.Error("region still alive after destroyOnFailure")
+	}
+}
+
+// TestErrorHelpersDestroyOnFailureRefusedRelease pins that a refused release is
+// reported beside the failure, and that the region keeps its pages for a retry.
+func TestErrorHelpersDestroyOnFailureRefusedRelease(t *testing.T) {
+	e, err := newMemory([]byte("destroy-on-failure-refused"))
+	if err != nil {
+		t.Fatalf("NewMemory: %v", err)
+	}
+	// Registered before the seam is swapped, so it runs after the seam is
+	// restored and releases the pages even when the test stops early.
+	t.Cleanup(func() { _ = e.Destroy() })
+
+	failure := errors.New("failure")
+	refused := errors.New("munmap refused")
+	prev := swapSeam(t, &unmapMemory, func([]byte) error { return refused })
+	got := destroyOnFailure(failure, e)
+	unmapMemory = prev
+
+	if !errors.Is(got, failure) {
+		t.Errorf("destroyOnFailure = %v, want it to match the failure", got)
+	}
+	if !errors.Is(got, refused) {
+		t.Errorf("destroyOnFailure = %v, want it to match the refused munmap", got)
+	}
+	if !errors.Is(got, ErrLockedMemoryUnavailable) || !errors.Is(got, ErrCleanupFailed) {
+		t.Errorf("destroyOnFailure = %v, want ErrLockedMemoryUnavailable and ErrCleanupFailed", got)
+	}
+	var ce *CleanupError
+	if !errors.As(got, &ce) {
+		t.Errorf("destroyOnFailure = %T, want a *CleanupError", got)
+	} else if ce.Failure != failure { //nolint:errorlint // identity is the point
+		t.Errorf("CleanupError.Failure = %v, want the failure itself", ce.Failure)
+	}
+
+	if e.m == nil {
+		t.Fatal("the mapping was dropped although its pages are still mapped")
+	}
+	if err := e.Destroy(); err != nil {
+		t.Errorf("Destroy with munmap restored = %v, want nil", err)
+	}
+	if e.m != nil {
+		t.Error("the mapping is still held after the retry released the pages")
 	}
 }
 

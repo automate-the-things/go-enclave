@@ -10,5 +10,6 @@
 
 package memscan
 
-// raceEnabled reports that the race detector is on; see race_test.go.
+// raceEnabled is false because the race detector is off in this build; see
+// race_test.go.
 const raceEnabled = false

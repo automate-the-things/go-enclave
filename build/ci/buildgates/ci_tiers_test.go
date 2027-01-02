@@ -82,7 +82,7 @@ const (
 	// fullTierJobIf is the `if:` a full-tier job carries (v1.26): the full
 	// tier (v1.67: CI_FULL_TIER's two terms), never on a draft, ci:full or
 	// not, and only on the schedule guard's run verdict (#277).
-	fullTierJobIf = "${{ (" + termFull + ") && (" + termPRFull + ") && " + termDraft + " && " + termRun + " }}"
+	fullTierJobIf = "${{ (" + termFull + ") && (" + termPRFull + ") && " + termDraft + " && " + termRun + " && " + termDocsPush + " }}"
 	// guardedPRJobIf is the `if:` of a PR-tier job that reads nothing from
 	// the changes job: never on a draft, and only on the guard's run verdict.
 	guardedPRJobIf = "${{ " + termDraft + " && " + termRun + " }}"
@@ -144,8 +144,12 @@ const (
 	termFull    = "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/deps-bump'"
 	termNightly = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 	termCode    = "needs.preflight.outputs.docs_only != 'true'"
-	termScoped  = "needs.preflight.outputs.lint_gates != 'false'"
-	termPRFull  = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')"
+	// termDocsPush (v1.87.0): a push to main that changes documentation only
+	// builds no toolchain image and runs no full job. integrationJob holds
+	// termCode, which that push sets too.
+	termDocsPush = "needs.preflight.outputs.docs_push != 'true'"
+	termScoped   = "needs.preflight.outputs.lint_gates != 'false'"
+	termPRFull   = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')"
 	// termOpteePR is the optee job's termPRFull: a pull request also runs
 	// it when preflight's `optee` path gate is true.
 	termOpteePR = termPRFull + " || needs.preflight.outputs.optee == 'true'"
@@ -240,7 +244,7 @@ var tierTerms = map[string][]string{
 	"full":    {termFull, termPRFull, termDraft},
 	"nightly": {termNightly},
 	"diff":    {termDiff},
-	"once":    {termOnceHosted, termOnceMiss, termOnceHostedJobs, termOnceJobsProven},
+	"once":    {termOnceHosted, termOnceMiss, termOnceHostedJobs, termOnceJobsProven, termDocsPush},
 }
 
 // ciJobTimeouts is every ci.yml job's timeout-minutes (#277): the measured
@@ -263,13 +267,26 @@ var ciJobTimeouts = map[string]int{
 var lintSteps = []string{"make lint GO_BUILD_TAGS", privatePatternSearch, "$RELEASABILITY_TEST", "make tidy-check lint-runtimesecret lint-integration", "scripts/assert-build-tags.sh"}
 
 // lintGatesTargets are the make targets `make lint-gates` runs (Makefile): no
-// job but lint-gates runs one, so each gate runs once per PR.
-var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasability", "check-changelog-assembly", "check-scripts"}
+// job but lint-gates runs one, so each gate runs once per PR. The last,
+// check-public-surface, is not part of `make lint-gates`: it needs a network,
+// so it is a step of its own beside that one.
+var lintGatesTargets = []string{"lint-gates", "check-buildgates", "check-releasability", "check-changelog-assembly", "check-scripts", publicSurfaceTarget}
+
+// publicSurfaceTarget is the exported-API diff, the lint-gates job's one step
+// with a network.
+const publicSurfaceTarget = "check-public-surface"
+
+// publicSurfaceIf is the whole condition of the exported-API diff's step. The
+// gate compares all of it: ifTerms splits on && alone, so an || at the end of
+// the condition, which lets another event run the step, leaves the pull
+// request test a term of its own.
+const publicSurfaceIf = "${{ !" + cancelFunc + " && github.event_name == 'pull_request' && steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}"
 
 // ciPullRequestTypes are ci.yml's pull_request activity types. `labeled` is
-// absent (DS-2281): Gitea maps every label add and remove to it, so each label
-// change started a run that canceled the PR's run in progress. A `ci:full`
-// label takes effect on the PR's next push or update-branch.
+// absent: a pull request's runs share one concurrency group, where a newer run
+// cancels the older, so each label change would start a run that cancels the
+// pull request's run in progress. A `ci:full` label takes effect on the pull
+// request's next push or update-branch.
 // `ready_for_review` runs CI when a draft is marked ready.
 var ciPullRequestTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
 
@@ -299,7 +316,13 @@ const (
 	// govulncheckStep is v1.81's one govulncheck step in the lint job, run
 	// only on a pull request whose diff changes a go.mod or go.sum.
 	govulncheckStep = "govulncheck (go.mod or go.sum changed, v1.81)"
+	// govulncheckRun is that step's whole script: every module, one scan.
+	govulncheckRun  = `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make govulncheck"`
 	govulncheckTerm = "github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true'"
+	// govulncheckHead is the step's text up to the value of IN_IMAGE_NETWORK.
+	govulncheckHead = "      - name: " + govulncheckStep + "\n" +
+		"        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && " + govulncheckTerm + " }}\n" + //nolint:misspell // the Actions cancelled() function
+		"        env:\n          IN_IMAGE_NETWORK: "
 )
 
 // isFailureIssueCall reports whether job name is v1.81's failure-issue job,
@@ -320,6 +343,8 @@ type tieredJob struct {
 		Uses string            `yaml:"uses"`
 		Env  map[string]string `yaml:"env"`
 		Run  string            `yaml:"run"`
+
+		ContinueOnError any `yaml:"continue-on-error"`
 	} `yaml:"steps"`
 }
 
@@ -552,6 +577,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 	for _, name := range jobs {
 		job := wf.Jobs[name]
 		runsLintGates := false
+		publicSurfaceSteps := 0
 		for _, st := range job.Steps {
 			for _, target := range lintGatesTargets {
 				if name != lintGatesJob && runsMakeTarget(st.Run, target) {
@@ -561,6 +587,26 @@ func ciTierViolations(src []byte) ([]string, error) {
 			// v1.29.1: no -k, so the first failing gate ends the step.
 			if name == lintGatesJob && strings.Contains(st.Run, "make lint-gates") {
 				runsLintGates = true
+				if got := st.Env["IN_IMAGE_NETWORK"]; got != "none" {
+					bad = append(bad, fmt.Sprintf("job %s: `make lint-gates` runs with network %q, want none", name, got))
+				}
+			}
+			// The exported-API diff: with a network, on a pull request only,
+			// and its failure fails the job.
+			if name == lintGatesJob && runsMakeTarget(st.Run, publicSurfaceTarget) {
+				publicSurfaceSteps++
+				if got := st.Env["IN_IMAGE_NETWORK"]; got != "bridge" {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s` runs with network %q, want bridge: it reads the module proxy", name, publicSurfaceTarget, got))
+				}
+				if fmt.Sprint(st.If) != publicSurfaceIf {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s` has if (%v), want %s, pull requests only: a merge queue run depends on nothing outside the tree", name, publicSurfaceTarget, st.If, publicSurfaceIf))
+				}
+				for _, v := range surfaceForgeViolations(st.Env) {
+					bad = append(bad, fmt.Sprintf("job %s: `make %s`: %s", name, publicSurfaceTarget, v))
+				}
+				if strings.Contains(st.Run, "|| true") || st.ContinueOnError != nil {
+					bad = append(bad, fmt.Sprintf("job %s: the failure of `make %s` is ignored", name, publicSurfaceTarget))
+				}
 			}
 			if strings.Contains(st.Run, "make -k lint-gates") {
 				bad = append(bad, fmt.Sprintf("job %s runs `make -k lint-gates`; v1.29.1 runs it without -k, so the first failing gate ends the step", name))
@@ -572,6 +618,9 @@ func ciTierViolations(src []byte) ([]string, error) {
 		if name == lintGatesJob {
 			if !runsLintGates {
 				bad = append(bad, fmt.Sprintf("job %s: no step runs `make lint-gates`", name))
+			}
+			if publicSurfaceSteps != 1 {
+				bad = append(bad, fmt.Sprintf("job %s: %d steps run `make %s`, want 1", name, publicSurfaceSteps, publicSurfaceTarget))
 			}
 			if tier[name] != "scoped" {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %q, want scoped (v1.30)", name, tier[name]))
@@ -587,12 +636,24 @@ func ciTierViolations(src []byte) ([]string, error) {
 	// make security, trivy image); scans.yml runs them on main. v1.80: gosec
 	// and govulncheck left the lint job too; scans.yml runs them nightly, so
 	// no ci.yml step runs either. v1.81: but one, the lint job's govulncheck
-	// step on a pull request whose diff changes a go.mod or go.sum.
+	// step on a pull request whose diff changes a go.mod or go.sum. It scans
+	// every module: `./...` stops at a nested go.mod, and the nested modules
+	// hold nearly every dependency. The second exception is the lint-gates
+	// job's `make check-public-surface` step, on a pull request only: it reads
+	// the module's releases from the proxy.
+	hasGovulncheck := false
+	for _, st := range wf.Jobs[lintJob].Steps {
+		hasGovulncheck = hasGovulncheck || st.Name == govulncheckStep
+	}
+	if !hasGovulncheck {
+		bad = append(bad, fmt.Sprintf("job %s has no step %q; a dependency change would merge unscanned", lintJob, govulncheckStep))
+	}
 	for _, name := range jobs {
 		for _, st := range wf.Jobs[name].Steps {
 			for _, advisory := range []string{"make deps-check", "make security", "trivy image", "make gosec", "govulncheck"} {
 				gomodStep := advisory == "govulncheck" && name == lintJob && st.Name == govulncheckStep &&
-					strings.Contains(fmt.Sprint(st.If), govulncheckTerm) && !strings.Contains(st.Run, "make ")
+					strings.Contains(fmt.Sprint(st.If), govulncheckTerm) &&
+					strings.TrimSpace(st.Run) == govulncheckRun && st.Env["IN_IMAGE_NETWORK"] == "bridge"
 				if strings.Contains(st.Run, advisory) && !gomodStep {
 					bad = append(bad, fmt.Sprintf("job %s runs `%s`; ci-template v1.80 runs it in scans.yml only", name, advisory))
 				}
@@ -670,7 +731,13 @@ func ciTierViolations(src []byte) ([]string, error) {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if (%v) lacks %q", name, t, job.If, want))
 			}
 		}
+		// v1.87.0: a docs-only push to main runs no full job.
+		docsPushFull := t == "full" && name != integrationJob
+		if docsPushFull && !slices.Contains(terms, termDocsPush) {
+			bad = append(bad, fmt.Sprintf("job %s: if (%v) lacks %q: a docs-only push would run it (v1.87.0)", name, job.If, termDocsPush))
+		}
 		for _, term := range terms {
+			docsPush := docsPushFull && term == termDocsPush
 			// v1.67: the template's integration job, full tier again, keeps
 			// the docs-only term it took as a code-tier job in v1.41.
 			codeInFull := term == termCode && t == "full"
@@ -692,7 +759,7 @@ func ciTierViolations(src []byte) ([]string, error) {
 			itShards := term == termITShards && name == integrationJob
 			// The optee job's pull request term, in place of termPRFull.
 			opteePR := term == termOpteePR && name == opteeJob
-			if !slices.Contains(tierTerms[t], term) && !opteePR && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK && !goPaths && !itShards {
+			if !slices.Contains(tierTerms[t], term) && !opteePR && term != termDraft && term != termRun && !codeInFull && !integrationScope && !mqSkip && !codePaths && !handover && !itProven && !itOK && !goPaths && !itShards && !docsPush {
 				bad = append(bad, fmt.Sprintf("job %s is tagged %s but its if has %q, which the tier does not allow", name, t, term))
 			}
 		}
@@ -1165,6 +1232,13 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 	const lintNeeds = lintName + lintRunsOn + "    needs: [preflight, toolchain]   # v1.34; v1.85.0\n"
 	const lintHead = lintNeeds + "    # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.\n    # v1.85.0: it waits for the toolchain job, which skips on a hit.\n" + lintIf
 	const nightlyIf = "    if: ${{ (" + termNightly + ") && " + termRun + " && !" + cancelFunc + " && needs.preflight.result == 'success' && " + termIntegrationImageOK + " }}\n"
+	// surfaceHead opens the exported-API diff's step, up to its if.
+	const surfaceHead = "      - name: make check-public-surface\n        if: ${{ !" + cancelFunc + " && "
+	const surfaceEvent = "github.event_name == 'pull_request' && "
+	const surfaceRest = "steps.probe.outputs.has_target == 'true' && env.TOOLCHAIN_IMAGE != '' }}\n        env:\n"
+	const surfaceRun = "        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make check-public-surface"
+	const surfaceForge = "          GIT_CONFIG_COUNT: ''\n          GIT_CONFIG_KEY_0: ''\n          GIT_CONFIG_VALUE_0: ''\n          GOPRIVATE: ''\n"
+	const surfaceStep = surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: bridge\n" + surfaceForge + surfaceRun
 	scopedIf := " && " + termScoped + " && " + mqSkipTerm(lintGatesJob) + " }}\n"
 	for _, tc := range []struct{ name, old, new string }{
 		{"full job tagged pr", `needs.fips.result }}" full`, `needs.fips.result }}" pr`},
@@ -1205,7 +1279,9 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"lint job without its if", lintHead, lintNeeds},
 		{"lint job on a draft's looser if", lintHead, lintNeeds + "    if: always()\n"},
 		{"full job runs on a draft", fullIf, "    if: ${{ (" + termFull + ") && " + termRun + " }}\n"},
-		{"full job runs every pull request again", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " && " + termRun + " }}\n"},
+		{"full job runs every pull request again", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " && " + termRun + " && " + termDocsPush + " }}\n"},
+		{"full job runs on a docs-only push", fullIf, "    if: ${{ (" + termFull + ") && (" + termPRFull + ") && " + termDraft + " && " + termRun + " }}\n"},
+		{"toolchain builds on a docs-only push", " && " + termOnceMiss + " && " + termDocsPush, " && " + termOnceMiss},
 		{"full job runs a refused dispatch", fullIf, "    if: ${{ (" + termFull + ") && " + termDraft + " }}\n"},
 		{"full job's run verdict ored away", fullIf, "    if: ${{ ((" + termFull + ") && " + termDraft + ") || " + termRun + " }}\n"},
 		{"fips without the guard in needs", "    name: FIPS\n    needs: [preflight, toolchain]   # v1.34; v1.85.0: the run's one toolchain image\n", "    name: FIPS\n"},
@@ -1236,6 +1312,21 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"gate drops gitleaks's check", `needs.gitleaks.result }}" diff`, `needs.gitleaks.result }}" nightly`},
 		{"gosec back in the lint job", "      - name: make build\n", "      - name: make gosec\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make gosec\n      - name: make build\n"},
 		{"govulncheck back in the lint job", "      - name: make build\n", "      - name: make govulncheck\n        run: scripts/in-toolchain-image.sh \"$TOOLCHAIN_IMAGE\" make govulncheck govulncheck-runtimesecret\n      - name: make build\n"},
+		{"the API diff's step removed", surfaceStep + "\n", ""},
+		{"the API diff without a network", surfaceStep, surfaceHead + surfaceEvent + surfaceRest + "          IN_IMAGE_NETWORK: none\n" + surfaceForge + surfaceRun},
+		{"the API diff with the runner's GIT_CONFIG_COUNT", "          GIT_CONFIG_COUNT: ''\n", ""},
+		{"the API diff with the runner's GIT_CONFIG_KEY_0", "          GIT_CONFIG_KEY_0: ''\n", ""},
+		{"the API diff with the runner's GIT_CONFIG_VALUE_0", "          GIT_CONFIG_VALUE_0: ''\n", ""},
+		{"the API diff with the runner's GOPRIVATE", "          GOPRIVATE: ''\n", ""},
+		{"the API diff with a GOPRIVATE", "          GOPRIVATE: ''\n", "          GOPRIVATE: forge.example\n"},
+		{"the API diff on every event", surfaceHead + surfaceEvent, surfaceHead},
+		{"the API diff on a merge queue run too", surfaceHead + surfaceEvent, surfaceHead + "(github.event_name == 'pull_request' || github.event_name == 'merge_group') && "},
+		{"the API diff on every event but a pull request", surfaceHead + surfaceEvent, surfaceHead + "!(github.event_name == 'pull_request') && "},
+		{"the API diff with a merge queue run ored at the end", surfaceStep, strings.Replace(surfaceStep, " }}\n", " || github.event_name == 'merge_group' }}\n", 1)},
+		{"the API diff's failure ignored", surfaceStep, surfaceStep + " || true"},
+		{"the API diff continues on error", surfaceStep, surfaceStep + "\n        continue-on-error: true"},
+		{"the API diff in another job too", "      - name: make build\n", surfaceStep + "\n      - name: make build\n"},
+		{"lint-gates with a network", "          IN_IMAGE_NETWORK: none   # CUSTOMIZE: bridge when", "          IN_IMAGE_NETWORK: bridge   # CUSTOMIZE: bridge when"},
 		{"gate not always on merge_group", "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always()", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true') && always()"},
 		{"gate not always on a pull request without the queue", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')", "(startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE == 'never')"},
 		{"full job without its if", fullIf, ""},
@@ -1269,6 +1360,10 @@ func TestCIGateTiers_RefusesWhatItMustRefuse(t *testing.T) {
 		{"failure-issue on every event", "    if: " + failureIssueIf + "\n", "    if: ${{ always() }}\n"},
 		{"govulncheck step on every pull request", " && needs.preflight.outputs.gomod == 'true' }}", " }}"},
 		{"govulncheck step renamed", "      - name: " + govulncheckStep + "\n", "      - name: govulncheck\n"},
+		{"govulncheck step scans the root module only", govulncheckRun, `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck ./..."`},
+		{"govulncheck step runs a second scan", govulncheckRun, `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make govulncheck govulncheck-runtimesecret"`},
+		{"govulncheck step without a network", govulncheckHead + "bridge\n", govulncheckHead + "none\n"},
+		{"govulncheck step removed", govulncheckHead + "bridge\n        run: |\n          " + govulncheckRun + "\n", "      - name: nothing\n        run: |\n          true\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(ci, tc.old) {
@@ -1400,12 +1495,14 @@ func TestCIGateSummaryPassesOnlyUnselectedFullSkips(t *testing.T) {
 // carries it (v1.30): a skip passes only when the run did not select the
 // job's tier, the PR was docs-only (code), no changed file matched
 // LINT_GATES_PATTERN (scoped), or the schedule guard proved the tree by a
-// named run (any tier but nightly); every other result but success fails.
+// named run (any tier but nightly), or the push to main changed documentation
+// only (once, code, scoped and full); every other result but success fails.
 func TestCIGateCheckPassesOnlyExplainedSkips(t *testing.T) {
 	var wf tieredWorkflow
 	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(repoRoot(t), ciWorkflowFile))), &wf); err != nil {
 		t.Fatalf("parse %s: %v", ciWorkflowFile, err)
 	}
+	requireTool(t, "bash")
 	var fn string
 	for _, st := range wf.Jobs[ciGateJob].Steps {
 		if def := strings.Index(st.Run, gateCheckFunc); def >= 0 {
@@ -1419,7 +1516,8 @@ func TestCIGateCheckPassesOnlyExplainedSkips(t *testing.T) {
 	}
 	script := fn + "BAD=0\ncheck job \"$RESULT\" \"$TIER\"\nexit $BAD\n"
 	// plain is a plain PR's run: no optional tier selected, the guard's `run`.
-	plain := map[string]string{"FULL_TIER": "false", "NIGHTLY": "false", "SCHEDULE_GUARD": "run", "PROOF": "", "DOCS_ONLY": "false", "LINT_GATES_SEL": "true"}
+	plain := map[string]string{"FULL_TIER": "false", "NIGHTLY": "false", "SCHEDULE_GUARD": "run", "PROOF": "", "DOCS_ONLY": "false", "DOCS_PUSH": "false", "LINT_GATES_SEL": "true"}
+	docsPush := map[string]string{"FULL_TIER": "true", "DOCS_PUSH": "true"}
 	proven := map[string]string{"SCHEDULE_GUARD": "proven", "PROOF": "42"}
 	for _, tc := range []struct {
 		name, result, tier string
@@ -1442,11 +1540,15 @@ func TestCIGateCheckPassesOnlyExplainedSkips(t *testing.T) {
 		{"scoped skipped, a file matched", "skipped", "scoped", nil, false},
 		{"pr skipped on a proven tree", "skipped", "pr", proven, true},
 		{"pr skipped, proven without a run", "skipped", "pr", map[string]string{"SCHEDULE_GUARD": "proven"}, false},
+		{"full skipped on a docs-only push", "skipped", "full", docsPush, true},
+		{"full failed on a docs-only push", "failure", "full", docsPush, false},
+		{"pr skipped on a docs-only push", "skipped", "pr", docsPush, false},
 		{"empty result", "", "pr", nil, false},
 		{"unknown tier skipped", "skipped", "soon", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("sh", "-c", script)
+			// bash, as Actions runs the step: check() uses [[ ]] since v1.87.0.
+			cmd := exec.Command("bash", "-c", script)
 			cmd.Env = append(os.Environ(), "RESULT="+tc.result, "TIER="+tc.tier)
 			for k, v := range plain {
 				if o, ok := tc.env[k]; ok {

@@ -20,8 +20,10 @@ func TestAmdSev_RunRefusesBadArguments(t *testing.T) {
 		want string
 	}{
 		{"no arguments", nil, "usage"},
+		{"three arguments", []string{"1", "00", "00"}, "usage"},
 		{"a pid that is not a number", []string{"qemu", "00"}, "not a process id"},
 		{"a zero pid", []string{"0", "00"}, "not a process id"},
+		{"a negative pid", []string{"-5", "00"}, "not a process id"},
 		{"an odd needle", []string{"1", "abc"}, "hex"},
 		{"an empty needle", []string{"1", ""}, "hex"},
 		{"the scanner itself", []string{strconv.Itoa(os.Getpid()), "00"}, "scanner itself"},
@@ -35,7 +37,7 @@ func TestAmdSev_RunRefusesBadArguments(t *testing.T) {
 	}
 }
 
-// TestRunFoundAndNotFound scans a child shell whose $0 is a marker string.
+// TestAmdSev_RunFoundAndNotFound scans a child shell whose $0 is a marker string.
 func TestAmdSev_RunFoundAndNotFound(t *testing.T) {
 	marker := "amdsev-hostscan-test-marker-5e1f"
 	cmd := exec.Command("sh", "-c", "echo ready; read -r x", marker)
@@ -60,7 +62,7 @@ func TestAmdSev_RunFoundAndNotFound(t *testing.T) {
 	pid := strconv.Itoa(cmd.Process.Pid)
 	var out, errOut bytes.Buffer
 	rc := run([]string{pid, hex.EncodeToString([]byte(marker))}, &out, &errOut)
-	if rc != 1 || !strings.Contains(out.String(), "found in pid "+pid) {
+	if rc != 1 || !strings.HasPrefix(out.String(), "found in pid "+pid) {
 		t.Fatalf("marker: rc %d, stdout %q, stderr %q; want 1, found", rc, out.String(), errOut.String())
 	}
 	out.Reset()
@@ -101,7 +103,7 @@ func TestAmdSev_RunIncompleteScan(t *testing.T) {
 			if rc != tt.wantRC {
 				t.Fatalf("rc %d, stdout %q, stderr %q; want %d", rc, out.String(), errOut.String(), tt.wantRC)
 			}
-			if tt.wantOut != "" && !strings.Contains(out.String(), tt.wantOut) {
+			if tt.wantOut != "" && !strings.HasPrefix(out.String(), tt.wantOut) {
 				t.Fatalf("stdout %q; want %q", out.String(), tt.wantOut)
 			}
 			if tt.wantOut == "" && out.Len() != 0 {

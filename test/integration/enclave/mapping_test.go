@@ -11,6 +11,7 @@
 package enclave_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,7 @@ import (
 	"github.com/jeremyhahn/go-enclave/test/internal/devcontainer"
 )
 
-// Enclave pages as the kernel sees them, RLIMIT_CORE hardening, and recovery from seccomp-injected refusals.
+// Enclave pages as the kernel sees them, RLIMIT_CORE after an import, and recovery from seccomp-injected refusals.
 
 // TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded checks every enclave mapping's smaps flags, size, permissions and guards.
 func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T) {
@@ -116,34 +117,7 @@ func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T
 			if v.perms != wantPerms {
 				t.Errorf("%s: permissions %s, want %s: %s", s.name, v.perms, wantPerms, v)
 			}
-			// The kernel may merge adjacent PROT_NONE VMAs, so a guard VMA can
-			// exceed one page; only the immediate neighbors are checked.
-			if i == 0 || i == len(maps)-1 {
-				t.Errorf("%s: mapping has no neighbor on one side, so no guard page", s.name)
-				continue
-			}
-			for _, g := range []struct {
-				side string
-				v    vma
-				ok   bool
-			}{
-				{"below", maps[i-1], maps[i-1].hi == v.lo},
-				{"above", maps[i+1], maps[i+1].lo == v.hi},
-			} {
-				if !g.ok {
-					t.Errorf("%s: no mapping immediately %s the data (gap): %s", s.name, g.side, v)
-					continue
-				}
-				if !g.v.flags["dc"] {
-					t.Errorf("%s: the guard %s is not excluded from fork (no \"dc\"): %s", s.name, g.side, g.v)
-				}
-				if g.v.perms != "---p" {
-					t.Errorf("%s: the mapping immediately %s is %s, want an inaccessible ---p guard: %s", s.name, g.side, g.v.perms, g.v)
-				}
-				if g.v.flags["lo"] {
-					t.Errorf("%s: the guard %s is locked; guard pages must cost no locked memory: %s", s.name, g.side, g.v)
-				}
-			}
+			checkGuards(t, s.name, maps, i)
 			accounted += v.size()
 		}
 
@@ -183,6 +157,41 @@ func TestMemoryEnclave_EnclaveMappingsAreLockedUndumpableAndGuarded(t *testing.T
 			}
 		}
 	})
+}
+
+// checkGuards reports a mapping at maps[i] whose immediate neighbors are not
+// adjacent, inaccessible, unlocked guards excluded from fork.
+func checkGuards(t *testing.T, name string, maps []vma, i int) {
+	t.Helper()
+	v := maps[i]
+	// The kernel may merge adjacent PROT_NONE VMAs, so a guard VMA can
+	// exceed one page; only the immediate neighbors are checked.
+	if i == 0 || i == len(maps)-1 {
+		t.Errorf("%s: mapping has no neighbor on one side, so no guard page", name)
+		return
+	}
+	for _, g := range []struct {
+		side string
+		v    vma
+		ok   bool
+	}{
+		{"below", maps[i-1], maps[i-1].hi == v.lo},
+		{"above", maps[i+1], maps[i+1].lo == v.hi},
+	} {
+		if !g.ok {
+			t.Errorf("%s: no mapping immediately %s the data (gap): %s", name, g.side, v)
+			continue
+		}
+		if !g.v.flags["dc"] {
+			t.Errorf("%s: the guard %s is not excluded from fork (no \"dc\"): %s", name, g.side, g.v)
+		}
+		if g.v.perms != "---p" {
+			t.Errorf("%s: the mapping immediately %s is %s, want an inaccessible ---p guard: %s", name, g.side, g.v.perms, g.v)
+		}
+		if g.v.flags["lo"] {
+			t.Errorf("%s: the guard %s is locked; guard pages must cost no locked memory: %s", name, g.side, g.v)
+		}
+	}
 }
 
 // TestMemoryEnclave_CoreDumpLimitUnchangedByImport pins that importing go-enclave leaves RLIMIT_CORE unchanged.
@@ -234,8 +243,8 @@ func procLimit(path, row string) (soft, hard string, err error) {
 	return "", "", fmt.Errorf("%s: no %q row", path, row)
 }
 
-// TestMemoryEnclave_RefusedMlockRollsBackConstruction pins that a refused mlock fails every
-// constructor with ErrLockedMemoryUnavailable, refunds the Allocator charge in
+// TestMemoryEnclave_RefusedMlockRollsBackConstruction pins that a refused mlock fails
+// NewMemory, Allocator.New and Allocator.NewSized with ErrLockedMemoryUnavailable, refunds the Allocator charge in
 // full, leaves nothing on the ledger, and the next allocation succeeds.
 func TestMemoryEnclave_RefusedMlockRollsBackConstruction(t *testing.T) {
 	isolated(t, childOpts{}, func(t *testing.T) {
@@ -428,4 +437,83 @@ func TestMemoryEnclave_ConstructionFailsClosedWhenAnExclusionIsRefused(t *testin
 			})
 		})
 	}
+}
+
+// TestMemoryEnclave_FailedOperationLeavesAnotherEnclaveIntact pins that a
+// failed operation touches no other enclave: with mlock, mprotect and munmap
+// refused in turn for an operation on one enclave, a second enclave still opens
+// and holds exactly its bytes, and its canary is whole when it is destroyed.
+func TestMemoryEnclave_FailedOperationLeavesAnotherEnclaveIntact(t *testing.T) {
+	const failingLen = 48
+	isolated(t, childOpts{}, func(t *testing.T) {
+		// The injector routes munmap by length, so the bystander spans more
+		// pages than the enclave whose operations fail.
+		want := make([]byte, 2*unix.Getpagesize())
+		for i := range want {
+			want[i] = byte(i*7 + i>>8 + 1)
+		}
+		if mappingLen(len(want)) == mappingLen(failingLen) {
+			t.Fatal("both enclaves have the same mapping length: a munmap refusal would not tell them apart")
+		}
+		f := installFaultInjector(t, mappingLen(failingLen))
+		bystander, err := enclave.NewMemoryCopy(want)
+		if err != nil {
+			t.Fatalf("NewMemoryCopy: %v", err)
+		}
+		requireIntact := func(after string) {
+			t.Helper()
+			if err := bystander.WithBytes(func(b []byte) error {
+				if !bytes.Equal(b, want) {
+					t.Errorf("after %s the other enclave no longer holds its bytes", after)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("after %s the other enclave does not open: %v", after, err)
+			}
+		}
+		requireIntact("construction")
+
+		f.refuse(unix.SYS_MLOCK, unix.ENOMEM, 0)
+		_, err = enclave.NewMemorySized(failingLen)
+		requireRefused(t, f, unix.SYS_MLOCK)
+		f.allow(unix.SYS_MLOCK)
+		if !errors.Is(err, enclave.ErrLockedMemoryUnavailable) || !errors.Is(err, unix.ENOMEM) {
+			t.Errorf("NewMemorySized with mlock refused = %v, want ErrLockedMemoryUnavailable carrying ENOMEM", err)
+		}
+		requireIntact("a refused mlock")
+
+		frozen, err := enclave.NewMemory(make([]byte, failingLen))
+		if err != nil {
+			t.Fatalf("NewMemory: %v", err)
+		}
+		f.refuseProt(unix.SYS_MPROTECT, unix.EPERM, unix.PROT_READ|unix.PROT_WRITE)
+		err = frozen.Destroy()
+		requireRefused(t, f, unix.SYS_MPROTECT)
+		f.allow(unix.SYS_MPROTECT)
+		if !errors.Is(err, enclave.ErrReleasedWithoutWipe) || !errors.Is(err, unix.EPERM) {
+			t.Errorf("Destroy with mprotect refused = %v, want ErrReleasedWithoutWipe carrying EPERM", err)
+		}
+		requireIntact("a refused mprotect")
+
+		retained, err := enclave.NewMemorySized(failingLen)
+		if err != nil {
+			t.Fatalf("NewMemorySized: %v", err)
+		}
+		f.refuse(unix.SYS_MUNMAP, unix.ENOMEM, 0)
+		err = retained.Destroy()
+		requireRefused(t, f, unix.SYS_MUNMAP)
+		f.allow(unix.SYS_MUNMAP)
+		if !errors.Is(err, enclave.ErrLockedMemoryUnavailable) || errors.Is(err, enclave.ErrReleasedWithoutWipe) {
+			t.Errorf("Destroy with munmap refused = %v, want ErrLockedMemoryUnavailable (pages still held)", err)
+		}
+		requireIntact("a refused munmap")
+
+		if err := retained.Destroy(); err != nil {
+			t.Errorf("Destroy after the munmap refusal lifted = %v, want nil", err)
+		}
+		requireIntact("the retried release")
+		if err := bystander.Destroy(); err != nil {
+			t.Errorf("destroying the other enclave = %v, want nil", err)
+		}
+	})
 }

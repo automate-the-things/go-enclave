@@ -50,6 +50,7 @@ func TestHierarchyFailure(t *testing.T) {
 		{name: "unrelated err with dead keys", err: errOther, keys: []Handle{deadKey(), deadKey()}, want: errOther},
 		{name: "destroyed with all keys alive", err: ErrEnclaveDestroyed, keys: []Handle{liveKey(), liveKey()}, want: ErrEnclaveDestroyed},
 		{name: "destroyed with one key dead", err: ErrEnclaveDestroyed, keys: []Handle{liveKey(), deadKey()}, want: ErrSealerWiped},
+		{name: "destroyed with the first key dead", err: ErrEnclaveDestroyed, keys: []Handle{deadKey(), liveKey()}, want: ErrSealerWiped},
 		{name: "destroyed skips nil and typed-nil keys", err: ErrEnclaveDestroyed, keys: []Handle{nil, typedNil, liveKey()}, want: ErrEnclaveDestroyed},
 		{name: "destroyed skips nil keys before a dead one", err: ErrEnclaveDestroyed, keys: []Handle{nil, typedNil, deadKey()}, want: ErrSealerWiped},
 		{name: "destroyed with no keys", err: ErrEnclaveDestroyed, keys: nil, want: ErrEnclaveDestroyed},
@@ -223,6 +224,14 @@ func TestInitFailure(t *testing.T) {
 		err := initFailure(canceled, in)
 		if err == in || !errors.Is(err, context.Canceled) || !errors.Is(err, in) { //nolint:errorlint // identity is the contract
 			t.Fatalf("initFailure = %v, want it wrapped with context.Canceled", err)
+		}
+	})
+
+	t.Run("ended ctx without a seal failure is wrapped", func(t *testing.T) {
+		t.Parallel()
+		err := initFailure(canceled, context.Canceled)
+		if !errors.Is(err, ErrSealFailed) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("initFailure = %v, want it to match ErrSealFailed and context.Canceled", err)
 		}
 	})
 

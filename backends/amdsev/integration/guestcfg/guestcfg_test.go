@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,9 +33,15 @@ func TestAmdSev_ParseRefuses(t *testing.T) {
 	if _, err := Parse("console=ttyS0 root=/dev/sda1"); !errors.Is(err, ErrNotKitGuest) {
 		t.Fatalf("no mode: %v, want ErrNotKitGuest", err)
 	}
-	for _, c := range []string{"amdsev.mode=tdx", "amdsev.mode=SEV", "amdsev.mode=snp amdsev.hold=0", "amdsev.mode=snp amdsev.hold=x"} {
-		if _, err := Parse(c); err == nil || errors.Is(err, ErrNotKitGuest) {
-			t.Errorf("Parse(%q) = %v, want a refusal naming the parameter", c, err)
+	for _, tc := range []struct{ cmdline, names string }{
+		{"amdsev.mode=tdx", "amdsev.mode"},
+		{"amdsev.mode=SEV", "amdsev.mode"},
+		{"amdsev.mode=snp amdsev.hold=0", "amdsev.hold"},
+		{"amdsev.mode=snp amdsev.hold=-5", "amdsev.hold"},
+		{"amdsev.mode=snp amdsev.hold=x", "amdsev.hold"},
+	} {
+		if _, err := Parse(tc.cmdline); err == nil || errors.Is(err, ErrNotKitGuest) || !strings.Contains(err.Error(), tc.names) {
+			t.Errorf("Parse(%q) = %v, want a refusal naming %s", tc.cmdline, err, tc.names)
 		}
 	}
 }

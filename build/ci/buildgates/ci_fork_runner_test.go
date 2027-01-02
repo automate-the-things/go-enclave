@@ -16,14 +16,15 @@ import (
 // A pull_request from a fork runs code its author controls: the checkout and
 // every script it sources. No job of ci.yml may take a self-hosted runner for
 // one. The test resolves each job's runs-on for a fork pull_request on
-// github.com (the only place a fork's pull_request runs) over every value
-// a repository variable and the preflight runner selection can take.
+// github.com, with each repository variable unset and set to a self-hosted
+// label list, and with the runners the preflight selection can emit.
 
 // forkSelfHosted is a self-hosted label list a variable or the runner
 // selection can name.
 const forkSelfHosted = `["self-hosted","linux","x64","bigdisk"]`
 
-// forkGuardExpr is the condition a fork-guard env value must hold.
+// forkGuardExpr is the condition the env value behind a `[ "$K" = true ]`
+// fork guard must hold (forkGuards).
 const forkGuardExpr = "github.event.pull_request.head.repo.full_name != github.repository"
 
 var (

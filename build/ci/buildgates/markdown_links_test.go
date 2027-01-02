@@ -19,8 +19,9 @@ import (
 )
 
 // markdownLinkSkipDirs hold Markdown the gate does not check: copied
-// standards (their links point into their own sites) and changelog fragments
-// (folded into CHANGELOG.md, which the gate does check).
+// standards (their links point into their own sites), with the README.md that
+// indexes them, and changelog fragments (folded into CHANGELOG.md, which the
+// gate does check).
 var markdownLinkSkipDirs = []string{"docs/reference/", "changelog.d/"}
 
 // inlineLinkPattern matches an inline link or image target: ](target) or
@@ -170,10 +171,11 @@ func linkProblem(dir, target string, exists func(string) bool) string {
 	return ""
 }
 
-// TestMarkdownRelativeLinksResolve pins that every relative link in the
-// tracked Markdown resolves: a repository path exists, and a link that
-// climbs out of the repository names an issue, pull request or milestone at
-// the depth that reaches the repository root from blob/main/<dir>/.
+// TestMarkdownRelativeLinksResolve pins that every relative link
+// markdownLinks finds in the tracked Markdown outside markdownLinkSkipDirs
+// resolves: a repository path exists, and a link that climbs out of the
+// repository names an issue, pull request or milestone at the depth that
+// reaches the repository root from blob/main/<dir>/. A #fragment is not checked.
 func TestMarkdownRelativeLinksResolve(t *testing.T) {
 	root := repoRoot(t)
 	files, err := trackedFiles(root)

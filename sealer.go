@@ -271,11 +271,11 @@ func WithKEKRotationLimit(n uint64) SealerOption {
 	return func(c *sealerConfig) { c.kekLimit, c.kekLimitSet = n, true }
 }
 
-// WithAEAD selects the AEAD every seal uses; the default is [AEADAES256GCM].
-// Each envelope records it, so a value opens with the AEAD it was sealed
-// with. An identifier outside the allowed set is refused by NewSealer with
-// [ErrUnsupportedAlgorithm], and [AEADChaCha20Poly1305], which this build does
-// not provide, with [ErrAlgorithmUnavailable]; both as an [*AlgorithmError].
+// WithAEAD selects the AEAD every seal uses: [AEADAES256GCM], the default and
+// the only one in the allowed set. Each envelope records it, so a value opens
+// with the AEAD it was sealed with. NewSealer refuses the reserved
+// [AEADChaCha20Poly1305] with [ErrAlgorithmUnavailable] and any other
+// identifier with [ErrUnsupportedAlgorithm], both as an [*AlgorithmError].
 func WithAEAD(a SealingAEAD) SealerOption {
 	return func(c *sealerConfig) { c.aead, c.aeadSet = a, true }
 }
@@ -336,8 +336,10 @@ var erasesKeySchedules = keyScheduleErasure
 // With no options it is the pure-software default ([SoftwareProvider],
 // [ModeRootKey]) and cannot fail. It returns [ErrInvalidProvider] for a nil
 // provider or for two providers, [ErrInvalidRotationLimit] for a rotation
-// limit it cannot honor, [ErrInvalidSealerOption] for a nil option, the
-// refusals [WithBackend] lists, and a [*KeyScheduleExposedError] under
+// limit it cannot honor, [ErrInvalidSealerOption] for a nil option or for
+// [WithKEKDerivation] in [ModePerOperation], an [*AlgorithmError] for an
+// identifier [WithAEAD] or [WithKEKDerivation] refuses, the refusals
+// [WithBackend] lists, and a [*KeyScheduleExposedError] under
 // [WithRequireKeyScheduleErasure].
 //
 // The returned Sealer performs no crypto, touches no locked memory and does
@@ -749,7 +751,9 @@ func rewrite(b *byte, v byte) {
 	*b = v
 }
 
-// open recovers an envelope into a frozen enclave with no lock held, allocating the admitted destination first; a is nil for [Sealed.Open].
+// open recovers an envelope, with no lock held, into the enclave dst
+// allocates, frozen when freeze is set. It checks the version and the
+// parameters before it calls dst, and calls dst before it touches any key.
 func (s *envelopeSealer) open(ctx context.Context, version uint8, params SealingParameters, blob, sealed []byte, size int, dst func(int) (*lockedRegion, error), freeze bool) (*lockedRegion, error) {
 	if err := contextFailure[OpenError](ctx, nil); err != nil {
 		return nil, err

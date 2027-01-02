@@ -160,7 +160,7 @@ func TestShutdownSweep_WipeAllWaitsForLiveBorrowsUntilItsDeadline(t *testing.T) 
 				return nil
 			})
 		}()
-		<-entered
+		receive(t, entered, "the borrow starts")
 
 		// End the deadline only once the sweep is shown waiting on the borrow.
 		dl := newManualDeadline()
@@ -171,7 +171,7 @@ func TestShutdownSweep_WipeAllWaitsForLiveBorrowsUntilItsDeadline(t *testing.T) 
 		}()
 		requireWaiting(t, "a deadline-bounded sweep before its deadline", dl.waiting, bounded)
 		dl.expire()
-		r := <-bounded
+		r := receive(t, bounded, "the deadline-bounded sweep returns after its deadline")
 		count, err := r.count, r.err
 		if count != 1 || err != nil {
 			t.Fatalf("WipeAll with a borrow held past its deadline = (%d, %v), want (1, nil)", count, err)
@@ -198,7 +198,7 @@ func TestShutdownSweep_WipeAllWaitsForLiveBorrowsUntilItsDeadline(t *testing.T) 
 		// that had to wait.
 		requireWaiting(t, "a context.Background sweep", waiting, backgroundSweep)
 		close(release)
-		if err := <-borrowDone; err != nil {
+		if err := receive(t, borrowDone, "the borrow returns after its release"); err != nil {
 			t.Fatalf("the borrow returned %v", err)
 		}
 		if !intactWhileHeld {
@@ -207,7 +207,7 @@ func TestShutdownSweep_WipeAllWaitsForLiveBorrowsUntilItsDeadline(t *testing.T) 
 		if sweepReturnedWhileHeld {
 			t.Fatalf("a context.Background sweep returned while a borrow it owed was still live")
 		}
-		if r := <-backgroundSweep; r.count != 0 || r.err != nil {
+		if r := receive(t, backgroundSweep, "the context.Background sweep returns after the borrow ends"); r.count != 0 || r.err != nil {
 			t.Fatalf("the waiting sweep = (%d, %v), want (0, nil)", r.count, r.err)
 		}
 		if borrowed.IsAlive() || vmLck(t) != 0 {
@@ -252,8 +252,8 @@ func (c *manualDeadline) expire() {
 }
 
 // requireWaiting blocks until a sweep consults ctx.Err, which WipeAll does only
-// when it is about to wait for a held borrow, and fails if the sweep returns
-// first.
+// when an enclave it owes is held or its lock is contended, and fails if the
+// sweep returns first.
 func requireWaiting(t *testing.T, what string, waiting <-chan struct{}, res <-chan sweepResult) {
 	t.Helper()
 	select {
@@ -300,7 +300,7 @@ func TestShutdownSweep_WipeAllTurnsAwayAConcurrentCaller(t *testing.T) {
 				return nil
 			})
 		}()
-		<-entered
+		receive(t, entered, "the borrow starts")
 
 		first := make(chan sweepResult, 1)
 		bg, waiting := errObservingContext(context.Background())
@@ -331,9 +331,9 @@ func TestShutdownSweep_WipeAllTurnsAwayAConcurrentCaller(t *testing.T) {
 			c, e := enclave.WipeAll(dl)
 			second <- sweepResult{c, e}
 		}()
-		<-dl.observed
+		receive(t, dl.observed, "the second sweep waits to be admitted")
 		dl.expire()
-		r := <-second
+		r := receive(t, second, "the second sweep returns after its deadline")
 		count, err = r.count, r.err
 		if count != 1 || !errors.Is(err, enclave.ErrSweepInProgress) {
 			t.Fatalf("a deadline-bounded second caller = (%d, %v), want (1, ErrSweepInProgress)", count, err)
@@ -347,10 +347,10 @@ func TestShutdownSweep_WipeAllTurnsAwayAConcurrentCaller(t *testing.T) {
 		}
 
 		close(release)
-		if err := <-borrowDone; err != nil {
+		if err := receive(t, borrowDone, "the borrow returns after its release"); err != nil {
 			t.Fatalf("the borrow returned %v", err)
 		}
-		if r := <-first; r.count != 0 || r.err != nil {
+		if r := receive(t, first, "the first sweep returns after the borrow ends"); r.count != 0 || r.err != nil {
 			t.Fatalf("the running sweep = (%d, %v), want (0, nil)", r.count, r.err)
 		}
 		if e.IsAlive() {

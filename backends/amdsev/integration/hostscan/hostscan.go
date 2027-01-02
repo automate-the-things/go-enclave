@@ -1,8 +1,17 @@
 // Package hostscan scans another process's readable memory for a needle, from
-// outside it: every readable mapping in /proc/<pid>/maps, read through
-// /proc/<pid>/mem. It is the scan internal/memscan does in-process, done
-// across the process boundary, and the SEV-SNP kit runs it as root against a
-// guest's QEMU process.
+// outside it: every mapping in /proc/<pid>/maps with read permission, except the
+// kernel's own [vvar], [vvar_vclock] and [vsyscall], read through
+// /proc/<pid>/mem. The AMD SEV kit runs it as root against a guest's QEMU
+// process.
+//
+// The root module's internal/memscan is a separate scan, because the two answer
+// different questions. This one reads another process and asks what the host
+// can see, so it reads file mappings too, goes on past a mapping it cannot read
+// and records it in Result.Skipped, and leaves its buffer as it is.
+// internal/memscan reads its own process and asks what residue is left there,
+// so it reads only the mappings that can hold a runtime copy, stops a sweep at
+// the first of them it cannot read, steps over guard pages, and wipes its
+// buffer, which would otherwise be a copy for the next read to find.
 package hostscan
 
 import (
@@ -39,13 +48,19 @@ var (
 type Result struct {
 	// Hits are the /proc/<pid>/maps lines of the mappings holding the needle.
 	Hits []string
-	// Read counts the mappings read in full.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping the kernel refused to read, with the error.
+	// Skipped names each mapping in which a read failed before the needle was
+	// found, with the error.
 	Skipped []string
 }
 
-// Scan reads every readable mapping of pid and reports those holding needle.
+// Scan reads the mappings of pid that readable accepts and reports those holding
+// needle. It refuses its own pid with ErrSelf and an empty needle with
+// ErrEmptyNeedle. It returns ErrNothingRead when no mapping could be read, and an
+// *IncompleteError when only some could; the Result is filled in with both, and
+// can carry hits beside the latter.
 func Scan(pid int, needle []byte) (Result, error) {
 	if pid == os.Getpid() {
 		return Result{}, ErrSelf
@@ -84,9 +99,11 @@ func (r Result) err() error {
 // IncompleteError reports a scan that read some mappings but not all. It is
 // ErrIncomplete.
 type IncompleteError struct {
-	// Read counts the mappings read in full.
+	// Read counts the mappings read in full, or up to the needle in one that
+	// holds it.
 	Read int
-	// Skipped names each mapping the kernel refused to read, with the error.
+	// Skipped names each mapping in which a read failed before the needle was
+	// found, with the error.
 	Skipped []string
 }
 
@@ -121,15 +138,17 @@ func scanMaps(maps string, mem io.ReaderAt, needle []byte) Result {
 }
 
 // readable parses a /proc/<pid>/maps line and reports the range of a mapping
-// with read permission that /proc/<pid>/mem can serve: not the kernel's vvar
-// and vsyscall pages, and not past the largest file offset.
+// with read permission that /proc/<pid>/mem can serve: not [vvar],
+// [vvar_vclock] or [vsyscall], and not past the largest file offset. [vdso]
+// can be read, so it is scanned.
 func readable(line string) (lo, hi uint64, ok bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 5 || !strings.HasPrefix(fields[1], "r") {
 		return 0, 0, false
 	}
-	if len(fields) > 5 && strings.HasPrefix(fields[5], "[v") {
-		return 0, 0, false // [vvar], [vvar_vclock], [vsyscall]
+	switch strings.Join(fields[5:], " ") {
+	case "[vvar]", "[vvar_vclock]", "[vsyscall]":
+		return 0, 0, false // the kernel's own pages, as in internal/memscan
 	}
 	a, b, found := strings.Cut(fields[0], "-")
 	if !found {

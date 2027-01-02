@@ -103,7 +103,7 @@ func errorContractRows() []errorContractRow {
 			zero: &ShortRandomError{},
 			full: &ShortRandomError{Want: 32, Got: 7},
 			is:   []string{"ErrShortRandom"},
-			msg:  "armtrustzone: the trusted application returned fewer random bytes than asked: want 32, got 7",
+			msg:  "armtrustzone: the trusted application did not return the number of random bytes asked for: want 32, got 7",
 		},
 		{
 			name: "UUIDError",
@@ -183,6 +183,22 @@ func TestErrorContract(t *testing.T) {
 				t.Errorf("full: Error() = %q; want %q", msg, row.msg)
 			}
 		})
+	}
+}
+
+// TestShortRandomErrorLargerSize holds a ShortRandomError whose reported size
+// is larger than the size asked for to the same contract as a smaller one.
+func TestShortRandomErrorLargerSize(t *testing.T) {
+	row := errorContractRow{
+		name: "ShortRandomError",
+		zero: &ShortRandomError{},
+		full: &ShortRandomError{Want: 32, Got: 33},
+		is:   []string{"ErrShortRandom"},
+		msg:  "armtrustzone: the trusted application did not return the number of random bytes asked for: want 32, got 33",
+	}
+	checkErrorValue(t, "larger", row, row.full, row.is, nil)
+	if msg, _ := errorText(row.full); msg != row.msg {
+		t.Errorf("larger: Error() = %q; want %q", msg, row.msg)
 	}
 }
 

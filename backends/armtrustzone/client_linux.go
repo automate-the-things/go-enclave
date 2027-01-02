@@ -13,7 +13,7 @@ import (
 )
 
 // client is a TEE context with one open session: TEEC_InitializeContext and
-// TEEC_OpenSession over the TEE ioctls. mu serializes the calls on the
+// TEEC_OpenSession over the TEE ioctls. sem serializes the calls on the
 // session and guards fd against Close.
 type client struct {
 	drv      teeDriver
@@ -32,8 +32,9 @@ type client struct {
 	wipeTimeout time.Duration
 }
 
-// vaultWipeTimeout bounds a vault WIPE, which runs detached from the
-// caller's context.
+// vaultWipeTimeout ends a vault WIPE's wait for the session and requests the
+// cancel of a WIPE under way, which runs detached from the caller's context. A
+// trusted application that ignores the cancel holds the call longer.
 const vaultWipeTimeout = 30 * time.Second
 
 // openClient opens endpoint, checks it is a GlobalPlatform TEE
@@ -55,10 +56,11 @@ func openClientOn(drv teeDriver, endpoint string, uuid teecUUID) (*client, error
 }
 
 // openVaultClientOn opens a session on the vault trusted application with
-// GROUP login as gid, which the caller must belong to (its effective gid,
-// by default). The vault refuses PUBLIC and USER login, and the kernel's
-// TEE core refuses the three application logins, so GROUP is the one login
-// both accept: the vault sees every process of the group as one client.
+// GROUP login as gid, the configured vault group, which the caller must
+// belong to: nothing defaults it. The vault refuses PUBLIC and USER login,
+// and the kernel's TEE core refuses the three application logins, so GROUP is
+// the one login both accept: the vault sees every process of the group as one
+// client.
 func openVaultClientOn(drv teeDriver, endpoint string, gid uint32) (*client, error) {
 	uuid, err := parseUUID(vaultUUID)
 	if err != nil {
@@ -177,31 +179,19 @@ func (c *client) fillThroughDriverShm(ctx context.Context, dst []byte, plan []ch
 	for _, ch := range plan {
 		size = max(size, ch.n)
 	}
-	alloc := teeShmAllocData{Size: uint64(size)}
-	shmFD, err := c.drv.ioctl(c.fd, teeIOCShmAlloc, unsafe.Pointer(&alloc)) //nolint:gosec // the TEE ioctl ABI passes the struct's address to the kernel
-	if err != nil {
-		return c.deviceError("shm-alloc", err)
-	}
-	defer func() { _ = c.drv.close(shmFD) }()
-	shm, err := c.drv.mmap(shmFD, size)
-	if err != nil {
-		return &DeviceError{Endpoint: c.endpoint, Op: "mmap", Cause: os.NewSyscallError("mmap", err)}
-	}
-	defer func() {
-		clear(shm)
-		_ = c.drv.munmap(shm)
-	}()
-	for _, ch := range plan {
-		err := c.getRandom(ctx, alloc.ID, 0, ch.n)
-		if err == nil {
-			copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+	return c.withDriverShm(size, func(id int32, shm []byte) error {
+		for _, ch := range plan {
+			err := c.getRandom(ctx, id, 0, ch.n)
+			if err == nil {
+				copy(dst[ch.off:ch.off+ch.n], shm[:ch.n])
+			}
+			clear(shm[:ch.n])
+			if err != nil {
+				return err
+			}
 		}
-		clear(shm[:ch.n])
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // getRandom invokes TFW_TA_CMD_GET_RANDOM for n bytes at off in the shared
@@ -343,7 +333,8 @@ func (c *client) vaultStore(ctx context.Context, item []byte) (itemName, error) 
 }
 
 // vaultFetch copies the item the vault holds under name into dst, which
-// must be the item's size. On any failure dst is cleared.
+// must be the item's size. When the FETCH fails dst is cleared; a failure
+// before it (dst's size, ctx, a closed client) leaves dst as it was.
 func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) error {
 	if len(dst) < vaultItemMin || len(dst) > vaultItemMax {
 		return &VaultItemSizeError{N: len(dst)}
@@ -369,10 +360,12 @@ func (c *client) vaultFetch(ctx context.Context, name itemName, dst []byte) erro
 }
 
 // vaultWipe has the vault wipe and forget the item it holds under name.
-// A destroy outlives the caller's context: the wipe runs even when ctx is
-// already done, so no item is left behind, but gives up after
-// c.wipeTimeout (vaultWipeTimeout when unset) with
-// context.DeadlineExceeded.
+// The wipe is attempted independently of the caller's context, even when ctx
+// is already done. An error means the item may still be in the vault. After
+// c.wipeTimeout (vaultWipeTimeout when unset) it gives up with
+// context.DeadlineExceeded while waiting for the session, or when the trusted
+// application answers that it was canceled or the ioctl fails; otherwise it
+// waits for the answer and returns the command's own result.
 func (c *client) vaultWipe(ctx context.Context, name itemName) error {
 	return c.vaultWipeWith(ctx, name, true)
 }
@@ -386,8 +379,9 @@ func (c *client) vaultTryWipe(name itemName) error {
 // vaultWipeWith wipes name, waiting for the session when wait is set and
 // otherwise returning errSessionBusy if a call holds it.
 func (c *client) vaultWipeWith(ctx context.Context, name itemName, wait bool) error {
-	// Detached from ctx, so a done context still wipes; bounded, so a
-	// hung TA cannot hold Close or Sweep forever.
+	// Detached from ctx, so a done context still wipes; with a limit, after
+	// which the wait for the session ends and a call under way is asked to
+	// cancel.
 	limit := c.wipeTimeout
 	if limit <= 0 {
 		limit = vaultWipeTimeout
@@ -416,8 +410,7 @@ type vaultSlot struct {
 	attr uint64
 	buf  []byte
 	// item marks the item's own buffer: registered in place when the
-	// driver allows, so the item never passes through driver shared
-	// memory.
+	// driver allows, and only then kept out of driver shared memory.
 	item bool
 }
 
@@ -518,7 +511,10 @@ func (c *client) registerShm(buf []byte) (int, int32, error) {
 
 // invoke is TEEC_InvokeCommand: it calls command fn with params and returns
 // them as the TA left them. A ctx that ends during the call sends
-// TEE_IOC_CANCEL for it, and the call returns ctx's error. The session lock is held.
+// TEE_IOC_CANCEL for it, and the call still waits for the TA's answer: it
+// returns ctx's error if the ioctl failed or the TA answered that it was
+// canceled, and otherwise the command's own result. The session lock is
+// held.
 func (c *client) invoke(ctx context.Context, fn uint32, params *[teeNumParams]teeParam) error {
 	if err := ctx.Err(); err != nil {
 		return err

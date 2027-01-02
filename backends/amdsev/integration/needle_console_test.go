@@ -29,8 +29,10 @@ func needleIn(serial string) (string, bool, error) {
 	}
 	defer func() { _ = f.Close() }()
 	// QEMU appends to the console while the host polls it, so the last line
-	// may be incomplete: only newline-terminated lines are read, and the
-	// unterminated tail is kept aside for the next poll.
+	// may be incomplete: a needle or a release is taken only from a
+	// newline-terminated line, and the unterminated tail is kept aside for
+	// the check after the loop. The next poll reads the file again from its
+	// start.
 	var tail []byte
 	s := bufio.NewScanner(f)
 	s.Split(func(data []byte, atEOF bool) (int, []byte, error) {
@@ -44,8 +46,9 @@ func needleIn(serial string) (string, bool, error) {
 	for s.Scan() {
 		line := strings.TrimSpace(s.Text())
 		if line == guestcfg.ReleasedLine {
-			// The guest has destroyed the needle's enclave: there is no
-			// needle left in its memory to scan for.
+			// The guest prints this line before it destroys the needle's
+			// enclave, so from here on the needle may be gone from its
+			// memory: it no longer counts as held.
 			return "", false, nil
 		}
 		if rest, ok := strings.CutPrefix(line, guestcfg.NeedleMarker); ok && needle == "" {
@@ -61,8 +64,9 @@ func needleIn(serial string) (string, bool, error) {
 	}
 	if partial := strings.TrimSpace(string(tail)); len(partial) > len(guestcfg.NeedleMarker) &&
 		strings.HasPrefix(guestcfg.ReleasedLine, partial) {
-		// The release line is being written: the guest has already destroyed
-		// the needle's enclave. A needle is hex, so it never matches here.
+		// The release line is being written: the guest is about to destroy
+		// the needle's enclave, so the needle no longer counts as held. A
+		// needle is hex, so it never matches here.
 		return "", false, nil
 	}
 	return needle, needle != "", nil
@@ -73,7 +77,8 @@ const needleHexLen = 64
 
 // heldThroughScan reports whether the guest still holds needle, unreleased,
 // once a host scan has completed. A scan the guest's hold does not outlast
-// read memory the guest had already wiped, so its "not found" proves nothing.
+// may have read memory the guest had already wiped, so its "not found" proves
+// nothing.
 func heldThroughScan(serial, needle string) error {
 	held, ok, err := needleIn(serial)
 	switch {
@@ -117,16 +122,7 @@ func writeConsole(t *testing.T, lines ...string) string {
 // appendConsole appends a line to the console, as the guest does.
 func appendConsole(t *testing.T, serial, line string) {
 	t.Helper()
-	f, err := os.OpenFile(serial, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(line + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	appendRaw(t, serial, line+"\n")
 }
 
 func TestNeedleIn_HeldNeedle(t *testing.T) {
@@ -227,7 +223,7 @@ func TestHeldThroughScan_HeldNeedle(t *testing.T) {
 	}
 }
 
-// A scan that outlasts the guest's hold reads memory the guest has already
+// A scan that outlasts the guest's hold may read memory the guest has already
 // wiped: its "not found" proves nothing, so the run must fail.
 func TestHeldThroughScan_DelayedScanFails(t *testing.T) {
 	serial := writeConsole(t, guestcfg.NeedleMarker+testNeedle)

@@ -1,6 +1,6 @@
 # Backend detection — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-25
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 `enclave.Detect` picks the most secure [backend](../backends/user.md) this
@@ -10,8 +10,9 @@ no other is usable, and it says why it passed each other backend over
 
 ## Prerequisites
 
-None for locked memory: it is always registered and always usable. Any other
-backend must be registered first, and it takes part only if it is an
+None for locked memory: it is always registered, and its probe always
+succeeds. The probe locks nothing, so a host that refuses the lock is reported
+by the constructor that asks for it. Any other backend must be registered first, and it takes part only if it is an
 `enclave.Prober` (it reports a rank and probes the host). Of the shipped
 backends, locked memory (rank 0), linux-secretmem (rank 1) and the
 arm-trustzone module's connected `*armtrustzone.Backend` (rank 2) are
@@ -91,9 +92,15 @@ selected: linux-secretmem
 Where the host refuses `memfd_secret`, the secretmem line carries the
 `*ProbeError`, and locked memory is selected. Hand the selection on, for
 example to a sealer with `enclave.NewSealer(enclave.WithBackend(backend), ...)`.
+A sealer that holds a root key (`ModeRootKey`, the default) needs a backend
+that is locked memory or an `enclave.Importer`; for any other, `NewSealer`
+returns a `*CapabilityError` for `"import"`. The `*armtrustzone.Backend` is no
+`Importer`; the `*armtrustzone.VaultBackend` that its `Vault` method returns
+is, and it is a Prober of the same rank.
 
 `ctx` reaches every backend's probe, so bound it with a deadline when a probe
-may wait on a device. With only locked memory registered, `Detect` returns
+may wait on a device. A probe that gives up when `ctx` ends makes its backend
+unusable for that call. With only locked memory registered, `Detect` returns
 `enclave.DefaultBackend()`. Runnable form, with nothing registered:
 [`Detect`](https://pkg.go.dev/github.com/jeremyhahn/go-enclave#example-Detect).
 
@@ -114,7 +121,7 @@ Refusing only locked memory is not enough: linux-secretmem is software
 protection, and `Detect` selects it on a host that has no hardware backend.
 
 Before `Detect`, register the `*armtrustzone.Backend` that
-`armtrustzone.Connect` returns. A registered `armtrustzone.Connector` is not a
+`armtrustzone.Connect` returns, or its `*armtrustzone.VaultBackend`. A registered `armtrustzone.Connector` is not a
 Prober, so `Detect` never selects it.
 
 The `amdsev` and `inteltdx` backends are not Probers either, so this check can
@@ -129,14 +136,15 @@ linux-secretmem ranks 1, so a backend that holds material outside the
 process's own memory, such as a TEE or a secure element, ranks more than 1. Probe returns
 nil when this host can run it and your own typed error when it cannot, such as
 a missing device or a denied permission. Claim `enclave.CapabilityProbe` in the
-[conformance suite](../backend-conformance/user.md), which checks that both are
-stable and safe to call concurrently.
+[conformance suite](../backend-conformance/user.md), which checks that the
+rank is fixed and that the probe gives one verdict, also when called
+concurrently.
 
 ## Troubleshooting
 
 | In a `ProbeResult.Err` | Cause and fix |
 |---|---|
-| `*ProbeError` (`ErrBackendUnavailable`) | The backend's probe says this host cannot run it; `Cause` is its reason, such as a missing device, firmware or permission. Fix the host, or accept the fallback. |
+| `*ProbeError` (`ErrBackendUnavailable`) | The backend's probe says this host cannot run it; `Cause` is its reason, such as a missing device, firmware or permission, or the end of `ctx`. Fix the host, allow a longer deadline, or accept the fallback. |
 | `*CapabilityError` for `"probe"` | The backend is no `Prober`, so `Detect` cannot rank it. Select it by name with `enclave.Lookup` instead. |
 | nil, yet another backend was selected | It was usable and outranked, or tied with a backend that comes first: locked memory, then the name first in byte order. |
 

@@ -114,7 +114,13 @@ func TestAmdSev_Readable(t *testing.T) {
 		{"00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/x", 0x400000, 0x452000, true},
 		{"7ffd1000-7ffd3000 rw-p 00000000 00:00 0 [stack]", 0x7ffd1000, 0x7ffd3000, true},
 		{"7ffd5000-7ffd7000 r--p 00000000 00:00 0 [vvar]", 0, 0, false},
+		{"7ffd7000-7ffd8000 r--p 00000000 00:00 0 [vvar_vclock]", 0, 0, false},
+		{"7ffd8000-7ffda000 r-xp 00000000 00:00 0 [vdso]", 0x7ffd8000, 0x7ffda000, true},
 		{"ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]", 0, 0, false},
+		// Below the largest file offset, so that the name alone refuses it.
+		{"7ffda000-7ffdb000 r--p 00000000 00:00 0 [vsyscall]", 0, 0, false},
+		// Past the largest file offset.
+		{"ffffffffff600000-ffffffffff601000 r-xp 00000000 00:00 0", 0, 0, false},
 		{"00400000-00452000 ---p 00000000 08:02 173521", 0, 0, false},
 		{"00452000-00400000 r--p 00000000 08:02 173521", 0, 0, false},
 		{"zz-00400000 r--p 00000000 08:02 1", 0, 0, false},
@@ -140,6 +146,15 @@ func TestAmdSev_ContainsAcrossTheChunkBoundary(t *testing.T) {
 	found, err = contains(bytes.NewReader(mem), 20, uint64(len(mem)), n, buf)
 	if err != nil || found {
 		t.Fatalf("contains past it = %v, %v; want not found", found, err)
+	}
+	// Every split of the needle between the first read, [0, 16), and the next.
+	for at := len(buf) - len(n) + 1; at < len(buf); at++ {
+		mem := bytes.Repeat([]byte{'.'}, 64)
+		copy(mem[at:], n)
+		found, err := contains(bytes.NewReader(mem), 0, uint64(len(mem)), n, buf)
+		if err != nil || !found {
+			t.Errorf("needle at %d: contains = %v, %v; want found", at, found, err)
+		}
 	}
 }
 

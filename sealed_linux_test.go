@@ -88,8 +88,8 @@ func sealLimitChild(t *testing.T) {
 	}
 
 	// Drop it again. The hierarchy's pages stay locked (lowering the soft limit
-	// does not unlock them), so what fails is Open's allocation of the DEK and
-	// the destination.
+	// does not unlock them), so what fails is Open's allocation of the
+	// destination, which comes before the DEK's.
 	setCeiling(uint64(os.Getpagesize()))
 
 	var openErr error
@@ -390,8 +390,8 @@ func TestSealed_SizeMismatchDoesNotDecryptOntoTheHeap(t *testing.T) {
 		t.Error("Open returned an enclave despite a size mismatch")
 	}
 
-	// Restore before the sweep so the deferred Destroy wipes the whole
-	// envelope rather than one byte less of it.
+	// Restore the recorded length, so the value is as it was sealed. Destroy
+	// wipes the whole envelope whatever the length says.
 	s.mu.Lock()
 	s.size++
 	s.mu.Unlock()

@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -577,6 +582,101 @@ func TestScriptsConsumerCheck_TheWorkingTreeServesAWorkingConsumer(t *testing.T)
 	}
 	if len(left) != 0 {
 		t.Fatalf("the scratch consumer was not removed: %v", left)
+	}
+}
+
+// publicPackages lists the import paths of the root module's public packages:
+// the directories of its tracked non-test Go files whose package is not main,
+// outside the nested modules and the directories that publish nothing.
+func publicPackages(t *testing.T, root string) []string {
+	t.Helper()
+	files, err := trackedFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nested []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "/go.mod") {
+			nested = append(nested, strings.TrimSuffix(f, "go.mod"))
+		}
+	}
+	unpublished := []string{"internal", "testdata", "test", "scripts", "docs", "build"}
+	var pkgs []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		dirs := strings.Split(path.Dir(f), "/")
+		if slices.Contains(unpublished, dirs[0]) || slices.Contains(dirs, "internal") || slices.Contains(dirs, "testdata") {
+			continue
+		}
+		if slices.ContainsFunc(nested, func(n string) bool { return strings.HasPrefix(f, n) }) {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(f)), nil, parser.PackageClauseOnly)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted in the working tree, not yet in the index
+		}
+		if err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		if file.Name.Name != "main" {
+			pkgs = append(pkgs, path.Join(modulePath, path.Dir(f)))
+		}
+	}
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs)
+}
+
+// TestScriptsConsumerCheck_ProgramUsesEverySDKPackage keeps the consumer
+// program importing every public package of the root module and running both
+// conformance suites. A new public package is added to want on purpose, and to
+// the program with it.
+func TestScriptsConsumerCheck_ProgramUsesEverySDKPackage(t *testing.T) {
+	root := repoRoot(t)
+	want := []string{modulePath, modulePath + "/backendtest", modulePath + "/providertest"}
+	if got := publicPackages(t, root); !slices.Equal(got, want) {
+		t.Fatalf("the root module's public packages are %q, want %q; add a new one here and to scripts/testdata/consumer/main.go", got, want)
+	}
+
+	prog, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "scripts", "testdata", "consumer", "main.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse the consumer program: %v", err)
+	}
+	imported := map[string]string{} // the name the program uses, by import path
+	for _, spec := range prog.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatalf("import %s: %v", spec.Path.Value, err)
+		}
+		imported[p] = path.Base(p)
+		if spec.Name != nil {
+			imported[p] = spec.Name.Name
+		}
+	}
+	for _, p := range want {
+		if name, ok := imported[p]; !ok || name == "_" {
+			t.Errorf("the consumer program does not use %s", p)
+		}
+	}
+	called := map[string]bool{}
+	ast.Inspect(prog, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok {
+					called[x.Name+"."+sel.Sel.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	for _, suite := range []struct{ pkg, fn string }{
+		{modulePath + "/backendtest", "TestBackend"},
+		{modulePath + "/providertest", "TestProvider"},
+	} {
+		if !called[imported[suite.pkg]+"."+suite.fn] {
+			t.Errorf("the consumer program does not call %s.%s", suite.pkg, suite.fn)
+		}
 	}
 }
 
@@ -1521,6 +1621,11 @@ func TestScriptsRelease_ChecksTheVersionBeforeWritingAnything(t *testing.T) {
 			t.Fatalf("release.sh runs %q before the version check:\n%s", write, script)
 		}
 	}
+	// The previous release's golden blobs are checked before the first write.
+	blobs := strings.Index(script, `"$here/golden-blobs-check.sh"`)
+	if blobs < 0 || blobs > strings.Index(script, `"$here/changelog-assemble.sh"`) {
+		t.Fatalf("release.sh does not run golden-blobs-check.sh before changelog-assemble.sh:\n%s", script)
+	}
 }
 
 // releaseRepo is a scratch repository on main for scripts/release.sh: a dev
@@ -2137,6 +2242,7 @@ func TestScriptsRelease_CandidatesFollowOneAnother(t *testing.T) {
 	r.git(r.dir, "add", "-A")
 	r.git(r.dir, "commit", "-q", "-m", "fix")
 	r.git(r.dir, "push", "-q", "dev", "main")
+	r.recordGoldenBlobs("v1.5.0-rc.1")
 	r.cut("candidate", "v1.5.0-rc.2")
 	if got := r.git(r.bare, "tag", "-l"); got != "v1.5.0-rc.1\nv1.5.0-rc.2" {
 		t.Fatalf("dev holds tags %q", got)
@@ -2245,6 +2351,165 @@ func requireNoMarkers(t *testing.T, marker, context, out string) {
 	}
 }
 
+// TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish reads release.yml: the
+// gate job builds the SBOM bundle for the tag in the toolchain image and
+// uploads it, the publish job downloads it and checks its sums, and no job
+// attaches a file to the release. The SBOM of build/ci/buildgates has a rule of
+// its own, because that module ships nothing: a step that creates a release or
+// uploads to one names neither build-ci-buildgates.cdx.json nor a pattern that
+// matches it, whatever other SBOM a release attaches. The two scripts also run
+// here, against a stand-in image runner and against a good and a tampered
+// bundle.
+func TestScriptsReleaseWorkflow_GateHandsTheSbomsToPublish(t *testing.T) {
+	wf := loadReleaseWorkflow(t)
+	find := func(job, what string, match func(releaseStep) bool) (int, releaseStep) {
+		t.Helper()
+		found := -1
+		steps := wf.Jobs[job].Steps
+		for i, step := range steps {
+			if !match(step) {
+				continue
+			}
+			if found >= 0 {
+				t.Fatalf("release.yml job %s has two steps that %s", job, what)
+			}
+			found = i
+		}
+		if found < 0 {
+			t.Fatalf("release.yml job %s has no step that %s", job, what)
+		}
+		return found, steps[found]
+	}
+	runStep := func(dir string, env map[string]string, script string) (string, error) {
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Dir = dir
+		cmd.Env = layerEnv(os.Environ(), env)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	bundleAt, bundle := find("gate", "runs make sbom-bundle", func(s releaseStep) bool { return strings.Contains(s.Run, "make sbom-bundle") })
+	if got, want := bundle.Env["TAG"], "${{ needs.verify.outputs.tag }}"; got != want {
+		t.Errorf("the bundle step's TAG is %q, want %q", got, want)
+	}
+	if strings.Contains(bundle.Run, "${{") {
+		t.Errorf("the bundle step's script holds an expression:\n%s", bundle.Run)
+	}
+	uploadAt, upload := find("gate", "uploads an artifact", func(s releaseStep) bool { return strings.HasPrefix(s.Uses, "actions/upload-artifact@") })
+	if uploadAt <= bundleAt {
+		t.Error("the gate job uploads the bundle before it builds it")
+	}
+	if upload.With["name"] != "sbom" || upload.With["path"] != "${{ runner.temp }}/sbom.tar" || upload.With["if-no-files-found"] != "error" {
+		t.Errorf("the gate job's upload is %v, want sbom.tar as sbom, and an error without it", upload.With)
+	}
+	tagCommand := regexp.MustCompile(`\bgit\b[^\n]*\b(tag|fetch)\b`)
+	for i, step := range wf.Jobs["gate"].Steps {
+		if tagCommand.MatchString(step.Run) {
+			t.Errorf("gate step %d creates or fetches a tag:\n%s", i, step.Run)
+		}
+		for _, key := range []string{"fetch-depth", "fetch-tags"} {
+			if v, set := step.With[key]; set {
+				t.Errorf("gate step %d sets %s: %s", i, key, v)
+			}
+		}
+	}
+
+	// The step's script, with a stand-in for in-toolchain-image.sh that
+	// records its arguments and prints the bundle.
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, filepath.Join(work, "scripts", "in-toolchain-image.sh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> calls\necho the bundle\n"))
+	calls := filepath.Join(work, "calls")
+	stepEnv := func(tag string) map[string]string {
+		return map[string]string{"TOOLCHAIN_IMAGE": "the-image", "RUNNER_TEMP": work, "TAG": tag}
+	}
+	marker := t.TempDir()
+	for _, tag := range append(hostileValues(marker), "", "v1.2.3 x", "backends/tpm/v1.2.3") {
+		out, err := runStep(work, stepEnv(tag), bundle.Run)
+		requireNoMarkers(t, marker, fmt.Sprintf("the bundle step with TAG=%q", tag), out)
+		if err == nil {
+			t.Errorf("the bundle step accepted TAG=%q:\n%s", tag, out)
+		}
+		if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the bundle step reached the toolchain image with TAG=%q (stat: %v)", tag, err)
+		}
+	}
+	if out, err := runStep(work, stepEnv("v1.2.3-alpha"), bundle.Run); err != nil {
+		t.Fatalf("the bundle step refused v1.2.3-alpha: %v\n%s", err, out)
+	}
+	if got, want := readFile(t, calls), "the-image\nmake sbom-bundle SBOM_ROOT_VERSION=v1.2.3-alpha >&2 && cat dist/sbom.tar\n"; got != want {
+		t.Errorf("in-toolchain-image.sh was called with\n%s\nwant\n%s", got, want)
+	}
+	if got := readFile(t, filepath.Join(work, "sbom.tar")); got != "the bundle\n" {
+		t.Errorf("the bundle step wrote %q to sbom.tar", got)
+	}
+
+	stageAt, _ := find("publish", "checks the stages", func(s releaseStep) bool { return s.Env["RESULTS"] != "" })
+	downloadAt, download := find("publish", "downloads an artifact", func(s releaseStep) bool { return strings.HasPrefix(s.Uses, "actions/download-artifact@") })
+	sumsAt, sums := find("publish", "runs sha256sum -c", func(s releaseStep) bool { return strings.Contains(s.Run, "sha256sum -c") })
+	createAt, _ := find("publish", "creates the release", func(s releaseStep) bool { return strings.Contains(s.Run, "gh release create") })
+	if stageAt >= downloadAt || downloadAt >= sumsAt || sumsAt >= createAt {
+		t.Errorf("publish checks the stages, downloads, checks the sums and creates the release at steps %d, %d, %d, %d; want that order", stageAt, downloadAt, sumsAt, createAt)
+	}
+	if download.With["name"] != "sbom" || download.With["path"] != "${{ runner.temp }}/sbom" {
+		t.Errorf("publish downloads %v, want sbom into the runner's sbom directory", download.With)
+	}
+	sboms := writeTree(t, map[string]string{"root.cdx.json": minimalSBOM})
+	good := filepath.Join(t.TempDir(), "sbom.tar")
+	bundleSBOMs(t, sboms, good)
+	if err := os.WriteFile(filepath.Join(sboms, "root.cdx.json"), []byte(minimalSBOM+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tampered := filepath.Join(t.TempDir(), "sbom.tar")
+	if out, err := exec.Command("tar", "-cf", tampered, "-C", sboms, "SHA256SUMS", "root.cdx.json").CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v\n%s", err, out)
+	}
+	for tarball, want := range map[string]bool{good: true, tampered: false} {
+		temp := writeTree(t, map[string]string{"sbom/sbom.tar": readFile(t, tarball)})
+		if out, err := runStep(t.TempDir(), map[string]string{"RUNNER_TEMP": temp}, sums.Run); (err == nil) != want {
+			t.Errorf("the publish check of %s: %v, want success %v\n%s", tarball, err, want, out)
+		}
+	}
+
+	const unpublished = "build-ci-buildgates.cdx.json"
+	shellWord := regexp.MustCompile(`[^\s"'(){}|;&<>=,]+`)
+	for name, job := range wf.Jobs {
+		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release create") || strings.Contains(step.Run, "gh release upload") {
+				text := step.Run
+				for _, value := range step.Env {
+					text += "\n" + value
+				}
+				if strings.Contains(text, strings.TrimSuffix(unpublished, ".cdx.json")) {
+					t.Errorf("%s step %d publishes a release and names %s, which no release attaches", name, i, unpublished)
+				}
+				for _, word := range shellWord.FindAllString(text, -1) {
+					pattern := word[strings.LastIndex(word, "/")+1:]
+					if matched, err := filepath.Match(pattern, unpublished); err == nil && matched && pattern != unpublished {
+						t.Errorf("%s step %d publishes a release and holds the pattern %s, which matches %s, which no release attaches", name, i, word, unpublished)
+					}
+				}
+			}
+			if strings.Contains(step.Run, "gh release upload") {
+				t.Errorf("%s step %d runs gh release upload", name, i)
+			}
+			if !strings.Contains(step.Run, "gh release create") {
+				continue
+			}
+			for _, line := range strings.Split(step.Run, "\n") {
+				if strings.Contains(line, "gh release create") && strings.TrimSpace(line) != `if ! gh release create "$TAG" "${flags[@]}"; then` {
+					t.Errorf("%s step %d passes gh release create more than the tag and its flags: %s", name, i, line)
+				}
+			}
+			if strings.Contains(step.Run, "sbom") || strings.Contains(step.Run, "SHA256SUMS") {
+				t.Errorf("%s step %d creates the release and names the SBOMs:\n%s", name, i, step.Run)
+			}
+		}
+	}
+}
+
 // TestScriptsMakeEntryPoints_TreatHostileValuesAsData drives every make target
 // that takes an externally controlled value, with each hostile value, both as
 // a make command-line assignment and through the environment. Nothing may
@@ -2271,6 +2536,7 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 		{"release-tag VERSION", "release-tag", "VERSION", map[string]string{"AGENT_GIT": "/bin/false"}, false, ""},
 		{"release-tree-check TAG", "release-tree-check", "TAG", map[string]string{"REF": "main"}, false, ""},
 		{"release-tree-check REF", "release-tree-check", "REF", map[string]string{"TAG": "v0.0.1"}, false, ""},
+		{"sbom SBOM_ROOT_VERSION", "sbom", "SBOM_ROOT_VERSION", nil, false, ""},
 		{"lint-scripts TOOL_INSTALL", "lint-scripts", "TOOL_INSTALL", nil, false, ""},
 		// `coverage` checks the floor before the suite runs, so a refused value
 		// costs nothing.
@@ -2314,6 +2580,53 @@ func TestScriptsMakeEntryPoints_TreatHostileValuesAsData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScriptsMakeCoverage_RefusedFloorStartsNoSuite pins that a refused
+// coverage floor stops `make coverage` before any suite starts, also under -j,
+// where make runs independent prerequisites together. test-backend-modules on
+// its own has no floor to check: there the same value is ignored and the
+// suites run, which also shows that the stub go records them.
+func TestScriptsMakeCoverage_RefusedFloorStartsNoSuite(t *testing.T) {
+	for _, sel := range []struct{ name, pkgs string }{
+		{"every package", ""},
+		{"GO_TEST_PKGS", "./providertest ./backends/tpm/..."},
+	} {
+		for _, tc := range []struct {
+			target   string
+			runsTest bool
+		}{
+			{"coverage", false},
+			{"test-backend-modules", true},
+		} {
+			t.Run(tc.target+" "+sel.name, func(t *testing.T) {
+				bin := t.TempDir()
+				calls := filepath.Join(t.TempDir(), "calls")
+				// `go list` must print something, or GO_TEST_PKGS matches no package.
+				writeExecutable(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\necho \"$*\" >> \"$GO_CALLS\"\necho stub\n"))
+				env := map[string]string{
+					"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+					"GOCMD":    "go",
+					"GO_CALLS": calls,
+				}
+				out, ok := runMake(t, env, tc.target, "-j4", "COVERAGE_THRESHOLD=ninety", "GO_TEST_PKGS="+sel.pkgs)
+				if ok != tc.runsTest {
+					t.Errorf("make -j4 %s COVERAGE_THRESHOLD=ninety: succeeded = %t, want %t:\n%s", tc.target, ok, tc.runsTest, out)
+				}
+				refused := strings.Contains(out, "the coverage floor must be a number")
+				if refused == tc.runsTest {
+					t.Errorf("make -j4 %s: refused the floor = %t, want %t:\n%s", tc.target, refused, !tc.runsTest, out)
+				}
+				log, err := os.ReadFile(calls)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("read the recorded go calls: %v", err)
+				}
+				if ran := regexp.MustCompile(`(?m)^test `).Match(log); ran != tc.runsTest {
+					t.Errorf("make -j4 %s: started go test = %t, want %t; go calls:\n%s", tc.target, ran, tc.runsTest, log)
+				}
+			})
+		}
 	}
 }
 
@@ -2684,7 +2997,7 @@ func TestScriptsMakefile_AHostileCheckoutPathIsOneLiteralOperand(t *testing.T) {
 	// TOOL_INSTALL=0 requires it to hash to the pin, so the fake's hash is the pin.
 	sum := sha256Hex(t, filepath.Join(fakes, "shellcheck"))
 	out, ok = makeIn(withFakes, "lint-scripts", "SHELLCHECK_BIN_SHA256_LINUX_AMD64="+sum, "SHELLCHECK_BIN_SHA256_LINUX_ARM64="+sum)
-	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/amdsev-guest.sh>\n<scripts/amd-sev-snp/amdsev-host-scan.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
+	if logged := readLog(t, log); !ok || !strings.Contains(logged, "<--shell=sh>\n<scripts/amd-sev-snp/cloud-config.sh>\n<scripts/amd-sev-snp/cloud-run.sh>\n<scripts/amd-sev-snp/guest-image.sh>\n<scripts/amd-sev-snp/guest.sh>\n<scripts/amd-sev-snp/host-record.sh>\n<scripts/amd-sev-snp/host-scan.sh>\n<scripts/amd-sev-snp/pins.sh>\n<scripts/amd-sev-snp/run.sh>\n<scripts/assert-build-tags.sh>\n<scripts/changelog-assemble.sh>\n") || !strings.Contains(logged, "<scripts/tool.sh>\n") {
 		t.Fatalf("lint-scripts (ok=%v) passed shellcheck:\n%s\noutput:\n%s", ok, logged, out)
 	}
 
@@ -2839,5 +3152,156 @@ func TestScriptsReleaseWorkflow_GatesTheTagOnTheErasingBuild(t *testing.T) {
 	}
 	if gate == "" {
 		t.Fatal("no release.yml job runs `make test-runtimesecret`")
+	}
+}
+
+const (
+	releaseWorkflowFile = ".github/workflows/release.yml"
+	releaseGateStepIf   = "${{ !" + cancelFunc + " && env.TOOLCHAIN_IMAGE != '' }}"
+)
+
+// releaseGateTargets are the make targets the gate job runs before a release.
+var releaseGateTargets = []string{"ci-lint", "ci-build", "ci-security", "trivy", "ci-test", "test-fips"}
+
+// releaseGateRun matches a run that is one make command in the toolchain image
+// with targets alone. Any other shell text, a make flag or a comment can hide a
+// failure or a target that does not run.
+var releaseGateRun = regexp.MustCompile(`^scripts/in-toolchain-image\.sh "\$TOOLCHAIN_IMAGE" make( [a-z0-9][a-z0-9-]*)+$`)
+
+// continuesOnError reports whether a job or step sets continue-on-error to
+// anything but a literal false.
+func continuesOnError(node map[string]any) bool {
+	v, set := node["continue-on-error"]
+	return set && v != false
+}
+
+// releaseGateViolations returns how a release workflow can publish without a
+// pass of every target in releaseGateTargets: the gate job does not run one,
+// a step that runs one can be skipped or can fail unseen, or publish does not
+// wait for the gate job.
+func releaseGateViolations(src []byte) ([]string, error) {
+	jobs, err := workflowJobs(src)
+	if err != nil {
+		return nil, err
+	}
+	var deps struct {
+		Jobs map[string]struct {
+			Needs jobNeeds `yaml:"needs"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(src, &deps); err != nil {
+		return nil, err
+	}
+
+	var bad []string
+	gate := jobs["gate"]
+	if continuesOnError(gate) {
+		bad = append(bad, fmt.Sprintf("job gate: continue-on-error is %v, so a failure of %s does not fail the job", gate["continue-on-error"], strings.Join(releaseGateTargets, ", ")))
+	}
+	for _, target := range releaseGateTargets {
+		found := false
+		for i, step := range jobSteps(gate) {
+			run, _ := step["run"].(string)
+			if !runsMakeTarget(run, target) {
+				continue
+			}
+			found = true
+			where := fmt.Sprintf("job gate step %d (%v), which runs %s", i+1, step["name"], target)
+			if !releaseGateRun.MatchString(strings.TrimSpace(run)) {
+				bad = append(bad, fmt.Sprintf("%s: run is %q, want one plain make command, so that nothing hides a failure", where, run))
+			}
+			if continuesOnError(step) {
+				bad = append(bad, fmt.Sprintf("%s: continue-on-error is %v, so a failure does not fail the job", where, step["continue-on-error"]))
+			}
+			if step["if"] != releaseGateStepIf {
+				bad = append(bad, fmt.Sprintf("%s: if is %v, want %s", where, step["if"], releaseGateStepIf))
+			}
+		}
+		if !found {
+			bad = append(bad, fmt.Sprintf("job gate: no step runs make %s", target))
+		}
+	}
+
+	// The jobs publish waits for, directly or through another job.
+	waits := slices.Clone(deps.Jobs["publish"].Needs)
+	for i := 0; i < len(waits); i++ {
+		for _, n := range deps.Jobs[waits[i]].Needs {
+			if !slices.Contains(waits, n) {
+				waits = append(waits, n)
+			}
+		}
+	}
+	if !slices.Contains(waits, "gate") {
+		bad = append(bad, fmt.Sprintf("job publish: waits for %v, want gate among them", waits))
+	}
+	return bad, nil
+}
+
+// TestScriptsReleaseWorkflow_GateRunsEveryCheck requires release.yml to pass
+// every target in releaseGateTargets before it publishes.
+func TestScriptsReleaseWorkflow_GateRunsEveryCheck(t *testing.T) {
+	bad, err := releaseGateViolations([]byte(readFile(t, filepath.Join(repoRoot(t), releaseWorkflowFile))))
+	if err != nil {
+		t.Fatalf("parse %s: %v", releaseWorkflowFile, err)
+	}
+	for _, b := range bad {
+		t.Errorf("%s: %s", releaseWorkflowFile, b)
+	}
+}
+
+// TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse edits
+// the real workflow one place at a time. Each edit is refused with a message
+// that holds every string in want; an edit with no want is accepted.
+func TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse(t *testing.T) {
+	wf := readFile(t, filepath.Join(repoRoot(t), releaseWorkflowFile))
+	const (
+		image    = `scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make`
+		lintRun  = image + " ci-lint\n"
+		buildIf  = "- name: make ci-build\n        if: " + releaseGateStepIf + "\n"
+		gateHead = "  gate:\n"
+		needs    = "needs: [verify, gate, integration, consumer]"
+	)
+	for _, tc := range []struct {
+		name, old, new string
+		want           []string
+	}{
+		{"ci-lint deleted", lintRun, image + "\n", []string{"no step runs make ci-lint"}},
+		{"ci-build deleted", image + " ci-build\n", image + "\n", []string{"no step runs make ci-build"}},
+		{"ci-security deleted", image + " ci-security trivy\n", image + " trivy\n", []string{"no step runs make ci-security"}},
+		{"trivy deleted", image + " ci-security trivy\n", image + " ci-security\n", []string{"no step runs make trivy"}},
+		{"ci-test deleted", image + " ci-test test-fips\n", image + " test-fips\n", []string{"no step runs make ci-test"}},
+		{"test-fips deleted", image + " ci-test test-fips\n", image + " ci-test\n", []string{"no step runs make test-fips"}},
+		{"test-fips in a longer word", image + " ci-test test-fips\n", image + " ci-test test-fips-build\n", []string{"no step runs make test-fips"}},
+		{"target in a comment", "run: " + lintRun, "run: |\n          " + image + " help # ci-lint\n", []string{"runs ci-lint", "one plain make command"}},
+		{"failure hidden", lintRun, image + " ci-lint || true\n", []string{"runs ci-lint", "|| true"}},
+		{"failure hidden on another line", "run: " + lintRun, "run: |\n          set +e\n          " + image + " ci-lint\n          true\n", []string{"runs ci-lint", "one plain make command"}},
+		{"step continues on error", buildIf, buildIf + "        continue-on-error: true\n", []string{"runs ci-build", "continue-on-error is true"}},
+		{"step continues on an expression", buildIf, buildIf + "        continue-on-error: ${{ false }}\n", []string{"runs ci-build", "continue-on-error is ${{ false }}"}},
+		{"step does not continue on error", buildIf, buildIf + "        continue-on-error: false\n", nil},
+		{"job continues on error", gateHead, gateHead + "    continue-on-error: true\n", append([]string{"job gate: continue-on-error is true"}, releaseGateTargets...)},
+		{"step switched off", buildIf, "- name: make ci-build\n        if: false\n", []string{"make ci-build", "runs ci-build", "if is false"}},
+		{"publish does not wait for gate", needs, "needs: [verify, consumer]", []string{"job publish", "want gate"}},
+		{"publish waits for gate through integration", needs, "needs: [verify, integration, consumer]", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if n := strings.Count(wf, tc.old); n != 1 || tc.old == tc.new {
+				t.Fatalf("%s holds %q %d times, want once and an edit that changes it; update this case", releaseWorkflowFile, tc.old, n)
+			}
+			bad, err := releaseGateViolations([]byte(strings.Replace(wf, tc.old, tc.new, 1)))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(tc.want) == 0 {
+				if len(bad) > 0 {
+					t.Errorf("refused: %v", bad)
+				}
+				return
+			}
+			if !slices.ContainsFunc(bad, func(b string) bool {
+				return !slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(b, w) })
+			}) {
+				t.Errorf("violations %v, want one that holds all of %q", bad, tc.want)
+			}
+		})
 	}
 }

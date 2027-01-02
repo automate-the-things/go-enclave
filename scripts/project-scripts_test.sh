@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests for six scripts that decide a gate: swtpm-fixture.sh,
-# test-runtimesecret.sh, cross-build.sh, lint-integration.sh,
+# Tests for seven scripts that decide a gate: swtpm-fixture.sh,
+# test-runtimesecret.sh, cross-build.sh, platform-build.sh, lint-integration.sh,
 # release-verify.sh and verify-pr.sh (its step selection, on a scratch git
 # tree with stub make, golangci-lint and go). Each runs on stub tools on a temporary PATH (go, swtpm,
 # swtpm_ioctl and sleep record every call; a knob in the environment makes one
@@ -31,7 +31,7 @@ bad() {
 }
 
 # The caller's toolchain settings must not reach the scripts or the stubs.
-unset GOOS GOARCH CGO_ENABLED GOEXPERIMENT GOFLAGS GOCMD GO_ENCLAVE_SWTPM SWTPM_PORT SWTPM_CTRL_PORT
+unset GOOS GOARCH CGO_ENABLED CC CXX GOEXPERIMENT GOFLAGS GOCMD GO_ENCLAVE_SWTPM SWTPM_PORT SWTPM_CTRL_PORT
 
 SH=$(command -v sh)
 SLEEP=$(command -v sleep)
@@ -65,7 +65,8 @@ rec() {
 STUB
 
 # go: records its environment and arguments. STUB_FAIL is a pattern over
-# "GOOS/GOARCH ARGS"; a match exits STUB_FAIL_RC (3). `env GOROOT` names
+# "GOOS/GOARCH ARGS"; a match prints STUB_FAIL_OUT, when set, to stderr and
+# exits STUB_FAIL_RC (3). `env GOROOT` names
 # $D/goroot, whose bin/go is this same stub. `list` answers the file selection
 # (secret_erase.go on the targets in STUB_ERASE) or the integration file
 # counts (STUB_WITH with the tag, STUB_WITHOUT without, each with an _RC).
@@ -75,10 +76,13 @@ cat > "$D/bin/go" <<'STUB'
 . "$STUB_D/rec.sh"
 env="${GOOS-}/${GOARCH-} cgo=${CGO_ENABLED-} exp=${GOEXPERIMENT-}"
 [ -z "${GO_ENCLAVE_SWTPM-}" ] || env="$env swtpm=$GO_ENCLAVE_SWTPM dir=${PWD##*/}"
+[ -z "${CC-}" ] || env="$env cc=$CC"
 rec "$STUB_CALLS" "${0#"$STUB_D"/} $env :" "$@"
 # shellcheck disable=SC2254
 case "${GOOS-}/${GOARCH-} $*" in
-  ${STUB_FAIL:-no-failure}) exit "${STUB_FAIL_RC:-3}" ;;
+  ${STUB_FAIL:-no-failure})
+    [ -z "${STUB_FAIL_OUT-}" ] || printf '%s\n' "$STUB_FAIL_OUT" >&2
+    exit "${STUB_FAIL_RC:-3}" ;;
 esac
 case $1 in
   env) printf '%s\n' "$STUB_D/goroot" ;;
@@ -293,6 +297,62 @@ run "$D/root" STUB_FAIL='linux/amd64 test*' "$SH" "$xb" linux/amd64 darwin/arm64
 what="cross-build: a test binary that does not link fails the run"
 check all 'rc_is 3' '! grep -q darwin "$D/calls"' tmp_empty
 
+# --- platform-build.sh --------------------------------------------------------
+pb="$here/platform-build.sh"
+# vet has cgo on, with a C compiler that always fails.
+pcalls() {
+  for _t in "$@"; do
+    printf '%s\n' "bin/go $_t cgo=0 exp= : build ./... ./cmd/x" "bin/go $_t cgo=1 exp= cc=false : vet ./... ./cmd/x"
+  done
+}
+pusage() {
+  what="platform-build: $1 is a usage error"
+  shift
+  run "$D/root" "$SH" "$pb" "$@"
+  check all 'rc_is 1' 'says "usage:"' no_calls
+}
+pusage "no argument"
+pusage "no mode" ios/arm64 -- .
+pusage "an unknown mode" links ios/arm64 -- .
+for m in builds refuses; do
+  pusage "$m with no --" "$m" ios/arm64 .
+  pusage "$m with no target" "$m" -- .
+  pusage "$m with no package" "$m" ios/arm64 --
+done
+
+run "$D/root" CGO_ENABLED=1 "$SH" "$pb" builds ios/arm64 ios/amd64 -- ./... ./cmd/x
+what="platform-build: builds runs build and vet per target, with no C compiler, and links no test"
+check all 'rc_is 0' 'calls_are "$(pcalls ios/arm64 ios/amd64)"' 'says "platform-build builds ios/amd64"'
+
+run "$D/root" STUB_FAIL='ios/arm64 build*' "$SH" "$pb" builds ios/arm64 ios/amd64 -- ./... ./cmd/x
+what="platform-build: builds with a failing build fails there"
+check all 'rc_is 3' 'calls_are "bin/go ios/arm64 cgo=0 exp= : build ./... ./cmd/x"'
+
+run "$D/root" STUB_FAIL='ios/arm64 vet*' "$SH" "$pb" builds ios/arm64 ios/amd64 -- ./... ./cmd/x
+what="platform-build: builds with a failing vet fails there and does not reach the next target"
+check all 'rc_is 3' 'calls_are "$(pcalls ios/arm64)"'
+
+refused='# example.com/x
+./osmem_unsupported.go:22:11: undefined: go_enclave_does_not_support_this_GOOS'
+run "$D/root" CGO_ENABLED=1 STUB_FAIL='* build*' STUB_FAIL_OUT="$refused" "$SH" "$pb" refuses js/wasm plan9/amd64 -- .
+what="platform-build: refuses passes when every target fails with the named identifier"
+check all 'rc_is 0' 'calls_are "bin/go js/wasm cgo=0 exp= : build ." "bin/go plan9/amd64 cgo=0 exp= : build ."' \
+  'says "platform-build refuses plan9/amd64"'
+
+run "$D/root" STUB_FAIL='js/wasm build*' STUB_FAIL_OUT="$refused" "$SH" "$pb" refuses js/wasm plan9/amd64 -- .
+what="platform-build: refuses fails when a target builds"
+check all 'rc_is 1' 'says "plan9/amd64 builds; it must not"'
+
+for c in 'a compiler error with other text:./x.go:1:2: undefined: other' \
+  'a longer identifier:./x.go:1:2: undefined: go_enclave_does_not_support_this_GOOS_yet' \
+  'no compiler error:go: no such tool "compile"' \
+  "a second compiler error beside the identifier:$refused$NL./x.go:1:2: undefined: other"; do
+  text=${c#*:}
+  run "$D/root" STUB_FAIL='* build*' STUB_FAIL_OUT="$text" "$SH" "$pb" refuses js/wasm plan9/amd64 -- .
+  what="platform-build: refuses fails on ${c%%:*}, and prints the output"
+  check all 'rc_is 1' 'says "js/wasm fails for another reason"' 'says "${text##*"$NL"}"' '! grep -q plan9 "$D/calls"'
+done
+
 # --- lint-integration.sh ------------------------------------------------------
 li="$here/lint-integration.sh"
 fmt='{{len .TestGoFiles}}{{len .XTestGoFiles}}'
@@ -427,6 +487,8 @@ echo 'package b' > "$V/backends/b/b.go"
 mkdir -p "$V/backends/amdsev/integration/kittest"
 echo 'module example.com/a' > "$V/backends/amdsev/go.mod"
 echo 'package kittest' > "$V/backends/amdsev/integration/kittest/k.go"
+mkdir -p "$V/changelog.d"
+echo '### Fixed' > "$V/changelog.d/old.md"
 git -C "$V" add -A
 git -C "$V" commit -q -m base
 vbase=$(git -C "$V" rev-parse HEAD)
@@ -453,7 +515,38 @@ what="verify-pr: a Go change runs fmt, the diff lint, changelog-check and the pa
 check all 'rc_is 0' 'called "make vr : --no-print-directory -s fmt-check"' 'called "$lint_diff"' \
   'called "make vr : --no-print-directory -s changelog-check"' '! called "$wf_make"' 'called "$gotest_old"' \
   'says "workflows: skipped"' 'says "coverage: skipped (no new package since main)"' 'says "tests: ran go test -race on: old"' \
-  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 7 ]'
+  'says "tests: ran make check-buildgates check-releasability"' '[ "$(grep -c "^verify-pr: " "$D/out")" -eq 8 ]'
+
+for f in old/old.go backends/b/b.go; do
+  topic "$f"
+  vrun
+  what="verify-pr: a change to $f with no changelog fragment is noted, not failed"
+  check all 'rc_is 0' 'says "changelog: NOTE no changelog.d/ fragment for $f - add one"'
+done
+
+topic old/old.go changelog.d/sealing.md
+vrun
+what="verify-pr: a shipped Go change with a changelog fragment gets no note"
+check all 'rc_is 0' 'says "changelog: the diff edits a fragment"' '! says "changelog: NOTE"'
+
+topic old/old_test.go build/ci/buildgates/gates.go backends/amdsev/integration/kittest/k.go docs/x.md
+vrun
+what="verify-pr: tests, build gates, the hardware suite and docs need no changelog fragment"
+check all 'rc_is 0' 'says "changelog: skipped (no shipped Go code changed)"'
+
+topic docs/x.md
+echo '// note' >> "$V/old/old.go"
+git -C "$V" commit -q -a -m comment
+vrun
+what="verify-pr: a comment-only Go change needs no changelog fragment"
+check all 'rc_is 0' 'says "changelog: skipped (no shipped Go code changed)"'
+
+topic old/old.go
+git -C "$V" rm -q changelog.d/old.md
+git -C "$V" commit -q -m "delete the fragment"
+vrun
+what="verify-pr: a deleted changelog fragment does not count as one"
+check all 'rc_is 0' 'says "changelog: NOTE no changelog.d/ fragment for old/old.go - add one"'
 
 for f in .github/workflows/x.yml testdata/x-tests.py; do
   topic "$f"
@@ -605,6 +698,7 @@ all_suites='check-changelog-assembly check-ci-python-suites check-fuzz-runner ch
 # suite too.
 for c in 'scripts/verify-pr.sh:check-project-scripts check-scripts' \
   'scripts/project-scripts_test.sh:check-project-scripts check-scripts' \
+  'scripts/platform-build.sh:check-project-scripts check-scripts' \
   'scripts/release-check-tag.sh:check-project-scripts check-scripts' \
   'scripts/release-notes.sh:check-project-scripts check-scripts' \
   'scripts/in-toolchain-image.sh:check-in-toolchain-image check-scripts' \
@@ -719,7 +813,7 @@ vrun VERIFY_BASE=nosuch
 what="verify-pr: a VERIFY_BASE that names no commit falls back to origin/main, then to a full lint without tests"
 check all 'rc_is 0' 'says "neither nosuch nor origin/main names a commit; linting everything"' \
   'called "golangci-lint vr : run ./..."' 'called "$wf_make"' 'says "coverage: skipped (no base"' \
-  'says "tests: skipped (no base"' '! grep -q "test -race" "$D/calls"'
+  'says "changelog: skipped (no base)"' 'says "tests: skipped (no base"' '! grep -q "test -race" "$D/calls"'
 
 git -C "$V" update-ref refs/remotes/origin/main main
 vrun VERIFY_BASE=nosuch

@@ -31,9 +31,9 @@ func requireCapability(t *testing.T, err error, backend string, capability Capab
 	}
 }
 
-// TestNewSealed_RefusesAFrozenView reproduces the crash B1 fixes: sealing a
-// view into a frozen enclave from inside its WithBytes wiped the view, and the
-// write to the read-only page killed the process.
+// TestNewSealed_RefusesAFrozenView pins that sealing a view into a frozen
+// enclave from inside its WithBytes is refused: wiping the view would write to
+// a read-only page and kill the process.
 func TestNewSealed_RefusesAFrozenView(t *testing.T) {
 	freshProcessSealer(t)
 	ctx := t.Context()
@@ -226,8 +226,8 @@ func copyOf[T any](p *T) *T {
 	return c.Interface().(*T)
 }
 
-// TestSealer_CopiesShareState pins B3 for Sealer: a copy is the same sealer,
-// so destroying it destroys the original.
+// TestSealer_CopiesShareState pins that a copy of a Sealer is the same
+// sealer, so destroying it destroys the original.
 func TestSealer_CopiesShareState(t *testing.T) {
 	ctx := t.Context()
 	s, err := newEnvelopeSealer()
@@ -249,8 +249,8 @@ func TestSealer_CopiesShareState(t *testing.T) {
 	}
 }
 
-// TestSealed_CopiesShareState pins B3 for Sealed: a copy is the same value,
-// so destroying it destroys the original.
+// TestSealed_CopiesShareState pins that a copy of a Sealed is the same
+// value, so destroying it destroys the original.
 func TestSealed_CopiesShareState(t *testing.T) {
 	ctx := t.Context()
 	s, err := newEnvelopeSealer()
@@ -274,7 +274,7 @@ func TestSealed_CopiesShareState(t *testing.T) {
 	}
 }
 
-// TestSealer_StrictModeRefusesAnExposedKeySchedule pins B4: under
+// TestSealer_StrictModeRefusesAnExposedKeySchedule pins that under
 // WithRequireKeyScheduleErasure, NewSealer refuses a configuration that
 // leaves a key schedule on the heap and names the first exposed class.
 func TestSealer_StrictModeRefusesAnExposedKeySchedule(t *testing.T) {
@@ -329,7 +329,7 @@ func TestSealer_StrictModeRefusesAnExposedKeySchedule(t *testing.T) {
 	_ = s.Destroy()
 }
 
-// TestSealer_RetiredGenerationsAreDropped pins M2: a retired KEK generation
+// TestSealer_RetiredGenerationsAreDropped pins that a retired KEK generation
 // is dropped with its last value, so seal-and-destroy under rotation keeps
 // kekBlobs bounded.
 func TestSealer_RetiredGenerationsAreDropped(t *testing.T) {
@@ -389,7 +389,61 @@ func TestSealer_RetiredGenerationsAreDropped(t *testing.T) {
 	}
 }
 
-// TestSealer_AnOpenInFlightKeepsItsGeneration pins M2's other half: a value
+// TestSealer_ADroppedGenerationsBlobIsWiped pins that a retired generation's
+// wrapped KEK stays intact while a value needs it and is zeroed, not only
+// forgotten, when its last value is destroyed.
+func TestSealer_ADroppedGenerationsBlobIsWiped(t *testing.T) {
+	ctx := t.Context()
+	s, err := newEnvelopeSealer(WithKEKRotationLimit(2))
+	if err != nil {
+		t.Fatalf("NewSealer: %v", err)
+	}
+	defer s.Destroy()
+
+	// Two values under the first generation; the third retires it.
+	var values []*sealedValue
+	for i := range 3 {
+		v, err := s.sealData(ctx, fmt.Appendf(nil, "value-%d", i))
+		if err != nil {
+			t.Fatalf("Seal %d: %v", i, err)
+		}
+		defer v.Destroy()
+		values = append(values, v)
+	}
+	const retired = 1
+	entry := func() (blob []byte, gen uint32) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.kekBlobs[retired], s.kekGen
+	}
+	blob, gen := entry()
+	if gen != retired+1 {
+		t.Fatalf("generation %d after 3 seals at two wraps each, want %d", gen, retired+1)
+	}
+	zero := make([]byte, len(blob))
+	if bytes.Equal(blob, zero) {
+		t.Fatalf("the retired generation's blob (%d bytes) is empty or all zero before the drop", len(blob))
+	}
+	before := bytes.Clone(blob)
+
+	if err := values[0].Destroy(); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if !bytes.Equal(blob, before) {
+		t.Fatal("the retired generation's blob changed while a value still needs it")
+	}
+	if err := values[1].Destroy(); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if kept, _ := entry(); kept != nil {
+		t.Error("the retired generation is still held after its last value was destroyed")
+	}
+	if !bytes.Equal(blob, zero) {
+		t.Error("the dropped generation's blob was not wiped")
+	}
+}
+
+// TestSealer_AnOpenInFlightKeepsItsGeneration pins that a value
 // destroyed while an open is in flight keeps its generation until the open
 // ends.
 func TestSealer_AnOpenInFlightKeepsItsGeneration(t *testing.T) {
@@ -437,7 +491,7 @@ func TestSealer_AnOpenInFlightKeepsItsGeneration(t *testing.T) {
 	}
 }
 
-// TestSetSealer_RefusesAnUnusableSealer pins L3: SetSealer refuses a zero
+// TestSetSealer_RefusesAnUnusableSealer pins that SetSealer refuses a zero
 // Sealer and a destroyed one, and either refusal leaves the slot free.
 func TestSetSealer_RefusesAnUnusableSealer(t *testing.T) {
 	resetProcessSealerForTest()
@@ -521,7 +575,7 @@ func (h *hookedSource) WithBytes(fn func([]byte) error) error {
 	return h.lockedRegion.WithBytes(fn)
 }
 
-// TestSealer_DataAEADRunsOutsideTheLock pins L4: the value's own encryption
+// TestSealer_DataAEADRunsOutsideTheLock pins that the value's own encryption
 // does not hold off Destroy, and a seal Destroy overlapped fails closed.
 func TestSealer_DataAEADRunsOutsideTheLock(t *testing.T) {
 	ctx := t.Context()
@@ -557,7 +611,8 @@ func TestSealer_DataAEADRunsOutsideTheLock(t *testing.T) {
 	}
 }
 
-// TestSealer_NilOptionsAndReceivers pins L6.
+// TestSealer_NilOptionsAndReceivers pins that a nil option is refused with
+// ErrInvalidSealerOption, and that a nil and a zero sealer report the zero Mode.
 func TestSealer_NilOptionsAndReceivers(t *testing.T) {
 	if s, err := NewSealer(nil); s != nil || !errors.Is(err, ErrInvalidSealerOption) {
 		t.Errorf("NewSealer(nil) = (%v, %v), want (nil, ErrInvalidSealerOption)", s, err)
@@ -573,7 +628,31 @@ func TestSealer_NilOptionsAndReceivers(t *testing.T) {
 	}
 }
 
-// TestSealer_DefaultProviderIsReleasedAfterTheUnseal pins L7: the root of the
+// TestSealer_InvalidOptionText pins the exact text of ErrInvalidSealerOption
+// for both refusals that return it: a nil option, and an option that does not
+// apply to the sealer's mode.
+func TestSealer_InvalidOptionText(t *testing.T) {
+	const want = "enclave: a sealer option is nil or does not apply to the sealer's mode"
+	for _, c := range []struct {
+		name string
+		opts []SealerOption
+	}{
+		{"nil option", []SealerOption{nil}},
+		{"KEK derivation in ModePerOperation", []SealerOption{WithKeyProtector(NewSoftwareProvider()), WithKEKDerivation(KEKDerivationHKDFSHA384)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := NewSealer(c.opts...)
+			if s != nil || !errors.Is(err, ErrInvalidSealerOption) {
+				t.Fatalf("NewSealer = (%v, %v), want (nil, ErrInvalidSealerOption)", s, err)
+			}
+			if got := err.Error(); got != want {
+				t.Errorf("NewSealer error text = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestSealer_DefaultProviderIsReleasedAfterTheUnseal pins that the root of the
 // SoftwareProvider NewSealer created serves one unseal and is then destroyed.
 func TestSealer_DefaultProviderIsReleasedAfterTheUnseal(t *testing.T) {
 	ctx := t.Context()

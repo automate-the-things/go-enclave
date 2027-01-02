@@ -22,9 +22,26 @@ import (
 // provider, which serves both sealing modes. In a provider's own test, pass
 // t.Context() and t.Logf, as the provider guide shows; an example discards
 // the notes, since anything Logf printed would be checked as output.
+//
+// The suite calls New for each check and never releases what New returned, so
+// the example keeps every provider and destroys them all once the run is over.
+// Each one that was used holds locked memory until then.
 func ExampleTestProvider() {
+	var providers []enclave.SoftwareProvider
+	defer func() {
+		for _, p := range providers {
+			if err := p.Destroy(); err != nil {
+				fmt.Println("not released:", err)
+			}
+		}
+	}()
+
 	cfg := providertest.Config{
-		New: func() (any, error) { return enclave.NewSoftwareProvider(), nil },
+		New: func() (any, error) {
+			p := enclave.NewSoftwareProvider()
+			providers = append(providers, p)
+			return p, nil
+		},
 		Modes: []enclave.Mode{
 			enclave.ModeRootKey,
 			enclave.ModePerOperation,

@@ -11,6 +11,7 @@ package enclave
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,12 +24,17 @@ type fakeProber struct {
 	name   string
 	rank   int
 	err    error
+	ranks  atomic.Int32
 	probes atomic.Int32
 	sawKey atomic.Bool
 }
 
 func (p *fakeProber) Name() string { return p.name }
-func (p *fakeProber) Rank() int    { return p.rank }
+
+func (p *fakeProber) Rank() int {
+	p.ranks.Add(1)
+	return p.rank
+}
 
 func (p *fakeProber) Probe(ctx context.Context) error {
 	p.probes.Add(1)
@@ -67,6 +73,13 @@ func TestDetect_SelectsTheHigherRankedUsableBackend(t *testing.T) {
 	}
 	if r := resultFor(t, results, low.name); r.Rank != 10 || r.Err != nil {
 		t.Fatalf("outranked result = %+v, want rank 10, usable", r)
+	}
+	// high is probed before low. top is probed after both, so the first usable
+	// backend is not the highest-ranked one.
+	top := &fakeProber{name: "test-detect-top", rank: 30}
+	registerForTest(t, top)
+	if got, _ := Detect(context.Background()); got != top {
+		t.Fatalf("Detect selected %q, want %q", got.Name(), top.name)
 	}
 }
 
@@ -137,6 +150,9 @@ func TestDetect_ProbesOnlyWhenCalledAndPassesCtx(t *testing.T) {
 	if n := p.probes.Load(); n != 0 {
 		t.Fatalf("Register probed %d times, want 0", n)
 	}
+	if n := p.ranks.Load(); n != 0 {
+		t.Fatalf("Register called Rank %d times, want 0", n)
+	}
 	Detect(context.WithValue(context.Background(), probeKey{}, true))
 	if n := p.probes.Load(); n != 1 || !p.sawKey.Load() {
 		t.Fatalf("Detect probed %d times (ctx passed: %v), want once with the caller's ctx", n, p.sawKey.Load())
@@ -144,6 +160,57 @@ func TestDetect_ProbesOnlyWhenCalledAndPassesCtx(t *testing.T) {
 	// A nil ctx is in the Prober contract.
 	if got, _ := Detect(nil); got != p {
 		t.Fatalf("Detect(nil) selected %q, want %q", got.Name(), p.name)
+	}
+}
+
+// reentrantProber calls during from inside Rank and Probe.
+type reentrantProber struct {
+	*fakeProber
+	during func()
+}
+
+func (p *reentrantProber) Rank() int {
+	p.during()
+	return p.fakeProber.Rank()
+}
+
+func (p *reentrantProber) Probe(ctx context.Context) error {
+	p.during()
+	return p.fakeProber.Probe(ctx)
+}
+
+// TestDetect_ProbesWithTheRegistryUnlocked registers a backend from inside
+// Rank and Probe: that must not deadlock, and the backend waits for the next
+// Detect.
+func TestDetect_ProbesWithTheRegistryUnlocked(t *testing.T) {
+	late := &fakeProber{name: "test-detect-late", rank: 1}
+	t.Cleanup(func() {
+		backendsMu.Lock()
+		delete(backends, late.name)
+		backendsMu.Unlock()
+	})
+	early := &reentrantProber{fakeProber: &fakeProber{name: "test-detect-early", rank: 1}, during: func() {
+		if _, err := Lookup(LockedMemoryBackendName); err != nil {
+			t.Errorf("Lookup from inside Detect = %v", err)
+		}
+		_ = BackendNames()
+		if err := Register(late); err != nil && !errors.Is(err, ErrBackendExists) {
+			t.Errorf("Register from inside Detect = %v", err)
+		}
+	}}
+	registerForTest(t, early)
+
+	namesLate := func(results []ProbeResult) bool {
+		return slices.ContainsFunc(results, func(r ProbeResult) bool { return r.Backend == late.name })
+	}
+	var results []ProbeResult
+	mustReturn("the first Detect", func() { _, results = Detect(t.Context()) })
+	if n := late.probes.Load(); namesLate(results) || n != 0 {
+		t.Fatalf("first Detect returned %v and probed the late backend %d times, want it left for the next call", results, n)
+	}
+	mustReturn("the second Detect", func() { _, results = Detect(t.Context()) })
+	if n := late.probes.Load(); !namesLate(results) || n == 0 {
+		t.Fatalf("second Detect returned %v and probed the late backend %d times, want it listed and probed", results, n)
 	}
 }
 
@@ -161,10 +228,18 @@ func TestDetect_IsSafeForConcurrentUse(t *testing.T) {
 			if err := Register(b); err != nil {
 				t.Errorf("Register(%q) = %v", b.name, err)
 			}
+			_, results := Detect(context.Background())
+			if !slices.Contains(results, ProbeResult{Backend: b.name, Rank: b.rank}) {
+				t.Errorf("Detect after Register(%q) returned %v, want that backend listed", b.name, results)
+			}
 		})
 		wg.Go(func() {
-			if got, _ := Detect(context.Background()); got != DefaultBackend() {
+			got, results := Detect(context.Background())
+			if got != DefaultBackend() {
 				t.Errorf("Detect selected %q, want the default", got.Name())
+			}
+			if !slices.Contains(results, ProbeResult{Backend: LockedMemoryBackendName, Rank: lockedMemoryRank}) {
+				t.Errorf("Detect returned %v, want the default listed", results)
 			}
 		})
 	}

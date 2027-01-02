@@ -79,8 +79,8 @@ type cacheRun struct {
 	log  []string
 }
 
-// cacheEnvDrop are the variables the script reads; the runner's own values
-// never leak into a case.
+// cacheEnvDrop are variables the script reads that a run does not inherit: a
+// case sets the ones it needs.
 var cacheEnvDrop = []string{
 	"GITHUB_SERVER_URL", "GITHUB_EVENT_NAME", "GITHUB_REF", "CI_IMAGE_NAMESPACE",
 	"RELEASE_REGISTRY", "RELEASE_REGISTRY_USER", "RELEASE_REGISTRY_TOKEN",
@@ -110,10 +110,7 @@ func cachePublishEnv() map[string]string {
 
 func runImageCache(t *testing.T, env map[string]string, args ...string) cacheRun {
 	t.Helper()
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatalf("bash is not on PATH: %v", err)
-	}
+	bash := requireTool(t, "bash")
 	work := t.TempDir()
 	bin := filepath.Join(work, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -393,7 +390,7 @@ func expectScannedBeforePush(t *testing.T, r cacheRun) {
 }
 
 // v3 and v4: a fixed CRITICAL or HIGH finding, or a private address in the
-// image, refuses the push on both registries.
+// image's history or config, refuses the push on both registries.
 func TestImageCachePublishScanRefuses(t *testing.T) {
 	envs := map[string]map[string]string{"forge": cachePublishEnv(), "ghcr.io": cacheGHCREnv()}
 	envs["ghcr.io"]["GHCR_TOKEN"] = cacheToken

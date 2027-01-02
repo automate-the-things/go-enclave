@@ -13,20 +13,22 @@
 #           It is a hash of the build arguments and the whole build context:
 #           the commit's tree, the checkout's diff against it, and every
 #           untracked file .gitignore does not exclude, so every job and run
-#           of one tree names one image and builds it once.
+#           of one tree with one APK_INDEX_SUM names one image, and a daemon
+#           that holds it does not build it again.
 #   inputs  print the toolchain tag's files, one per line.
 #   build   build both shipped stages (`make docker-build`): the toolchain,
 #           tagged <tag> and go-enclave-toolchain:latest, then the integration
 #           image through compose, tagged $GO_ENCLAVE_IT_IMAGE (default
-#           <it-tag>). A stage whose content tag the daemon holds already
-#           is not built (the toolchain's :latest is still set), and a build
-#           that fails while another job tags the same content counts as built.
+#           <it-tag>). A stage whose <tag> or integration tag the daemon holds
+#           already is not built (the toolchain's :latest is still set), and a
+#           build that fails while another job sets the same tag counts as built.
 #   build-it
 #           build the integration image alone (`make docker-build-it`), as
 #           `build` builds it. Its stage starts FROM base, so the toolchain
 #           image is neither built nor needed.
 #   run     run a command in the toolchain image with the checkout mounted,
-#           offline, as the invoking user (`make docker-run CMD='make lint'`);
+#           offline, as the invoking user, or as 10001 when that is root
+#           (`make docker-run CMD='make lint'`);
 #           the command is one string, run by bash -c. Without one, the
 #           image's default command.
 #   builder-create <name>
@@ -71,7 +73,7 @@ repo=go-enclave-toolchain
 # build/ci/buildgates holds ci.yml's names and the reap to it.
 ci_builder_prefix=go-enclave-ci-
 
-# Every file a COPY in the Dockerfile's tools and toolchain stages reads, plus
+# Every file a COPY in the Dockerfile's tools, base and toolchain stages reads, plus
 # the Dockerfile and its context allowlist. build/ci/buildgates holds this list to
 # the Dockerfile's COPY lines.
 inputs() {
@@ -107,7 +109,8 @@ image() {
   printf '%s:%s\n' "$repo" "$sum"
 }
 
-# The integration stage takes no build argument; its context is the checkout.
+# The integration stage takes one build argument, APK_INDEX_SUM; its context is
+# the checkout.
 # Each step is checked: a hash over a failed listing would name an image that
 # no tree built.
 it_image() {
@@ -133,8 +136,9 @@ docker_ok() {
   command -v docker >/dev/null 2>&1 || die "docker is required for '$1'"
 }
 
-# held <ref>: the daemon holds the tag. Every tag build makes is content
-# addressed, so a held tag is the image this tree builds. Two jobs on one
+# held <ref>: the daemon holds the tag. The tags image and it_image print are
+# content addressed, so a held one is the image this tree builds; a caller that
+# sets GO_ENCLAVE_IT_IMAGE to another name answers for that itself. Two jobs on one
 # daemon race to the same content tag: the loser's BuildKit export fails with
 # "already exists", and a tag held after a failed build counts as built.
 held() {

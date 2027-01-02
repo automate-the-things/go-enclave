@@ -185,7 +185,7 @@ func TestOSMemLockUnlock(t *testing.T) {
 	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rl); err != nil {
 		t.Fatalf("getrlimit(RLIMIT_MEMLOCK): %v", err)
 	}
-	cur := uint64(rl.Cur) //nolint:unconvert // Cur is int64 on the BSDs
+	cur := uint64(rl.Cur) //nolint:unconvert // Cur is int64 on FreeBSD and DragonFly
 	if cur != uint64(unix.RLIM_INFINITY) && cur < uint64(2*os.Getpagesize()) {
 		t.Fatalf("RLIMIT_MEMLOCK %d is too small to lock two pages; the test host must allow it", cur)
 	}

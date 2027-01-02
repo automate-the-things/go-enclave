@@ -1,4 +1,6 @@
-# toolchain-image: v2.1 -- the image's final stage carries no npm unless a
+# toolchain-image: v2.2 -- CUSTOMIZE: the template's path filter is left out, so
+# every push to main starts a run; one whose image ghcr.io holds publishes nothing.
+# v2.1: the image's final stage carries no npm unless a
 # job step runs npm. npm bundles its own node-tar, whose fixed HIGH findings
 # fail the trivy scan with no npm release to move to. A scanner finding is
 # fixed or the scan fails: never a .trivyignore entry, never a tar swapped
@@ -38,6 +40,8 @@ name: Toolchain image
 on:
   push:
     branches: [main]
+    # CUSTOMIZE: no path filter. GitHub matches one against at most 300 changed
+    # files, so a large push with code could start no run.
   workflow_dispatch:
 
 concurrency:
