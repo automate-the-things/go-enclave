@@ -894,6 +894,7 @@ func TestSealer_CancellationReachesTheProvider(t *testing.T) {
 			p.mu.Lock()
 			p.release = make(chan struct{})
 			p.mu.Unlock()
+			defer close(p.release) // a failed wait leaves no caller blocked in the provider
 			for len(p.entered) > 0 {
 				<-p.entered
 			}
@@ -903,7 +904,8 @@ func TestSealer_CancellationReachesTheProvider(t *testing.T) {
 			result := make(chan error, 1)
 			go func() { result <- call(ctx) }()
 
-			<-p.entered // inside the provider, blocked on the caller's context
+			// Inside the provider, blocked on the caller's context.
+			receiveBounded(t, p.entered, "the provider call of "+name)
 			cancel(why)
 			err = <-result
 
@@ -1006,12 +1008,14 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	<-p.entered // the Protect
+	receiveBounded(t, p.entered, "the Seal's call to Protect")
 	sealed, blob := v.sealed, v.blob
 
 	p.mu.Lock()
 	p.release = make(chan struct{})
 	p.mu.Unlock()
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 
 	opened := make(chan ByteAccess, 1)
 	openErr := make(chan error, 1)
@@ -1020,7 +1024,7 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 		opened <- e
 		openErr <- err
 	}()
-	<-p.entered // the open is inside Unprotect
+	receiveBounded(t, p.entered, "the Open's call to Unprotect")
 
 	v.Destroy() // must return while the open is still blocked
 	if v.IsAlive() {
@@ -1033,7 +1037,7 @@ func TestSealed_DestroyDoesNotWaitForABlockedOpen(t *testing.T) {
 		t.Fatal("Destroy wiped the ciphertext under an open still reading it")
 	}
 
-	close(p.release)
+	release()
 	e := <-opened
 	if err := <-openErr; err != nil {
 		t.Fatalf("the open in flight across Destroy: %v", err)
