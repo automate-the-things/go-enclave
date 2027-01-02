@@ -404,7 +404,14 @@ func TestSealing_SealerRotatesKEKGenerationsUnderRealLockedMemory(t *testing.T) 
 		// one KEK and the provider's own root.
 		first := newNeedle(t)
 		v0 := sealNeedle(t, ctx, s, first)
-		defer v0.Destroy()
+		// Destroy takes the sealer's lock, which an operation that hangs may
+		// hold. A failed test leaves the values to the end of this process, so
+		// that its failure is reported.
+		defer func() {
+			if !t.Failed() {
+				v0.Destroy()
+			}
+		}()
 		steady := vmLck(t)
 
 		const values, workers = 96, 8
@@ -424,6 +431,9 @@ func TestSealing_SealerRotatesKEKGenerationsUnderRealLockedMemory(t *testing.T) 
 			return nil
 		})
 		defer func() {
+			if t.Failed() {
+				return
+			}
 			for _, v := range sealed {
 				v.Destroy()
 			}
@@ -1054,33 +1064,44 @@ func requireContextFailure(t *testing.T, what string, err, sentinel, ctxErr erro
 }
 
 // forEach runs fn(0..n-1) on workers goroutines and, once every call has
-// returned, fails if any of them did.
+// returned, fails if any of them did. It also fails if the calls have not all
+// returned within workLimit.
 func forEach(t *testing.T, n, workers int, fn func(i int) error) {
 	t.Helper()
 	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		returned int
+		errs     []error
 	)
-	next := make(chan int)
+	// Filled before the workers start, so handing out work never blocks.
+	next := make(chan int, n)
+	for i := 0; i < n; i++ {
+		next <- i
+	}
+	close(next)
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := range next {
-				if err := fn(i); err != nil {
-					mu.Lock()
+				err := fn(i)
+				mu.Lock()
+				returned++
+				if err != nil {
 					errs = append(errs, err)
-					mu.Unlock()
 				}
+				mu.Unlock()
 			}
 		}()
 	}
-	for i := 0; i < n; i++ {
-		next <- i
+	if !workersReturned(&wg) {
+		// A worker may still be running, so read its results under mu.
+		mu.Lock()
+		got, failed, first := returned, len(errs), errors.Join(errs[:min(len(errs), 1)]...)
+		mu.Unlock()
+		t.Fatalf("did not happen within %v: all %d operations return; %d did, %d with an error; first: %v", workLimit, n, got, failed, first)
 	}
-	close(next)
-	wg.Wait()
 	if len(errs) > 0 {
 		t.Fatalf("%d of %d operations failed; first: %v", len(errs), n, errs[0])
 	}

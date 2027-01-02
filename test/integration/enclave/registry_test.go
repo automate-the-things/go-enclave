@@ -253,13 +253,15 @@ func (c *manualDeadline) expire() {
 
 // requireWaiting blocks until a sweep consults ctx.Err, which WipeAll does only
 // when an enclave it owes is held or its lock is contended, and fails if the
-// sweep returns first.
+// sweep returns first or does neither within waitLimit.
 func requireWaiting(t *testing.T, what string, waiting <-chan struct{}, res <-chan sweepResult) {
 	t.Helper()
 	select {
 	case <-waiting:
 	case r := <-res:
 		t.Fatalf("%s returned (%d, %v) without waiting for a borrow it owed", what, r.count, r.err)
+	case <-time.After(waitLimit):
+		t.Fatalf("did not happen within %v: %s consults its context or returns", waitLimit, what)
 	}
 }
 
