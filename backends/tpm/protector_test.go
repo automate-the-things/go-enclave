@@ -21,6 +21,21 @@ import (
 	"github.com/jeremyhahn/go-enclave/providertest"
 )
 
+// receive returns the next value from ch, or the zero value once ch is closed.
+// It fails the test when neither comes within 30 seconds; what names the event
+// waited for. Call it from the test's own goroutine only: it ends the test.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	const limit = 30 * time.Second
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(limit):
+		t.Fatalf("waited %v for %s", limit, what)
+		panic("unreachable")
+	}
+}
+
 // fakeDevice plays the TPM at the command seam. It seals in the clear,
 // refuses a blob it did not issue under the same parent with
 // TPM_RC_INTEGRITY, and can block inside a chosen command until released.
@@ -337,6 +352,8 @@ func TestProtector_CancelMidCommand(t *testing.T) {
 				}
 				start := len(d.commands())
 				d.blockAt, d.blocked, d.release = start+i, make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(d.release) })
+				defer release()
 
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -349,15 +366,15 @@ func TestProtector_CancelMidCommand(t *testing.T) {
 					}
 					done <- p.Unprotect(ctx, blob, key)
 				}()
-				<-d.blocked
+				receive(t, d.blocked, "the chosen command to reach the device")
 				cancel()
 				select {
 				case err := <-done:
 					t.Fatalf("returned %v while a command was in flight", err)
 				case <-time.After(10 * time.Millisecond):
 				}
-				close(d.release)
-				err = <-done
+				release()
+				err = receive(t, done, "the canceled "+op+" to return")
 
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("got %v, want context.Canceled", err)
