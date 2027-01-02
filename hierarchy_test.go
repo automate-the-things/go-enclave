@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -695,14 +696,13 @@ func TestSealer_RotationOverlappingASweepLeavesTheSealerWiped(t *testing.T) {
 			go func() {
 				done <- root.WithBytes(func([]byte) error { close(held); <-release; return nil })
 			}()
-			<-held
-			ended, cancel := context.WithCancel(context.Background())
-			cancel()
-			_, _ = WipeAll(ended) // an ended ctx sweeps what is free and never waits
-			close(release)
-			if err := <-done; err != nil {
-				t.Errorf("the borrow holding the root across the sweep failed: %v", err)
+			if awaitBounded(t, held, "the borrow of the root to begin") {
+				ended, cancel := context.WithCancel(context.Background())
+				cancel()
+				_, _ = WipeAll(ended) // an ended ctx sweeps what is free and never waits
 			}
+			close(release)
+			awaitRootBorrowEnd(t, done)
 		}
 		return prev(b)
 	})
@@ -750,6 +750,21 @@ func TestSealer_RotationOverlappingASweepLeavesTheSealerWiped(t *testing.T) {
 	}
 }
 
+// awaitRootBorrowEnd reports a borrow of the root that failed, or whose result
+// does not reach done within awaitLimit. It does not end the test, so a seam
+// may call it.
+func awaitRootBorrowEnd(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the borrow holding the root across the sweep failed: %v", err)
+		}
+	case <-time.After(awaitLimit):
+		t.Errorf("waited %s for the borrow holding the root across the sweep to end, which did not happen", awaitLimit)
+	}
+}
+
 // TestSealer_RotationCleanupReportsAndRetriesARefusedRelease pins that when
 // the kernel refuses to unmap keys a sweep overlapped, rotation reports it.
 // The sealer retries its published root and KEK at the seal/open boundary
@@ -786,15 +801,14 @@ func TestSealer_RotationCleanupReportsAndRetriesARefusedRelease(t *testing.T) {
 			go func() {
 				done <- root.WithBytes(func([]byte) error { close(held); <-release; return nil })
 			}()
-			<-held
-			swapSeam(t, &unmapMemory, func([]byte) error { return refused })
-			ended, cancel := context.WithCancel(context.Background())
-			cancel()
-			_, _ = WipeAll(ended)
-			close(release)
-			if err := <-done; err != nil {
-				t.Errorf("the borrow holding the root across the sweep failed: %v", err)
+			if awaitBounded(t, held, "the borrow of the root to begin") {
+				swapSeam(t, &unmapMemory, func([]byte) error { return refused })
+				ended, cancel := context.WithCancel(context.Background())
+				cancel()
+				_, _ = WipeAll(ended)
 			}
+			close(release)
+			awaitRootBorrowEnd(t, done)
 		}
 		return prevLock(b)
 	})
@@ -1375,20 +1389,22 @@ func TestSealer_BlockedUnsealDoesNotStallOthers(t *testing.T) {
 	// A second Seal on the stuck Sealer queues for the slot and leaves when
 	// its deadline passes.
 	deadline := newManualContext()
+	endDeadline := sync.OnceFunc(func() { deadline.end(context.DeadlineExceeded) })
+	defer endDeadline() // a failed wait leaves no caller queued at the slot
 	second := make(chan error, 1)
 	go func() {
 		_, err := s.sealData(deadline, append([]byte(nil), sealedMaterial...))
 		second <- err
 	}()
-	<-deadline.waiting // queued on the init slot
-	deadline.end(context.DeadlineExceeded)
-	requireSealCanceled(t, <-second, context.DeadlineExceeded)
+	receiveBounded(t, deadline.waiting, "the second Seal to queue on the init slot")
+	endDeadline()
+	requireSealCanceled(t, receiveBounded(t, second, "the queued Seal to return after its deadline"), context.DeadlineExceeded)
 	if got := stuck.callCount(); got != 1 {
 		t.Errorf("UnsealRoot was called %d times, want 1: the queued caller reached the provider", got)
 	}
 
 	release()
-	if err := <-first; err != nil {
+	if err := receiveBounded(t, first, "the stuck caller's Seal to return after the provider's release"); err != nil {
 		t.Fatalf("the stuck caller's Seal after the provider returned: %v", err)
 	}
 }
@@ -1426,14 +1442,14 @@ func TestSealer_UnsealRootAtMostOnceUnderConcurrentFirstUse(t *testing.T) {
 		}
 	}()
 	for _, c := range ctxs {
-		<-c.waiting // every caller has reached the slot
+		receiveBounded(t, c.waiting, "every concurrent first Seal to reach the init slot")
 	}
 	// And exactly one of them is inside the provider.
 	receiveBounded(t, p.entered, "a concurrent first Seal's call to UnsealRoot")
 	release()
 
 	for range callers {
-		if err := <-results; err != nil {
+		if err := receiveBounded(t, results, "every concurrent first Seal to return after the provider's release"); err != nil {
 			t.Errorf("concurrent first Seal: %v", err)
 		}
 	}
@@ -1472,14 +1488,14 @@ func TestSealer_CanceledUnsealIsRetriedByTheNextCaller(t *testing.T) {
 		}
 		waiter <- err
 	}()
-	<-waiterCtx.waiting
+	receiveBounded(t, waiterCtx.waiting, "the second Seal to queue on the init slot")
 
 	cancelHolder()
-	requireSealCanceled(t, <-holder, context.Canceled)
+	requireSealCanceled(t, receiveBounded(t, holder, "the holder's Seal to return after its cancellation"), context.Canceled)
 
 	receiveBounded(t, p.entered, "the queued Seal's retry of UnsealRoot")
 	release()
-	if err := <-waiter; err != nil {
+	if err := receiveBounded(t, waiter, "the queued Seal to return after the provider's release"); err != nil {
 		t.Fatalf("the queued Seal after the holder's unseal was canceled: %v", err)
 	}
 	if got := p.callCount(); got != 2 {
@@ -1503,6 +1519,17 @@ func sweepOnceWaiting(t *testing.T) <-chan struct{} {
 // sweep left held, which includes the borrowed enclave.
 func sweepAbandoningBorrow(t *testing.T) int {
 	t.Helper()
+	remaining, ok := trySweepAbandoningBorrow(t)
+	if !ok {
+		t.FailNow()
+	}
+	return remaining
+}
+
+// trySweepAbandoningBorrow is sweepAbandoningBorrow for a seam: it marks the
+// test failed and returns false where sweepAbandoningBorrow ends the test.
+func trySweepAbandoningBorrow(t *testing.T) (remaining int, ok bool) {
+	t.Helper()
 	waiting := sweepOnceWaiting(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1515,13 +1542,19 @@ func sweepAbandoningBorrow(t *testing.T) int {
 		n, err := WipeAll(ctx)
 		out <- result{n, err}
 	}()
-	<-waiting
+	waited := awaitBounded(t, waiting, "the sweep to block on the borrow")
 	cancel()
-	r := <-out
-	if r.err != nil {
-		t.Fatalf("WipeAll: %v", r.err)
+	select {
+	case r := <-out:
+		if r.err != nil {
+			t.Errorf("WipeAll: %v", r.err)
+			return 0, false
+		}
+		return r.n, waited
+	case <-time.After(awaitLimit):
+		t.Errorf("waited %s for WipeAll to return after its context was canceled, which did not happen", awaitLimit)
+		return 0, false
 	}
-	return r.n
 }
 
 // TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped pins both ways a sweep can meet a root being written.
@@ -1540,7 +1573,7 @@ func TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped(t *testing.T) {
 			waiting := sweepOnceWaiting(t)
 			done := make(chan int, 1)
 			go func() { done <- sweep(t) }()
-			<-waiting // the sweep is blocked on the root's borrow
+			receiveBounded(t, waiting, "the sweep to block on the root's borrow")
 			release()
 			receiveBounded(t, done, "the sweep's return after the provider's release")
 		}},
@@ -1564,7 +1597,7 @@ func TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped(t *testing.T) {
 
 			tc.sweep(t, release)
 
-			if err := <-first; !errors.Is(err, ErrSealerWiped) {
+			if err := receiveBounded(t, first, "the Seal to return after the provider's release"); !errors.Is(err, ErrSealerWiped) {
 				t.Fatalf("Seal whose unseal overlapped a sweep = %v, want ErrSealerWiped", err)
 			}
 			if s.pendingRoot == nil || s.pendingRoot.IsAlive() {
@@ -1666,7 +1699,7 @@ func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 	refuseMint()
 	release()
 
-	if err := <-first; !errors.Is(err, ErrSealerWiped) {
+	if err := receiveBounded(t, first, "the Seal to return after the provider's release"); !errors.Is(err, ErrSealerWiped) {
 		t.Fatalf("Seal whose unseal overlapped a sweep, with the mint refused = %v, want ErrSealerWiped", err)
 	}
 	if mints != 0 {
@@ -1784,7 +1817,7 @@ func TestSealer_RefusedReleaseOfASweptRootIsReportedAndRetried(t *testing.T) {
 	prevUnmap := swapSeam(t, &unmapMemory, func([]byte) error { return errors.New("munmap: operation not permitted") })
 	release()
 
-	err = <-first
+	err = receiveBounded(t, first, "the Seal to return after the provider's release")
 	if !errors.Is(err, ErrSealerWiped) {
 		t.Fatalf("Seal = %v, want ErrSealerWiped", err)
 	}
@@ -1844,8 +1877,9 @@ func TestSealer_RefusedReleaseOfADiscardedKEKIsRetried(t *testing.T) {
 					return nil
 				})
 			}()
-			<-held
-			sweepAbandoningBorrow(t) // the root survives; the sequence moves
+			if awaitBounded(t, held, "the borrow of the pending root to begin") {
+				trySweepAbandoningBorrow(t) // the root survives; the sequence moves
+			}
 			close(letGo)
 
 			// Refuse the KEK's unmap — and only the KEK's.
