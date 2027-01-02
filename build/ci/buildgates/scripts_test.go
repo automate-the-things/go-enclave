@@ -3177,8 +3177,9 @@ func continuesOnError(node map[string]any) bool {
 
 // releaseGateViolations returns how a release workflow can publish without a
 // pass of every target in releaseGateTargets: the gate job does not run one,
-// a step that runs one can be skipped or can fail unseen, or publish does not
-// wait for the gate job.
+// a step that runs one can be skipped or can fail unseen, publish does not wait
+// for the gate job, or a condition on publish, on gate or on a job between them
+// can run publish after a failed or skipped gate.
 func releaseGateViolations(src []byte) ([]string, error) {
 	jobs, err := workflowJobs(src)
 	if err != nil {
@@ -3222,17 +3223,35 @@ func releaseGateViolations(src []byte) ([]string, error) {
 		}
 	}
 
-	// The jobs publish waits for, directly or through another job.
-	waits := slices.Clone(deps.Jobs["publish"].Needs)
-	for i := 0; i < len(waits); i++ {
-		for _, n := range deps.Jobs[waits[i]].Needs {
-			if !slices.Contains(waits, n) {
-				waits = append(waits, n)
+	// waitsFor returns the jobs a job waits for, directly or through another job.
+	waitsFor := func(job string) []string {
+		waits := slices.Clone(deps.Jobs[job].Needs)
+		for i := 0; i < len(waits); i++ {
+			for _, n := range deps.Jobs[waits[i]].Needs {
+				if !slices.Contains(waits, n) {
+					waits = append(waits, n)
+				}
 			}
 		}
+		return waits
 	}
+	waits := waitsFor("publish")
 	if !slices.Contains(waits, "gate") {
 		bad = append(bad, fmt.Sprintf("job publish: waits for %v, want gate among them", waits))
+	}
+
+	// Without an if, a job runs only when every job it waits for passes. No
+	// condition is accepted, so none has to be evaluated here.
+	path := []string{"publish", "gate"}
+	for _, job := range waits {
+		if job != "gate" && slices.Contains(waitsFor(job), "gate") {
+			path = append(path, job)
+		}
+	}
+	for _, job := range path {
+		if cond, set := jobs[job]["if"]; set {
+			bad = append(bad, fmt.Sprintf("job %s: if is %v, want no if on publish, gate or a job between them, so that publish runs only after gate passes", job, cond))
+		}
 	}
 	return bad, nil
 }
@@ -3260,7 +3279,13 @@ func TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse(t *te
 		buildIf  = "- name: make ci-build\n        if: " + releaseGateStepIf + "\n"
 		gateHead = "  gate:\n"
 		needs    = "needs: [verify, gate, integration, consumer]"
+		pubHead  = "  publish:\n"
+		intHead  = "  integration:\n"
 	)
+	// The text from the integration job to the needs of publish, for the case
+	// that edits both.
+	_, rest, _ := strings.Cut(wf, intHead)
+	between, _, _ := strings.Cut(rest, needs)
 	for _, tc := range []struct {
 		name, old, new string
 		want           []string
@@ -3282,6 +3307,10 @@ func TestScriptsReleaseWorkflow_GateRunsEveryCheck_RefusesWhatItMustRefuse(t *te
 		{"step switched off", buildIf, "- name: make ci-build\n        if: false\n", []string{"make ci-build", "runs ci-build", "if is false"}},
 		{"publish does not wait for gate", needs, "needs: [verify, consumer]", []string{"job publish", "want gate"}},
 		{"publish waits for gate through integration", needs, "needs: [verify, integration, consumer]", nil},
+		{"publish always runs", pubHead, pubHead + "    if: always()\n", []string{"job publish: if is always()"}},
+		{"publish runs after a failure", pubHead, pubHead + "    if: ${{ !" + cancelFunc + " }}\n", []string{"job publish: if is ${{ !" + cancelFunc + " }}"}},
+		{"gate switched off", gateHead, gateHead + "    if: false\n", []string{"job gate: if is false"}},
+		{"job between gate and publish always runs", intHead + between + needs, intHead + "    if: always()\n" + between + "needs: [verify, integration, consumer]", []string{"job integration: if is always()"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if n := strings.Count(wf, tc.old); n != 1 || tc.old == tc.new {
