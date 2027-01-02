@@ -1,6 +1,6 @@
 # Shutdown sweep — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Exported surface
@@ -8,7 +8,7 @@
 | Identifier | Contract |
 |---|---|
 | `WipeAll(ctx context.Context) (int, error)` | Phase one: destroy every enclave on the ledger and retry every orphaned mapping. Phase two: call `Sweep(ctx)` on every registered non-default `Sweeper`, in name order. Report what is still held and what was found. Never panics on its own account. |
-| `SweepError{Corrupt int; Unwiped int; Backends []BackendSweepFailure}` | Findings of an admitted sweep. `errors.Is(err, ErrEnclaveCorrupted)` iff `Corrupt > 0`; `errors.Is(err, ErrReleasedWithoutWipe)` iff `Unwiped > 0`. `Unwrap() []error` returns each failed backend's error, so `errors.Is`/`errors.As` reach them. |
+| `SweepError{Corrupt int; Unwiped int; Backends []BackendSweepFailure}` | Findings of an admitted sweep. `errors.Is(err, ErrEnclaveCorrupted)` when `Corrupt > 0`; `errors.Is(err, ErrReleasedWithoutWipe)` when `Unwiped > 0`. `Unwrap() []error` returns each failed backend's error, so `errors.Is`/`errors.As` reach them, and a backend error that wraps either sentinel matches it with a zero count: read the fields to tell which. |
 | `BackendSweepFailure{Backend string; Err error}` | One `Sweeper` that returned an error: its registered name and that error, unchanged. |
 | `ErrSweepInProgress` | This call was never admitted; it swept nothing. |
 
@@ -40,7 +40,9 @@
    reclaiming owed entries earns (finite: one per owed entry). Under
    `context.Background()` it returns once every owed enclave has been free at a
    moment the sweep could take it — never, if a borrow never ends. Constructors
-   racing the sweep never extend it.
+   racing the sweep never extend it. This is the locked-memory phase's bound:
+   phase two waits for each `Sweep` to return, and relies on the `Sweeper`
+   contract that `ctx` bounds its waiting.
 5. **Refunds ride the release.** An enclave's `Allocator` reservation is returned
    exactly when its pages go back (same predicate as `Destroy`); an orphan's
    attached refund runs once, when its mapping is released.
@@ -58,7 +60,8 @@
    on which keys were **actually reclaimed** (an enclave still borrowed when
    `ctx` ends survives): a `ModeRootKey` sealer becomes permanently wiped
    (`ErrSealerWiped`) if either its root or its current KEK was destroyed, and
-   keeps working only if both survived; a `SoftwareProvider` in
+   keeps working only if both survived. A sweep that overlaps its first seal or
+   a KEK rotation wipes it even if they did. A `SoftwareProvider` in
    `ModePerOperation` is wiped only if its root was destroyed. Sealed values
    stay openable where the needed in-process keys survived, or where the
    wrapping key is held outside the process (a device-held `ModePerOperation`
@@ -124,9 +127,10 @@ they are, no later sweep reports it.
 Each acquisition of an enclave's lock adds two atomic adds on its `holders`
 counter and, when the last holder leaves, one load of a package-level flag that
 only a sweep writes — no lock, no allocation (`BenchmarkBorrow*`,
-`BenchmarkIsAliveParallel`). `registryMu` serializes construction and destruction process-wide for one map operation each;
-it is never held together with an enclave lock or across a syscall, so it cannot
-deadlock against a borrow. Lock order: the sweep slot, then `registryMu`.
+`BenchmarkIsAliveParallel`). `registryMu` serializes construction and destruction process-wide for a few map operations each;
+no enclave lock is acquired and no syscall is made while it is held, so it cannot
+deadlock against a borrow, including one that constructs or destroys another
+enclave. Lock order: the sweep slot, then `registryMu`.
 An enclave whose release keeps failing stays on the ledger for the process
 lifetime, by design: dropping the only reference to pages the kernel still has
 mapped would make them unreachable and unretryable. The same holds for the

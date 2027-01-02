@@ -1,6 +1,6 @@
 # Shutdown sweep — architecture
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Problem
@@ -22,8 +22,8 @@ ledger:
   construction); `Destroy` removes it once its pages are gone. A second ledger
   holds **orphans**: mappings from failed constructions whose rollback the
   kernel refused, with any `Allocator` refund attached. Both are maps under
-  `registryMu`, held for one map operation and never while acquiring another
-  lock. Nothing on the borrow path touches the ledger.
+  `registryMu`, held only to update, copy or count them and never while
+  acquiring another lock. Nothing on the borrow path touches the ledger.
 - **Admission.** One sweep runs at a time, holding a one-slot channel
   (`sweepSlot`) acquired in a `select` against `ctx.Done()`.
 - **Never block on an enclave's lock.** The sweep `TryLock`s each enclave. A
@@ -102,7 +102,9 @@ leave the ledger once, so those retries are finite. Every other retry and every
 wait is gated on `ctx`. Enclaves constructed during the sweep are tried on every
 later pass but are never waited for and never earn a pass, so a goroutine that
 constructs forever cannot keep any sweep running. Under `context.Background()`
-only the owed borrows bound the call.
+only the owed borrows bound the locked-memory phase. The backend phase lasts as
+long as each `Sweep` takes to return: `WipeAll` hands it `ctx` and does not
+abandon one that ignores it.
 
 ## Rejected alternatives
 
@@ -124,11 +126,12 @@ only the owed borrows bound the call.
 
 | Concern | File |
 |---|---|
-| `SweepError`, `ErrSweepInProgress` | [errors.go](../../errors.go) |
-| Ledgers, orphans, `WipeAll`, wake mechanism, generation, the `holders`-counting locks, `TryLock` classification, `settleRelease` | [registry.go](../../registry.go) |
+| `SweepError`, `BackendSweepFailure`, `ErrSweepInProgress` | [errors.go](../../errors.go) |
+| Ledgers, orphans, `WipeAll`, wake mechanism, generation, the `holders`-counting locks, `TryLock` classification, `settleRelease`, the backend phase (`sweepBackends`) | [registry.go](../../registry.go) |
+| `Sweeper`, the snapshot of registered ones (`registeredSweepers`) | [backend.go](../../backend.go) |
 | `holders` field, release body (`releaseLocked`), `publish` (every constructor's last step) | [enclave.go](../../enclave.go) |
 | Orphan creation (failed rollback keeps the mapping) | [mapping.go](../../mapping.go) (`abandon`), [enclave.go](../../enclave.go) (`publish`), [allocator.go](../../allocator.go) (`admit` decides the refund) |
-| Generation consumers | [sealer.go](../../sealer.go), [hierarchy.go](../../hierarchy.go) (KEK rotation) |
+| Generation consumers | [sealer.go](../../sealer.go), [hierarchy.go](../../hierarchy.go) (first root unseal, KEK rotation) |
 
 Ownership: go-enclave owns the process-wide teardown; the consuming binary
 calls it and a library never does

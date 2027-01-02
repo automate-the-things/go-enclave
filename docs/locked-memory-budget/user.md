@@ -1,6 +1,6 @@
 # Locked-memory budget and admission — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
@@ -182,6 +182,10 @@ To look at the budget without allocating, such as for a health report, call
 or false if none is installed yet, and never installs the default, so the
 binary can still call `SetAllocator`.
 
+On Linux, `NewSecretMemory(a)` admits its `memfd_secret` handles through `a`, so
+one budget covers them and ordinary enclaves
+([linux-secretmem](../linux-secretmem/user.md)).
+
 For a path that receives untrusted input before authentication, give it its own
 smaller allocator funded from the process budget (`TransferTo`), so a flood is
 refused there and authenticated work keeps its headroom.
@@ -200,13 +204,14 @@ refused there and authenticated work keeps its headroom.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `ErrBudgetExhausted` | Budget full | Destroy enclaves sooner, raise the budget, or refuse the request. `BudgetError` shows requested/in-use/limit. |
-| `ErrLockedMemoryUnavailable` with budget left | Something outside this allocator used the shared ceiling, or a cgroup binds below it | Leave headroom; raise `RLIMIT_MEMLOCK`; account for `Open` and sealing pages. |
+| `ErrLockedMemoryUnavailable` with budget left | Something outside this allocator used the shared ceiling, a cgroup binds below it, or the budget is above the ceiling (`NewAllocator` and `ForceLimit` do not check it) | Leave headroom; build the budget with `NewAllocatorWithinRLimit`; raise `RLIMIT_MEMLOCK`; account for `Open` and sealing pages. |
 | `ErrBudgetExceedsRLimit` at startup | Configured budget above `ulimit -l` | Lower the budget or raise the limit. |
 | `ErrAllocatorInstalled` | `SetAllocator` after a library's `ProcessAllocator` call succeeded and installed the default, or after an earlier `SetAllocator` call succeeded: an allocator is installed once per process | Install once, early in `main`. |
 | `Available()` is 0, `InUse() > Limit()` | `ForceLimit` over-subscribed the allocator | Wait for enclaves to be destroyed, or raise the budget. |
-| `ErrNilAllocator` from `SetAllocator` | The `Allocator` is nil: an unset field or a skipped configuration step | Construct the allocator, or use `ProcessAllocator()`. |
-| `ErrAllocatorNotConstructed` from `SetAllocator` or `TransferTo` | An `Allocator` implemented outside this package (a wrapper or a fake) | Pass the `Allocator` that `NewAllocator`, `NewAllocatorWithinRLimit` or `ProcessAllocator()` returned; every copy of it shares the same budget. |
-| Budget not returned after a failed allocation | The kernel refused to unmap the rolled-back pages, so they are still held and still charged until a `WipeAll` reclaims them. A refused `munlock` alone keeps no charge | Expected; the shutdown sweep refunds it. |
+| `ErrNilAllocator` from `SetAllocator` or `NewSecretMemory` | The `Allocator` is nil: an unset field or a skipped configuration step | Construct the allocator, or use `ProcessAllocator()`. |
+| `ErrAllocatorNotConstructed` from `SetAllocator`, `TransferTo` or `NewSecretMemory` | An `Allocator` implemented outside this package (a wrapper or a fake) | Pass the `Allocator` that `NewAllocator`, `NewAllocatorWithinRLimit` or `ProcessAllocator()` returned; every copy of it shares the same budget. |
+| Budget not returned after a failed allocation | The kernel refused to unmap the rolled-back pages while they were still locked, so they stay charged until a `WipeAll` reclaims them. A refused `munlock` alone, or a refused `munmap` of pages already unlocked, keeps no charge | Expected; the shutdown sweep refunds it. |
+| Budget not returned after `Destroy` | `Destroy` returned `ErrLockedMemoryUnavailable`: the kernel refused to unlock or unmap the pages, so the enclave keeps its reservation | Call `Destroy` again; a `WipeAll` also retries it. |
 
 ## Upgrading
 
