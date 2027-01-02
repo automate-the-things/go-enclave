@@ -41,7 +41,7 @@ func TestIntelTdx_ParseRefuses(t *testing.T) {
 		name, names string // names is the parameter the refusal names
 		cmdlines    []string
 	}{
-		{"bad hold", "inteltdx.hold", []string{"inteltdx.mode=td inteltdx.hold=0", "inteltdx.mode=td inteltdx.hold=-5", "inteltdx.mode=td inteltdx.hold=x", "inteltdx.mode=td inteltdx.hold="}},
+		{"bad hold", "inteltdx.hold", []string{"inteltdx.mode=td inteltdx.hold=0", "inteltdx.mode=td inteltdx.hold=-5", "inteltdx.mode=td inteltdx.hold=x", "inteltdx.mode=td inteltdx.hold=", "inteltdx.mode=td inteltdx.hold=9223372037", "inteltdx.mode=td inteltdx.hold=18446744074"}},
 		{"unknown mode", "inteltdx.mode", []string{"inteltdx.mode=snp", "inteltdx.mode=TD", "inteltdx.mode=td_debug", "inteltdx.mode="}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,7 +54,7 @@ func TestIntelTdx_ParseRefuses(t *testing.T) {
 		})
 	}
 	t.Run("not a kit guest", func(t *testing.T) {
-		for _, c := range []string{"", "console=ttyS0 root=/dev/sda1", "amdsev.mode=snp", "inteltdx.run=^TestX$ inteltdx.hold=30"} {
+		for _, c := range []string{"", "console=ttyS0 root=/dev/sda1", "amdsev.mode=snp", "inteltdx.run=^TestX$ inteltdx.hold=30", "inteltdx.hold=x"} {
 			if got, err := Parse(c); !errors.Is(err, ErrNotKitGuest) || got != (Config{}) {
 				t.Errorf("Parse(%q) = %+v, %v; want ErrNotKitGuest and no config", c, got, err)
 			}
