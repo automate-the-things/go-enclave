@@ -1,6 +1,7 @@
 package buildgates
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,19 +33,89 @@ type amdsevJob struct {
 	Steps  []amdsevStep      `yaml:"steps"`
 }
 
-func readAMDSEVWorkflow(t *testing.T) map[string]amdsevJob {
-	t.Helper()
-	src, err := os.ReadFile(filepath.Join(repoRoot(t), amdsevWorkflowFile))
-	if err != nil {
-		t.Fatalf("read %s: %v", amdsevWorkflowFile, err)
-	}
+// The conditions the two hardware jobs carry, with single spaces.
+const (
+	amdsevIf    = "${{ vars.AMD_SEV_RUNNER == 'online' && (" + cloudForkGuard + ") }}"
+	amdsevSNPIf = "${{ vars.AMD_SEV_SNP_RUNNER == 'online' && (" + cloudForkGuard + ") }}"
+)
+
+func amdsevJobs(src []byte) (map[string]amdsevJob, error) {
 	var wf struct {
 		Jobs map[string]amdsevJob `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(src, &wf); err != nil {
+		return nil, err
+	}
+	return wf.Jobs, nil
+}
+
+func readAMDSEVWorkflow(t *testing.T) map[string]amdsevJob {
+	t.Helper()
+	jobs, err := amdsevJobs([]byte(readRepoFile(t, amdsevWorkflowFile)))
+	if err != nil {
 		t.Fatalf("parse %s: %v", amdsevWorkflowFile, err)
 	}
-	return wf.Jobs
+	return jobs
+}
+
+// amdsevConditionViolations returns the hardware jobs whose `if:` is not the
+// one that holds only when the job's runner is registered, and never for a
+// fork's head. It compares the whole condition: one that joins another event
+// with || still holds the text of both terms.
+func amdsevConditionViolations(src []byte) ([]string, error) {
+	jobs, err := amdsevJobs(src)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, want := range []struct{ job, cond string }{{"amd-sev", amdsevIf}, {"amd-sev-snp", amdsevSNPIf}} {
+		job, ok := jobs[want.job]
+		if !ok {
+			return nil, fmt.Errorf("no %s job", want.job)
+		}
+		if got := strings.Join(strings.Fields(job.If), " "); got != want.cond {
+			bad = append(bad, fmt.Sprintf("job %s: if is %q, want %q", want.job, got, want.cond))
+		}
+	}
+	return bad, nil
+}
+
+// Each hardware job runs only on its registered runner and never for a fork.
+func TestAMDSEVWorkflow_HardwareJobsRunOnlyOnTheirCondition(t *testing.T) {
+	src := readRepoFile(t, amdsevWorkflowFile)
+	bad, err := amdsevConditionViolations([]byte(src))
+	if err != nil {
+		t.Fatalf("%s: %v", amdsevWorkflowFile, err)
+	}
+	for _, b := range bad {
+		t.Errorf("%s: %s", amdsevWorkflowFile, b)
+	}
+
+	// Each mutation edits the first match of old after the named job's key.
+	const guard = " && (" + cloudForkGuard + ")"
+	for _, job := range []struct{ name, cond string }{{"amd-sev", amdsevIf}, {"amd-sev-snp", amdsevSNPIf}} {
+		for _, m := range []struct{ name, old, new string }{
+			{"another event joined by ||", guard + " }}", guard + " || github.event_name == 'schedule' }}"},
+			{"no fork guard", guard, ""},
+			{"no runner variable", job.cond, cloudConfigIf},
+			{"no condition", "    if: " + job.cond + "\n", ""},
+		} {
+			t.Run(job.name+"/"+m.name, func(t *testing.T) {
+				before, rest, ok := strings.Cut(src, "\n  "+job.name+":\n")
+				mutated := strings.Replace(rest, m.old, m.new, 1)
+				if !ok || mutated == rest {
+					t.Fatalf("the mutation changed nothing: no %q in job %s", m.old, job.name)
+				}
+				bad, err := amdsevConditionViolations([]byte(before + "\n  " + job.name + ":\n" + mutated))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(bad) != 1 || !strings.HasPrefix(bad[0], "job "+job.name+": ") {
+					t.Errorf("violations = %q, want one, of job %s", bad, job.name)
+				}
+			})
+		}
+	}
 }
 
 // guestsOf returns the AMDSEV_GUESTS modes a step runs, from the step's env,
@@ -70,9 +141,6 @@ func TestAMDSEVWorkflow_SEVJobRunsNoSNP(t *testing.T) {
 	if !ok {
 		t.Fatalf("%s has no amd-sev job", amdsevWorkflowFile)
 	}
-	if !strings.Contains(job.If, "vars.AMD_SEV_RUNNER == 'online'") {
-		t.Errorf("amd-sev job if %q is not gated on AMD_SEV_RUNNER", job.If)
-	}
 	if slices.Contains(strings.Fields(job.Env["AMDSEV_GUESTS"]), "snp") {
 		t.Errorf("amd-sev job env AMDSEV_GUESTS lists snp")
 	}
@@ -85,20 +153,15 @@ func TestAMDSEVWorkflow_SEVJobRunsNoSNP(t *testing.T) {
 	}
 }
 
-// The SNP job runs only on a registered SNP runner, runs the SNP guest with
-// its plain-KVM control (the kit always boots the control), and fails when the
-// host does not run SNP.
+// The SNP job runs on the SNP runner's labels, runs the SNP guest with its
+// plain-KVM control (the kit always boots the control), and fails when the host
+// does not run SNP. TestAMDSEVWorkflow_HardwareJobsRunOnlyOnTheirCondition holds
+// its condition.
 func TestAMDSEVWorkflow_SNPJobIsGatedAndRequiresSNP(t *testing.T) {
 	jobs := readAMDSEVWorkflow(t)
 	job, ok := jobs["amd-sev-snp"]
 	if !ok {
 		t.Fatalf("%s has no amd-sev-snp job", amdsevWorkflowFile)
-	}
-	if !strings.Contains(job.If, "vars.AMD_SEV_SNP_RUNNER == 'online'") {
-		t.Errorf("amd-sev-snp job if %q is not gated on AMD_SEV_SNP_RUNNER", job.If)
-	}
-	if !strings.Contains(job.If, "github.event.pull_request.head.repo.full_name == github.repository") {
-		t.Errorf("amd-sev-snp job if %q lets a fork's head reach the hardware runner", job.If)
 	}
 	if !slices.Contains(job.RunsOn, "self-hosted") || !slices.Contains(job.RunsOn, "amd-sev-snp") {
 		t.Errorf("amd-sev-snp job runs-on %v, want [self-hosted, amd-sev-snp]", job.RunsOn)
