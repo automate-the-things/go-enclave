@@ -200,8 +200,18 @@ func installFaultInjector(t *testing.T, munmapLen uint64) *faultInjector {
 		f.allowed[nr] = new(atomic.Int64)
 	}
 	started := make(chan struct{})
+	supervised := false
+	defer func() {
+		// Without a supervisor every routed call blocks for good, and the
+		// caller's deferred calls make some. Closing the listener makes the
+		// kernel fail them instead.
+		if !supervised {
+			_ = unix.Close(f.fd)
+		}
+	}()
 	go f.supervise(started)
-	<-started
+	receive(t, started, "the seccomp supervisor starts")
+	supervised = true
 	// The filter outlives the test, but no refusal may: the child still runs
 	// teardown and the runtime's exit path, and a stale refusal there would
 	// fail a routed call no test meant to refuse. Every rule is lifted at

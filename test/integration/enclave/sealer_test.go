@@ -202,9 +202,9 @@ func TestSealing_SealerContextReachesTheProvider(t *testing.T) {
 		n.fill(buf)
 		sealErr := make(chan error, 1)
 		go func() { _, err := s.Seal(stalled, buf); sealErr <- err }()
-		<-entered
+		receive(t, entered, "the provider call of the Seal with a deadline starts")
 		dl.expire()
-		requireContextFailure(t, "Seal past its deadline in the provider", <-sealErr, enclave.ErrSealFailed, context.DeadlineExceeded)
+		requireContextFailure(t, "Seal past its deadline in the provider", receive(t, sealErr, "Seal returns after its deadline"), enclave.ErrSealFailed, context.DeadlineExceeded)
 		if !memscan.AllZero(buf) {
 			t.Errorf("Seal that timed out in the provider did not wipe the caller's slice")
 		}
@@ -218,9 +218,9 @@ func TestSealing_SealerContextReachesTheProvider(t *testing.T) {
 			}
 			openErr <- err
 		}()
-		<-entered
+		receive(t, entered, "the provider call of the Open with a deadline starts")
 		dl.expire()
-		requireContextFailure(t, "Open past its deadline in the provider", <-openErr, enclave.ErrOpenFailed, context.DeadlineExceeded)
+		requireContextFailure(t, "Open past its deadline in the provider", receive(t, openErr, "Open returns after its deadline"), enclave.ErrOpenFailed, context.DeadlineExceeded)
 		requireOpensTo(t, live, v, n)
 
 		// No lock across a provider call: park a seal and an open inside the
@@ -244,8 +244,8 @@ func TestSealing_SealerContextReachesTheProvider(t *testing.T) {
 			}
 			openDone <- err
 		}()
-		<-sealEntered
-		<-openEntered
+		receive(t, sealEntered, "the provider call of the parked Seal starts")
+		receive(t, openEntered, "the provider call of the parked Open starts")
 
 		m := newNeedle(t)
 		other := sealNeedle(t, live, s, m) // same sealer, while a seal is parked in the provider
@@ -255,8 +255,8 @@ func TestSealing_SealerContextReachesTheProvider(t *testing.T) {
 
 		cancelSeal()
 		cancelOpen()
-		requireContextFailure(t, "the parked Seal, once canceled", <-sealDone, enclave.ErrSealFailed, context.Canceled)
-		requireContextFailure(t, "the parked Open, once canceled", <-openDone, enclave.ErrOpenFailed, context.Canceled)
+		requireContextFailure(t, "the parked Seal, once canceled", receive(t, sealDone, "the parked Seal returns after its cancellation"), enclave.ErrSealFailed, context.Canceled)
+		requireContextFailure(t, "the parked Open, once canceled", receive(t, openDone, "the parked Open returns after its cancellation"), enclave.ErrOpenFailed, context.Canceled)
 		if _, err := v.Open(live); !errors.Is(err, enclave.ErrEnclaveDestroyed) {
 			t.Errorf("Open after Destroy: %v, want ErrEnclaveDestroyed", err)
 		}
@@ -281,15 +281,16 @@ func TestSealing_SealerRootUnsealIsSerializedAndAbandonable(t *testing.T) {
 		ctxA, enteredA := stallingContext(ctxA)
 		doneA := make(chan error, 1)
 		go func() { _, err := s.Seal(ctxA, []byte{1}); doneA <- err }()
-		<-enteredA
+		receive(t, enteredA, "the first caller's UnsealRoot starts")
 
 		ctxB, cancelB := context.WithCancel(live)
 		ctxB, queuedB := waitObservingContext(ctxB)
 		doneB := make(chan error, 1)
 		go func() { _, err := s.Seal(ctxB, []byte{2}); doneB <- err }()
-		<-queuedB // B is waiting on the initialization slot, not still at entry
+		// B is waiting on the initialization slot, not still at entry.
+		receive(t, queuedB, "the second caller queues for the initialization slot")
 		cancelB()
-		requireContextFailure(t, "the queued second caller, canceled", <-doneB, enclave.ErrSealFailed, context.Canceled)
+		requireContextFailure(t, "the queued second caller, canceled", receive(t, doneB, "the queued second caller returns after its cancellation"), enclave.ErrSealFailed, context.Canceled)
 		select {
 		case err := <-doneA:
 			t.Fatalf("the first caller returned (%v) while its provider call was still parked", err)
@@ -297,7 +298,7 @@ func TestSealing_SealerRootUnsealIsSerializedAndAbandonable(t *testing.T) {
 		}
 
 		cancelA()
-		requireContextFailure(t, "the first caller, canceled inside UnsealRoot", <-doneA, enclave.ErrSealFailed, context.Canceled)
+		requireContextFailure(t, "the first caller, canceled inside UnsealRoot", receive(t, doneA, "the first caller returns after its cancellation"), enclave.ErrSealFailed, context.Canceled)
 
 		n := newNeedle(t)
 		v := sealNeedle(t, live, s, n)
@@ -778,7 +779,7 @@ func TestSealing_SealerOverlappingASweepIsWiped(t *testing.T) {
 			_, err := s.Seal(ctx, heapBytes(needleLen))
 			result <- err
 		}()
-		<-g.entered
+		receive(t, g.entered, "the Seal's UnsealRoot starts")
 
 		// An ended context: the sweep reclaims everything not borrowed and
 		// declines to wait for the root destination, which is.
@@ -789,7 +790,7 @@ func TestSealing_SealerOverlappingASweepIsWiped(t *testing.T) {
 		}
 		close(g.release)
 
-		if err := <-result; !errors.Is(err, enclave.ErrSealerWiped) {
+		if err := receive(t, result, "the Seal that overlapped the sweep returns"); !errors.Is(err, enclave.ErrSealerWiped) {
 			t.Fatalf("Seal overlapping the sweep = %v, want ErrSealerWiped", err)
 		}
 		for i := range 2 {
@@ -871,7 +872,7 @@ func TestSealing_SealerKeyUseOverlappingASweepIsWiped(t *testing.T) {
 				}
 				f.release(t, id)
 
-				err = <-result
+				err = receive(t, result, "the operation that overlapped the sweep returns")
 				if !errors.Is(err, enclave.ErrSealerWiped) {
 					t.Fatalf("operation overlapping the sweep = %v, want ErrSealerWiped", err)
 				}
@@ -921,13 +922,15 @@ func TestSealing_SealerQueuedFirstSealUsesThePublishedRoot(t *testing.T) {
 		first, second := newNeedle(t), newNeedle(t)
 		doneA, doneB := make(chan sealed, 1), make(chan sealed, 1)
 		go seal(ctx, first, doneA)
-		<-g.entered
+		receive(t, g.entered, "the first Seal's UnsealRoot starts")
 		ctxB, queuedB := waitObservingContext(ctx)
 		go seal(ctxB, second, doneB)
-		<-queuedB // B waits on the initialization slot A holds
+		// B waits on the initialization slot A holds.
+		receive(t, queuedB, "the second Seal queues for the initialization slot")
 		close(g.release)
 
-		a, b := <-doneA, <-doneB
+		a := receive(t, doneA, "the first Seal returns after its UnsealRoot is released")
+		b := receive(t, doneB, "the queued Seal returns after the first one's UnsealRoot is released")
 		if a.err != nil || b.err != nil {
 			t.Fatalf("Seal: first = %v, queued = %v; want both to succeed", a.err, b.err)
 		}
