@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -44,6 +45,32 @@ func stepField(s map[string]any, k string) string {
 	return v
 }
 
+// The conditions of a CI builder's steps. A job whose image builds skip a
+// docs-only push may add docsPushTerm to each: it makes no builder then.
+const (
+	selfHostedCond    = "runner.environment != 'github-hosted'"
+	removeBuilderCond = "always() && env.BUILDX_BUILDER != ''"
+	docsPushTerm      = "needs.preflight.outputs.docs_push != 'true'"
+)
+
+// condIs reports whether the whole `if:` of a step is cond, whatever its
+// spacing. A condition with text outside its expression is none.
+func condIs(step map[string]any, cond string) bool {
+	expr, ok := ifExpression(step["if"])
+	return ok && squash(expr) == cond
+}
+
+// skipsDocsPush reports whether a step never runs on a docs-only push.
+func skipsDocsPush(step map[string]any) bool {
+	return slices.ContainsFunc(ifTerms(step["if"]), func(term string) bool { return squash(term) == docsPushTerm })
+}
+
+// builderCondIs reports whether the whole `if:` of a builder's step is cond,
+// or cond and docsPushTerm where the job makes no builder on a docs-only push.
+func builderCondIs(step map[string]any, cond string, noDocsPush bool) bool {
+	return condIs(step, cond) || noDocsPush && condIs(step, cond+" && "+docsPushTerm)
+}
+
 // imageBuilderViolations lists the jobs of one workflow that build an image,
 // may run self-hosted, and do not build through their own container builder.
 func imageBuilderViolations(src []byte) ([]string, error) {
@@ -64,6 +91,7 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 		}
 		steps := jobSteps(job)
 		first, last, create, remove := -1, -1, -1, -1
+		docsBuild := -1 // the first image build that runs on a docs-only push
 		for i, s := range steps {
 			run := stepField(s, "run")
 			switch {
@@ -78,6 +106,9 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 					first = i
 				}
 				last = i
+				if docsBuild < 0 && !skipsDocsPush(s) {
+					docsBuild = i
+				}
 			}
 		}
 		if first < 0 {
@@ -88,8 +119,12 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 			continue
 		}
 		c := steps[create]
-		if !strings.Contains(stepField(c, "if"), "runner.environment != 'github-hosted'") {
-			out = append(out, fmt.Sprintf("job %s creates its builder without `if: runner.environment != 'github-hosted'`; a hosted job builds as before", n))
+		noDocsPush := skipsDocsPush(c)
+		if !builderCondIs(c, selfHostedCond, noDocsPush) {
+			out = append(out, fmt.Sprintf("job %s creates its builder without `if: %s` as the whole condition (`if: %s`); every self-hosted run needs the builder, and a hosted one builds as before", n, selfHostedCond, squash(c["if"])))
+		}
+		if noDocsPush && docsBuild >= 0 {
+			out = append(out, fmt.Sprintf("job %s builds an image on a docs-only push (step %d), when its create step makes no builder", n, docsBuild))
 		}
 		if !strings.Contains(stepField(c, "run"), `"BUILDX_BUILDER=$CI_BUILDER"`) || !strings.Contains(stepField(c, "run"), "GITHUB_ENV") {
 			out = append(out, fmt.Sprintf("job %s creates a builder but does not select it with BUILDX_BUILDER in $GITHUB_ENV", n))
@@ -107,11 +142,12 @@ func imageBuilderViolations(src []byte) ([]string, error) {
 			out = append(out, fmt.Sprintf("job %s does not remove its builder in its last step (`sh scripts/devcontainer.sh builder-rm`)", n))
 			continue
 		}
-		if !strings.Contains(stepField(steps[remove], "if"), "always()") {
-			out = append(out, fmt.Sprintf("job %s removes its builder without `if: always()`", n))
-		}
-		if strings.Contains(stepField(steps[remove], "if"), "steps.") {
-			out = append(out, fmt.Sprintf("job %s removes its builder only on a step output, which a failed create leaves unset", n))
+		switch cond := squash(steps[remove]["if"]); {
+		case builderCondIs(steps[remove], removeBuilderCond, noDocsPush):
+		case strings.Contains(cond, "steps."):
+			out = append(out, fmt.Sprintf("job %s removes its builder only on a step output, which a failed create leaves unset (`if: %s`)", n, cond))
+		default:
+			out = append(out, fmt.Sprintf("job %s removes its builder without `if: %s` as the whole condition (`if: %s`); a run that made a builder could leave it on the host", n, removeBuilderCond, cond))
 		}
 	}
 	return out, nil
@@ -262,7 +298,21 @@ const buildStep = `
         run: make docker-build-toolchain
 `
 
+// stepIfLine matches the `if:` line of a step in the consts above.
+var stepIfLine = regexp.MustCompile(`(?m)^        if: .*\n`)
+
+// withIf returns the text of a step with cond as its `if:`.
+func withIf(step, cond string) string {
+	step = stepIfLine.ReplaceAllLiteralString(step, "")
+	return strings.Replace(step, "\n        run:", "\n        if: "+cond+"\n        run:", 1)
+}
+
 func TestImageBuilderViolations(t *testing.T) {
+	const (
+		createDocs = "runner.environment != 'github-hosted' && needs.preflight.outputs.docs_push != 'true'"
+		rmDocs     = "${{ always() && env.BUILDX_BUILDER != '' && needs.preflight.outputs.docs_push != 'true' }}"
+		buildDocs  = "${{ needs.preflight.outputs.docs_push != 'true' && steps.tcache.outputs.hit != 'true' }}"
+	)
 	head := "jobs:\n  image:\n    runs-on: %s\n    steps:\n"
 	tests := []struct {
 		name    string
@@ -294,8 +344,20 @@ func TestImageBuilderViolations(t *testing.T) {
 		{"builder name shared by jobs", "bigdisk", strings.Replace(builderCreateStep, "-${{ github.job }}", "", 1) + buildStep + builderRmStep, "names its builder without"},
 		{"never removed", "bigdisk", builderCreateStep + buildStep, "does not remove its builder"},
 		{"removed before the last step", "bigdisk", builderCreateStep + buildStep + builderRmStep + "\n      - run: make lint\n", "does not remove its builder"},
-		{"removed only on success", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "always() && ", "", 1), "without `if: always()`"},
+		{"removed only on success", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "always() && ", "", 1), "without `if: always()"},
 		{"removed only after a created output", "bigdisk", builderCreateStep + buildStep + strings.Replace(builderRmStep, "env.BUILDX_BUILDER != ''", "steps.builder.outcome == 'success'", 1), "only on a step output"},
+		{"no builder on a docs-only push", "bigdisk", withIf(builderCreateStep, createDocs) + withIf(buildStep, buildDocs) + withIf(builderRmStep, rmDocs), ""},
+		{"create condition in expression marks", "bigdisk", withIf(builderCreateStep, "${{ runner.environment  !=  'github-hosted' }}") + buildStep + builderRmStep, ""},
+		{"build on a docs-only push without the builder", "bigdisk", withIf(builderCreateStep, createDocs) + buildStep + withIf(builderRmStep, rmDocs), "builds an image on a docs-only push"},
+		{"one of two builds on a docs-only push without the builder", "bigdisk", withIf(builderCreateStep, createDocs) + withIf(buildStep, buildDocs) + buildStep + withIf(builderRmStep, rmDocs), "builds an image on a docs-only push"},
+		{"build that joins the docs-push term with or", "bigdisk", withIf(builderCreateStep, createDocs) + withIf(buildStep, "needs.preflight.outputs.docs_push != 'true' || always()") + withIf(builderRmStep, rmDocs), "builds an image on a docs-only push"},
+		{"builder kept on a docs-only push", "bigdisk", builderCreateStep + buildStep + withIf(builderRmStep, rmDocs), "without `if: always()"},
+		{"create with another term", "bigdisk", withIf(builderCreateStep, "runner.environment != 'github-hosted' && github.event_name == 'push'") + buildStep + builderRmStep, "without `if: runner.environment"},
+		{"create joined with or", "bigdisk", withIf(builderCreateStep, "runner.environment != 'github-hosted' || always()") + buildStep + builderRmStep, "without `if: runner.environment"},
+		{"create with text outside its expression", "bigdisk", withIf(builderCreateStep, "${{ runner.environment != 'github-hosted' }} && true") + buildStep + builderRmStep, "without `if: runner.environment"},
+		{"remove with another term", "bigdisk", builderCreateStep + buildStep + withIf(builderRmStep, "${{ always() && env.BUILDX_BUILDER != '' && github.event_name == 'push' }}"), "without `if: always()"},
+		{"remove joined with or", "bigdisk", builderCreateStep + buildStep + withIf(builderRmStep, "${{ always() && env.BUILDX_BUILDER != '' || failure() }}"), "without `if: always()"},
+		{"remove with text outside its expression", "bigdisk", builderCreateStep + buildStep + withIf(builderRmStep, "${{ always() && env.BUILDX_BUILDER != '' }} && true"), "without `if: always()"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
