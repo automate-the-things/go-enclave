@@ -94,17 +94,22 @@ it. An entry is an object with six strings, all required:
 | Field | What it holds |
 |---|---|
 | `surface` | The module's path, as in `github.com/jeremyhahn/go-enclave/backends/tpm`, or `sealing envelope` |
-| `change` | The text the gate prints after `incompatible: `, as in `A: removed` or `./providertest.B: removed` |
+| `change` | For a module, the text the gate prints after `incompatible: `, as in `A: removed` or `./providertest.B: removed`. For the sealing envelope, the name of a release directory of `testdata/golden-blobs/`, as in `v1.0.0` |
 | `release` | The release that ships the break, `vX.Y.Z[-pre]`. A backend module has the root's version |
 | `reason` | Why the break is needed |
 | `replacement` | What to use instead |
 | `approval` | The reference of the project owner's approval |
 
-To add one, run `SURFACE_FREEZE=1 make check-public-surface` on the change that
+To add one for a module, run `SURFACE_FREEZE=1 make check-public-surface` on the change that
 makes the break, copy the text of the incompatible change, and add the entry to
 `breaks` in the same pull request. Each incompatible change needs an entry of
 its own. When an update of `apidiff` words a change differently, its entry
 matches nothing and fails, so the update corrects the entry's text.
+
+To add one for the sealing envelope, run `make test-enclave` on the change that
+makes the break, and add an entry to `breaks` for each release directory whose
+vectors `TestGoldenBlobs_Open` no longer opens. Leave the vectors as they are.
+[Golden sealed blobs](#golden-sealed-blobs) says what the entry accepts.
 
 Its tests are named `TestApprovedBreaks_*`, need no network and run in
 `make check-buildgates`:
@@ -118,8 +123,8 @@ Its tests are named `TestApprovedBreaks_*`, need no network and run in
 | `_MissingFieldFails` | A part or a field that is missing, empty or unknown, a release that is not a full version and an unknown surface are refused |
 | `_ListOfTheTreeIsValid` | The list in the tree is valid, whatever `SURFACE_FREEZE` says |
 
-The golden sealed-blob test does not read the list yet, and the release scripts
-do not either ([#912](../../../../issues/912)).
+The release scripts do not read the list yet: that part is planned
+([#912](../../../../issues/912)).
 
 ## Golden sealed blobs
 
@@ -132,15 +137,46 @@ copy drops the field from a release that shipped it. `testdata/golden-blobs/RECO
 for each directory, the release and the command that produced it.
 
 `golden_blobs_test.go` opens every vector of every directory through the
-current code: the root-key path (`unprotectRootKey`, then the sealed value)
-and the software-provider path (`Unprotect`, then a `Sealed`'s `Open`), and
-compares the plaintext. A blob it cannot open fails the test whatever
+current code: the root-key path (`unprotectRootKey`) and the software-provider
+path (`Unprotect`), each followed by the sealed value and then by a `Sealed`'s
+`Open` of the whole envelope, and compares the plaintext. A blob it cannot open
+fails the test, unless an approved break names its release, whatever
 `SURFACE_FREEZE` says: the freeze setting governs only the exported-API diff.
 Each release directory must hold at least four vectors, counted for each
 release on its own: one release's spare vectors do not make up for another's
 missing ones. A release directory that gives two vectors one name fails too.
 The reader also opens envelope version 3 vectors; a release directory holding
 them is added after the first release that ships them.
+
+The test always reads both parts of the list of
+[approved breaks](#approved-breaks), and fails when it cannot read it. An entry
+whose `surface` is `sealing envelope` names a release directory in `change`, and
+turns the test around for that directory:
+
+- The current code must refuse every vector there. One that opens, to its
+  plaintext or to other bytes, fails the test and is named. An entry covers a
+  whole release: none accepts a break of only some of its vectors.
+- A refusal is an error that matches `ErrSealedAuthentication`,
+  `ErrUnknownSealedVersion`, `ErrUnsupportedAlgorithm` or
+  `ErrAlgorithmUnavailable`. Any other failure, such as locked memory running
+  out, fails the test.
+- Each vector must be intact: the reference decoder of `contract_v1_test.go`,
+  which uses none of the package's sealing code, still opens it. A vector file
+  that is missing or malformed, or a release with fewer than four vectors, fails
+  as it does without an entry.
+
+An entry that names no release directory fails the test. The vectors of a named
+release stay in the tree, and its entry keeps its effect in `released`.
+
+The tests of these rules use temporary directories and lists:
+
+| Test | What it shows |
+|---|---|
+| `TestGoldenBlobs_ApprovedBreakIsRefused` | A release whose blobs no longer open fails, and passes with the entry that names it, in either part of the list. An entry of another surface does not accept it |
+| `TestGoldenBlobs_EntryForABlobThatOpensFails` | Under an entry, a vector that opens, one that opens to other bytes and a failure that is no refusal each fail |
+| `TestGoldenBlobs_EntryForAnUnknownReleaseFails` | An entry has to name a release directory exactly |
+| `TestGoldenBlobs_EntryHidesNoDamagedVector` | A damaged vector, a damaged or missing vector file and a release below the minimum fail under an entry |
+| `TestGoldenBlobs_UnreadableListFails` | A list that is missing or is not valid JSON fails |
 
 Every release that `scripts/release.sh` cuts is recorded: alpha, candidate
 and plain. The patch alphas that `release-on-push.yml` tags do not change
@@ -210,6 +246,6 @@ SURFACE_FREEZE=1 make check-public-surface
 only reader of `SURFACE_FREEZE`. It needs the module proxy. Frozen, it fails on
 any incompatible change since the previous release that no approved break names;
 the freeze has not come, so such a change is allowed today, and the setting
-stays unset. `make test-enclave` does not read the setting: the golden sealed-blob test fails on a blob it cannot open in both states, and
+stays unset. `make test-enclave` does not read the setting: the golden sealed-blob test fails in both states on a blob it cannot open and whose release no approved break names, and
 the consumer check, which no workflow but the release workflow runs, and
 which `make consumer-check TAG=...` runs by hand, has no unfrozen mode.
