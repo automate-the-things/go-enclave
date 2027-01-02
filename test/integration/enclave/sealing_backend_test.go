@@ -699,12 +699,12 @@ func TestSealing_ARotationThatLosesTheRaceDestroysItsKey(t *testing.T) {
 		sealed[1] = v
 		done <- err
 	}()
-	<-entered
+	receive(t, entered, "the second seal's rotation reaches the backend's Import")
 
 	// A third seal rotates past it and publishes the next generation.
 	sealed[2] = sealNeedle(t, ctx, s, needles[2])
 	free()
-	if err := <-done; err != nil {
+	if err := receive(t, done, "the seal that lost the rotation race returns"); err != nil {
 		t.Fatalf("the seal that lost the rotation race: %v", err)
 	}
 	defer func() {
@@ -749,12 +749,12 @@ func TestSealing_DestroyDuringARotationImportReleasesTheNewKey(t *testing.T) {
 		}
 		done <- err
 	}()
-	<-entered
+	receive(t, entered, "the seal's rotation reaches the backend's Import")
 	if err := s.Destroy(); err != nil {
 		t.Fatalf("Destroy during a rotation import: %v", err)
 	}
 	free()
-	if err := <-done; !errors.Is(err, enclave.ErrSealerDestroyed) {
+	if err := receive(t, done, "the seal that overlapped Destroy returns"); !errors.Is(err, enclave.ErrSealerDestroyed) {
 		t.Fatalf("the seal that overlapped Destroy: %v, want ErrSealerDestroyed", err)
 	}
 	if live := dev.live(); live != 0 {
