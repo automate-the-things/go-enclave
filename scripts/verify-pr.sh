@@ -302,7 +302,8 @@ done
 # in-toolchain-image*.sh, check-it-runner for the integration runner, its
 # test and coverage-gate.sh, which it runs, check-fuzz-runner for build/fuzz/,
 # check-project-scripts for the scripts project-scripts_test.sh drives and
-# those they run (coverage-gate.sh, release-check-tag.sh, release-notes.sh);
+# those they run (coverage-gate.sh, release-check-tag.sh, release-notes.sh,
+# approved-breaks.sh);
 # lib.sh, which most of the scripts source, runs all but
 # check-fuzz-runner, and the Makefile all of them. TestScripts reads every
 # script under scripts/, so any change there runs check-scripts as well.
@@ -321,7 +322,7 @@ suites=$(printf '%s\n' "$changed" | while IFS= read -r f; do
     build/fuzz/*) echo check-fuzz-runner ;;
     scripts/in-toolchain-image*.sh) echo check-in-toolchain-image ;;
     scripts/swtpm-fixture.sh|scripts/test-runtimesecret.sh|scripts/cross-build.sh|scripts/platform-build.sh|scripts/lint-integration.sh) echo check-project-scripts ;;
-    scripts/release-verify.sh|scripts/release-check-tag.sh|scripts/release-notes.sh) echo check-project-scripts ;;
+    scripts/release-verify.sh|scripts/release-check-tag.sh|scripts/release-notes.sh|scripts/approved-breaks.sh) echo check-project-scripts ;;
     scripts/verify-pr.sh|scripts/project-scripts_test.sh) echo check-project-scripts ;;
   esac
   case $f in scripts/*) echo check-scripts ;; esac
