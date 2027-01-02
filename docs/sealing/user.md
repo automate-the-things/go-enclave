@@ -1,13 +1,14 @@
 # Sealing and the provider seam — user guide
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-27
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 ## Prerequisites
 
 - Go 1.27.5 or later.
-- A locked-memory allowance: every `Open` takes a locked page and a default
-  sealer holds several. See
+- A locked-memory allowance: every `Open` locks at least one page for its
+  result and one more, for the data key, while it runs. A default sealer holds
+  two from its first seal. See
   [memory-enclave prerequisites](../memory-enclave/user.md#prerequisites) for
   how to read and raise it.
 
@@ -151,6 +152,13 @@ if err != nil {
 	return err
 }
 defer e.Destroy() // gives the budget back
+b, ok := e.(enclave.ByteAccess) // OpenIn returns only handles that have it
+if !ok {
+	return errors.New("no byte access")
+}
+return b.WithBytes(func(p []byte) error {
+	return useCredential(p)
+})
 ```
 
 `OpenIn` takes any `Backend` and returns a `Handle`. A backend that cannot
@@ -175,9 +183,12 @@ defer v.Destroy()
 ## Bound every call with a context
 
 A provider can block for as long as its device does. Pass a context with a
-deadline; an ended context fails a seal with an error matching both
-`ErrSealFailed` and `ctx.Err()`, and an open with one matching both
-`ErrOpenFailed` and `ctx.Err()`.
+deadline. A context that has ended when the call starts, or that ends during a
+provider call, fails a seal with an error matching both `ErrSealFailed` and
+`ctx.Err()`, and an open with one matching both `ErrOpenFailed` and
+`ctx.Err()`. In `ModeRootKey` an open calls no provider, so `Open` checks the
+context only on entry. An argument refusal, such as `ErrEmptyEnclave`, or
+`ErrEnclaveDestroyed` for a destroyed value, is reported whatever the context.
 
 A provider verdict that arrives as the context ends is **carried** with the
 cancellation in one `*OpenError`, so one error can match `ErrOpenFailed` and a permanent sentinel at
@@ -196,6 +207,8 @@ case errors.Is(err, enclave.ErrSealedAuthentication):
 case errors.Is(err, enclave.ErrSealerWiped):
 	// This sealer could not serve the open. Not proof the sealer is dead:
 	// check s.Openable() (see engineering.md) before concluding anything.
+case errors.Is(err, enclave.ErrSealerDestroyed):
+	// The sealer, or the SoftwareProvider it uses, was destroyed. Do not retry.
 case errors.Is(err, enclave.ErrEnclaveDestroyed):
 	// The value was destroyed, or a shutdown sweep destroyed this open's
 	// working enclaves. Do not retry.
@@ -224,7 +237,8 @@ The full order, including the resource refusals, is in
 ## Release a sealer you no longer need
 
 A default (`ModeRootKey`) `Sealer` you constructed holds locked memory (its
-wrapping key and current KEK) until you release it. Destroy it when its values
+wrapping key and current KEK) from its first seal until you release it or a
+`WipeAll` does. Destroy it when its values
 are no longer needed; retired sealers otherwise accumulate locked pages until
 `RLIMIT_MEMLOCK` runs out. A `ModePerOperation` sealer holds no key of its own,
 so Destroy there only ends the sealer:
@@ -237,8 +251,9 @@ if err != nil {
 defer s.Destroy() // values it sealed cannot be opened afterwards
 ```
 
-Afterwards every seal, open and `Openable` through it reports
-`ErrSealerDestroyed`, and a value opens only through the sealer that sealed
+Afterwards a seal, an open and `Openable` through it report
+`ErrSealerDestroyed` (a malformed call, an ended context or a destroyed value
+is still reported as that first), and a value opens only through the sealer that sealed
 it. The `SoftwareProvider` that `NewSealer` creates by
 default releases its root as soon as the first unseal has derived the wrapping
 key; a provider you inject is never released by the sealer. Release that with
@@ -361,8 +376,9 @@ On most distributions the device belongs to the `tss` group with mode 0660:
 add the service's user to that group (or grant it through a udev rule), and
 use `/dev/tpmrm0`, not `/dev/tpm0`, which allows one user at a time. "No such
 file" means the kernel has no TPM driver loaded or the machine has no TPM 2.0.
-An error matching `tpm.ErrLockedMemory` means `Open` could not map and lock its
-response buffer, typically because `RLIMIT_MEMLOCK` is too small: raise the
+An error matching `tpm.ErrLockedMemory` means the provider could not map and
+lock its response buffer (from `tpm.Open`) or a key buffer (from a seal or an
+open), typically because `RLIMIT_MEMLOCK` is too small: raise the
 service's locked-memory limit.
 A hardware TPM is a manual check. The `swtpm`-tagged tests run the provider
 against a software TPM named by `GO_ENCLAVE_SWTPM`: from a clone, on the host,
@@ -378,10 +394,10 @@ value keeps reporting `IsAlive() == true` (its ciphertext is still there); ask
 | `Openable()` | Meaning |
 |---|---|
 | `nil` | Nothing known prevents an open. |
-| `ErrSealerWiped` | A sweep destroyed in-process keys this sealer needs (in `ModeRootKey`, its root or current KEK), or the provider's `HealthReporter` reports it; the value can never be opened. |
+| `ErrSealerWiped` | A sweep destroyed in-process keys this sealer needs (in `ModeRootKey`, its wrapping key or current KEK), or the provider's `HealthReporter` reports it; the value can never be opened. |
 | `ErrSealerDestroyed` | `Sealer.Destroy` ran, or the `SoftwareProvider` of a `ModePerOperation` sealer was destroyed; the value can never be opened. |
 | `ErrEnclaveDestroyed` | The value itself was destroyed. |
-| `ErrOpenabilityUnknown` | A sweep ran and the provider does not implement `HealthReporter`; open it to find out. |
+| `ErrOpenabilityUnknown` | `ModePerOperation` only: a sweep has run since the value was sealed, or during the seal, and the provider does not implement `HealthReporter`; open it to find out. |
 | Any other error | The provider's own, from its `HealthReporter`. |
 
 A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
@@ -392,9 +408,9 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 |---|---|---|
 | Every seal fails with `ErrSealFailed` wrapping `NewGCMWithRandomNonce requires aes.Block` | Built with `GOEXPERIMENT=boringcrypto` | Not supported; use Go's native FIPS 140-3 module (`GOFIPS140`; see [engineering.md](engineering.md#fips-140-3)). |
 | `ErrSealerInstalled` from `SetSealer` | Something sealed first, or an earlier `SetSealer` call succeeded: a sealer is installed once per process | Install once, early in `main`. |
-| `ErrInvalidProvider` from `NewSealer` | A provider option got nil or a typed nil, or both provider options were given | Check the provider variable is set; pass exactly one of `WithKeyProtector` or `WithRootUnsealer`. |
+| `ErrInvalidProvider` from `NewSealer` | A provider option got nil or a typed nil, or more than one provider option was given | Check the provider variable is set; pass at most one of `WithKeyProtector` or `WithRootUnsealer`. |
 | `ErrOpenFailed` intermittently | Deadline too short, or device/KMS unavailable | If the error matches none of `ErrSealedAuthentication`, `ErrSealerWiped` or `ErrEnclaveDestroyed`, the value is intact. Classify any provider cause first (`errors.As` on its types): never retry a permanent one, even if a cancellation is joined with it; retry a transient one; retry a bare cancellation with a live context. |
-| `ErrSealerWiped` | A shutdown `WipeAll` destroyed this sealer's own keys (its root or current KEK in `ModeRootKey`), or the provider returned it. A sweep that destroys only one call's working key gives `ErrEnclaveDestroyed` instead | Check `Openable()` on a value: `ErrSealerWiped` there means the sealer is dead (expected at exit; mid-run, something called `WipeAll` too early). |
+| `ErrSealerWiped` | A shutdown `WipeAll` destroyed this sealer's own keys (its wrapping key or current KEK in `ModeRootKey`), or the provider returned it. A sweep that destroys only one call's working key gives `ErrEnclaveDestroyed` instead | Check `Openable()` on a value: `ErrSealerWiped` there means the sealer is dead (expected at exit; mid-run, something called `WipeAll` too early). |
 | `ErrSealerDestroyed` | Something called `Destroy` on this sealer (or on the `SoftwareProvider` it uses) | Destroy a sealer only after its last use; construct a new one and re-seal from source. |
 | `ErrSealerNotConstructed` from `SetSealer` | A `Sealer` not built by `NewSealer`, such as your own implementation of the interface | Construct it with `NewSealer`. |
 | `ErrSealerDestroyed` from `SetSealer` | The sealer was destroyed before it was installed | Install a live sealer. |
@@ -404,9 +420,10 @@ A wiped sealer never re-keys. Construct a new `Sealer` and re-seal from source.
 | `ErrInvalidBackend` from `NewSealer` or `OpenIn` | A nil or typed-nil `Backend` | Pass a backend, or `DefaultBackend()`. |
 | `*KeyScheduleExposedError` from `NewSealer` | `WithRequireKeyScheduleErasure` and a key (`Name`: `wrapping-key` or `dek`) whose AES schedule would land on the heap | Use a `runtime/secret` build or a confining backend; see [Choose the type](#choose-the-type-by-access-pattern). |
 | `ErrSealSourceReadOnly` | `Seal` or `NewSealed` was given a read-only view, such as the slice an opened enclave lends | Use `SealFrom` or `NewSealedFrom` with the handle. |
-| `*CapabilityError` from `NewSealer`, `OpenIn` or `SealFrom` | The backend cannot import (`NewSealer` checks this only in `ModeRootKey`, where the keys are imported; a `ModePerOperation` sealer accepts any backend) or does not return the imported bytes, or the source handle does not expose its bytes | Use a backend that implements `Importer`; seal from a handle with `ByteAccess`. |
+| `*CapabilityError` from `NewSealer`, `OpenIn`, `SealFrom` or a seal | The backend cannot import (`NewSealer` checks this only in `ModeRootKey`, where the keys are imported; a `ModePerOperation` sealer accepts any backend) or does not return the imported bytes, the source handle does not expose its bytes, or a key handle from the `WithBackend` backend has neither `AEAD` nor `ByteAccess`, which the first seal or a KEK rotation finds | Use a backend that implements `Importer`, and for `WithBackend` one whose key handles have `AEAD` or `ByteAccess`; seal from a handle with `ByteAccess`. |
 | `ErrProviderMessageLimit` | `SoftwareProvider` used in `ModePerOperation` past 2^31 seals | Use `ModeRootKey` (rotates KEKs) or a hardware provider. |
-| Locked memory grows with traffic | Each `Open` takes a locked page | Destroy opened enclaves promptly; use `OpenIn` so the budget sees it. |
+| `ErrLockedMemoryUnavailable` from a seal or an open | The kernel refused a locked page, typically because `RLIMIT_MEMLOCK` is reached. A sealed value stays intact | Destroy opened enclaves and unused sealers, or raise the limit; then retry. |
+| Locked memory grows with traffic | Each `Open` locks at least one page until you destroy its result | Destroy opened enclaves promptly; use `OpenIn` so the budget sees it. |
 
 ## Upgrading
 
