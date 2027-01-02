@@ -1,0 +1,40 @@
+# The Intel TDX cloud job: the cloud acceptance of the intel-tdx backend, the
+# in-guest tests inside a provider's TDX guest.
+#
+# The job starts only when the repository variables INTEL_TDX_CLOUD_ACCOUNT and
+# INTEL_TDX_CLOUD_COST_CEILING are both set. With either unset its conclusion is
+# "skipped", neither success nor failure, and its name says why. The condition
+# is on the job, not on a step: a job whose steps are all skipped ends green.
+#
+# The run itself is not written yet. A configured job fails and says so, so a
+# green run of this job is always a run inside a provider's guest.
+#
+# It runs on dispatch only, because a configured run spends money, and it is
+# not a need of CI Gate. The change that starts a guest must also remove it
+# under always(), keep cancel-in-progress false, and set an expiry the provider
+# itself enforces, for a runner that is lost.
+name: Intel TDX cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  intel-tdx-cloud:
+    name: Intel TDX cloud guest (skips until an account and a cost ceiling are configured)
+    if: ${{ vars.INTEL_TDX_CLOUD_ACCOUNT != '' && vars.INTEL_TDX_CLOUD_COST_CEILING != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Fail until the cloud run exists
+        run: |
+          echo "::error::intel-tdx-cloud is configured, but the run inside a provider's TDX guest is not written yet; unset INTEL_TDX_CLOUD_ACCOUNT or INTEL_TDX_CLOUD_COST_CEILING to skip this job"
+          exit 1

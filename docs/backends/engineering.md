@@ -1,6 +1,6 @@
 # Backends — engineering contract
 
-> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2026-12-28
+> **Status: NORMATIVE** · Scope: go-enclave · Last verified: 2027-01-02
 > Conflicts with this document are defects. For shipped behavior the code is canonical: fix this document to match it.
 
 This contract covers the seam and its wiring into sealing: `WithBackend`,
@@ -854,7 +854,13 @@ waits for a TDX host, and `backendtest` has not run inside a TD. Cloud
 acceptance: the same inside a provider's TDX guest, in a separately named job
 that runs only when an account and a cost ceiling are configured; with none
 configured it skips and says so, and neither fails nor passes. No workflow
-runs either hardware or cloud job yet.
+runs the hardware job yet, and the cloud job has no run inside a guest yet.
+
+**Cloud.** The job `intel-tdx-cloud` (`.github/workflows/intel-tdx-cloud.yml`)
+is for the same tests inside a provider's TDX guest. It runs on dispatch, and
+only when the repository variables `INTEL_TDX_CLOUD_ACCOUNT` and
+`INTEL_TDX_CLOUD_COST_CEILING` are both set; otherwise it is skipped, and its
+name says why. The run is not written yet: a configured job fails.
 
 ### intel-tdx references
 
