@@ -69,6 +69,7 @@ type fakeTEE struct {
 	nthErr     error             // the errno the INVOKE ioctl of that call returns
 	randoms    int               // GET_RANDOM calls answered
 	entered    chan struct{}     // closed when blockCmd arrives
+	ended      <-chan struct{}   // closed when the test ends, before its cleanup
 	cancels    map[uint32]chan struct{}
 	canceled   map[uint32]bool
 	faults     []string
@@ -141,6 +142,7 @@ func newFakeTEE(t testing.TB, regMem bool) *fakeTEE {
 		failures:  map[uint32]uint32{},
 		cancels:   map[uint32]chan struct{}{},
 		canceled:  map[uint32]bool{},
+		ended:     t.Context().Done(),
 	}
 	t.Cleanup(func() {
 		f.mu.Lock()
@@ -208,7 +210,8 @@ func (f *fakeTEE) sealHead(n int) {
 }
 
 // blockOn makes the next cmd wait for TEE_IOC_CANCEL on its cancel id and
-// then answer TEEC_ERROR_CANCEL. The channel is closed once cmd is waiting.
+// then answer TEEC_ERROR_CANCEL, as it also does when the test ends. The
+// channel is closed once cmd is waiting.
 func (f *fakeTEE) blockOn(cmd uint32) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -351,7 +354,10 @@ func (f *fakeTEE) ioctlBuf(fd int, req uintptr, p unsafe.Pointer, size uintptr) 
 		wait, err := f.invoke(fd, buf)
 		f.mu.Unlock()
 		if wait != nil {
-			<-wait
+			select {
+			case <-wait:
+			case <-f.ended: // no CANCEL came: let the test's cleanup run
+			}
 			buf.Arg.Ret, buf.Arg.RetOrigin = teecErrorCancel, OriginComms
 		}
 		return err
