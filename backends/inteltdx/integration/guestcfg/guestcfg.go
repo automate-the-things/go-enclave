@@ -14,6 +14,7 @@ package guestcfg
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,12 +23,15 @@ import (
 
 // The console lines.
 const (
-	// ExitMarker precedes the in-guest tests' exit status, the init's last
-	// line before it powers the guest off.
+	// ExitMarker precedes the in-guest tests' exit status, or 2 if the init
+	// fails or no test passes. It opens the init's last line before it powers
+	// the guest off.
 	ExitMarker = "inteltdx-guest: exit "
 	// NeedleMarker precedes the hex needle a guest holds in an enclave.
 	NeedleMarker = "inteltdx-needle: "
-	// ReleasedLine follows the hold, once the needle's enclave is destroyed.
+	// ReleasedLine follows the hold. The guest prints it just before it
+	// destroys the needle's enclave: a host scan that ends after it proves
+	// nothing.
 	ReleasedLine = "inteltdx-needle: released"
 )
 
@@ -43,12 +47,15 @@ const (
 	ModePlain = "plain"
 )
 
+// maxHoldSeconds is the longest hold a time.Duration can carry.
+const maxHoldSeconds = int64(math.MaxInt64 / time.Second)
+
 // DefaultHold is how long a guest holds its needle when inteltdx.hold is unset.
 const DefaultHold = 120 * time.Second
 
 // ErrNotKitGuest is returned for a command line without inteltdx.mode: the
 // process does not run in a guest the kit booted.
-var ErrNotKitGuest = errors.New("guestcfg: no inteltdx.mode on the kernel command line; not a guest booted by scripts/intel-tdx/guest.sh")
+var ErrNotKitGuest = errors.New("guestcfg: no inteltdx.mode on the kernel command line; not a guest the kit booted")
 
 // Config is what the host told the guest.
 type Config struct {
@@ -89,10 +96,15 @@ func ValidMode(m string) bool {
 	return m == ModePlain || slices.Contains(TDModes(), m)
 }
 
-// Parse reads a kernel command line (the contents of /proc/cmdline).
+// Parse reads a kernel command line (the contents of /proc/cmdline). An unset
+// inteltdx.run is DefaultRun of the mode, and an unset inteltdx.hold
+// DefaultHold. It returns ErrNotKitGuest without inteltdx.mode, whatever else
+// the line carries, and an error for an unknown mode or a hold that is not a
+// positive number of seconds.
 func Parse(cmdline string) (Config, error) {
 	var c Config
 	var haveMode bool
+	var holdErr error
 	for _, f := range strings.Fields(cmdline) {
 		k, v, _ := strings.Cut(f, "=")
 		switch k {
@@ -101,9 +113,10 @@ func Parse(cmdline string) (Config, error) {
 		case "inteltdx.run":
 			c.Run = v
 		case "inteltdx.hold":
-			secs, err := strconv.Atoi(v)
-			if err != nil || secs <= 0 {
-				return Config{}, fmt.Errorf("guestcfg: inteltdx.hold=%q is not a positive number of seconds", v)
+			secs, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || secs <= 0 || secs > maxHoldSeconds {
+				holdErr = fmt.Errorf("guestcfg: inteltdx.hold=%q is not a positive number of seconds up to %d", v, maxHoldSeconds)
+				continue
 			}
 			c.Hold = time.Duration(secs) * time.Second
 		}
@@ -113,6 +126,8 @@ func Parse(cmdline string) (Config, error) {
 		return Config{}, ErrNotKitGuest
 	case !ValidMode(c.Mode):
 		return Config{}, fmt.Errorf("guestcfg: inteltdx.mode=%q, want one of %s or %s", c.Mode, strings.Join(TDModes(), ", "), ModePlain)
+	case holdErr != nil:
+		return Config{}, holdErr
 	}
 	if c.Run == "" {
 		c.Run = DefaultRun(c.Mode)
