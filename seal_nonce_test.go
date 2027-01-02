@@ -135,10 +135,12 @@ func TestSealed_AADBindsBlobAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Each rebuild has its own ciphertext, so nothing the control open does to
+	// its copy can be why the second open is refused.
 	rebuild := func(blob []byte) *sealedValue {
 		return &sealedValue{sealedState: &sealedState{
 			sealer:      v.sealer,
-			sealed:      v.sealed,
+			sealed:      bytes.Clone(v.sealed),
 			blob:        blob,
 			version:     v.version,
 			params:      v.params,

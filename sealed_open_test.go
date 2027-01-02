@@ -6,6 +6,7 @@ package enclave
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -324,7 +325,8 @@ func TestSealedOpenTargets_OpenImportedContextEndRetainsAHandleThatRefusesDestro
 	defer cancel()
 
 	b := newStickyImporter()
-	release := b.parked()
+	release := sync.OnceFunc(b.parked())
+	defer release() // a failed wait leaves no goroutine parked in Import
 	type result struct {
 		h   Handle
 		err error
@@ -334,11 +336,24 @@ func TestSealedOpenTargets_OpenImportedContextEndRetainsAHandleThatRefusesDestro
 		h, err := v.OpenIn(ctx, b)
 		done <- result{h, err}
 	}()
-	<-b.entered
+	// A hang detector only: it expires when the open is stuck, not slow.
+	const hangBound = 30 * time.Second
+	select {
+	case <-b.entered:
+	case r := <-done:
+		t.Fatalf("OpenIn returned without reaching the importer (handle returned: %t, err %v)", r.h != nil, r.err)
+	case <-time.After(hangBound):
+		t.Fatalf("OpenIn did not reach the importer within %s", hangBound)
+	}
 	cancel()
 	b.refuse.Store(true)
 	release()
-	r := <-done
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(hangBound):
+		t.Fatalf("OpenIn did not return within %s of the import's release", hangBound)
+	}
 
 	if r.h != nil {
 		t.Fatalf("OpenIn under a context that ended during Import returned a handle (err %v)", r.err)
