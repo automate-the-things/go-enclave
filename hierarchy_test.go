@@ -1327,6 +1327,8 @@ func TestSealer_SweptPendingRootIsWipedNotReunsealed(t *testing.T) {
 func TestSealer_BlockedUnsealDoesNotStallOthers(t *testing.T) {
 	stuck := newBlockingProvider()
 	stuck.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(stuck.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 	s, err := newEnvelopeSealer(WithRootUnsealer(stuck))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
@@ -1350,7 +1352,8 @@ func TestSealer_BlockedUnsealDoesNotStallOthers(t *testing.T) {
 		}
 		first <- err
 	}()
-	<-stuck.entered // the first caller is inside UnsealRoot, holding the init slot
+	// The first caller is inside UnsealRoot, holding the init slot.
+	receiveBounded(t, stuck.entered, "the first Seal's call to UnsealRoot")
 
 	// Another Sealer is untouched.
 	v, err := other.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
@@ -1384,7 +1387,7 @@ func TestSealer_BlockedUnsealDoesNotStallOthers(t *testing.T) {
 		t.Errorf("UnsealRoot was called %d times, want 1: the queued caller reached the provider", got)
 	}
 
-	close(stuck.release)
+	release()
 	if err := <-first; err != nil {
 		t.Fatalf("the stuck caller's Seal after the provider returned: %v", err)
 	}
@@ -1398,6 +1401,8 @@ func TestSealer_UnsealRootAtMostOnceUnderConcurrentFirstUse(t *testing.T) {
 	const callers = 8
 	p := newBlockingProvider()
 	p.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 	s, err := newEnvelopeSealer(WithRootUnsealer(p))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
@@ -1415,11 +1420,17 @@ func TestSealer_UnsealRootAtMostOnceUnderConcurrentFirstUse(t *testing.T) {
 			results <- err
 		}(ctxs[i])
 	}
+	defer func() { // a failed wait leaves no caller queued at the slot
+		for _, c := range ctxs {
+			c.end(context.Canceled)
+		}
+	}()
 	for _, c := range ctxs {
 		<-c.waiting // every caller has reached the slot
 	}
-	<-p.entered // and exactly one of them is inside the provider
-	close(p.release)
+	// And exactly one of them is inside the provider.
+	receiveBounded(t, p.entered, "a concurrent first Seal's call to UnsealRoot")
+	release()
 
 	for range callers {
 		if err := <-results; err != nil {
@@ -1436,6 +1447,8 @@ func TestSealer_CanceledUnsealIsRetriedByTheNextCaller(t *testing.T) {
 	p := newBlockingProvider()
 	p.honor = true
 	p.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(p.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 	s, err := newEnvelopeSealer(WithRootUnsealer(p))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
@@ -1447,9 +1460,10 @@ func TestSealer_CanceledUnsealIsRetriedByTheNextCaller(t *testing.T) {
 		_, err := s.sealData(holderCtx, append([]byte(nil), sealedMaterial...))
 		holder <- err
 	}()
-	<-p.entered
+	receiveBounded(t, p.entered, "the holder's call to UnsealRoot")
 
 	waiterCtx := newManualContext()
+	defer waiterCtx.end(context.Canceled) // a failed wait leaves no caller queued at the slot
 	waiter := make(chan error, 1)
 	go func() {
 		v, err := s.sealData(waiterCtx, append([]byte(nil), sealedMaterial...))
@@ -1463,8 +1477,8 @@ func TestSealer_CanceledUnsealIsRetriedByTheNextCaller(t *testing.T) {
 	cancelHolder()
 	requireSealCanceled(t, <-holder, context.Canceled)
 
-	<-p.entered // the waiter's retry reached the provider
-	close(p.release)
+	receiveBounded(t, p.entered, "the queued Seal's retry of UnsealRoot")
+	release()
 	if err := <-waiter; err != nil {
 		t.Fatalf("the queued Seal after the holder's unseal was canceled: %v", err)
 	}
@@ -1528,12 +1542,14 @@ func TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped(t *testing.T) {
 			go func() { done <- sweep(t) }()
 			<-waiting // the sweep is blocked on the root's borrow
 			release()
-			<-done
+			receiveBounded(t, done, "the sweep's return after the provider's release")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// gatedRootUnsealer allocates nothing once released, so the sweep's timing is the sealer's.
 			p := &gatedRootUnsealer{entered: make(chan struct{}, 1), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(p.release) })
+			defer release() // a failed wait leaves no caller blocked in the provider
 			s, err := newEnvelopeSealer(WithRootUnsealer(p))
 			if err != nil {
 				t.Fatalf("NewSealer: %v", err)
@@ -1544,9 +1560,9 @@ func TestSealer_SweepDuringABlockedUnsealLeavesTheSealerWiped(t *testing.T) {
 				_, err := s.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
 				first <- err
 			}()
-			<-p.entered
+			receiveBounded(t, p.entered, "the Seal's call to UnsealRoot")
 
-			tc.sweep(t, func() { close(p.release) })
+			tc.sweep(t, release)
 
 			if err := <-first; !errors.Is(err, ErrSealerWiped) {
 				t.Fatalf("Seal whose unseal overlapped a sweep = %v, want ErrSealerWiped", err)
@@ -1620,6 +1636,8 @@ func TestSealer_InitAfterASweepOfThePublishedHierarchyIsWiped(t *testing.T) {
 // sealer is wiped despite continued allocation failures.
 func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 	u := &gatedRootUnsealer{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(u.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 	s, err := newEnvelopeSealer(WithRootUnsealer(u))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
@@ -1630,7 +1648,7 @@ func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 		_, err := s.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
 		first <- err
 	}()
-	<-u.entered
+	receiveBounded(t, u.entered, "the Seal's call to UnsealRoot")
 	if remaining := sweepAbandoningBorrow(t); remaining == 0 {
 		t.Fatal("the sweep reclaimed the borrowed root; the premise of this test no longer holds")
 	}
@@ -1646,7 +1664,7 @@ func TestSealer_SweepOverlapIsCheckedBeforeTheMint(t *testing.T) {
 		})
 	}
 	refuseMint()
-	close(u.release)
+	release()
 
 	if err := <-first; !errors.Is(err, ErrSealerWiped) {
 		t.Fatalf("Seal whose unseal overlapped a sweep, with the mint refused = %v, want ErrSealerWiped", err)
@@ -1746,6 +1764,8 @@ func TestSealer_CancellationShapesAFailedMint(t *testing.T) {
 // state is wiped for good — retries the release.
 func TestSealer_RefusedReleaseOfASweptRootIsReportedAndRetried(t *testing.T) {
 	u := &gatedRootUnsealer{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(u.release) })
+	defer release() // a failed wait leaves no caller blocked in the provider
 	s, err := newEnvelopeSealer(WithRootUnsealer(u))
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
@@ -1756,13 +1776,13 @@ func TestSealer_RefusedReleaseOfASweptRootIsReportedAndRetried(t *testing.T) {
 		_, err := s.sealData(t.Context(), append([]byte(nil), sealedMaterial...))
 		first <- err
 	}()
-	<-u.entered
+	receiveBounded(t, u.entered, "the Seal's call to UnsealRoot")
 	if remaining := sweepAbandoningBorrow(t); remaining == 0 {
 		t.Fatal("the sweep reclaimed the borrowed root; the premise of this test no longer holds")
 	}
 
 	prevUnmap := swapSeam(t, &unmapMemory, func([]byte) error { return errors.New("munmap: operation not permitted") })
-	close(u.release)
+	release()
 
 	err = <-first
 	if !errors.Is(err, ErrSealerWiped) {
